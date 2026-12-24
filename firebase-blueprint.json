@@ -1,0 +1,317 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated contributor profile with daily free quota and 30-day Pro subscription expiry.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the user."
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200,
+          "description": "Verified email address."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120,
+          "description": "Display name from Google sign-in."
+        },
+        "plan": {
+          "type": "string",
+          "enum": ["free", "pro"],
+          "description": "Active subscription tier."
+        },
+        "proExpiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Firestore Timestamp when 30-day Pro expires, or null for free users."
+        },
+        "dailyUsageDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "Current quota day in Asia/Dhaka YYYY-MM-DD format."
+        },
+        "dailyUsageCount": {
+          "type": "integer",
+          "description": "Number of AI tasks executed on dailyUsageDate (max 10/day for free users)."
+        },
+        "lastUsageResetAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last daily quota window start."
+        },
+        "monthlyVideoMonth": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^[0-9]{4}-[0-9]{2}$",
+          "description": "Current video quota month in Asia/Dhaka YYYY-MM format."
+        },
+        "monthlyVideoCount": {
+          "type": "integer",
+          "description": "Number of AI motion videos generated in monthlyVideoMonth (max 5/month for free users)."
+        },
+        "lastVideoResetAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last monthly video quota window start."
+        },
+        "totalJobsCompleted": {
+          "type": "integer",
+          "description": "Lifetime AI jobs completed by this user."
+        },
+        "lastPassKeyCode": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Most recently redeemed pass-key code, or null."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Account creation server timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update server timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "plan",
+        "dailyUsageDate",
+        "dailyUsageCount",
+        "lastUsageResetAt",
+        "totalJobsCompleted",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PassKey": {
+      "title": "PassKey",
+      "description": "Single-use 30-day Pro activation pass-key issued by the owner after bKash/Nagad/Rocket payment.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9\\-]+$",
+          "description": "Uppercase unique pass-key code."
+        },
+        "durationDays": {
+          "type": "integer",
+          "description": "Pro access duration in days (default 30)."
+        },
+        "priceBdt": {
+          "type": "integer",
+          "description": "Subscription price in BDT (default 99)."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "used", "revoked"],
+          "description": "Lifecycle status of the key."
+        },
+        "note": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200,
+          "description": "Optional owner note such as customer name or TrxID."
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Admin UID who generated the pass-key."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the key was created."
+        },
+        "usedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "UID of customer who redeemed the key, or null."
+        },
+        "usedByEmail": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Email of customer who redeemed the key, or null."
+        },
+        "usedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when redeemed, or null."
+        }
+      },
+      "required": [
+        "code",
+        "durationDays",
+        "priceBdt",
+        "status",
+        "note",
+        "createdByUid",
+        "createdAt"
+      ]
+    },
+    "PaymentSettings": {
+      "title": "PaymentSettings",
+      "description": "Owner-configured bKash, Nagad, and Rocket payment instructions displayed to users.",
+      "type": "object",
+      "properties": {
+        "bkashNumber": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "nagadNumber": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "rocketNumber": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "priceBdt": {
+          "type": "integer"
+        },
+        "durationDays": {
+          "type": "integer"
+        },
+        "contactNote": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "bkashNumber",
+        "nagadNumber",
+        "rocketNumber",
+        "priceBdt",
+        "durationDays",
+        "contactNote",
+        "updatedAt"
+      ]
+    },
+    "AdobeTrackerEntry": {
+      "title": "AdobeTrackerEntry",
+      "description": "Contributor's Adobe Stock batch upload, approval, rejection, download, and earnings record.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "batchName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "submittedCount": {
+          "type": "integer"
+        },
+        "approvedCount": {
+          "type": "integer"
+        },
+        "rejectedCount": {
+          "type": "integer"
+        },
+        "pendingCount": {
+          "type": "integer"
+        },
+        "downloads": {
+          "type": "integer"
+        },
+        "earningsUsd": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "reviewing", "completed"]
+        },
+        "note": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "date",
+        "batchName",
+        "submittedCount",
+        "approvedCount",
+        "rejectedCount",
+        "pendingCount",
+        "downloads",
+        "earningsUsd",
+        "status",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Private user profile, daily free quota counter, and 30-day Pro expiry."
+    },
+    "/users/{userId}/adobeTracker/{entryId}": {
+      "schema": { "$ref": "AdobeTrackerEntry" },
+      "description": "Private per-user Adobe Stock submission, approval, download, and earnings tracker entries."
+    },
+    "/passKeys/{code}": {
+      "schema": { "$ref": "PassKey" },
+      "description": "Single-use Pro activation pass-keys managed by the owner."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "PaymentSettings" },
+      "description": "Global payment configuration document at /settings/payment."
+    }
+  }
+}

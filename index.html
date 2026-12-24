@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Roy Metadata Pro — AI Stock Metadata, Prompts &amp; Offline SEO</title>
+    <meta name="description" content="AI-powered microstock metadata generator, image-to-prompt tool, and offline JPG EXIF/XMP SEO embedder for Adobe Stock, Shutterstock, Freepik, Vecteezy, and Dreamstime." />
+    <meta property="og:title" content="Roy Metadata Pro" />
+    <meta property="og:description" content="Generate image-aware titles and keywords, reverse-engineer prompts, and embed offline EXIF/XMP SEO tags with zero API hassle." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#4338ca" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="RoyMetadata" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem('roy-metadata-pro:theme:v1');
+          var dark = t === 'dark';
+          if (dark) document.documentElement.classList.add('dark');
+          else document.documentElement.classList.remove('dark');
+          document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+

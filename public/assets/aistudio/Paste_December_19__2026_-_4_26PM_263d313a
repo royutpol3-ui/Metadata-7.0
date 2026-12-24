@@ -1,0 +1,1349 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Roy Metadata Pro v8.0 — AI Metadata, Video CSV &amp; Offline SEO</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/piexifjs/1.0.6/piexif.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'sans-serif'] }
+        }
+      }
+    }
+  </script>
+  <style>
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.35); border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.6); }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 font-sans antialiased min-h-screen flex flex-col">
+
+  <!-- ================================================================= -->
+  <!-- EMAIL LOGIN OVERLAY (REQUIRED ON FIRST VISIT)                     -->
+  <!-- ================================================================= -->
+  <div id="emailLoginModal" class="fixed inset-0 z-[100] hidden items-center justify-center bg-slate-950/95 backdrop-blur-md p-4">
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full p-6 sm:p-8 shadow-2xl space-y-5 text-center">
+      <div class="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center text-white font-bold shadow-lg shadow-emerald-500/25">
+        <svg class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z" />
+        </svg>
+      </div>
+      <div>
+        <h2 class="text-xl font-bold text-white">Roy Metadata Pro v8.0</h2>
+        <p class="text-xs text-slate-400 mt-1.5 leading-relaxed">
+          ব্যবহার শুরু করতে আপনার ইমেইল দিয়ে লগইন করুন। ফ্রি অ্যাকাউন্টে প্রতিদিন <strong class="text-emerald-400">৫টি কাজ ফ্রি</strong> পাবেন।
+        </p>
+      </div>
+      <div class="space-y-3 text-left">
+        <label for="loginEmailInput" class="block text-xs font-semibold text-slate-300">আপনার ইমেইল এড্রেস</label>
+        <input id="loginEmailInput" type="email" placeholder="example@gmail.com" class="w-full rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+        <button id="loginSubmitBtn" type="button" class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold shadow-lg shadow-emerald-500/20 transition">
+          লগইন ও শুরু করুন &rarr;
+        </button>
+      </div>
+      <p class="text-[11px] text-slate-500">
+        ৩০ দিনের আনলিমিটেড প্রো মোড: মাত্র <strong class="text-emerald-400">৯৯ টাকা</strong> (বিকাশ / নগদ / রকেট)
+      </p>
+    </div>
+  </div>
+
+  <!-- Toast Notification Container -->
+  <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none"></div>
+
+  <!-- Top Workstation Header -->
+  <header class="sticky top-0 z-30 border-b border-slate-800 bg-slate-900/90 backdrop-blur-md">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+      <div id="ownerSecretTrigger" class="flex items-center gap-3 cursor-pointer select-none" title="Roy Metadata Pro">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center text-white font-bold shadow-lg shadow-emerald-500/20">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-base sm:text-lg font-bold tracking-tight text-white leading-tight">
+            Roy Metadata Pro v8.0 <span id="planBadge" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-400 border border-amber-500/30 ml-1">Free 5/day</span>
+          </h1>
+          <p id="headerUserEmail" class="text-[11px] text-slate-400">Photo / Vector / Video CSV • Offline JPG SEO</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2 sm:gap-3">
+        <!-- Pro Mode / Upgrade Button -->
+        <button id="openSubModalBtn" type="button" class="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold border border-emerald-500/50 bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition">
+          <span id="quotaStatusText">👑 প্রো মোড (৯৯৳)</span>
+        </button>
+
+        <!-- API Settings (Hidden/Collapsible for regular users, easy for owner) -->
+        <button id="toggleApiPanelBtn" class="flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-medium border border-slate-700 bg-slate-800 hover:bg-slate-750 transition">
+          <span id="apiStatusDot" class="w-2 h-2 rounded-full bg-rose-500"></span>
+          <span id="apiStatusLabel" class="hidden sm:inline">API Status</span>
+          <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/>
+          </svg>
+        </button>
+
+        <button id="logoutBtn" title="লগআউট করুন" class="p-2 rounded-xl border border-slate-700 text-slate-400 hover:text-rose-400 hover:bg-slate-800 transition">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Collapsible API Key, Free Model Manager & Global System Rules Panel -->
+    <div id="apiConfigPanel" class="hidden border-t border-slate-800 bg-slate-900/95 px-4 sm:px-6 lg:px-8 py-3.5">
+      <div class="max-w-7xl mx-auto space-y-3">
+        <div class="flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-3">
+          <div class="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2 flex-1">
+            <label for="geminiApiKey" class="text-xs font-semibold text-slate-300 whitespace-nowrap flex items-center gap-1.5">
+              <span class="text-emerald-400">🔑</span> Gemini API Key:
+            </label>
+            <div class="relative flex-1 min-w-[200px] max-w-sm">
+              <input id="geminiApiKey" type="password" placeholder="AIzaSy... (Master Key / Own Key)" class="w-full rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 pr-14 text-xs text-white focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+              <button id="toggleShowKeyBtn" type="button" class="absolute right-2 top-1/2 -translate-y-1/2 text-[11px] font-medium text-slate-400 hover:text-emerald-400 px-1.5 py-0.5">Show</button>
+            </div>
+
+            <select id="geminiModel" class="rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"></select>
+
+            <button id="fetchModelsBtn" type="button" class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-300 transition">Sync</button>
+            <button id="testApiBtn" type="button" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-teal-600 border border-slate-700 text-teal-300 hover:text-white text-xs font-semibold transition">Test API</button>
+            <button id="saveApiKeyBtn" type="button" class="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-sm transition">Save</button>
+          </div>
+          <div class="text-[11px] text-slate-400">
+            <span>Auto-Retry &amp; Model Fallback Active</span>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+          <div>
+            <label class="block text-[11px] font-medium text-slate-400 mb-1">Custom Style Hint (Optional)</label>
+            <input id="systemInstructions" type="text" placeholder="e.g., Commercial minimalism, isolated on white background..." class="w-full rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs text-white focus:outline-none focus:ring-1 focus:ring-emerald-500" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-medium text-slate-400 mb-1">Negative / Banned Keywords (Comma separated)</label>
+            <input id="negativeKeywords" type="text" placeholder="e.g., nike, apple, 4k, hd, free, mockup, watermark" class="w-full rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs text-white focus:outline-none focus:ring-1 focus:ring-emerald-500" />
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Navigation Tabs -->
+    <div class="border-t border-slate-800/80 bg-slate-950/60">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex overflow-x-auto gap-1 py-1.5">
+        <button data-tab="metadata" class="workstation-tab active flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-emerald-600 text-white shadow-sm whitespace-nowrap transition">
+          1. Metadata, Vector &amp; Video CSV
+        </button>
+        <button data-tab="prompt" class="workstation-tab flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-medium text-slate-400 hover:text-white hover:bg-slate-800/70 whitespace-nowrap transition">
+          2. Image-to-Prompt Reverse Engineer
+        </button>
+        <button data-tab="seo" class="workstation-tab flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-medium text-slate-400 hover:text-white hover:bg-slate-800/70 whitespace-nowrap transition">
+          3. Offline JPG EXIF/XMP SEO Embedder
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content Area -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+
+    <!-- TAB 1: METADATA, VECTOR & VIDEO CSV -->
+    <div id="tab-metadata" class="tab-panel space-y-6">
+      <section class="rounded-2xl border border-slate-800 bg-slate-900 p-4 sm:p-5 shadow-sm space-y-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+          <div>
+            <label class="block text-xs font-semibold text-slate-400 mb-1.5">Target Microstock CSV</label>
+            <select id="platformSelect" class="w-full rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-white focus:outline-none focus:ring-2 focus:ring-emerald-500">
+              <option value="adobe">Adobe Stock (CSV)</option>
+              <option value="shutterstock">Shutterstock (CSV)</option>
+              <option value="freepik">Freepik (CSV)</option>
+              <option value="vecteezy">Vecteezy (CSV)</option>
+              <option value="dreamstime">Dreamstime (CSV)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-400 mb-1.5">Asset Mode</label>
+            <div class="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-800 border border-slate-700">
+              <button type="button" data-asset="photo" class="asset-toggle-btn active rounded-lg py-1.5 text-[11px] font-semibold bg-emerald-600 text-white shadow-sm transition">Photo / AI</button>
+              <button type="button" data-asset="vector" class="asset-toggle-btn rounded-lg py-1.5 text-[11px] font-medium text-slate-400 hover:text-white transition">Vector / EPS</button>
+              <button type="button" data-asset="video" class="asset-toggle-btn rounded-lg py-1.5 text-[11px] font-medium text-slate-400 hover:text-white transition">Video Clip</button>
+            </div>
+          </div>
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <label for="maxTitleLength" class="text-xs font-semibold text-slate-400">Max Title Length</label>
+              <span id="maxTitleLengthVal" class="text-xs font-bold text-emerald-400">70 chars</span>
+            </div>
+            <input id="maxTitleLength" type="range" min="40" max="200" step="5" value="70" class="w-full accent-emerald-500 cursor-pointer mt-1.5" />
+          </div>
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <label for="keywordCount" class="text-xs font-semibold text-slate-400">Keywords Count</label>
+              <span id="keywordCountVal" class="text-xs font-bold text-emerald-400">45 tags</span>
+            </div>
+            <input id="keywordCount" type="range" min="15" max="50" step="1" value="45" class="w-full accent-emerald-500 cursor-pointer mt-1.5" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-400 mb-1.5">CSV Filename Extension</label>
+            <select id="extensionMode" class="w-full rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-white focus:outline-none focus:ring-2 focus:ring-emerald-500">
+              <option value="keep">Keep Original (.mp4 / .eps / .jpg)</option>
+              <option value="mp4">Force .mp4 Extension</option>
+              <option value="mov">Force .mov Extension</option>
+              <option value="eps">Force .eps Extension</option>
+              <option value="ai">Force .ai Extension</option>
+              <option value="jpg">Force .jpg Extension</option>
+              <option value="svg">Force .svg Extension</option>
+            </select>
+          </div>
+        </div>
+        <div class="pt-2 border-t border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-400">
+          <span>Drop <strong>JPG / PNG / WebP / .EPS / .AI / .MP4 / .MOV</strong> — প্রতিটি ছবি দেখে নিখুঁত SEO টাইটেল ও কিওয়ার্ড তৈরি হবে।</span>
+          <label class="inline-flex items-center gap-2 text-slate-300 cursor-pointer select-none">
+            <input id="autoGenerateOnDrop" type="checkbox" class="rounded text-emerald-600 focus:ring-emerald-500 bg-slate-800 border-slate-600" />
+            Auto-generate on upload
+          </label>
+        </div>
+      </section>
+
+      <section id="dropZone" class="relative rounded-2xl border-2 border-dashed border-slate-700 hover:border-emerald-500 bg-slate-900/60 p-6 sm:p-8 text-center transition-all cursor-pointer group">
+        <input id="fileInput" type="file" multiple accept=".jpg,.jpeg,.png,.webp,.eps,.ai,.mp4,.mov,.webm,.m4v,image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm" class="hidden" />
+        <div class="max-w-lg mx-auto flex flex-col items-center">
+          <div class="w-12 h-12 rounded-2xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center mb-3 group-hover:scale-105 transition-transform">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+            </svg>
+          </div>
+          <h2 class="text-sm sm:text-base font-semibold text-white">Drag &amp; drop Video, JPG, PNG, WebP, or Vector (.EPS / .AI) files</h2>
+          <p class="text-xs text-slate-400 mt-1">ক্লিক করে অথবা ড্র্যাগ করে ফাইল আপলোড করুন।</p>
+          <button type="button" class="mt-4 px-4 py-2 rounded-xl bg-slate-800 hover:bg-emerald-600 text-white text-xs font-semibold transition border border-slate-700 hover:border-emerald-500">Select Files</button>
+        </div>
+      </section>
+
+      <section id="actionBar" class="hidden rounded-2xl border border-slate-800 bg-slate-900 p-4 shadow-sm space-y-3">
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <span class="px-2.5 py-1 rounded-lg bg-slate-800 font-semibold text-slate-200">Total: <span id="statTotal">0</span></span>
+            <span class="px-2.5 py-1 rounded-lg bg-amber-500/10 text-amber-400 font-medium">Pending: <span id="statPending">0</span></span>
+            <span class="px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-400 font-medium">Ready: <span id="statDone">0</span></span>
+            <span id="statErrorBadge" class="hidden px-2.5 py-1 rounded-lg bg-rose-500/10 text-rose-400 font-medium">Errors: <span id="statError">0</span></span>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="generateAllBtn" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold transition">Generate All Metadata</button>
+            <button id="stopQueueBtn" class="hidden px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition">Stop</button>
+            <button id="downloadCsvBtn" class="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white text-xs font-semibold transition"><span id="downloadCsvText">Download Adobe Stock CSV</span></button>
+            <button id="downloadBundleZipBtn" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold transition">CSV + SEO JPGs (ZIP)</button>
+            <button id="clearAllBtn" class="px-3 py-2 rounded-xl border border-slate-700 hover:bg-rose-950/40 text-slate-300 hover:text-rose-400 text-xs font-medium transition">Clear</button>
+          </div>
+        </div>
+        <div id="progressWrapper" class="hidden space-y-1">
+          <div class="flex justify-between text-[11px] text-slate-400">
+            <span id="progressStatusText">Processing...</span>
+            <span id="progressPercentText">0%</span>
+          </div>
+          <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+            <div id="progressBarFill" class="h-full bg-gradient-to-r from-emerald-500 to-teal-400 transition-all duration-300" style="width: 0%"></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="itemsContainer" class="space-y-4"></section>
+    </div>
+
+    <!-- TAB 2: IMAGE-TO-PROMPT -->
+    <div id="tab-prompt" class="tab-panel hidden space-y-6">
+      <section class="rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-4">
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div>
+            <h2 class="text-sm sm:text-base font-bold text-white">Bulk Image-to-Prompt Reverse Engineer</h2>
+            <p class="text-xs text-slate-400 mt-1">Google Flow / Imagen 3 এবং Adobe Firefly-এর জন্য প্রম্পট বের করুন।</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button" id="importFromTab1PromptBtn" class="hidden px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold transition">Import from Tab 1</button>
+            <button type="button" id="downloadPromptsTxtBtn" disabled class="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white text-xs font-semibold transition">Download .TXT</button>
+            <button type="button" id="downloadPromptsCsvBtn" disabled class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold transition">Download CSV</button>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-slate-800">
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-400 mb-1">Aspect Ratio Hint</label>
+            <select id="promptAspectRatio" class="w-full rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs text-white">
+              <option value="auto">Auto-detect</option>
+              <option value="16:9">16:9 (Widescreen)</option>
+              <option value="3:2">3:2 (Stock Photo)</option>
+              <option value="1:1">1:1 (Square)</option>
+              <option value="4:5">4:5 (Vertical)</option>
+              <option value="9:16">9:16 (Mobile)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-400 mb-1">Detail Level</label>
+            <select id="promptDetailLevel" class="w-full rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs text-white">
+              <option value="detailed" selected>Rich &amp; Commercial</option>
+              <option value="concise">Clean &amp; Concise</option>
+              <option value="vector">Flat Vector Style</option>
+            </select>
+          </div>
+          <div class="sm:col-span-2 flex flex-wrap items-end gap-2">
+            <button id="analyzeAllPromptsBtn" disabled class="flex-1 min-w-[160px] py-2 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold transition"><span id="analyzeAllPromptsBtnText">Generate All Prompts</span></button>
+            <button id="stopPromptQueueBtn" class="hidden py-2 px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition">Stop</button>
+            <button id="clearPromptsBtn" type="button" class="py-2 px-4 rounded-xl border border-slate-700 text-slate-300 hover:text-rose-400 text-xs font-medium transition">Clear</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="promptDropZone" class="rounded-2xl border-2 border-dashed border-slate-700 hover:border-emerald-500 bg-slate-900/60 p-6 text-center cursor-pointer transition">
+        <input id="promptFileInput" type="file" multiple accept="image/jpeg,image/png,image/webp" class="hidden" />
+        <p class="text-sm font-semibold text-white">Click or drag multiple images here</p>
+      </section>
+
+      <section id="promptActionBar" class="hidden rounded-2xl border border-slate-800 bg-slate-900 p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="px-2.5 py-1 rounded-lg bg-slate-800 font-semibold text-slate-200">Total: <span id="promptStatTotal">0</span></span>
+            <span class="px-2.5 py-1 rounded-lg bg-amber-500/10 text-amber-400 font-medium">Pending: <span id="promptStatPending">0</span></span>
+            <span class="px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-400 font-medium">Ready: <span id="promptStatDone">0</span></span>
+            <span id="promptStatErrorBadge" class="hidden px-2.5 py-1 rounded-lg bg-rose-500/10 text-rose-400 font-medium">Errors: <span id="promptStatError">0</span></span>
+          </div>
+          <button type="button" id="copyAllMjPromptsBtn" disabled class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-emerald-600 disabled:opacity-40 text-slate-300 hover:text-white text-[11px] font-semibold transition">Copy All Google Flow Prompts</button>
+        </div>
+        <div id="promptProgressWrapper" class="hidden space-y-1">
+          <div class="flex justify-between text-[11px] text-slate-400">
+            <span id="promptProgressStatusText">Processing prompts...</span>
+            <span id="promptProgressPercentText">0%</span>
+          </div>
+          <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+            <div id="promptProgressBarFill" class="h-full bg-gradient-to-r from-emerald-500 to-teal-400 transition-all duration-300" style="width: 0%"></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="promptItemsContainer" class="space-y-4"></section>
+    </div>
+
+    <!-- TAB 3: OFFLINE JPG SEO EMBEDDER -->
+    <div id="tab-seo" class="tab-panel hidden space-y-6">
+      <section class="rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-4">
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div>
+            <h2 class="text-sm sm:text-base font-bold text-white">Offline Windows 11 / macOS JPG Metadata Embedder</h2>
+            <p class="text-xs text-slate-400 mt-1">Original JPG কোয়ালিটি নষ্ট না করেই EXIF ও XMP SEO ট্যাগ বসিয়ে দেয়।</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="syncFromTab1Btn" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white text-xs font-semibold transition">Sync JPGs (<span id="tab1JpgCount">0</span>)</button>
+            <button id="downloadAllSeoZipBtn" disabled class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold transition">Download All SEO JPGs (ZIP)</button>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-800">
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-400 mb-1">Author / Artist Name</label>
+            <input id="seoAuthor" type="text" placeholder="e.g., Utpal Roy" class="w-full rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-white" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-400 mb-1">Copyright Notice</label>
+            <input id="seoCopyright" type="text" placeholder="e.g., © 2026 All Rights Reserved" class="w-full rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-white" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-400 mb-1">Star Rating</label>
+            <select id="seoRating" class="w-full rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-white">
+              <option value="5" selected>★★★★★ (5 Stars)</option>
+              <option value="4">★★★★☆ (4 Stars)</option>
+              <option value="0">None</option>
+            </select>
+          </div>
+        </div>
+      </section>
+
+      <section id="seoDropZone" class="rounded-2xl border-2 border-dashed border-slate-700 hover:border-emerald-500 bg-slate-900/60 p-6 text-center cursor-pointer transition">
+        <input id="seoFileInput" type="file" multiple accept="image/jpeg" class="hidden" />
+        <p class="text-xs sm:text-sm font-semibold text-white">Drop JPG files here to auto-generate &amp; embed offline SEO metadata</p>
+      </section>
+
+      <section id="seoItemsList" class="space-y-3"></section>
+    </div>
+  </main>
+
+  <!-- ================================================================= -->
+  <!-- PRO SUBSCRIPTION (99 BDT BKASH/NAGAD/ROCKET) & PASS-KEY MODAL     -->
+  <!-- ================================================================= -->
+  <div id="subModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-bold text-white flex items-center gap-2">
+          <span class="text-emerald-400">👑</span> প্রো মোড অ্যাক্টিভেশন (৯৯৳ / ৩০ দিন)
+        </h3>
+        <button id="closeSubBtn" type="button" class="p-1.5 rounded-lg text-slate-400 hover:bg-slate-800">&times;</button>
+      </div>
+
+      <!-- Current Status Card -->
+      <div class="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5 space-y-1.5 text-xs">
+        <div class="flex justify-between"><span class="text-slate-400">ইমেইল:</span><span id="modalUserEmail" class="font-mono text-white truncate max-w-[200px]">—</span></div>
+        <div class="flex justify-between"><span class="text-slate-400">বর্তমান প্ল্যান:</span><span id="modalCurrentMode" class="font-bold text-amber-400">ফ্রি (দিনে ৫টি কাজ)</span></div>
+        <div class="flex justify-between"><span class="text-slate-400">আজকের ব্যবহার:</span><span id="modalTodayUsage" class="font-mono font-semibold text-white">0 / 5</span></div>
+        <div class="flex justify-between"><span class="text-slate-400">মেয়াদ:</span><span id="modalExpiryStatus" class="font-mono text-teal-300 font-semibold">—</span></div>
+      </div>
+
+      <!-- Payment Instructions -->
+      <div class="rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-3.5 space-y-1.5 text-xs">
+        <p class="font-bold text-emerald-300">পেমেন্ট করার নিয়ম (৩০ দিনের আনলিমিটেড প্রো):</p>
+        <p class="text-slate-300 leading-relaxed">
+          বিকাশ / নগদ / রকেট (Send Money): <strong class="text-white font-mono">013XXXXXXXX</strong><br>
+          পরিমাণ: <strong class="text-emerald-400">৯৯ টাকা</strong> (৩০ দিন আনলিমিটেড + নো API ঝামেলা)
+        </p>
+        <p class="text-[11px] text-slate-400">পেমেন্ট করে অ্যাডমিনের কাছ থেকে ৩০ দিনের <strong>পাস-কি (Pass-Key)</strong> নিন।</p>
+      </div>
+
+      <!-- Pass-Key Input Box -->
+      <div class="rounded-xl border border-slate-800 bg-slate-950/50 p-3.5 space-y-2.5">
+        <label for="subPinInput" class="block text-xs font-semibold text-white">আপনার ৩০ দিনের পাস-কি দিন:</label>
+        <div class="flex items-center gap-2">
+          <input id="subPinInput" type="text" placeholder="Enter Pass-Key..." class="flex-1 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-mono uppercase text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+          <button id="unlockWithPinBtn" type="button" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold whitespace-nowrap transition">
+            আনলক করুন
+          </button>
+        </div>
+      </div>
+
+      <!-- HIDDEN OWNER PANEL (Shown when clicking logo 3 times) -->
+      <div id="ownerAdminSection" class="hidden rounded-xl border border-rose-500/40 bg-rose-950/20 p-3.5 space-y-3">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold text-rose-300">🔐 ওনার কন্ট্রোল প্যানেল</span>
+          <span class="text-[11px] font-mono text-slate-300">পিন: <strong id="currentOwnerPinDisplay" class="text-emerald-400">ROY30-99</strong></span>
+        </div>
+        <div class="flex items-center gap-2">
+          <input id="ownerNewPinInput" type="text" placeholder="নতুন পাস-কি সেট করুন" class="flex-1 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-mono uppercase text-white" />
+          <button id="saveNewPinBtn" type="button" class="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold">পিন সেভ</button>
+        </div>
+        <div class="space-y-1">
+          <label class="block text-[11px] text-slate-300">Master Gemini API Key (প্রো ইউজারদের জন্য):</label>
+          <div class="flex items-center gap-2">
+            <input id="ownerMasterKeyInput" type="password" placeholder="AIzaSy... (আপনার কি)" class="flex-1 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-white" />
+            <button id="saveMasterKeyBtn" type="button" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold">সেভ</button>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-2 text-xs">
+          <button id="modeOwnerBtn" type="button" class="py-1.5 rounded-lg bg-emerald-600/30 border border-emerald-500 text-emerald-200 font-semibold">ওনার মোড</button>
+          <button id="modeGuestBtn" type="button" class="py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-300">ইউজার টেস্ট</button>
+        </div>
+      </div>
+
+      <div class="pt-1 flex justify-end">
+        <button id="closeSubBtn2" type="button" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 transition">বন্ধ করুন</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // CONFIGURATION (OWNER: আপনি চাইলে এখানে আপনার Master API Key বসিয়ে দিতে পারেন)
+    // =========================================================================
+    const HARDCODED_MASTER_API_KEY = ''; // উদাহরণ: 'AIzaSy...' (ফাঁকা রাখলে ওনার প্যানেল থেকে সেট করা যাবে)
+    const DEFAULT_SUBSCRIPTION_PIN = 'ROY30-99';
+    const DAILY_FREE_LIMIT = 5;
+    const ONE_MONTH_MS = 30 * 24 * 60 * 60 * 1000;
+
+    const ADOBE_CATEGORIES = [
+      { id: 1, name: "1 - Animals" }, { id: 2, name: "2 - Buildings and Architecture" },
+      { id: 3, name: "3 - Business" }, { id: 4, name: "4 - Drinks" },
+      { id: 5, name: "5 - The Environment" }, { id: 6, name: "6 - States of Mind" },
+      { id: 7, name: "7 - Food" }, { id: 8, name: "8 - Graphic Resources" },
+      { id: 9, name: "9 - Hobbies and Leisure" }, { id: 10, name: "10 - Industry" },
+      { id: 11, name: "11 - Landscapes" }, { id: 12, name: "12 - Lifestyle" },
+      { id: 13, name: "13 - People" }, { id: 14, name: "14 - Plants and Flowers" },
+      { id: 15, name: "15 - Culture and Religion" }, { id: 16, name: "16 - Science" },
+      { id: 17, name: "17 - Social Issues" }, { id: 18, name: "18 - Sports" },
+      { id: 19, name: "19 - Technology" }, { id: 20, name: "20 - Transport" },
+      { id: 21, name: "21 - Travel" }
+    ];
+
+    const PLATFORM_LABELS = {
+      adobe: "Adobe Stock", shutterstock: "Shutterstock",
+      freepik: "Freepik", vecteezy: "Vecteezy", dreamstime: "Dreamstime"
+    };
+
+    const DEFAULT_MODELS = [
+      'gemini-2.5-flash',
+      'gemini-2.5-flash-lite',
+      'gemini-2.0-flash',
+      'gemini-2.0-flash-lite',
+      'gemini-1.5-flash',
+      'gemini-1.5-pro'
+    ];
+
+    function sanitizeModelId(raw) {
+      return String(raw || '').trim().replace(/^models\//i, '').replace(/\s+/g, '');
+    }
+
+    const state = {
+      userEmail: localStorage.getItem('roy_meta_v8_email') || '',
+      apiKey: localStorage.getItem('stockmeta_gemini_key') || '',
+      masterApiKey: localStorage.getItem('roy_meta_v8_master_key') || HARDCODED_MASTER_API_KEY,
+      modelsList: [...new Set([...DEFAULT_MODELS])],
+      model: sanitizeModelId(localStorage.getItem('stockmeta_gemini_model')) || 'gemini-2.5-flash',
+      systemInstructions: localStorage.getItem('stockmeta_sys_inst') || '',
+      negativeKeywords: localStorage.getItem('stockmeta_neg_kw') || '',
+      platform: localStorage.getItem('stockmeta_platform') || 'adobe',
+      assetType: localStorage.getItem('stockmeta_asset_type') || 'photo',
+      maxTitleLength: parseInt(localStorage.getItem('stockmeta_max_title') || '70', 10),
+      keywordCount: parseInt(localStorage.getItem('stockmeta_kw_count') || '45', 10),
+      extensionMode: localStorage.getItem('stockmeta_ext_mode') || 'keep',
+      seoAuthor: localStorage.getItem('stockmeta_seo_author') || '',
+      seoCopyright: localStorage.getItem('stockmeta_seo_copyright') || '',
+      seoRating: localStorage.getItem('stockmeta_seo_rating') || '5',
+      items: [],
+      promptItems: [],
+      isPromptProcessing: false,
+      abortPromptBatch: false,
+      isProcessing: false,
+      abortBatch: false,
+      accessRole: localStorage.getItem('roy_meta_v8_role') || 'user', // 'user' | 'subscriber' | 'owner'
+      subExpiresAt: parseInt(localStorage.getItem('roy_meta_v8_sub_expires') || '0', 10),
+      customPinCode: (localStorage.getItem('roy_meta_v8_custom_pin') || DEFAULT_SUBSCRIPTION_PIN).trim().toUpperCase(),
+      dailyUsageDate: localStorage.getItem('roy_meta_v8_usage_date') || new Date().toISOString().slice(0, 10),
+      dailyUsageCount: parseInt(localStorage.getItem('roy_meta_v8_usage_count') || '0', 10)
+    };
+
+    const el = {
+      emailLoginModal: document.getElementById('emailLoginModal'),
+      loginEmailInput: document.getElementById('loginEmailInput'),
+      loginSubmitBtn: document.getElementById('loginSubmitBtn'),
+      headerUserEmail: document.getElementById('headerUserEmail'),
+      logoutBtn: document.getElementById('logoutBtn'),
+      ownerSecretTrigger: document.getElementById('ownerSecretTrigger'),
+      ownerAdminSection: document.getElementById('ownerAdminSection'),
+      ownerMasterKeyInput: document.getElementById('ownerMasterKeyInput'),
+      saveMasterKeyBtn: document.getElementById('saveMasterKeyBtn'),
+      apiConfigPanel: document.getElementById('apiConfigPanel'),
+      toggleApiPanelBtn: document.getElementById('toggleApiPanelBtn'),
+      apiStatusDot: document.getElementById('apiStatusDot'),
+      apiStatusLabel: document.getElementById('apiStatusLabel'),
+      geminiApiKey: document.getElementById('geminiApiKey'),
+      toggleShowKeyBtn: document.getElementById('toggleShowKeyBtn'),
+      geminiModel: document.getElementById('geminiModel'),
+      fetchModelsBtn: document.getElementById('fetchModelsBtn'),
+      testApiBtn: document.getElementById('testApiBtn'),
+      systemInstructions: document.getElementById('systemInstructions'),
+      negativeKeywords: document.getElementById('negativeKeywords'),
+      saveApiKeyBtn: document.getElementById('saveApiKeyBtn'),
+      tabs: document.querySelectorAll('.workstation-tab'),
+      tabPanels: document.querySelectorAll('.tab-panel'),
+      platformSelect: document.getElementById('platformSelect'),
+      assetToggleBtns: document.querySelectorAll('.asset-toggle-btn'),
+      maxTitleLength: document.getElementById('maxTitleLength'),
+      maxTitleLengthVal: document.getElementById('maxTitleLengthVal'),
+      keywordCount: document.getElementById('keywordCount'),
+      keywordCountVal: document.getElementById('keywordCountVal'),
+      extensionMode: document.getElementById('extensionMode'),
+      autoGenerateOnDrop: document.getElementById('autoGenerateOnDrop'),
+      dropZone: document.getElementById('dropZone'),
+      fileInput: document.getElementById('fileInput'),
+      actionBar: document.getElementById('actionBar'),
+      statTotal: document.getElementById('statTotal'),
+      statPending: document.getElementById('statPending'),
+      statDone: document.getElementById('statDone'),
+      statErrorBadge: document.getElementById('statErrorBadge'),
+      statError: document.getElementById('statError'),
+      generateAllBtn: document.getElementById('generateAllBtn'),
+      stopQueueBtn: document.getElementById('stopQueueBtn'),
+      downloadCsvBtn: document.getElementById('downloadCsvBtn'),
+      downloadCsvText: document.getElementById('downloadCsvText'),
+      downloadBundleZipBtn: document.getElementById('downloadBundleZipBtn'),
+      clearAllBtn: document.getElementById('clearAllBtn'),
+      progressWrapper: document.getElementById('progressWrapper'),
+      progressStatusText: document.getElementById('progressStatusText'),
+      progressPercentText: document.getElementById('progressPercentText'),
+      progressBarFill: document.getElementById('progressBarFill'),
+      itemsContainer: document.getElementById('itemsContainer'),
+      promptDropZone: document.getElementById('promptDropZone'),
+      promptFileInput: document.getElementById('promptFileInput'),
+      promptAspectRatio: document.getElementById('promptAspectRatio'),
+      promptDetailLevel: document.getElementById('promptDetailLevel'),
+      analyzeAllPromptsBtn: document.getElementById('analyzeAllPromptsBtn'),
+      analyzeAllPromptsBtnText: document.getElementById('analyzeAllPromptsBtnText'),
+      stopPromptQueueBtn: document.getElementById('stopPromptQueueBtn'),
+      clearPromptsBtn: document.getElementById('clearPromptsBtn'),
+      importFromTab1PromptBtn: document.getElementById('importFromTab1PromptBtn'),
+      downloadPromptsTxtBtn: document.getElementById('downloadPromptsTxtBtn'),
+      downloadPromptsCsvBtn: document.getElementById('downloadPromptsCsvBtn'),
+      copyAllMjPromptsBtn: document.getElementById('copyAllMjPromptsBtn'),
+      promptActionBar: document.getElementById('promptActionBar'),
+      promptStatTotal: document.getElementById('promptStatTotal'),
+      promptStatPending: document.getElementById('promptStatPending'),
+      promptStatDone: document.getElementById('promptStatDone'),
+      promptStatErrorBadge: document.getElementById('promptStatErrorBadge'),
+      promptStatError: document.getElementById('promptStatError'),
+      promptProgressWrapper: document.getElementById('promptProgressWrapper'),
+      promptProgressStatusText: document.getElementById('promptProgressStatusText'),
+      promptProgressPercentText: document.getElementById('promptProgressPercentText'),
+      promptProgressBarFill: document.getElementById('promptProgressBarFill'),
+      promptItemsContainer: document.getElementById('promptItemsContainer'),
+      syncFromTab1Btn: document.getElementById('syncFromTab1Btn'),
+      tab1JpgCount: document.getElementById('tab1JpgCount'),
+      downloadAllSeoZipBtn: document.getElementById('downloadAllSeoZipBtn'),
+      seoAuthor: document.getElementById('seoAuthor'),
+      seoCopyright: document.getElementById('seoCopyright'),
+      seoRating: document.getElementById('seoRating'),
+      seoDropZone: document.getElementById('seoDropZone'),
+      seoFileInput: document.getElementById('seoFileInput'),
+      seoItemsList: document.getElementById('seoItemsList'),
+      subModal: document.getElementById('subModal'),
+      openSubModalBtn: document.getElementById('openSubModalBtn'),
+      closeSubBtn: document.getElementById('closeSubBtn'),
+      closeSubBtn2: document.getElementById('closeSubBtn2'),
+      quotaStatusText: document.getElementById('quotaStatusText'),
+      planBadge: document.getElementById('planBadge'),
+      modalUserEmail: document.getElementById('modalUserEmail'),
+      modalCurrentMode: document.getElementById('modalCurrentMode'),
+      modalTodayUsage: document.getElementById('modalTodayUsage'),
+      modalExpiryStatus: document.getElementById('modalExpiryStatus'),
+      subPinInput: document.getElementById('subPinInput'),
+      unlockWithPinBtn: document.getElementById('unlockWithPinBtn'),
+      ownerNewPinInput: document.getElementById('ownerNewPinInput'),
+      saveNewPinBtn: document.getElementById('saveNewPinBtn'),
+      currentOwnerPinDisplay: document.getElementById('currentOwnerPinDisplay'),
+      modeOwnerBtn: document.getElementById('modeOwnerBtn'),
+      modeGuestBtn: document.getElementById('modeGuestBtn'),
+      toastContainer: document.getElementById('toastContainer')
+    };
+
+    // =========================================================================
+    // SMART API KEY RESOLVER (PRO USERS AUTOMATICALLY USE MASTER KEY)
+    // =========================================================================
+    function getEffectiveApiKey() {
+      const userKey = (state.apiKey || '').trim();
+      const masterKey = (state.masterApiKey || HARDCODED_MASTER_API_KEY || '').trim();
+      if (state.accessRole === 'owner' || isOneMonthSubActive()) {
+        return userKey || masterKey;
+      }
+      return userKey || masterKey;
+    }
+
+    function updateApiStatusUI() {
+      const key = getEffectiveApiKey();
+      if (key && key.length > 10) {
+        el.apiStatusDot.className = 'w-2 h-2 rounded-full bg-emerald-500';
+        el.apiStatusLabel.textContent = (isOneMonthSubActive() || state.accessRole === 'owner')
+          ? 'Pro API Ready'
+          : `Ready (${state.model})`;
+      } else {
+        el.apiStatusDot.className = 'w-2 h-2 rounded-full bg-rose-500 animate-pulse';
+        el.apiStatusLabel.textContent = 'API Key Missing';
+      }
+    }
+
+    // =========================================================================
+    // QUOTA, EMAIL LOGIN & 30-DAY PRO PASS-KEY
+    // =========================================================================
+    function checkEmailLogin() {
+      if (!state.userEmail) {
+        el.emailLoginModal.classList.remove('hidden');
+        el.emailLoginModal.classList.add('flex');
+      } else {
+        el.emailLoginModal.classList.add('hidden');
+        el.emailLoginModal.classList.remove('flex');
+        el.headerUserEmail.textContent = state.userEmail;
+      }
+    }
+
+    function syncDailyQuotaDate() {
+      const today = new Date().toISOString().slice(0, 10);
+      if (state.dailyUsageDate !== today) {
+        state.dailyUsageDate = today;
+        state.dailyUsageCount = 0;
+        localStorage.setItem('roy_meta_v8_usage_date', today);
+        localStorage.setItem('roy_meta_v8_usage_count', '0');
+      }
+    }
+
+    function isOneMonthSubActive() {
+      if (state.accessRole !== 'subscriber') return false;
+      if (!state.subExpiresAt) return false;
+      if (Date.now() > state.subExpiresAt) {
+        state.accessRole = 'user';
+        state.subExpiresAt = 0;
+        localStorage.setItem('roy_meta_v8_role', 'user');
+        localStorage.removeItem('roy_meta_v8_sub_expires');
+        showToast('আপনার ৩০ দিনের প্রো মেয়াদ শেষ হয়েছে। নতুন পাস-কি নিন।', 'error');
+        return false;
+      }
+      return true;
+    }
+
+    function canPerformTask() {
+      syncDailyQuotaDate();
+      if (state.accessRole === 'owner' || isOneMonthSubActive()) return true;
+      return state.dailyUsageCount < DAILY_FREE_LIMIT;
+    }
+
+    function recordCompletedTask() {
+      syncDailyQuotaDate();
+      if (state.accessRole !== 'owner' && !isOneMonthSubActive()) {
+        state.dailyUsageCount += 1;
+        localStorage.setItem('roy_meta_v8_usage_count', String(state.dailyUsageCount));
+        updateQuotaUI();
+      }
+    }
+
+    function formatRemainingDays(expiresAt) {
+      const diff = expiresAt - Date.now();
+      if (diff <= 0) return 'Expired';
+      const days = Math.ceil(diff / (24 * 60 * 60 * 1000));
+      return `${days} দিন বাকি`;
+    }
+
+    function updateQuotaUI() {
+      syncDailyQuotaDate();
+      const subActive = isOneMonthSubActive();
+      el.modalUserEmail.textContent = state.userEmail || 'Not logged in';
+      if (state.accessRole === 'owner') {
+        el.planBadge.textContent = 'Owner Unlimited';
+        el.planBadge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 ml-1';
+        el.quotaStatusText.textContent = '👑 ওনার মোড';
+        el.modalCurrentMode.textContent = 'ওনার (আনলিমিটেড ফ্রি)';
+        el.modalTodayUsage.textContent = 'Unlimited';
+        el.modalExpiryStatus.textContent = 'Lifetime';
+      } else if (subActive) {
+        const daysText = formatRemainingDays(state.subExpiresAt);
+        el.planBadge.textContent = `Pro (${daysText})`;
+        el.planBadge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-teal-500/15 text-teal-300 border border-teal-500/30 ml-1';
+        el.quotaStatusText.textContent = `👑 প্রো (${daysText})`;
+        el.modalCurrentMode.textContent = '৩০ দিনের প্রো মোড (৯৯৳)';
+        el.modalTodayUsage.textContent = 'Unlimited';
+        el.modalExpiryStatus.textContent = daysText;
+      } else {
+        const remaining = Math.max(0, DAILY_FREE_LIMIT - state.dailyUsageCount);
+        el.planBadge.textContent = `Free ${remaining}/${DAILY_FREE_LIMIT}`;
+        el.planBadge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-400 border border-amber-500/30 ml-1';
+        el.quotaStatusText.textContent = `👑 প্রো নিন (৯৯৳)`;
+        el.modalCurrentMode.textContent = 'ফ্রি মোড (দিনে ৫টি কাজ)';
+        el.modalTodayUsage.textContent = `${state.dailyUsageCount} / ${DAILY_FREE_LIMIT} আজ ব্যবহৃত`;
+        el.modalExpiryStatus.textContent = 'Pass-Key প্রয়োজন';
+      }
+      updateApiStatusUI();
+    }
+
+    function promptSubscriptionRequired() {
+      showToast('আজকের ৫টি ফ্রি কাজ শেষ! ৯৯ টাকা পেমেন্ট করে ৩০ দিনের পাস-কি নিন।', 'error');
+      openSubModal();
+    }
+
+    function openSubModal() {
+      updateQuotaUI();
+      el.subModal.classList.remove('hidden');
+      el.subModal.classList.add('flex');
+    }
+
+    function closeSubModal() {
+      el.subModal.classList.add('hidden');
+      el.subModal.classList.remove('flex');
+    }
+
+    function getActivePinCode() {
+      return (state.customPinCode || DEFAULT_SUBSCRIPTION_PIN).trim().toUpperCase();
+    }
+
+    function verifyAndUnlockPin() {
+      const entered = (el.subPinInput.value || '').trim().toUpperCase();
+      if (!entered) {
+        showToast('অনুগ্রহ করে পাস-কি লিখুন।', 'error');
+        return;
+      }
+      if (entered === getActivePinCode() || entered === DEFAULT_SUBSCRIPTION_PIN) {
+        state.accessRole = 'subscriber';
+        state.subExpiresAt = Date.now() + ONE_MONTH_MS;
+        localStorage.setItem('roy_meta_v8_role', 'subscriber');
+        localStorage.setItem('roy_meta_v8_sub_expires', String(state.subExpiresAt));
+        el.subPinInput.value = '';
+        updateQuotaUI();
+        showToast('পাস-কি সঠিক! ৩০ দিনের প্রো মোড আনলিমিটেড চালু হয়েছে।', 'success');
+      } else {
+        showToast('ভুল পাস-কি! ৯৯ টাকা পেমেন্ট করে সঠিক কি নিন।', 'error');
+      }
+    }
+
+    // =========================================================================
+    // UI HELPERS & MODEL FALLBACK
+    // =========================================================================
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+    function showToast(message, type = 'info') {
+      const colors = {
+        success: 'bg-emerald-600 text-white',
+        error: 'bg-rose-600 text-white',
+        info: 'bg-slate-800 text-white border border-slate-700'
+      };
+      const toast = document.createElement('div');
+      toast.className = `pointer-events-auto px-4 py-3 rounded-xl shadow-lg text-xs font-medium transition-all duration-300 ${colors[type] || colors.info}`;
+      toast.textContent = message;
+      el.toastContainer.appendChild(toast);
+      setTimeout(() => { toast.style.opacity = '0'; setTimeout(() => toast.remove(), 300); }, 3800);
+    }
+
+    function escapeHtml(str) {
+      return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function copyToClipboard(text, msg) {
+      if (!text) return;
+      navigator.clipboard?.writeText(text).then(() => showToast(msg, 'success'));
+    }
+
+    function renderModelSelect(selected = state.model) {
+      el.geminiModel.innerHTML = '';
+      state.modelsList.forEach(m => {
+        const opt = document.createElement('option');
+        opt.value = m;
+        opt.textContent = m;
+        if (m === selected) opt.selected = true;
+        el.geminiModel.appendChild(opt);
+      });
+    }
+
+    async function callGeminiGenerateContent(payload) {
+      const apiKey = getEffectiveApiKey();
+      if (!apiKey) {
+        throw new Error('API Key সেট করা নেই। অনুগ্রহ করে অ্যাডমিনের সাথে যোগাযোগ করুন অথবা সেটিংস থেকে API Key দিন।');
+      }
+
+      const primary = sanitizeModelId(state.model) || 'gemini-2.5-flash';
+      const candidates = [primary, ...state.modelsList.filter(m => m !== primary)];
+      let lastError = null;
+
+      for (const modelName of candidates) {
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        for (let attempt = 1; attempt <= 2; attempt++) {
+          try {
+            const res = await fetch(endpoint, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload)
+            });
+            if (res.ok) {
+              if (modelName !== state.model) {
+                state.model = modelName;
+                renderModelSelect(modelName);
+                localStorage.setItem('stockmeta_gemini_model', modelName);
+              }
+              return await res.json();
+            }
+            const err = await res.json().catch(() => ({}));
+            const msg = err?.error?.message || `HTTP ${res.status}`;
+            lastError = new Error(`[${modelName}] ${msg}`);
+            if (res.status === 429 && attempt === 1) { await sleep(1800); continue; }
+            if (res.status === 400 && /api key not valid/i.test(msg)) throw lastError;
+            break;
+          } catch (e) {
+            lastError = e;
+            if (attempt === 1) { await sleep(1200); continue; }
+            break;
+          }
+        }
+      }
+      throw lastError || new Error('সব মডেল ব্যর্থ হয়েছে।');
+    }
+
+    // =========================================================================
+    // IMAGE / VECTOR / VIDEO HANDLING
+    // =========================================================================
+    function getBaseName(fn) { const d = fn.lastIndexOf('.'); return d !== -1 ? fn.substring(0, d) : fn; }
+    function getExtension(fn) { const d = fn.lastIndexOf('.'); return d !== -1 ? fn.substring(d + 1).toLowerCase() : ''; }
+
+    function compressImageToBase64(file, maxDim = 768) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = e => {
+          const img = new Image();
+          img.onload = () => {
+            let w = img.width, h = img.height;
+            if (w > maxDim || h > maxDim) {
+              if (w > h) { h = Math.round(h * maxDim / w); w = maxDim; }
+              else { w = Math.round(w * maxDim / h); h = maxDim; }
+            }
+            const c = document.createElement('canvas');
+            c.width = w; c.height = h;
+            const ctx = c.getContext('2d');
+            ctx.fillStyle = '#FFF'; ctx.fillRect(0, 0, w, h);
+            ctx.drawImage(img, 0, 0, w, h);
+            const url = c.toDataURL('image/jpeg', 0.88);
+            resolve({ previewUrl: url, base64Data: url.split(',')[1], mimeType: 'image/jpeg' });
+          };
+          img.onerror = () => reject(new Error('Decode error'));
+          img.src = e.target.result;
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    function extractVideoFrame(file) {
+      return new Promise(resolve => {
+        const v = document.createElement('video');
+        v.muted = true; v.playsInline = true;
+        const u = URL.createObjectURL(file);
+        const timer = setTimeout(() => { URL.revokeObjectURL(u); resolve({ previewUrl: '', base64Data: null, mimeType: null, durationSec: 0, width: 0, height: 0 }); }, 6000);
+        v.onloadedmetadata = () => { v.currentTime = Math.min(1, v.duration * 0.25 || 0); };
+        v.onseeked = () => {
+          clearTimeout(timer);
+          const c = document.createElement('canvas');
+          c.width = Math.min(640, v.videoWidth || 640);
+          c.height = Math.round(c.width * ((v.videoHeight || 360) / (v.videoWidth || 640)));
+          c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+          const url = c.toDataURL('image/jpeg', 0.85);
+          URL.revokeObjectURL(u);
+          resolve({ previewUrl: url, base64Data: url.split(',')[1], mimeType: 'image/jpeg', durationSec: Math.round(v.duration), width: v.videoWidth, height: v.videoHeight });
+        };
+        v.src = u;
+      });
+    }
+
+    async function handleFiles(fileList) {
+      for (const f of Array.from(fileList)) {
+        const ext = getExtension(f.name);
+        if (['jpg', 'jpeg', 'png', 'webp'].includes(ext)) {
+          const res = await compressImageToBase64(f, 768);
+          state.items.push({
+            id: 'item_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+            baseName: getBaseName(f.name), filename: f.name, rawFile: f,
+            isVector: false, isVideo: false, ...res,
+            status: 'pending', errorMsg: '', title: '', description: '', keywords: [], categoryId: 19, categoryName: 'Technology'
+          });
+        } else if (['mp4', 'mov', 'webm'].includes(ext)) {
+          const res = await extractVideoFrame(f);
+          state.items.push({
+            id: 'item_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+            baseName: getBaseName(f.name), filename: f.name, rawFile: f,
+            isVector: false, isVideo: true, videoMeta: res, ...res,
+            status: 'pending', errorMsg: '', title: '', description: '', keywords: [], categoryId: 19, categoryName: 'Technology'
+          });
+        } else if (['eps', 'ai'].includes(ext)) {
+          state.items.push({
+            id: 'item_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+            baseName: getBaseName(f.name), filename: f.name, rawFile: f,
+            isVector: true, isVideo: false, previewUrl: '', base64Data: null, mimeType: null,
+            status: 'pending', errorMsg: '', title: '', description: '', keywords: [], categoryId: 8, categoryName: 'Graphic Resources'
+          });
+        }
+      }
+      renderAllItems(); renderSeoTabList(); updateStats();
+      if (el.autoGenerateOnDrop.checked && !state.isProcessing) runBatchGeneration();
+    }
+
+    // =========================================================================
+    // PRECISION IMAGE-TO-SEO METADATA GENERATOR
+    // =========================================================================
+    async function generateMetadataForItem(item) {
+      const maxLen = state.maxTitleLength;
+      const kwTarget = state.keywordCount;
+      const negList = state.negativeKeywords.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+      const sysInst = state.systemInstructions.trim();
+
+      const prompt = `You are a world-class Microstock SEO Director (Adobe Stock, Shutterstock, Freepik).
+LOOK CAREFULLY AT THE ATTACHED IMAGE/FRAME and generate PERFECT, commercial, high-selling metadata strictly describing what is actually visible.
+${sysInst ? `Style instruction: ${sysInst}` : ''}
+${negList.length ? `BANNED words (DO NOT include): ${negList.join(', ')}` : ''}
+
+STRICT REQUIREMENTS:
+1. "title": Accurate, descriptive commercial English title strictly <= ${maxLen} characters. Describe the EXACT subject, action, setting, and style visible in the image. No "4K", "HD", "free", or brand names.
+2. "description": Clean 1-sentence commercial description (90-160 characters).
+3. "keywords": Array of ${kwTarget} unique lowercase single-word or 2-word SEO keywords.
+   - CRITICAL: The FIRST 5 keywords MUST be the absolute most accurate core concepts visible in the image.
+   - NO spam, NO trademarks, NO irrelevant words.
+4. "adobeCategoryId": Integer 1-21 matching Adobe Stock categories.
+
+Return ONLY valid JSON:
+{ "title": "...", "description": "...", "keywords": ["kw1", "kw2"], "adobeCategoryId": 19 }`;
+
+      const parts = [{ text: prompt }];
+      if (item.base64Data && item.mimeType) {
+        parts.push({ inline_data: { mime_type: item.mimeType, data: item.base64Data } });
+      } else {
+        parts.push({ text: `Filename clue: ${item.baseName.replace(/[_-]+/g, ' ')}` });
+      }
+
+      const data = await callGeminiGenerateContent({
+        contents: [{ parts }],
+        generationConfig: { temperature: 0.25, responseMimeType: 'application/json' }
+      });
+
+      const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      const parsed = JSON.parse(raw.replace(/```json/gi, '').replace(/```/g, '').trim());
+
+      let title = (parsed.title || '').trim();
+      if (title.length > maxLen) title = title.substring(0, maxLen).replace(/\s+\S*$/, '').trim();
+      let kws = Array.isArray(parsed.keywords) ? parsed.keywords.map(k => String(k).trim().toLowerCase()).filter(Boolean) : [];
+      if (negList.length) kws = kws.filter(k => !negList.includes(k));
+      kws = [...new Set(kws)].slice(0, 50);
+
+      const cat = ADOBE_CATEGORIES.find(c => c.id === parseInt(parsed.adobeCategoryId, 10)) || ADOBE_CATEGORIES[7];
+      item.title = title;
+      item.description = (parsed.description || title).trim();
+      item.keywords = kws;
+      item.categoryId = cat.id;
+      item.categoryName = cat.name.replace(/^\d+\s-\s/, '');
+      item.status = 'done';
+      item.errorMsg = '';
+    }
+
+    async function runBatchGeneration() {
+      const targets = state.items.filter(i => i.status !== 'done');
+      if (!targets.length) return;
+      if (!getEffectiveApiKey()) { el.apiConfigPanel.classList.remove('hidden'); showToast('API Key missing!', 'error'); return; }
+
+      state.isProcessing = true; state.abortBatch = false;
+      el.stopQueueBtn.classList.remove('hidden'); el.progressWrapper.classList.remove('hidden');
+      let done = 0;
+
+      for (const item of targets) {
+        if (state.abortBatch) break;
+        if (!canPerformTask()) { promptSubscriptionRequired(); break; }
+        item.status = 'processing'; updateSingleCardUI(item);
+        try {
+          await generateMetadataForItem(item);
+          recordCompletedTask();
+        } catch (err) {
+          item.status = 'error'; item.errorMsg = err.message;
+        }
+        done++;
+        const pct = Math.round((done / targets.length) * 100);
+        el.progressBarFill.style.width = `${pct}%`;
+        el.progressPercentText.textContent = `${pct}%`;
+        el.progressStatusText.textContent = `Processed ${done}/${targets.length}...`;
+        updateSingleCardUI(item); updateStats();
+        await sleep(700);
+      }
+      state.isProcessing = false; el.stopQueueBtn.classList.add('hidden');
+      renderSeoTabList(); updateStats();
+    }
+
+    function updateStats() {
+      const t = state.items.length, p = state.items.filter(i => i.status === 'pending' || i.status === 'processing').length;
+      const d = state.items.filter(i => i.status === 'done').length, e = state.items.filter(i => i.status === 'error').length;
+      const jpgs = state.items.filter(i => i.rawFile && /^image\/jpe?g$/i.test(i.rawFile.type)).length;
+      el.statTotal.textContent = t; el.statPending.textContent = p; el.statDone.textContent = d; el.statError.textContent = e;
+      el.tab1JpgCount.textContent = jpgs;
+      el.statErrorBadge.classList.toggle('hidden', e === 0);
+      el.actionBar.classList.toggle('hidden', t === 0);
+      el.downloadCsvBtn.disabled = d === 0; el.downloadBundleZipBtn.disabled = d === 0;
+      el.downloadAllSeoZipBtn.disabled = jpgs === 0;
+      el.importFromTab1PromptBtn.classList.toggle('hidden', !state.items.some(i => i.base64Data));
+    }
+
+    function renderAllItems() {
+      el.itemsContainer.innerHTML = '';
+      state.items.forEach(item => el.itemsContainer.appendChild(createItemCardElement(item)));
+    }
+    function updateSingleCardUI(item) {
+      const old = document.getElementById(item.id);
+      if (old) old.replaceWith(createItemCardElement(item));
+    }
+
+    function createItemCardElement(item) {
+      const card = document.createElement('div');
+      card.id = item.id;
+      card.className = 'rounded-2xl border border-slate-800 bg-slate-900 p-4 shadow-sm flex flex-col lg:flex-row gap-4';
+      const kwsHtml = item.keywords.map((kw, i) => `
+        <span class="px-2 py-0.5 rounded-lg border text-[11px] ${i < 5 ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40 font-semibold' : 'bg-slate-800 text-slate-300 border-slate-700'}">
+          ${i < 5 ? `#${i + 1} ` : ''}${escapeHtml(kw)}
+        </span>`).join('');
+
+      card.innerHTML = `
+        <div class="w-full lg:w-44 flex-shrink-0 space-y-2">
+          <div class="w-full h-36 rounded-xl bg-slate-800 overflow-hidden flex items-center justify-center border border-slate-700">
+            ${item.previewUrl ? `<img src="${item.previewUrl}" class="w-full h-full object-contain" />` : `<span class="text-xs text-slate-400">${escapeHtml(item.filename)}</span>`}
+          </div>
+          <div class="flex justify-between items-center text-[11px]">
+            <span class="font-semibold ${item.status === 'done' ? 'text-emerald-400' : item.status === 'error' ? 'text-rose-400' : 'text-amber-400'}">${item.status.toUpperCase()}</span>
+            <div class="flex gap-1">
+              <button data-act="regen" class="px-2 py-1 rounded bg-slate-800 hover:bg-emerald-600 text-white">↻</button>
+              <button data-act="del" class="px-2 py-1 rounded bg-slate-800 hover:bg-rose-600 text-white">✕</button>
+            </div>
+          </div>
+          <input data-f="filename" value="${escapeHtml(item.filename)}" class="w-full rounded bg-slate-800 border border-slate-700 px-2 py-1 text-[11px] font-mono text-white" />
+        </div>
+        <div class="flex-1 space-y-2.5 min-w-0">
+          ${item.errorMsg ? `<div class="p-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-400">${escapeHtml(item.errorMsg)}</div>` : ''}
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <span class="font-semibold text-slate-300">SEO Title (${item.title.length}/${state.maxTitleLength})</span>
+              <button data-act="copyT" class="text-emerald-400 hover:underline">Copy Title</button>
+            </div>
+            <textarea rows="2" data-f="title" class="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2 text-xs text-white">${escapeHtml(item.title)}</textarea>
+          </div>
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <span class="font-semibold text-slate-300">Keywords (${item.keywords.length})</span>
+              <button data-act="copyK" class="text-emerald-400 hover:underline">Copy Keywords</button>
+            </div>
+            <div class="flex flex-wrap gap-1.5 p-2 rounded-xl bg-slate-800/50 border border-slate-700 min-h-[60px]">${kwsHtml}</div>
+          </div>
+        </div>`;
+
+      card.querySelector('[data-f="filename"]').oninput = e => item.filename = e.target.value;
+      card.querySelector('[data-f="title"]').oninput = e => { item.title = e.target.value; item.description = e.target.value; };
+      card.querySelector('[data-act="copyT"]').onclick = () => copyToClipboard(item.title, 'Title copied!');
+      card.querySelector('[data-act="copyK"]').onclick = () => copyToClipboard(item.keywords.join(', '), 'Keywords copied!');
+      card.querySelector('[data-act="del"]').onclick = () => { state.items = state.items.filter(x => x.id !== item.id); card.remove(); updateStats(); renderSeoTabList(); };
+      card.querySelector('[data-act="regen"]').onclick = async () => {
+        if (!canPerformTask()) { promptSubscriptionRequired(); return; }
+        item.status = 'processing'; updateSingleCardUI(item);
+        try { await generateMetadataForItem(item); recordCompletedTask(); }
+        catch (err) { item.status = 'error'; item.errorMsg = err.message; }
+        updateSingleCardUI(item); renderSeoTabList(); updateStats();
+      };
+      return card;
+    }
+
+    // =========================================================================
+    // TAB 2: BULK PROMPT
+    // =========================================================================
+    async function handlePromptFiles(list) {
+      for (const f of Array.from(list)) {
+        const res = await compressImageToBase64(f, 768);
+        state.promptItems.push({ id: 'p_' + Date.now() + Math.random().toString(36).slice(2, 5), filename: f.name, ...res, status: 'pending', googleFlow: '', adobeFirefly: '', errorMsg: '' });
+      }
+      renderPromptItems(); updatePromptStats();
+    }
+    function updatePromptStats() {
+      const t = state.promptItems.length, d = state.promptItems.filter(i => i.status === 'done').length;
+      el.promptStatTotal.textContent = t; el.promptStatDone.textContent = d;
+      el.promptStatPending.textContent = t - d;
+      el.promptActionBar.classList.toggle('hidden', t === 0);
+      el.analyzeAllPromptsBtn.disabled = t === 0;
+      el.downloadPromptsTxtBtn.disabled = d === 0; el.downloadPromptsCsvBtn.disabled = d === 0;
+      el.copyAllMjPromptsBtn.disabled = d === 0;
+    }
+    function renderPromptItems() {
+      el.promptItemsContainer.innerHTML = '';
+      state.promptItems.forEach(item => {
+        const div = document.createElement('div');
+        div.className = 'rounded-2xl border border-slate-800 bg-slate-900 p-4 flex flex-col lg:flex-row gap-4';
+        div.innerHTML = `
+          <img src="${item.previewUrl}" class="w-40 h-32 object-contain rounded-xl bg-slate-950 border border-slate-700" />
+          <div class="flex-1 space-y-2 text-xs">
+            <div class="flex justify-between"><strong class="text-teal-400">Google Flow / Imagen 3</strong><button data-c="gf" class="text-emerald-400">Copy</button></div>
+            <textarea rows="2" readonly class="w-full rounded-lg bg-slate-950 border border-slate-800 p-2 text-slate-200">${escapeHtml(item.googleFlow)}</textarea>
+            <div class="flex justify-between"><strong class="text-amber-400">Adobe Firefly</strong><button data-c="af" class="text-emerald-400">Copy</button></div>
+            <textarea rows="2" readonly class="w-full rounded-lg bg-slate-950 border border-slate-800 p-2 text-slate-200">${escapeHtml(item.adobeFirefly)}</textarea>
+          </div>`;
+        div.querySelector('[data-c="gf"]').onclick = () => copyToClipboard(item.googleFlow, 'Copied!');
+        div.querySelector('[data-c="af"]').onclick = () => copyToClipboard(item.adobeFirefly, 'Copied!');
+        el.promptItemsContainer.appendChild(div);
+      });
+    }
+    async function runBulkPromptGeneration() {
+      const targets = state.promptItems.filter(i => i.status !== 'done');
+      if (!targets.length) return;
+      state.isPromptProcessing = true; state.abortPromptBatch = false;
+      el.stopPromptQueueBtn.classList.remove('hidden'); el.promptProgressWrapper.classList.remove('hidden');
+      let done = 0;
+      for (const item of targets) {
+        if (state.abortPromptBatch) break;
+        if (!canPerformTask()) { promptSubscriptionRequired(); break; }
+        try {
+          const data = await callGeminiGenerateContent({
+            contents: [{ parts: [
+              { text: `Reverse-engineer this image into JSON: { "googleFlow": "detailed Imagen 3 prompt", "adobeFirefly": "clean commercial Firefly prompt" }` },
+              { inline_data: { mime_type: item.mimeType, data: item.base64Data } }
+            ] }],
+            generationConfig: { temperature: 0.35, responseMimeType: 'application/json' }
+          });
+          const p = JSON.parse(data.candidates[0].content.parts[0].text.replace(/```json|```/g, '').trim());
+          item.googleFlow = p.googleFlow || ''; item.adobeFirefly = p.adobeFirefly || ''; item.status = 'done';
+          recordCompletedTask();
+        } catch (err) { item.status = 'error'; item.errorMsg = err.message; }
+        done++;
+        el.promptProgressBarFill.style.width = `${Math.round((done / targets.length) * 100)}%`;
+        renderPromptItems(); updatePromptStats();
+        await sleep(700);
+      }
+      state.isPromptProcessing = false; el.stopPromptQueueBtn.classList.add('hidden');
+    }
+
+    // =========================================================================
+    // CSV & OFFLINE EXIF/XMP EMBEDDER
+    // =========================================================================
+    function csvEsc(v) { const s = String(v ?? ''); return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; }
+    function exportCsvFile() {
+      const ready = state.items.filter(i => i.status === 'done');
+      if (!ready.length) return;
+      const rows = [];
+      const extMode = state.extensionMode;
+      const fn = i => extMode === 'keep' ? i.filename : `${getBaseName(i.filename)}.${extMode}`;
+      if (state.platform === 'adobe') {
+        rows.push(['Filename', 'Title', 'Keywords', 'Category', 'Releases']);
+        ready.forEach(i => rows.push([fn(i), i.title, i.keywords.join(', '), i.categoryId, '']));
+      } else if (state.platform === 'shutterstock') {
+        rows.push(['Filename', 'Description', 'Keywords', 'Categories', 'Editorial', 'Mature content', 'illustration']);
+        ready.forEach(i => rows.push([fn(i), i.title, i.keywords.join(', '), i.categoryName, 'no', 'no', state.assetType === 'vector' ? 'yes' : 'no']));
+      } else {
+        rows.push(['Filename', 'Title', 'Keywords']);
+        ready.forEach(i => rows.push([fn(i), i.title, i.keywords.join(', ')]));
+      }
+      const blob = new Blob(['\uFEFF' + rows.map(r => r.map(csvEsc).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${state.platform}_metadata_${new Date().toISOString().slice(0, 10)}.csv`; a.click();
+    }
+
+    function strToUtf16(s) { const b = []; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); b.push(c & 255, (c >> 8) & 255); } b.push(0, 0); return b; }
+    async function embedOfflineSeo(rawFile, meta) {
+      const buf = new Uint8Array(await rawFile.arrayBuffer());
+      let bin = ''; for (let i = 0; i < buf.length; i += 8192) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 8192));
+      let ex; try { ex = piexif.load(bin); } catch { ex = { '0th': {}, 'Exif': {}, 'GPS': {}, 'Interop': {}, '1st': {}, 'thumbnail': null }; }
+      if (meta.title) { ex['0th'][piexif.ImageIFD.ImageDescription] = meta.title; ex['0th'][piexif.ImageIFD.XPTitle] = strToUtf16(meta.title); }
+      if (meta.keywords?.length) ex['0th'][piexif.ImageIFD.XPKeywords] = strToUtf16(meta.keywords.join('; '));
+      if (state.seoAuthor) ex['0th'][piexif.ImageIFD.Artist] = state.seoAuthor;
+      if (state.seoCopyright) ex['0th'][piexif.ImageIFD.Copyright] = state.seoCopyright;
+      const out = piexif.insert(piexif.dump(ex), bin);
+      const u = new Uint8Array(out.length); for (let i = 0; i < out.length; i++) u[i] = out.charCodeAt(i);
+      return new Blob([u], { type: 'image/jpeg' });
+    }
+    function renderSeoTabList() {
+      const jpgs = state.items.filter(i => i.rawFile && /^image\/jpe?g$/i.test(i.rawFile.type));
+      el.seoItemsList.innerHTML = jpgs.length ? '' : '<p class="text-xs text-slate-500 text-center py-6">No JPG files loaded yet.</p>';
+      jpgs.forEach(item => {
+        const d = document.createElement('div');
+        d.className = 'rounded-xl border border-slate-800 bg-slate-900 p-3 flex items-center justify-between gap-3';
+        d.innerHTML = `<div class="truncate text-xs"><strong class="text-white">${escapeHtml(item.filename)}</strong><p class="text-slate-400 truncate">${escapeHtml(item.title)}</p></div><button class="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold">Download SEO JPG</button>`;
+        d.querySelector('button').onclick = async () => {
+          const b = await embedOfflineSeo(item.rawFile, item);
+          const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = item.filename; a.click();
+        };
+        el.seoItemsList.appendChild(d);
+      });
+    }
+    async function exportBundleZip(incCsv) {
+      const zip = new JSZip();
+      const ready = state.items.filter(i => i.status === 'done');
+      if (incCsv && ready.length) {
+        const rows = [['Filename', 'Title', 'Keywords', 'Category'], ...ready.map(i => [i.filename, i.title, i.keywords.join(', '), i.categoryId])];
+        zip.file(`${state.platform}_metadata.csv`, '\uFEFF' + rows.map(r => r.map(csvEsc).join(',')).join('\r\n'));
+      }
+      for (const i of state.items) {
+        if (i.rawFile && /^image\/jpe?g$/i.test(i.rawFile.type)) zip.file(i.filename, await embedOfflineSeo(i.rawFile, i));
+      }
+      const a = document.createElement('a'); a.href = URL.createObjectURL(await zip.generateAsync({ type: 'blob' })); a.download = `RoyMetadata_Bundle.zip`; a.click();
+    }
+
+    // =========================================================================
+    // INIT & EVENTS
+    // =========================================================================
+    function init() {
+      el.geminiApiKey.value = state.apiKey;
+      el.ownerMasterKeyInput.value = state.masterApiKey;
+      el.currentOwnerPinDisplay.textContent = getActivePinCode();
+      renderModelSelect(state.model);
+      checkEmailLogin();
+      updateQuotaUI();
+      bindEvents();
+    }
+
+    function bindEvents() {
+      // Email Login
+      el.loginSubmitBtn.onclick = () => {
+        const email = (el.loginEmailInput.value || '').trim().toLowerCase();
+        if (!email || !email.includes('@')) { showToast('সঠিক ইমেইল এড্রেস দিন!', 'error'); return; }
+        state.userEmail = email;
+        localStorage.setItem('roy_meta_v8_email', email);
+        checkEmailLogin(); updateQuotaUI();
+        showToast('সফলভাবে লগইন হয়েছে! প্রতিদিন ৫টি কাজ ফ্রি।', 'success');
+      };
+      el.logoutBtn.onclick = () => {
+        localStorage.removeItem('roy_meta_v8_email'); state.userEmail = ''; checkEmailLogin();
+      };
+
+      // Secret Owner Trigger (Click logo 3 times)
+      let taps = 0, tapTimer;
+      el.ownerSecretTrigger.onclick = () => {
+        taps++; clearTimeout(tapTimer);
+        tapTimer = setTimeout(() => taps = 0, 1200);
+        if (taps >= 3) {
+          taps = 0;
+          el.ownerAdminSection.classList.remove('hidden');
+          openSubModal();
+          showToast('ওনার কন্ট্রোল প্যানেল আনলক হয়েছে!', 'info');
+        }
+      };
+
+      // Owner Panel Actions
+      el.saveNewPinBtn.onclick = () => {
+        const np = (el.ownerNewPinInput.value || '').trim().toUpperCase();
+        if (np.length < 3) return showToast('কমপক্ষে ৩ অক্ষরের পিন দিন।', 'error');
+        state.customPinCode = np; localStorage.setItem('roy_meta_v8_custom_pin', np);
+        el.currentOwnerPinDisplay.textContent = np; el.ownerNewPinInput.value = '';
+        showToast(`নতুন পাস-কি সেভ হয়েছে: ${np}`, 'success');
+      };
+      el.saveMasterKeyBtn.onclick = () => {
+        const mk = (el.ownerMasterKeyInput.value || '').trim();
+        state.masterApiKey = mk; localStorage.setItem('roy_meta_v8_master_key', mk);
+        updateApiStatusUI(); showToast('Master API Key সেভ হয়েছে!', 'success');
+      };
+      el.modeOwnerBtn.onclick = () => { state.accessRole = 'owner'; localStorage.setItem('roy_meta_v8_role', 'owner'); updateQuotaUI(); showToast('ওনার মোড চালু!', 'success'); };
+      el.modeGuestBtn.onclick = () => { state.accessRole = 'user'; localStorage.setItem('roy_meta_v8_role', 'user'); updateQuotaUI(); showToast('ইউজার টেস্ট মোড চালু!', 'info'); };
+
+      // Tabs
+      el.tabs.forEach(t => t.onclick = () => {
+        el.tabs.forEach(x => x.className = x === t ? 'workstation-tab active px-4 py-2 rounded-xl text-xs font-semibold bg-emerald-600 text-white whitespace-nowrap' : 'workstation-tab px-4 py-2 rounded-xl text-xs font-medium text-slate-400 hover:bg-slate-800 whitespace-nowrap');
+        el.tabPanels.forEach(p => p.classList.toggle('hidden', p.id !== `tab-${t.dataset.tab}`));
+        if (t.dataset.tab === 'seo') renderSeoTabList();
+      });
+
+      // API Controls
+      el.toggleApiPanelBtn.onclick = () => el.apiConfigPanel.classList.toggle('hidden');
+      el.toggleShowKeyBtn.onclick = () => { el.geminiApiKey.type = el.geminiApiKey.type === 'password' ? 'text' : 'password'; };
+      el.saveApiKeyBtn.onclick = () => {
+        state.apiKey = el.geminiApiKey.value.trim(); state.model = el.geminiModel.value;
+        state.systemInstructions = el.systemInstructions.value.trim(); state.negativeKeywords = el.negativeKeywords.value.trim();
+        localStorage.setItem('stockmeta_gemini_key', state.apiKey); localStorage.setItem('stockmeta_gemini_model', state.model);
+        localStorage.setItem('stockmeta_sys_inst', state.systemInstructions); localStorage.setItem('stockmeta_neg_kw', state.negativeKeywords);
+        updateApiStatusUI(); el.apiConfigPanel.classList.add('hidden'); showToast('Settings saved!', 'success');
+      };
+      el.testApiBtn.onclick = async () => {
+        try { await callGeminiGenerateContent({ contents: [{ parts: [{ text: 'OK' }] }] }); showToast('API Connected Successfully!', 'success'); }
+        catch (e) { showToast(e.message, 'error'); }
+      };
+
+      // Controls & Dropzones
+      el.platformSelect.onchange = () => { state.platform = el.platformSelect.value; el.downloadCsvText.textContent = `Download ${PLATFORM_LABELS[state.platform]} CSV`; };
+      el.maxTitleLength.oninput = () => { state.maxTitleLength = parseInt(el.maxTitleLength.value, 10); el.maxTitleLengthVal.textContent = `${state.maxTitleLength} chars`; };
+      el.keywordCount.oninput = () => { state.keywordCount = parseInt(el.keywordCount.value, 10); el.keywordCountVal.textContent = `${state.keywordCount} tags`; };
+      el.extensionMode.onchange = () => state.extensionMode = el.extensionMode.value;
+      el.dropZone.onclick = () => el.fileInput.click();
+      el.fileInput.onchange = e => handleFiles(e.target.files);
+      el.dropZone.ondragover = e => { e.preventDefault(); el.dropZone.classList.add('border-emerald-500'); };
+      el.dropZone.ondrop = e => { e.preventDefault(); el.dropZone.classList.remove('border-emerald-500'); handleFiles(e.dataTransfer.files); };
+      el.generateAllBtn.onclick = runBatchGeneration;
+      el.stopQueueBtn.onclick = () => state.abortBatch = true;
+      el.downloadCsvBtn.onclick = exportCsvFile;
+      el.downloadBundleZipBtn.onclick = () => exportBundleZip(true);
+      el.clearAllBtn.onclick = () => { state.items = []; renderAllItems(); updateStats(); };
+
+      // Prompt Tab
+      el.promptDropZone.onclick = () => el.promptFileInput.click();
+      el.promptFileInput.onchange = e => handlePromptFiles(e.target.files);
+      el.analyzeAllPromptsBtn.onclick = runBulkPromptGeneration;
+      el.stopPromptQueueBtn.onclick = () => state.abortPromptBatch = true;
+      el.clearPromptsBtn.onclick = () => { state.promptItems = []; renderPromptItems(); updatePromptStats(); };
+
+      // SEO Tab
+      el.seoDropZone.onclick = () => el.seoFileInput.click();
+      el.seoFileInput.onchange = async e => { await handleFiles(e.target.files); renderSeoTabList(); };
+      el.downloadAllSeoZipBtn.onclick = () => exportBundleZip(false);
+
+      // Modal
+      el.openSubModalBtn.onclick = openSubModal;
+      el.closeSubBtn.onclick = closeSubModal;
+      el.closeSubBtn2.onclick = closeSubModal;
+      el.unlockWithPinBtn.onclick = verifyAndUnlockPin;
+      el.subPinInput.onkeydown = e => { if (e.key === 'Enter') verifyAndUnlockPin(); };
+    }
+
+    init();
+  </script>
+</body>
+</html>

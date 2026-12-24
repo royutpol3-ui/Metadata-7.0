@@ -1,0 +1,568 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+  writeBatch,
+} from 'firebase/firestore';
+import type { User } from 'firebase/auth';
+import {
+  ADMIN_EMAIL,
+  auth,
+  DAILY_FREE_LIMIT,
+  db,
+  handleFirestoreError,
+  MONTHLY_FREE_VIDEO_LIMIT,
+  OperationType,
+} from './firebase';
+
+export interface UserProfile {
+  uid: string;
+  email: string;
+  displayName: string;
+  plan: 'free' | 'pro';
+  proExpiresAt: Timestamp | null;
+  dailyUsageDate: string;
+  dailyUsageCount: number;
+  lastUsageResetAt: Timestamp | null;
+  monthlyVideoMonth?: string;
+  monthlyVideoCount?: number;
+  lastVideoResetAt?: Timestamp | null;
+  totalJobsCompleted: number;
+  lastPassKeyCode: string | null;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export interface PassKeyRecord {
+  code: string;
+  durationDays: number;
+  priceBdt: number;
+  status: 'active' | 'used' | 'revoked';
+  note: string;
+  createdByUid: string;
+  createdAt: Timestamp | null;
+  usedByUid: string | null;
+  usedByEmail: string | null;
+  usedAt: Timestamp | null;
+}
+
+export interface PaymentSettings {
+  bkashNumber: string;
+  nagadNumber: string;
+  rocketNumber: string;
+  priceBdt: number;
+  durationDays: number;
+  contactNote: string;
+  updatedAt?: Timestamp | null;
+}
+
+export const PRO_ONE_MONTH_DAYS = 30;
+export const PRO_SIX_MONTH_DAYS = 180;
+export const PRO_SIX_MONTH_PRICE_BDT = 445;
+
+export const DEFAULT_PAYMENT_SETTINGS: PaymentSettings = {
+  bkashNumber: '01XXXXXXXXX',
+  nagadNumber: '01XXXXXXXXX',
+  rocketNumber: '01XXXXXXXXX',
+  priceBdt: 99,
+  durationDays: PRO_ONE_MONTH_DAYS,
+  contactNote: 'পেমেন্টের পর TrxID সহ অ্যাডমিনকে মেসেজ দিন এবং ১ মাস বা ৬ মাসের পাস-কি সংগ্রহ করুন।',
+};
+
+export function getTodayDhaka(): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Dhaka',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
+export function getCurrentMonthDhaka(): string {
+  return getTodayDhaka().slice(0, 7);
+}
+
+export function isAdminEmail(email: string | null | undefined, verified?: boolean): boolean {
+  return Boolean(
+    verified &&
+      typeof email === 'string' &&
+      email.toLowerCase() === ADMIN_EMAIL
+  );
+}
+
+export function isProCurrentlyActive(profile: UserProfile | null, isAdmin: boolean): boolean {
+  if (isAdmin) return true;
+  if (!profile || profile.plan !== 'pro' || !profile.proExpiresAt) return false;
+  return profile.proExpiresAt.toMillis() > Date.now();
+}
+
+export function getRemainingProDays(profile: UserProfile | null): number {
+  if (!profile?.proExpiresAt) return 0;
+  const diff = profile.proExpiresAt.toMillis() - Date.now();
+  if (diff <= 0) return 0;
+  return Math.ceil(diff / (24 * 60 * 60 * 1000));
+}
+
+export function getEffectiveUsedToday(profile: UserProfile | null): number {
+  if (!profile) return 0;
+  const today = getTodayDhaka();
+  if (profile.dailyUsageDate !== today) {
+    const resetMs = profile.lastUsageResetAt?.toMillis() ?? 0;
+    if (Date.now() >= resetMs + 18 * 60 * 60 * 1000) {
+      return 0;
+    }
+  }
+  return profile.dailyUsageCount;
+}
+
+export function getRemainingFreeToday(profile: UserProfile | null): number {
+  return Math.max(0, DAILY_FREE_LIMIT - getEffectiveUsedToday(profile));
+}
+
+export function getEffectiveUsedVideosThisMonth(profile: UserProfile | null): number {
+  if (!profile || !profile.monthlyVideoMonth) return 0;
+  const currentMonth = getCurrentMonthDhaka();
+  if (profile.monthlyVideoMonth !== currentMonth) {
+    const resetMs = profile.lastVideoResetAt?.toMillis() ?? 0;
+    if (resetMs === 0 || Date.now() >= resetMs + 27 * 24 * 60 * 60 * 1000) {
+      return 0;
+    }
+  }
+  return profile.monthlyVideoCount ?? 0;
+}
+
+export function getRemainingFreeVideosThisMonth(profile: UserProfile | null): number {
+  return Math.max(0, MONTHLY_FREE_VIDEO_LIMIT - getEffectiveUsedVideosThisMonth(profile));
+}
+
+export async function ensureUserProfile(user: User): Promise<UserProfile> {
+  const path = `users/${user.uid}`;
+  const ref = doc(db, 'users', user.uid);
+  let snap;
+  try {
+    snap = await getDoc(ref);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, path);
+  }
+  if (snap.exists()) {
+    return snap.data() as UserProfile;
+  }
+
+  const today = getTodayDhaka();
+  const newProfile = {
+    uid: user.uid,
+    email: (user.email || '').toLowerCase(),
+    displayName: (user.displayName || user.email?.split('@')[0] || 'Contributor').slice(0, 120),
+    plan: 'free' as const,
+    proExpiresAt: null,
+    dailyUsageDate: today,
+    dailyUsageCount: 0,
+    lastUsageResetAt: serverTimestamp(),
+    monthlyVideoMonth: getCurrentMonthDhaka(),
+    monthlyVideoCount: 0,
+    lastVideoResetAt: serverTimestamp(),
+    totalJobsCompleted: 0,
+    lastPassKeyCode: null,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(ref, newProfile);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+
+  try {
+    const created = await getDoc(ref);
+    if (!created.exists()) {
+      throw new Error('প্রোফাইল তৈরি করার পর পাওয়া যায়নি।');
+    }
+    return created.data() as UserProfile;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, path);
+  }
+}
+
+export async function fetchUserProfile(uid: string): Promise<UserProfile | null> {
+  const path = `users/${uid}`;
+  try {
+    const snap = await getDoc(doc(db, 'users', uid));
+    return snap.exists() ? (snap.data() as UserProfile) : null;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, path);
+  }
+}
+
+export async function fetchPaymentSettings(): Promise<PaymentSettings> {
+  const path = 'settings/payment';
+  try {
+    const snap = await getDoc(doc(db, 'settings', 'payment'));
+    if (!snap.exists()) return DEFAULT_PAYMENT_SETTINGS;
+    return snap.data() as PaymentSettings;
+  } catch {
+    return DEFAULT_PAYMENT_SETTINGS;
+  }
+}
+
+export async function savePaymentSettings(settings: Omit<PaymentSettings, 'updatedAt'>): Promise<void> {
+  const path = 'settings/payment';
+  try {
+    await setDoc(doc(db, 'settings', 'payment'), {
+      bkashNumber: settings.bkashNumber.trim().slice(0, 40),
+      nagadNumber: settings.nagadNumber.trim().slice(0, 40),
+      rocketNumber: settings.rocketNumber.trim().slice(0, 40),
+      priceBdt: Math.max(0, Math.min(100000, Math.round(Number(settings.priceBdt) || 99))),
+      durationDays: Math.max(1, Math.min(365, Math.round(Number(settings.durationDays) || 30))),
+      contactNote: settings.contactNote.trim().slice(0, 300),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export function normalizePassKeyCode(raw: string): string {
+  return raw
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9\-]/g, '');
+}
+
+export function generateRandomPassKey(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const randBytes = new Uint8Array(8);
+  crypto.getRandomValues(randBytes);
+  const chars = Array.from(randBytes, (b) => alphabet[b % alphabet.length]).join('');
+  return `ROY-${chars.slice(0, 4)}-${chars.slice(4, 8)}`;
+}
+
+export async function redeemPassKeyForUser(
+  user: User,
+  rawCode: string
+): Promise<{ profile: UserProfile; daysAdded: number }> {
+  const code = normalizePassKeyCode(rawCode);
+  if (code.length < 6 || code.length > 32) {
+    throw new Error('সঠিক পাস-কি লিখুন (উদাহরণ: ROY-XXXX-XXXX)।');
+  }
+
+  const keyRef = doc(db, 'passKeys', code);
+  const userRef = doc(db, 'users', user.uid);
+
+  let keySnap;
+  try {
+    keySnap = await getDoc(keyRef);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `passKeys/${code}`);
+  }
+
+  if (!keySnap.exists()) {
+    throw new Error('এই পাস-কি টি পাওয়া যায়নি। দয়া করে সঠিক পাস-কি দিন অথবা অ্যাডমিনের সাথে যোগাযোগ করুন।');
+  }
+
+  const keyData = keySnap.data() as PassKeyRecord;
+  if (keyData.status === 'used') {
+    throw new Error('এই পাস-কি টি ইতিমধ্যে ব্যবহার হয়ে গেছে। নতুন পাস-কি নিন।');
+  }
+  if (keyData.status === 'revoked') {
+    throw new Error('এই পাস-কি টি বাতিল করা হয়েছে। অ্যাডমিনের সাথে যোগাযোগ করুন।');
+  }
+
+  // Strictly match pass-key durationDays (e.g. 30 or 180 days; matches Firestore rules ±2d guard)
+  const durationDays = Math.max(
+    1,
+    Math.min(365, Math.round(Number(keyData.durationDays) || PRO_ONE_MONTH_DAYS))
+  );
+  const expiresAt = Timestamp.fromMillis(Date.now() + durationDays * 24 * 60 * 60 * 1000);
+
+  const batch = writeBatch(db);
+  batch.update(keyRef, {
+    status: 'used',
+    usedByUid: user.uid,
+    usedByEmail: (user.email || '').toLowerCase(),
+    usedAt: serverTimestamp(),
+  });
+  batch.update(userRef, {
+    plan: 'pro',
+    proExpiresAt: expiresAt,
+    lastPassKeyCode: code,
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `passKeys/${code}`);
+  }
+
+  const updated = await fetchUserProfile(user.uid);
+  if (!updated) {
+    throw new Error('প্রো স্ট্যাটাস আপডেট হয়েছে, কিন্তু প্রোফাইল লোড করতে সমস্যা হয়েছে।');
+  }
+  return { profile: updated, daysAdded: durationDays };
+}
+
+// =========================================================================
+// ADMIN FUNCTIONS (royutpol3@gmail.com ONLY — enforced by firestore.rules)
+// =========================================================================
+
+export async function adminCreatePassKey(
+  adminUid: string,
+  note: string,
+  priceBdt = 99,
+  customCode?: string,
+  durationDays = PRO_ONE_MONTH_DAYS
+): Promise<PassKeyRecord> {
+  const code = customCode ? normalizePassKeyCode(customCode) : generateRandomPassKey();
+  if (code.length < 6 || code.length > 32) {
+    throw new Error('পাস-কি কমপক্ষে ৬ অক্ষরের হতে হবে (A-Z, 0-9, হাইফেন)।');
+  }
+  const safeDuration = Math.max(1, Math.min(365, Math.round(Number(durationDays) || PRO_ONE_MONTH_DAYS)));
+  const path = `passKeys/${code}`;
+  const ref = doc(db, 'passKeys', code);
+
+  try {
+    const existing = await getDoc(ref);
+    if (existing.exists()) {
+      throw new Error('এই পাস-কি টি ইতিমধ্যে তৈরি আছে। অন্য একটি কোড ব্যবহার করুন।');
+    }
+    const payload = {
+      code,
+      durationDays: safeDuration,
+      priceBdt: Math.max(0, Math.min(100000, Math.round(priceBdt))),
+      status: 'active' as const,
+      note: note.trim().slice(0, 200),
+      createdByUid: adminUid,
+      createdAt: serverTimestamp(),
+      usedByUid: null,
+      usedByEmail: null,
+      usedAt: null,
+    };
+    await setDoc(ref, payload);
+    const saved = await getDoc(ref);
+    return saved.data() as PassKeyRecord;
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('ইতিমধ্যে')) throw err;
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function adminListPassKeys(): Promise<PassKeyRecord[]> {
+  const path = 'passKeys';
+  try {
+    const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(150));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as PassKeyRecord);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function invalidateServerProCache(uid: string): Promise<void> {
+  if (!uid) return;
+  try {
+    const token = await auth.currentUser?.getIdToken();
+    if (!token) return;
+    await fetch('/api/admin/invalidate-pro-cache', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ uid }),
+    });
+  } catch {
+    // Non-fatal: Firestore update already persisted; cache expires within 15s
+  }
+}
+
+export async function adminUpdatePassKeyStatus(
+  code: string,
+  status: 'active' | 'revoked'
+): Promise<void> {
+  const path = `passKeys/${code}`;
+  try {
+    await updateDoc(doc(db, 'passKeys', code), { status });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function adminDisablePassKey(
+  passKey: PassKeyRecord
+): Promise<{ downgradedUser: boolean; targetEmail: string | null; activeNewerKey: boolean }> {
+  const keyPath = `passKeys/${passKey.code}`;
+  const keyRef = doc(db, 'passKeys', passKey.code);
+
+  if (!passKey.usedByUid) {
+    try {
+      await updateDoc(keyRef, { status: 'revoked' });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, keyPath);
+    }
+    return { downgradedUser: false, targetEmail: null, activeNewerKey: false };
+  }
+
+  const userRef = doc(db, 'users', passKey.usedByUid);
+  let userExists = false;
+  let userEmail: string | null = passKey.usedByEmail;
+  let isUsingThisKey = true;
+
+  try {
+    const userSnap = await getDoc(userRef);
+    if (userSnap.exists()) {
+      userExists = true;
+      const data = userSnap.data() as UserProfile;
+      userEmail = data.email || passKey.usedByEmail;
+      // Preserve Pro if the user already upgraded using a newer pass-key
+      isUsingThisKey = !data.lastPassKeyCode || data.lastPassKeyCode === passKey.code;
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `users/${passKey.usedByUid}`);
+  }
+
+  const batch = writeBatch(db);
+  batch.update(keyRef, { status: 'revoked' });
+  const shouldDowngrade = userExists && isUsingThisKey;
+  if (shouldDowngrade) {
+    batch.update(userRef, {
+      plan: 'free',
+      proExpiresAt: null,
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, keyPath);
+  }
+
+  if (shouldDowngrade) {
+    await invalidateServerProCache(passKey.usedByUid);
+  }
+
+  return {
+    downgradedUser: shouldDowngrade,
+    targetEmail: userEmail,
+    activeNewerKey: userExists && !isUsingThisKey,
+  };
+}
+
+export async function adminRestoreUsedPassKey(
+  passKey: PassKeyRecord,
+  days = 30
+): Promise<void> {
+  const keyPath = `passKeys/${passKey.code}`;
+  const keyRef = doc(db, 'passKeys', passKey.code);
+
+  if (!passKey.usedByUid) {
+    await adminUpdatePassKeyStatus(passKey.code, 'active');
+    return;
+  }
+
+  const userRef = doc(db, 'users', passKey.usedByUid);
+  let userExists = false;
+  try {
+    const userSnap = await getDoc(userRef);
+    userExists = userSnap.exists();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `users/${passKey.usedByUid}`);
+  }
+
+  const batch = writeBatch(db);
+  batch.update(keyRef, { status: 'used' });
+  if (userExists) {
+    const expiresAt = Timestamp.fromMillis(Date.now() + days * 24 * 60 * 60 * 1000);
+    batch.update(userRef, {
+      plan: 'pro',
+      proExpiresAt: expiresAt,
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, keyPath);
+  }
+
+  if (userExists) {
+    await invalidateServerProCache(passKey.usedByUid);
+  }
+}
+
+export async function adminDeletePassKey(code: string): Promise<void> {
+  const path = `passKeys/${code}`;
+  try {
+    await deleteDoc(doc(db, 'passKeys', code));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function adminListUsers(): Promise<UserProfile[]> {
+  const path = 'users';
+  try {
+    const q = query(collection(db, path), orderBy('updatedAt', 'desc'), limit(150));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as UserProfile);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function adminGrantUserPro(uid: string, days = 30): Promise<void> {
+  const path = `users/${uid}`;
+  const expiresAt = Timestamp.fromMillis(Date.now() + days * 24 * 60 * 60 * 1000);
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      plan: 'pro',
+      proExpiresAt: expiresAt,
+      updatedAt: serverTimestamp(),
+    });
+    await invalidateServerProCache(uid);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function adminRevokeUserPro(uid: string): Promise<void> {
+  const path = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      plan: 'free',
+      proExpiresAt: null,
+      updatedAt: serverTimestamp(),
+    });
+    await invalidateServerProCache(uid);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function adminResetUserDailyQuota(uid: string): Promise<void> {
+  const path = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      dailyUsageDate: getTodayDhaka(),
+      dailyUsageCount: 0,
+      lastUsageResetAt: serverTimestamp(),
+      monthlyVideoMonth: getCurrentMonthDhaka(),
+      monthlyVideoCount: 0,
+      lastVideoResetAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}

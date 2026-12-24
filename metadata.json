@@ -1,0 +1,8 @@
+{
+  "name": "Remix Roy Metadata Pro 7.0",
+  "description": "Offline web app for editing, organizing, and exporting stock image metadata like titles and keywords.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

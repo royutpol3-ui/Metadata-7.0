@@ -1,0 +1,2194 @@
+import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import JSZip from 'jszip';
+import {
+  AlertCircle,
+  BarChart3,
+  CheckCircle2,
+  FileImage,
+  Film,
+  Info,
+  Maximize2,
+  Search,
+  Sparkles,
+  Square,
+  Trash2,
+  TrendingUp,
+  Wand2,
+  X,
+} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActionSidebar } from './components/ActionSidebar';
+import { AdobeTrackerTab } from './components/AdobeTrackerTab';
+import { AssetCard } from './components/AssetCard';
+import { BatchProgressBar } from './components/BatchProgressBar';
+import { BulkApplyPanel } from './components/BulkApplyPanel';
+import { BulkEditDrawer } from './components/BulkEditDrawer';
+import { CsvPreviewModal } from './components/CsvPreviewModal';
+import { Header } from './components/Header';
+import { InspectMetadataModal } from './components/InspectMetadataModal';
+import { LoginScreen } from './components/LoginScreen';
+import { MotionStudioTab } from './components/MotionStudioTab';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { OwnerAdminModal } from './components/OwnerAdminModal';
+import { PreviewModal } from './components/PreviewModal';
+import { PricingLandingPage } from './components/PricingLandingPage';
+import { ProModal } from './components/ProModal';
+import { PromptTab } from './components/PromptTab';
+import { SeoEmbedTab } from './components/SeoEmbedTab';
+import { TrendingNichesTab } from './components/TrendingNichesTab';
+import { UploadZone } from './components/UploadZone';
+import { UpscaleTab } from './components/UpscaleTab';
+import { UserApiKeyPanel } from './components/UserApiKeyPanel';
+import { useTheme } from './hooks/useTheme';
+import { mapCategoryBetweenPlatforms, PLATFORM_PRESETS } from './data/presets';
+import {
+  DEFAULT_PAYMENT_SETTINGS,
+  ensureUserProfile,
+  fetchPaymentSettings,
+  fetchUserProfile,
+  getRemainingFreeToday,
+  getRemainingFreeVideosThisMonth,
+  getRemainingProDays,
+  isAdminEmail,
+  isProCurrentlyActive,
+  PaymentSettings,
+  redeemPassKeyForUser,
+  UserProfile,
+} from './services/accountService';
+import {
+  checkAiServerStatus,
+  generateAiMetadata,
+  generateAiMetadataBatch,
+  getAuthBearerToken,
+  getUserGeminiApiKey,
+  QuotaExceededError,
+  QuotaUpdate,
+} from './services/aiService';
+import { chunkArray, computeSafeConcurrency, runWithConcurrency } from './utils/batchUtils';
+import { auth, DAILY_FREE_LIMIT, googleProvider, MONTHLY_FREE_VIDEO_LIMIT } from './services/firebase';
+import {
+  BulkEditPayload,
+  DraftRecord,
+  ExportScope,
+  FilterMode,
+  MediaItem,
+  PlatformId,
+  SortMode,
+} from './types/metadata';
+import {
+  checkPlatformCsvReadiness,
+  copyTextToClipboard,
+  downloadTextFile,
+  generateCsvString,
+  getCsvFilename,
+} from './utils/csvExporter';
+import {
+  deduplicateKeywords,
+  filenameToTitle,
+  generateSampleBatch,
+  getDraftStorageKey,
+  isSupportedFile,
+  parseKeywords,
+  parseMediaFile,
+  validateItem,
+} from './utils/fileParser';
+import { downloadBlob, inspectJpegFile } from './utils/jpegMetadata';
+import { embedFullSeoIntoFile, isOfflineSeoFormat } from './utils/seoEmbedder';
+import { downloadStandaloneHtml } from './utils/standaloneBuilder';
+
+const DRAFTS_STORAGE_KEY = 'roy-metadata-pro:drafts:v1';
+const PLATFORM_STORAGE_KEY = 'roy-metadata-pro:platform:v1';
+
+type WorkstationTab = 'metadata' | 'prompt' | 'seo' | 'tracker' | 'motion' | 'upscale' | 'trends';
+type AssetMode = 'photo' | 'vector' | 'video';
+
+function loadDrafts(): Record<string, DraftRecord> {
+  try {
+    const raw = window.localStorage.getItem(DRAFTS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveDrafts(drafts: Record<string, DraftRecord>): void {
+  try {
+    window.localStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(drafts));
+  } catch {
+    // Storage quota full or unavailable in private mode
+  }
+}
+
+function loadInitialPlatform(): PlatformId {
+  try {
+    const saved = window.localStorage.getItem(PLATFORM_STORAGE_KEY);
+    if (
+      saved === 'adobe' ||
+      saved === 'shutterstock' ||
+      saved === 'freepik' ||
+      saved === 'magnific' ||
+      saved === 'vecteezy' ||
+      saved === 'dreamstime'
+    ) {
+      return saved;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return 'adobe';
+}
+
+interface ToastState {
+  id: number;
+  tone: 'info' | 'success' | 'error';
+  message: string;
+}
+
+export default function App() {
+  // Auth & Account State
+  const [authReady, setAuthReady] = useState(false);
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [paymentSettings, setPaymentSettings] = useState<PaymentSettings>(
+    DEFAULT_PAYMENT_SETTINGS
+  );
+  const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
+  const [proModalOpen, setProModalOpen] = useState(false);
+  const [proInitialPlan, setProInitialPlan] = useState<'1m' | '6m'>('1m');
+  const [adminModalOpen, setAdminModalOpen] = useState(false);
+  const [showPricing, setShowPricing] = useState(false);
+  const [retryingProfile, setRetryingProfile] = useState(false);
+
+  // Theme & Navigation
+  const { theme, toggleTheme } = useTheme();
+  const [activeTab, setActiveTab] = useState<WorkstationTab>('metadata');
+
+  // AI Generation Settings
+  const [assetMode, setAssetMode] = useState<AssetMode>('photo');
+  const [maxTitleLength, setMaxTitleLength] = useState(75);
+  const [keywordCount, setKeywordCount] = useState(40);
+  const [styleHint, setStyleHint] = useState('');
+  const [bannedKeywords, setBannedKeywords] = useState('');
+  const [autoGenerateOnDrop, setAutoGenerateOnDrop] = useState(false);
+  const [userApiKey, setUserApiKey] = useState<string>(() => getUserGeminiApiKey());
+  const [isAiRunning, setIsAiRunning] = useState(false);
+  const aiAbortRef = useRef(false);
+  const aiAbortControllerRef = useRef<AbortController | null>(null);
+
+  // Workspace State
+  const [items, setItems] = useState<MediaItem[]>([]);
+  const [platform, setPlatform] = useState<PlatformId>(loadInitialPlatform);
+  const [extensionMode, setExtensionMode] = useState('keep');
+  const [filterMode, setFilterMode] = useState<FilterMode>('all');
+  const [sortMode, setSortMode] = useState<SortMode>('added');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [exportScope, setExportScope] = useState<ExportScope>('all');
+  const [includeBom, setIncludeBom] = useState(false);
+  const [includeAiColumn, setIncludeAiColumn] = useState(false);
+  const [csvCopied, setCsvCopied] = useState(false);
+  const [zipBusy, setZipBusy] = useState(false);
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [csvPreviewOpen, setCsvPreviewOpen] = useState(false);
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const [inspectId, setInspectId] = useState<string | null>(null);
+  const [batchProgress, setBatchProgress] = useState<{
+    label: string;
+    current: number;
+    total: number;
+    currentFile?: string;
+  } | null>(null);
+  const [undoSnapshot, setUndoSnapshot] = useState<MediaItem[] | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
+
+  const draftsRef = useRef<Record<string, DraftRecord>>(loadDrafts());
+  const draftSaveTimerRef = useRef<number | null>(null);
+  const draftCountRef = useRef<number>(Object.keys(draftsRef.current).length);
+  const [draftCount, setDraftCount] = useState<number>(draftCountRef.current);
+  const toastTimerRef = useRef<number | null>(null);
+  const itemsRef = useRef<MediaItem[]>([]);
+
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
+
+  const showToast = useCallback(
+    (message: string, tone: 'info' | 'success' | 'error' = 'success') => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      setToast({ id: Date.now(), tone, message });
+      toastTimerRef.current = window.setTimeout(() => {
+        setToast(null);
+      }, tone === 'error' ? 4800 : 3200);
+    },
+    []
+  );
+
+  // Check server AI status once on boot
+  useEffect(() => {
+    void checkAiServerStatus().then((s) => {
+      if (s) setAiConfigured(s.aiConfigured);
+    });
+  }, []);
+
+  // Auth listener & profile hydration
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      setAuthUser(user);
+      if (user) {
+        try {
+          const [prof, pay] = await Promise.all([
+            ensureUserProfile(user),
+            fetchPaymentSettings(),
+          ]);
+          setProfile(prof);
+          setPaymentSettings(pay);
+          setAuthError(null);
+        } catch (err) {
+          const raw = err instanceof Error ? err.message : 'প্রোফাইল লোড করা যায়নি।';
+          const friendly = raw.includes('Missing or insufficient permissions')
+            ? 'অ্যাকাউন্ট প্রোফাইলে অ্যাক্সেস পাওয়া যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।'
+            : raw.includes('offline') || raw.includes('network')
+              ? 'ইন্টারনেট সংযোগে সমস্যা হয়েছে। সংযোগ চেক করে আবার চেষ্টা করুন।'
+              : 'অ্যাকাউন্ট প্রোফাইল লোড করা যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।';
+          setAuthError(friendly);
+          showToast(friendly, 'error');
+        }
+      } else {
+        setProfile(null);
+      }
+      setAuthReady(true);
+    });
+    return unsub;
+  }, [showToast]);
+
+  const isAdmin = isAdminEmail(authUser?.email, authUser?.emailVerified);
+  const isProActive = isProCurrentlyActive(profile, isAdmin);
+  const remainingProDays = getRemainingProDays(profile);
+  const remainingFreeToday = getRemainingFreeToday(profile);
+  const remainingFreeVideos = getRemainingFreeVideosThisMonth(profile);
+
+  const handleSignIn = useCallback(async () => {
+    setSigningIn(true);
+    setAuthError(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+      showToast('সফলভাবে লগইন হয়েছে! প্রতিদিন ১০টি AI কাজ ও মাসে ৫টি ভিডিও ফ্রি।', 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'লগইন বাতিল বা ব্যর্থ হয়েছে।';
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code ?? '')
+          : '';
+      if (code === 'auth/popup-closed-by-user' || msg.includes('popup-closed')) {
+        setAuthError('লগইন উইন্ডো বন্ধ করা হয়েছে। আবার চেষ্টা করুন।');
+      } else if (code === 'auth/popup-blocked' || msg.includes('popup-blocked')) {
+        setAuthError(
+          'ব্রাউজার লগইন পপ-আপ ব্লক করেছে। পপ-আপ Allow করুন অথবা Messenger/WhatsApp বাদ দিয়ে সরাসরি Chrome ব্রাউজারে লিংকটি খুলুন।'
+        );
+      } else if (code === 'auth/unauthorized-domain' || msg.includes('unauthorized-domain')) {
+        setAuthError(
+          `এই ডোমেইনটি (${window.location.hostname}) Firebase Auth Authorized Domains-এ যুক্ত নেই। Firebase Console থেকে ডোমেইনটি অনুমোদন করুন।`
+        );
+      } else if (code === 'auth/cancelled-popup-request') {
+        setAuthError('আগের লগইন চেষ্টা বাতিল হয়েছে। অনুগ্রহ করে আবার ক্লিক করুন।');
+      } else if (code === 'auth/network-request-failed') {
+        setAuthError('ইন্টারনেট সংযোগে সমস্যা হয়েছে। সংযোগ চেক করে আবার চেষ্টা করুন।');
+      } else {
+        setAuthError(msg);
+      }
+    } finally {
+      setSigningIn(false);
+    }
+  }, [showToast]);
+
+  const handleSignOut = useCallback(async () => {
+    await signOut(auth);
+    setProfile(null);
+    setAdminModalOpen(false);
+    setProModalOpen(false);
+    setShowPricing(false);
+  }, []);
+
+  const handleQuotaUpdate = useCallback((q: QuotaUpdate) => {
+    setProfile((prev) =>
+      prev
+        ? {
+            ...prev,
+            dailyUsageDate: q.dailyUsageDate,
+            dailyUsageCount: q.dailyUsageCount,
+            ...(q.monthlyVideoMonth !== undefined ? { monthlyVideoMonth: q.monthlyVideoMonth } : {}),
+            ...(q.monthlyVideoCount !== undefined ? { monthlyVideoCount: q.monthlyVideoCount } : {}),
+            totalJobsCompleted: q.totalJobsCompleted,
+          }
+        : prev
+    );
+  }, []);
+
+  const handleQuotaExceeded = useCallback(
+    (msg: string) => {
+      showToast(msg, 'error');
+      setProModalOpen(true);
+    },
+    [showToast]
+  );
+
+  const handleRedeemPassKey = useCallback(
+    async (code: string) => {
+      if (!authUser) return;
+      const { profile: updated, daysAdded } = await redeemPassKeyForUser(authUser, code);
+      setProfile(updated);
+      showToast(
+        `পাস-কি সফল! আপনার ${daysAdded} দিনের প্রো মোড আনলিমিটেড চালু হয়েছে।`,
+        'success'
+      );
+    },
+    [authUser, showToast]
+  );
+
+  const refreshProfile = useCallback(async () => {
+    if (!authUser) return;
+    try {
+      const latest = await fetchUserProfile(authUser.uid);
+      if (latest) setProfile(latest);
+    } catch {
+      // Ignore silent refresh errors
+    }
+  }, [authUser]);
+
+  // Prevent browser default navigation when dropping a file outside the uploader
+  useEffect(() => {
+    const preventDrop = (e: DragEvent) => {
+      e.preventDefault();
+    };
+    window.addEventListener('dragover', preventDrop);
+    window.addEventListener('drop', preventDrop);
+    return () => {
+      window.removeEventListener('dragover', preventDrop);
+      window.removeEventListener('drop', preventDrop);
+    };
+  }, []);
+
+  const flushDraftsNow = useCallback(() => {
+    if (draftSaveTimerRef.current) {
+      window.clearTimeout(draftSaveTimerRef.current);
+      draftSaveTimerRef.current = null;
+    }
+    saveDrafts(draftsRef.current);
+  }, []);
+
+  // Revoke object URLs and flush pending drafts on unmount and window unload
+  useEffect(() => {
+    const revokeAll = () => {
+      flushDraftsNow();
+      itemsRef.current.forEach((it) => {
+        if (it.previewUrl) {
+          try {
+            URL.revokeObjectURL(it.previewUrl);
+          } catch {
+            // Ignore
+          }
+        }
+      });
+    };
+    window.addEventListener('beforeunload', revokeAll);
+    return () => {
+      window.removeEventListener('beforeunload', revokeAll);
+      revokeAll();
+      aiAbortControllerRef.current?.abort();
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    };
+  }, [flushDraftsNow]);
+
+  const persistDraftForItem = useCallback((item: MediaItem) => {
+    const key = getDraftStorageKey(item.filename, item.fileSize);
+    const isNew = !(key in draftsRef.current);
+    draftsRef.current[key] = {
+      title: item.title,
+      description: item.description,
+      keywords: item.keywords,
+      category: item.category,
+      secondaryCategory: item.secondaryCategory,
+      editorial: item.editorial,
+      illustration: item.illustration,
+      generativeAi: item.generativeAi,
+      matureContent: item.matureContent,
+      releases: item.releases,
+      prompt: item.prompt,
+      aiModel: item.aiModel,
+      updatedAt: Date.now(),
+    };
+    if (isNew) {
+      draftCountRef.current += 1;
+      setDraftCount(draftCountRef.current);
+    }
+    if (draftSaveTimerRef.current) {
+      window.clearTimeout(draftSaveTimerRef.current);
+    }
+    draftSaveTimerRef.current = window.setTimeout(() => {
+      draftSaveTimerRef.current = null;
+      saveDrafts(draftsRef.current);
+    }, 400);
+  }, []);
+
+  const handlePlatformChange = useCallback(
+    (nextPlatform: PlatformId) => {
+      if (nextPlatform === platform) return;
+      const prevPlatform = platform;
+      setPlatform(nextPlatform);
+      try {
+        window.localStorage.setItem(PLATFORM_STORAGE_KEY, nextPlatform);
+      } catch {
+        // Ignore
+      }
+      setItems((prev) =>
+        prev.map((item) => ({
+          ...item,
+          category: mapCategoryBetweenPlatforms(item.category, prevPlatform, nextPlatform),
+          secondaryCategory: nextPlatform === 'shutterstock' ? item.secondaryCategory : '',
+        }))
+      );
+      showToast(`Switched preset to ${PLATFORM_PRESETS[nextPlatform].name}`, 'info');
+    },
+    [platform, showToast]
+  );
+
+  // Core AI Metadata Generator for a single item
+  const runAiForSingleItem = useCallback(
+    async (
+      item: MediaItem,
+      opts?: { idToken?: string; signal?: AbortSignal }
+    ): Promise<'ok' | 'quota' | 'error' | 'aborted'> => {
+      if (opts?.signal?.aborted) return 'aborted';
+
+      setItems((prev) =>
+        prev.map((x) =>
+          x.id === item.id ? { ...x, aiStatus: 'generating', aiError: undefined } : x
+        )
+      );
+
+      const imageBlob = item.isVideo
+        ? item.frameBlob
+        : item.isVector
+          ? null
+          : item.sourceFile ?? null;
+
+      try {
+        const res = await generateAiMetadata({
+          imageBlob,
+          filename: item.filename,
+          assetType: item.isVideo ? 'video' : item.isVector ? 'vector' : assetMode,
+          maxTitleLength,
+          keywordCount,
+          platform,
+          styleHint,
+          bannedKeywords,
+          idToken: opts?.idToken,
+          userApiKey,
+          signal: opts?.signal,
+        });
+
+        if (res.quota) handleQuotaUpdate(res.quota);
+
+        const m = res.metadata;
+        const catForPlatform =
+          platform === 'adobe'
+            ? String(m.adobeCategoryId)
+            : platform === 'shutterstock'
+              ? m.shutterstockCategory
+              : platform === 'freepik' || platform === 'magnific'
+                ? m.freepikCategory
+                : m.isIllustration
+                  ? 'Vectors'
+                  : 'Photos';
+
+        const kwString = m.keywords.join(', ');
+        setItems((prev) =>
+          prev.map((x) => {
+            if (x.id !== item.id) return x;
+            const updated: MediaItem = {
+              ...x,
+              title: m.title,
+              description: m.description,
+              keywords: kwString,
+              category: catForPlatform,
+              secondaryCategory:
+                platform === 'shutterstock' ? m.shutterstockSecondaryCategory : x.secondaryCategory,
+              illustration: m.isIllustration,
+              aiStatus: 'done',
+              aiError: undefined,
+            };
+            persistDraftForItem(updated);
+            return updated;
+          })
+        );
+        return 'ok';
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          setItems((prev) =>
+            prev.map((x) =>
+              x.id === item.id && x.aiStatus === 'generating'
+                ? { ...x, aiStatus: 'idle', aiError: undefined }
+                : x
+            )
+          );
+          return 'aborted';
+        }
+        if (err instanceof QuotaExceededError) {
+          setItems((prev) =>
+            prev.map((x) => (x.id === item.id ? { ...x, aiStatus: 'idle', aiError: undefined } : x))
+          );
+          handleQuotaExceeded(err.message);
+          return 'quota';
+        }
+        const message = err instanceof Error ? err.message : 'AI মেটাডেটা তৈরি করা যায়নি।';
+        setItems((prev) =>
+          prev.map((x) =>
+            x.id === item.id ? { ...x, aiStatus: 'error', aiError: message } : x
+          )
+        );
+        return 'error';
+      }
+    },
+    [
+      assetMode,
+      maxTitleLength,
+      keywordCount,
+      platform,
+      styleHint,
+      bannedKeywords,
+      userApiKey,
+      handleQuotaUpdate,
+      handleQuotaExceeded,
+      persistDraftForItem,
+    ]
+  );
+
+  const handleGenerateAllAi = useCallback(
+    async (explicitItems?: MediaItem[]) => {
+      const source = explicitItems ?? itemsRef.current;
+      const targets = source.filter((i) => i.aiStatus !== 'done');
+      if (targets.length === 0) {
+        showToast('সব ফাইলের AI মেটাডেটা ইতিমধ্যে তৈরি হয়ে আছে।', 'info');
+        return;
+      }
+
+      let idToken: string | undefined;
+      try {
+        idToken = await getAuthBearerToken();
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'অনুগ্রহ করে আবার লগইন করুন।', 'error');
+        return;
+      }
+
+      const hasOwnKey = userApiKey.trim().length >= 20;
+      const canBatch = hasOwnKey || isProActive || isAdmin;
+      const controller = new AbortController();
+      aiAbortControllerRef.current = controller;
+      aiAbortRef.current = false;
+      setIsAiRunning(true);
+
+      let totalSucceeded = 0;
+      let totalFailed = 0;
+      let totalCompleted = 0;
+
+      const label = hasOwnKey
+        ? 'নিজের API Key দিয়ে আল্ট্রা-ফাস্ট ব্যাচ তৈরি হচ্ছে...'
+        : canBatch
+          ? 'ফাস্ট ব্যাচ মোডে SEO টাইটেল ও কিওয়ার্ড তৈরি হচ্ছে...'
+          : 'AI ইমেজ দেখে SEO টাইটেল ও কিওয়ার্ড তৈরি করছে...';
+
+      setBatchProgress({
+        label,
+        current: 0,
+        total: targets.length,
+        currentFile: targets[0]?.filename,
+      });
+
+      if (canBatch && targets.length > 1) {
+        // Pack up to 5 tiny 512px images per single Gemini call, running 2 batches concurrently (~10 images in flight!)
+        const batches = chunkArray(targets, 5);
+        await runWithConcurrency({
+          items: batches,
+          concurrency: Math.min(2, batches.length),
+          shouldStop: () => aiAbortRef.current || controller.signal.aborted,
+          worker: async (batch) => {
+            const batchIds = new Set(batch.map((b) => b.id));
+            setItems((prev) =>
+              prev.map((x) =>
+                batchIds.has(x.id) ? { ...x, aiStatus: 'generating', aiError: undefined } : x
+              )
+            );
+            try {
+              const res = await generateAiMetadataBatch({
+                items: batch.map((it) => ({
+                  id: it.id,
+                  imageBlob: it.isVideo ? it.frameBlob : it.isVector ? null : it.sourceFile ?? null,
+                  filename: it.filename,
+                  assetType: it.isVideo ? 'video' : it.isVector ? 'vector' : assetMode,
+                })),
+                maxTitleLength,
+                keywordCount,
+                styleHint,
+                bannedKeywords,
+                idToken,
+                userApiKey,
+                signal: controller.signal,
+              });
+
+              if (res.quota) handleQuotaUpdate(res.quota);
+
+              const resultMap = new Map(res.results.map((r) => [r.id, r]));
+              let batchOk = 0;
+              let batchFail = 0;
+
+              setItems((prev) =>
+                prev.map((x) => {
+                  if (!batchIds.has(x.id)) return x;
+                  const entry = resultMap.get(x.id);
+                  if (!entry || !entry.ok || !entry.metadata) {
+                    batchFail += 1;
+                    return {
+                      ...x,
+                      aiStatus: 'error',
+                      aiError: entry?.message || 'এই ফাইলের উত্তর আসেনি। আবার চেষ্টা করুন।',
+                    };
+                  }
+                  const m = entry.metadata;
+                  const catForPlatform =
+                    platform === 'adobe'
+                      ? String(m.adobeCategoryId)
+                      : platform === 'shutterstock'
+                        ? m.shutterstockCategory
+                        : platform === 'freepik' || platform === 'magnific'
+                          ? m.freepikCategory
+                          : m.isIllustration
+                            ? 'Vectors'
+                            : 'Photos';
+                  const updated: MediaItem = {
+                    ...x,
+                    title: m.title,
+                    description: m.description,
+                    keywords: m.keywords.join(', '),
+                    category: catForPlatform,
+                    secondaryCategory:
+                      platform === 'shutterstock'
+                        ? m.shutterstockSecondaryCategory
+                        : x.secondaryCategory,
+                    illustration: m.isIllustration,
+                    aiStatus: 'done',
+                    aiError: undefined,
+                  };
+                  persistDraftForItem(updated);
+                  batchOk += 1;
+                  return updated;
+                })
+              );
+
+              totalSucceeded += batchOk;
+              totalFailed += batchFail;
+              totalCompleted += batch.length;
+              setBatchProgress({
+                label,
+                current: Math.min(targets.length, totalCompleted),
+                total: targets.length,
+                currentFile: batch[batch.length - 1]?.filename,
+              });
+              return batchOk > 0 ? 'ok' : 'error';
+            } catch (err) {
+              if (err instanceof DOMException && err.name === 'AbortError') {
+                setItems((prev) =>
+                  prev.map((x) =>
+                    batchIds.has(x.id) && x.aiStatus === 'generating'
+                      ? { ...x, aiStatus: 'idle', aiError: undefined }
+                      : x
+                  )
+                );
+                return 'stop';
+              }
+              if (err instanceof QuotaExceededError) {
+                setItems((prev) =>
+                  prev.map((x) =>
+                    batchIds.has(x.id) ? { ...x, aiStatus: 'idle', aiError: undefined } : x
+                  )
+                );
+                aiAbortRef.current = true;
+                controller.abort();
+                handleQuotaExceeded(err.message);
+                return 'stop';
+              }
+              const message = err instanceof Error ? err.message : 'ব্যাচ প্রসেসিং ব্যর্থ হয়েছে।';
+              setItems((prev) =>
+                prev.map((x) =>
+                  batchIds.has(x.id) ? { ...x, aiStatus: 'error', aiError: message } : x
+                )
+              );
+              totalFailed += batch.length;
+              totalCompleted += batch.length;
+              setBatchProgress({
+                label,
+                current: Math.min(targets.length, totalCompleted),
+                total: targets.length,
+                currentFile: batch[batch.length - 1]?.filename,
+              });
+              // Stop immediately on daily quota or invalid key errors so we don't spam failures
+              if (/আজকের ফ্রি AI লিমিট|আজকের ফ্রি লিমিট|API Key টি সঠিক নয়/i.test(message)) {
+                aiAbortRef.current = true;
+                controller.abort();
+                showToast(message, 'error');
+                return 'stop';
+              }
+              return 'error';
+            }
+          },
+        });
+      } else {
+        const concurrency = computeSafeConcurrency(canBatch, remainingFreeToday, 3);
+        const summary = await runWithConcurrency({
+          items: targets,
+          concurrency,
+          shouldStop: () => aiAbortRef.current || controller.signal.aborted,
+          onProgress: (completed, total, lastItem) => {
+            setBatchProgress({
+              label,
+              current: completed,
+              total,
+              currentFile: lastItem.filename,
+            });
+          },
+          worker: async (target) => {
+            const outcome = await runAiForSingleItem(target, {
+              idToken,
+              signal: controller.signal,
+            });
+            if (outcome === 'quota') {
+              aiAbortRef.current = true;
+              controller.abort();
+              return 'stop';
+            }
+            if (outcome === 'aborted') {
+              return 'stop';
+            }
+            return outcome;
+          },
+        });
+        totalSucceeded = summary.succeeded;
+        totalFailed = summary.failed;
+      }
+
+      if (aiAbortControllerRef.current === controller) {
+        aiAbortControllerRef.current = null;
+      }
+      flushDraftsNow();
+      setIsAiRunning(false);
+      window.setTimeout(() => setBatchProgress(null), 400);
+
+      if (totalSucceeded > 0 && totalFailed === 0) {
+        showToast(`${totalSucceeded}টি ফাইলের SEO টাইটেল ও কিওয়ার্ড তৈরি হয়েছে!`, 'success');
+      } else if (totalSucceeded > 0 && totalFailed > 0) {
+        showToast(
+          `${totalSucceeded}টি সফল, ${totalFailed}টি ব্যর্থ হয়েছে। ব্যর্থ কার্ডে আবার Generate চাপুন।`,
+          'info'
+        );
+      } else if (totalFailed > 0) {
+        showToast(
+          `${totalFailed}টি ফাইলে সমস্যা হয়েছে। নিজের Google API Key ব্যবহার করে দেখুন।`,
+          'error'
+        );
+      }
+    },
+    [
+      runAiForSingleItem,
+      showToast,
+      isProActive,
+      isAdmin,
+      remainingFreeToday,
+      flushDraftsNow,
+      userApiKey,
+      assetMode,
+      maxTitleLength,
+      keywordCount,
+      styleHint,
+      bannedKeywords,
+      platform,
+      handleQuotaUpdate,
+      handleQuotaExceeded,
+      persistDraftForItem,
+    ]
+  );
+
+  const handleFilesSelected = useCallback(
+    async (fileList: FileList | File[]) => {
+      const allFiles = Array.from(fileList);
+      const validFiles = allFiles.filter(isSupportedFile);
+      const skipped = allFiles.length - validFiles.length;
+
+      if (validFiles.length === 0) {
+        showToast('সঠিক JPG, PNG, WebP, EPS, AI অথবা Video ফাইল দিন।', 'info');
+        return;
+      }
+
+      setIsProcessing(true);
+      const total = validFiles.length;
+      const chunkSize = total >= 20 ? 6 : 4;
+      const parsedAll: MediaItem[] = [];
+      let failedCount = 0;
+
+      setBatchProgress({
+        label: total >= 20 ? 'Processing batch files...' : 'Reading files...',
+        current: 0,
+        total,
+        currentFile: validFiles[0]?.name,
+      });
+
+      try {
+        for (let i = 0; i < total; i += chunkSize) {
+          const chunk = validFiles.slice(i, i + chunkSize);
+          const settled = await Promise.allSettled(
+            chunk.map((file) => parseMediaFile(file, draftsRef.current, ''))
+          );
+          const chunkResults: MediaItem[] = [];
+          for (const res of settled) {
+            if (res.status === 'fulfilled') {
+              chunkResults.push(res.value);
+            } else {
+              failedCount += 1;
+            }
+          }
+          if (chunkResults.length > 0) {
+            parsedAll.push(...chunkResults);
+            setItems((prev) => [...prev, ...chunkResults]);
+          }
+          setBatchProgress({
+            label: total >= 20 ? 'Processing batch files...' : 'Reading files...',
+            current: Math.min(total, i + chunk.length),
+            total,
+            currentFile: chunk[chunk.length - 1]?.name,
+          });
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+        }
+
+        const parts = [`Added ${parsedAll.length} ${parsedAll.length === 1 ? 'file' : 'files'}`];
+        if (skipped > 0) parts.push(`${skipped} skipped`);
+        if (failedCount > 0) parts.push(`${failedCount} unreadable`);
+        showToast(parts.join(' · '), failedCount > 0 ? 'info' : 'success');
+
+        if (autoGenerateOnDrop && parsedAll.length > 0 && !isAiRunning) {
+          window.setTimeout(() => {
+            void handleGenerateAllAi(parsedAll);
+          }, 200);
+        }
+      } finally {
+        setIsProcessing(false);
+        window.setTimeout(() => setBatchProgress(null), 350);
+      }
+    },
+    [showToast, autoGenerateOnDrop, isAiRunning, handleGenerateAllAi]
+  );
+
+  const handleLoadSampleBatch = useCallback(async () => {
+    setIsProcessing(true);
+    try {
+      const samples = await generateSampleBatch(platform);
+      setItems((prev) => [...prev, ...samples]);
+      showToast('Loaded 3 sample images for testing', 'info');
+    } finally {
+      setIsProcessing(false);
+    }
+  }, [platform, showToast]);
+
+  const handleUpdateItem = useCallback(
+    (id: string, patch: Partial<MediaItem>) => {
+      setItems((prev) =>
+        prev.map((item) => {
+          if (item.id !== id) return item;
+          const updated: MediaItem = { ...item, ...patch };
+          const metadataChanged =
+            'title' in patch ||
+            'description' in patch ||
+            'keywords' in patch ||
+            'category' in patch ||
+            'secondaryCategory' in patch ||
+            'editorial' in patch ||
+            'illustration' in patch ||
+            'generativeAi' in patch ||
+            'matureContent' in patch ||
+            'releases' in patch ||
+            'prompt' in patch;
+          if (metadataChanged) {
+            persistDraftForItem(updated);
+          }
+          return updated;
+        })
+      );
+    },
+    [persistDraftForItem]
+  );
+
+  const handleAttachEpsPreview = useCallback(
+    (id: string, file: File) => {
+      if (!file.type.startsWith('image/')) {
+        showToast('Please select a JPG or PNG preview image.', 'error');
+        return;
+      }
+      const existing = itemsRef.current.find((i) => i.id === id);
+      if (existing?.previewUrl) {
+        try {
+          URL.revokeObjectURL(existing.previewUrl);
+        } catch {
+          // Ignore
+        }
+      }
+      const url = URL.createObjectURL(file);
+      setItems((prev) =>
+        prev.map((item) =>
+          item.id === id
+            ? { ...item, previewUrl: url, frameBlob: file, previewIsEmbedded: false }
+            : item
+        )
+      );
+      showToast('Attached preview image to vector card', 'success');
+    },
+    [showToast]
+  );
+
+  const handleRemoveItem = useCallback(
+    (id: string) => {
+      const target = itemsRef.current.find((i) => i.id === id);
+      if (target?.previewUrl) {
+        try {
+          URL.revokeObjectURL(target.previewUrl);
+        } catch {
+          // Ignore
+        }
+      }
+      setItems((prev) => prev.filter((i) => i.id !== id));
+      if (previewId === id) setPreviewId(null);
+      if (inspectId === id) setInspectId(null);
+    },
+    [previewId, inspectId]
+  );
+
+  const handleClearDrafts = useCallback(() => {
+    if (draftSaveTimerRef.current) {
+      window.clearTimeout(draftSaveTimerRef.current);
+      draftSaveTimerRef.current = null;
+    }
+    draftsRef.current = {};
+    draftCountRef.current = 0;
+    setDraftCount(0);
+    try {
+      window.localStorage.removeItem(DRAFTS_STORAGE_KEY);
+    } catch {
+      // Ignore
+    }
+    setItems((prev) =>
+      prev.map((item) => (item.sampleDraftRestored ? { ...item, sampleDraftRestored: false } : item))
+    );
+    showToast('Cleared saved localStorage drafts', 'info');
+  }, [showToast]);
+
+  const handleClearAll = useCallback(() => {
+    aiAbortRef.current = true;
+    aiAbortControllerRef.current?.abort();
+    aiAbortControllerRef.current = null;
+    if (draftSaveTimerRef.current) {
+      window.clearTimeout(draftSaveTimerRef.current);
+      draftSaveTimerRef.current = null;
+    }
+    itemsRef.current.forEach((item) => {
+      if (item.previewUrl) {
+        try {
+          URL.revokeObjectURL(item.previewUrl);
+        } catch {
+          // Ignore
+        }
+      }
+    });
+    setItems([]);
+    setUndoSnapshot(null);
+    setPreviewId(null);
+    setInspectId(null);
+    setBatchProgress(null);
+    setFilterMode('all');
+    setSearchQuery('');
+    setStyleHint('');
+    setBannedKeywords('');
+    draftsRef.current = {};
+    draftCountRef.current = 0;
+    setDraftCount(0);
+    try {
+      window.localStorage.removeItem(DRAFTS_STORAGE_KEY);
+    } catch {
+      // Ignore
+    }
+    showToast('Workspace and saved drafts cleared', 'info');
+  }, [showToast]);
+
+  const handleApplyBulkEdit = useCallback(
+    (payload: BulkEditPayload) => {
+      setUndoSnapshot(items.map((item) => ({ ...item })));
+      let updatedCount = 0;
+
+      const nextItems = items.map((item) => {
+        const shouldApply = payload.scope === 'all' || item.selected;
+        if (!shouldApply) return item;
+        updatedCount += 1;
+
+        let nextTitle = item.title;
+        if (payload.titleMode === 'replace' && payload.titleValue.trim()) {
+          nextTitle = payload.titleValue.trim();
+        } else if (payload.titleMode === 'prefix' && payload.titleValue) {
+          nextTitle = `${payload.titleValue}${item.title}`;
+        } else if (payload.titleMode === 'suffix' && payload.titleValue) {
+          nextTitle = `${item.title}${payload.titleValue}`;
+        } else if (payload.titleMode === 'from-filename') {
+          nextTitle = filenameToTitle(item.filename);
+        }
+
+        let nextDesc = item.description;
+        if (payload.descriptionMode === 'replace' && payload.descriptionValue.trim()) {
+          nextDesc = payload.descriptionValue.trim();
+        } else if (payload.descriptionMode === 'append' && payload.descriptionValue.trim()) {
+          nextDesc = [item.description.trim(), payload.descriptionValue.trim()]
+            .filter(Boolean)
+            .join(' ');
+        } else if (payload.descriptionMode === 'copy-title') {
+          nextDesc = nextTitle;
+        }
+
+        let nextKeywords = item.keywords;
+        if (payload.keywordMode === 'append' && payload.keywordValue.trim()) {
+          const merged = [item.keywords, payload.keywordValue].filter(Boolean).join(', ');
+          nextKeywords = deduplicateKeywords(merged);
+        } else if (payload.keywordMode === 'replace') {
+          nextKeywords = deduplicateKeywords(payload.keywordValue);
+        } else if (payload.keywordMode === 'remove' && payload.keywordValue.trim()) {
+          const toRemove = new Set(
+            parseKeywords(payload.keywordValue).list.map((k) => k.toLowerCase())
+          );
+          nextKeywords = parseKeywords(item.keywords)
+            .uniqueList.filter((k) => !toRemove.has(k.toLowerCase()))
+            .join(', ');
+        } else if (payload.keywordMode === 'dedupe') {
+          nextKeywords = deduplicateKeywords(item.keywords);
+        }
+
+        const updated: MediaItem = {
+          ...item,
+          title: nextTitle,
+          description: nextDesc,
+          keywords: nextKeywords,
+          category: payload.categoryMode === 'set' ? payload.categoryValue : item.category,
+          editorial:
+            payload.editorialMode === 'keep' ? item.editorial : payload.editorialMode === 'true',
+          illustration:
+            payload.illustrationMode === 'keep'
+              ? item.illustration
+              : payload.illustrationMode === 'true',
+          generativeAi:
+            payload.generativeAiMode === 'keep'
+              ? item.generativeAi
+              : payload.generativeAiMode === 'true',
+        };
+        persistDraftForItem(updated);
+        return updated;
+      });
+
+      setItems(nextItems);
+      showToast(`Updated ${updatedCount} files via Bulk Apply`, 'success');
+    },
+    [items, persistDraftForItem, showToast]
+  );
+
+  const handleToggleAllAi = useCallback(
+    (nextValue: boolean) => {
+      if (items.length === 0) return;
+      setUndoSnapshot(items.map((item) => ({ ...item })));
+      const nextItems = items.map((item) => {
+        const updated = { ...item, generativeAi: nextValue };
+        persistDraftForItem(updated);
+        return updated;
+      });
+      setItems(nextItems);
+      showToast(
+        nextValue
+          ? `Marked all ${nextItems.length} items as Generative AI Assets`
+          : `Cleared Generative AI flag on all ${nextItems.length} items`,
+        'info'
+      );
+    },
+    [items, persistDraftForItem, showToast]
+  );
+
+  const handleCleanKeywordsFeedback = useCallback(
+    (_id: string, removedDuplicates: number, trimmedChanges: boolean) => {
+      if (removedDuplicates > 0) {
+        showToast(
+          `Cleaned keywords — removed ${removedDuplicates} duplicate${removedDuplicates === 1 ? '' : 's'}`,
+          'success'
+        );
+      } else if (trimmedChanges) {
+        showToast('Cleaned keywords — trimmed extra whitespace and commas', 'success');
+      } else {
+        showToast('Keywords are already clean and deduplicated', 'info');
+      }
+    },
+    [showToast]
+  );
+
+  const handleUndo = useCallback(() => {
+    if (!undoSnapshot) return;
+    setItems(undoSnapshot);
+    undoSnapshot.forEach((it) => persistDraftForItem(it));
+    setUndoSnapshot(null);
+    showToast('Restored previous metadata state', 'info');
+  }, [undoSnapshot, persistDraftForItem, showToast]);
+
+  const validations = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof validateItem>>();
+    for (const item of items) {
+      map.set(item.id, validateItem(item, platform));
+    }
+    return map;
+  }, [items, platform]);
+
+  const stats = useMemo(() => {
+    let ready = 0;
+    let incomplete = 0;
+    let error = 0;
+    let selected = 0;
+    let aiCount = 0;
+    for (const item of items) {
+      const v = validations.get(item.id);
+      if (v?.status === 'ready') ready += 1;
+      else if (v?.status === 'error') error += 1;
+      else incomplete += 1;
+      if (item.selected) selected += 1;
+      if (item.generativeAi) aiCount += 1;
+    }
+    return { total: items.length, ready, incomplete, error, selected, aiCount };
+  }, [items, validations]);
+
+  const visibleItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const filtered = items.filter((item) => {
+      const v = validations.get(item.id);
+      if (filterMode !== 'all' && v?.status !== filterMode) return false;
+      if (!q) return true;
+      return (
+        item.filename.toLowerCase().includes(q) ||
+        item.title.toLowerCase().includes(q) ||
+        item.description.toLowerCase().includes(q) ||
+        item.keywords.toLowerCase().includes(q)
+      );
+    });
+
+    const sorted = [...filtered];
+    if (sortMode === 'filename') {
+      sorted.sort((a, b) => a.filename.localeCompare(b.filename));
+    } else if (sortMode === 'status') {
+      const order = { error: 0, incomplete: 1, ready: 2 };
+      sorted.sort((a, b) => {
+        const va = validations.get(a.id)?.status ?? 'incomplete';
+        const vb = validations.get(b.id)?.status ?? 'incomplete';
+        return order[va] - order[vb];
+      });
+    } else if (sortMode === 'keywords') {
+      sorted.sort((a, b) => {
+        const ka = validations.get(a.id)?.keywordCount ?? 0;
+        const kb = validations.get(b.id)?.keywordCount ?? 0;
+        return kb - ka;
+      });
+    } else {
+      sorted.sort((a, b) => a.addedAt - b.addedAt);
+    }
+    return sorted;
+  }, [items, validations, filterMode, searchQuery, sortMode]);
+
+  const exportItems = useMemo(() => {
+    if (exportScope === 'selected') return items.filter((i) => i.selected);
+    if (exportScope === 'ready') {
+      return items.filter((i) => validations.get(i.id)?.status === 'ready');
+    }
+    return items;
+  }, [items, exportScope, validations]);
+
+  const handleExportCsv = useCallback(() => {
+    if (exportItems.length === 0) {
+      showToast('No files match the current export scope.', 'info');
+      return;
+    }
+    const csv = generateCsvString(
+      exportItems,
+      platform,
+      includeBom,
+      includeAiColumn,
+      extensionMode
+    );
+    const filename = getCsvFilename(platform);
+    downloadTextFile(csv, filename, 'text/csv;charset=utf-8');
+    const readiness = checkPlatformCsvReadiness(exportItems, platform, extensionMode);
+    if (readiness.rowIssues.length > 0) {
+      const preview = readiness.rowIssues
+        .slice(0, 2)
+        .map((r) => `${r.filename} (${r.reasons[0]})`)
+        .join(' · ');
+      showToast(
+        `${filename} ডাউনলোড হয়েছে, তবে ${readiness.rowIssues.length}টি ফাইলে সমস্যা: ${preview}`,
+        'info'
+      );
+      return;
+    }
+    showToast(`Downloaded ${exportItems.length} rows to ${filename}`, 'success');
+  }, [exportItems, platform, includeBom, includeAiColumn, extensionMode, showToast]);
+
+  const handleExportZipBundle = useCallback(async () => {
+    if (exportItems.length === 0) {
+      showToast('No files match the current export scope.', 'info');
+      return;
+    }
+    setZipBusy(true);
+    try {
+      const zip = new JSZip();
+      const csv = generateCsvString(
+        exportItems,
+        platform,
+        includeBom,
+        includeAiColumn,
+        extensionMode
+      );
+      zip.file(getCsvFilename(platform), csv);
+
+      let embeddedCount = 0;
+      let sidecarCount = 0;
+      let skippedCount = 0;
+      for (const item of exportItems) {
+        if (isOfflineSeoFormat(item.format) && item.sourceFile) {
+          try {
+            const kwList = parseKeywords(item.keywords).uniqueList;
+            const res = await embedFullSeoIntoFile(
+              item.sourceFile,
+              item.filename,
+              {
+                title: item.title,
+                description: item.description,
+                keywords: kwList,
+                rating: 5,
+                generativeAi: item.generativeAi,
+              },
+              item.format
+            );
+            zip.file(item.filename, res.blob, { compression: 'STORE' });
+            embeddedCount += 1;
+            if (res.sidecarRequired && res.sidecarBlob && res.sidecarFilename) {
+              zip.file(res.sidecarFilename, res.sidecarBlob, { compression: 'STORE' });
+              sidecarCount += 1;
+            }
+          } catch {
+            skippedCount += 1;
+          }
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+        }
+      }
+      const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
+      downloadBlob(blob, `roy-metadata-bundle-${new Date().toISOString().slice(0, 10)}.zip`);
+      const sidecarNote = sidecarCount > 0 ? ` + ${sidecarCount} XMP` : '';
+      showToast(
+        skippedCount > 0
+          ? `ZIP downloaded: CSV + ${embeddedCount} SEO files${sidecarNote} (${skippedCount} skipped)`
+          : `ZIP downloaded: CSV + ${embeddedCount} SEO-embedded files${sidecarNote}`,
+        'success'
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'ZIP তৈরি করা যায়নি।', 'error');
+    } finally {
+      setZipBusy(false);
+    }
+  }, [exportItems, platform, includeBom, includeAiColumn, extensionMode, showToast]);
+
+  const handleCopyCsv = useCallback(async () => {
+    if (exportItems.length === 0) {
+      showToast('No files match the current export scope.', 'info');
+      return;
+    }
+    const csv = generateCsvString(
+      exportItems,
+      platform,
+      includeBom,
+      includeAiColumn,
+      extensionMode
+    );
+    const ok = await copyTextToClipboard(csv);
+    if (ok) {
+      setCsvCopied(true);
+      window.setTimeout(() => setCsvCopied(false), 1800);
+      showToast(
+        `Copied ${exportItems.length} rows (${PLATFORM_PRESETS[platform].shortName} CSV)`,
+        'success'
+      );
+    } else {
+      showToast('Clipboard blocked — use Download CSV instead.', 'info');
+    }
+  }, [exportItems, platform, includeBom, includeAiColumn, extensionMode, showToast]);
+
+  const handleDownloadStandalone = useCallback(() => {
+    downloadStandaloneHtml();
+    showToast('Downloaded offline roy-metadata-pro.html', 'success');
+  }, [showToast]);
+
+  const handleApplyFromXmp = useCallback(
+    (item: MediaItem) => {
+      const xmp = item.jpegMeta?.xmp;
+      if (!xmp) return;
+      const patch: Partial<MediaItem> = {};
+      if (xmp.title) patch.title = xmp.title;
+      if (xmp.description) patch.description = xmp.description;
+      if (xmp.keywords.length > 0) patch.keywords = xmp.keywords.join(', ');
+      if (Object.keys(patch).length > 0) {
+        handleUpdateItem(item.id, patch);
+        showToast(`Loaded existing XMP tags into ${item.filename}`, 'success');
+      }
+    },
+    [handleUpdateItem, showToast]
+  );
+
+  const handleEmbedAndDownloadJpeg = useCallback(
+    async (item: MediaItem) => {
+      if (!isOfflineSeoFormat(item.format) || !item.sourceFile) {
+        showToast('Offline SEO embedding supports JPG, EPS, AI, and SVG source files.', 'info');
+        return;
+      }
+
+      const keywords = parseKeywords(item.keywords).uniqueList;
+      const res = await embedFullSeoIntoFile(
+        item.sourceFile,
+        item.filename,
+        {
+          title: item.title,
+          description: item.description,
+          keywords,
+          rating: 5,
+          generativeAi: item.generativeAi,
+        },
+        item.format
+      );
+
+      downloadBlob(res.blob, item.filename);
+      if (res.sidecarRequired && res.sidecarBlob && res.sidecarFilename) {
+        downloadBlob(res.sidecarBlob, res.sidecarFilename);
+      }
+      if (item.format === 'JPG') {
+        const updatedMeta = await inspectJpegFile(res.blob);
+        setItems((prev) =>
+          prev.map((curr) => (curr.id === item.id ? { ...curr, jpegMeta: updatedMeta } : curr))
+        );
+      }
+      showToast(`${item.filename}: ${res.message}`, 'success');
+    },
+    [showToast]
+  );
+
+  const handlePreviewItem = useCallback((it: MediaItem) => {
+    setPreviewId(it.id);
+  }, []);
+
+  const handleInspectItem = useCallback((it: MediaItem) => {
+    setInspectId(it.id);
+  }, []);
+
+  const handleGenerateSingleAiItem = useCallback(
+    (it: MediaItem) => {
+      void runAiForSingleItem(it);
+    },
+    [runAiForSingleItem]
+  );
+
+  const allVisibleSelected =
+    visibleItems.length > 0 && visibleItems.every((i) => i.selected);
+
+  const toggleSelectAllVisible = useCallback(() => {
+    if (visibleItems.length === 0) return;
+    const visibleIds = new Set(visibleItems.map((i) => i.id));
+    setItems((prev) =>
+      prev.map((item) =>
+        visibleIds.has(item.id) ? { ...item, selected: !allVisibleSelected } : item
+      )
+    );
+  }, [visibleItems, allVisibleSelected]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName ?? '';
+        const isEditable =
+          tag === 'INPUT' ||
+          tag === 'TEXTAREA' ||
+          tag === 'SELECT' ||
+          Boolean(target?.isContentEditable);
+        if (isEditable) return;
+        if (
+          activeTab !== 'metadata' ||
+          bulkOpen ||
+          csvPreviewOpen ||
+          previewId ||
+          inspectId ||
+          proModalOpen ||
+          adminModalOpen ||
+          showPricing
+        ) {
+          return;
+        }
+        if (visibleItems.length === 0) return;
+        e.preventDefault();
+        const visibleIds = new Set(visibleItems.map((i) => i.id));
+        setItems((prev) =>
+          prev.map((item) => (visibleIds.has(item.id) ? { ...item, selected: true } : item))
+        );
+        showToast(`Selected ${visibleItems.length} cards`, 'info');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    activeTab,
+    visibleItems,
+    bulkOpen,
+    csvPreviewOpen,
+    previewId,
+    inspectId,
+    proModalOpen,
+    adminModalOpen,
+    showPricing,
+    showToast,
+  ]);
+
+  const previewableItems = useMemo(
+    () => visibleItems.filter((i) => Boolean(i.previewUrl)),
+    [visibleItems]
+  );
+  const previewIndex = previewId
+    ? previewableItems.findIndex((i) => i.id === previewId)
+    : -1;
+  const activePreviewItem = previewIndex >= 0 ? previewableItems[previewIndex] : null;
+  const activeInspectItem = inspectId
+    ? items.find((i) => i.id === inspectId) ?? null
+    : null;
+
+  // Loading auth gate
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-canvas text-ink flex items-center justify-center">
+        <div className="text-center space-y-3">
+          <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-indigo-600 via-violet-500 to-sky-400 p-[2.5px] animate-spin mx-auto">
+            <div className="w-full h-full rounded-full bg-canvas" />
+          </div>
+          <p className="text-xs text-ink-muted">Roy Metadata Pro লোড হচ্ছে...</p>
+        </div>
+      </div>
+    );
+  }
+
+  // Require real Google/email login before accessing workspace
+  if (!authUser) {
+    return (
+      <LoginScreen
+        onSignIn={handleSignIn}
+        signingIn={signingIn}
+        error={authError}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        paymentSettings={paymentSettings}
+      />
+    );
+  }
+
+  // Optional full-page Pricing view for authenticated users
+  if (showPricing) {
+    return (
+      <PricingLandingPage
+        isAuthenticated
+        onStartFree={() => setShowPricing(false)}
+        onBackToWorkspace={() => setShowPricing(false)}
+        onSelectPaidPlan={(_plan, cycle) => {
+          setProInitialPlan(cycle === '6m' ? '6m' : '1m');
+          setShowPricing(false);
+          setProModalOpen(true);
+        }}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        paymentSettings={paymentSettings}
+      />
+    );
+  }
+
+  const pendingAiCount = items.filter((i) => i.aiStatus !== 'done').length;
+
+  return (
+    <div className="min-h-screen flex flex-col bg-canvas text-ink">
+      <Header
+        itemCount={items.length}
+        userEmail={authUser.email || ''}
+        isAdmin={isAdmin}
+        isProActive={isProActive}
+        remainingProDays={remainingProDays}
+        remainingFreeToday={remainingFreeToday}
+        dailyFreeLimit={DAILY_FREE_LIMIT}
+        remainingFreeVideos={remainingFreeVideos}
+        monthlyFreeVideoLimit={MONTHLY_FREE_VIDEO_LIMIT}
+        aiConfigured={aiConfigured}
+        priceBdt={paymentSettings.priceBdt}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onOpenProModal={() => {
+          setProInitialPlan('1m');
+          setProModalOpen(true);
+        }}
+        onOpenAdminModal={() => setAdminModalOpen(true)}
+        onSignOut={handleSignOut}
+        onClearAll={handleClearAll}
+      />
+
+      {/* Retryable banner if user profile failed to load after sign-in */}
+      {authError && !profile && (
+        <div
+          role="alert"
+          className="bg-rose-50 dark:bg-rose-950/35 border-b border-rose-200 dark:border-rose-500/40 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-800 dark:text-rose-200"
+        >
+          <span className="inline-flex items-center gap-2 min-w-0">
+            <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" aria-hidden="true" />
+            <span className="truncate">{authError}</span>
+          </span>
+          <button
+            type="button"
+            disabled={retryingProfile}
+            onClick={async () => {
+              if (!authUser || retryingProfile) return;
+              setRetryingProfile(true);
+              try {
+                const [prof, pay] = await Promise.all([
+                  ensureUserProfile(authUser),
+                  fetchPaymentSettings(),
+                ]);
+                setProfile(prof);
+                setPaymentSettings(pay);
+                setAuthError(null);
+                showToast('অ্যাকাউন্ট প্রোফাইল সফলভাবে লোড হয়েছে!', 'success');
+              } catch (err) {
+                const raw = err instanceof Error ? err.message : '';
+                const friendly = raw.includes('Missing or insufficient permissions')
+                  ? 'অ্যাকাউন্ট প্রোফাইলে অ্যাক্সেস পাওয়া যায়নি। পেজটি রিলোড করে আবার লগইন করুন।'
+                  : 'প্রোফাইল লোড করা যায়নি। ইন্টারনেট চেক করে আবার চেষ্টা করুন।';
+                setAuthError(friendly);
+                showToast(friendly, 'error');
+              } finally {
+                setRetryingProfile(false);
+              }
+            }}
+            className="px-3 py-1 rounded-md bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-[11px] font-semibold cursor-pointer shrink-0 transition-colors"
+          >
+            {retryingProfile ? 'চেষ্টা হচ্ছে...' : 'আবার চেষ্টা করুন'}
+          </button>
+        </div>
+      )}
+
+      {/* Lightweight Editorial Underline Navigation Tabs with Multi-Color Identity */}
+      <nav
+        aria-label="Workstation tabs"
+        className="bg-surface border-b border-line px-3 sm:px-5 overflow-x-auto"
+      >
+        <div className="flex items-center gap-0.5 sm:gap-1 min-w-max">
+          {[
+            {
+              id: 'metadata' as const,
+              label: '01. AI Metadata & CSV',
+              icon: Wand2,
+              activeText: 'text-indigo-700 dark:text-indigo-300',
+              bar: 'bg-indigo-600 dark:bg-indigo-400',
+            },
+            {
+              id: 'prompt' as const,
+              label: '02. Image to Prompt',
+              icon: Sparkles,
+              activeText: 'text-violet-700 dark:text-violet-300',
+              bar: 'bg-violet-600 dark:bg-violet-400',
+            },
+            {
+              id: 'seo' as const,
+              label: '03. Offline SEO',
+              icon: FileImage,
+              activeText: 'text-sky-700 dark:text-sky-300',
+              bar: 'bg-sky-600 dark:bg-sky-400',
+            },
+            {
+              id: 'tracker' as const,
+              label: '04. Adobe Tracker',
+              icon: BarChart3,
+              activeText: 'text-amber-700 dark:text-amber-300',
+              bar: 'bg-amber-500 dark:bg-amber-400',
+            },
+            {
+              id: 'motion' as const,
+              label: '05. 4K Motion Studio',
+              icon: Film,
+              activeText: 'text-rose-700 dark:text-rose-300',
+              bar: 'bg-rose-600 dark:bg-rose-400',
+            },
+            {
+              id: 'upscale' as const,
+              label: '06. AI Upscale',
+              icon: Maximize2,
+              activeText: 'text-teal-700 dark:text-teal-300',
+              bar: 'bg-teal-600 dark:bg-teal-400',
+            },
+            {
+              id: 'trends' as const,
+              label: '07. Trending Niches',
+              icon: TrendingUp,
+              activeText: 'text-emerald-700 dark:text-emerald-300',
+              bar: 'bg-emerald-600 dark:bg-emerald-400',
+            },
+          ].map((t) => {
+            const Icon = t.icon;
+            const active = activeTab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setActiveTab(t.id)}
+                className={`relative inline-flex items-center gap-1.5 px-2.5 xl:px-3.5 py-2.5 text-[12px] xl:text-[12.5px] whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  active
+                    ? `${t.activeText} font-semibold`
+                    : 'text-ink-muted hover:text-ink font-medium'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+                {t.label}
+                {active && (
+                  <span
+                    aria-hidden="true"
+                    className={`absolute inset-x-2 bottom-0 h-[2.5px] rounded-full ${t.bar}`}
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {activeTab === 'metadata' && (
+        <div className="flex-1 flex flex-col lg:flex-row min-w-0">
+          <main className="flex-1 min-w-0 px-4 sm:px-6 py-5 pb-24 lg:pb-8 flex flex-col gap-5">
+            {/* AI Controls Panel */}
+            <section className="surface-card rounded-xl p-4 sm:p-5 space-y-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
+                <div>
+                  <label className="block text-[11px] font-medium text-ink-muted mb-1.5">
+                    Asset Mode
+                  </label>
+                  <div className="grid grid-cols-3 gap-1 p-0.5 rounded-lg bg-surface-subtle border border-line">
+                    {(
+                      [
+                        { id: 'photo', label: 'Photo / AI' },
+                        { id: 'vector', label: 'Vector' },
+                        { id: 'video', label: 'Video' },
+                      ] as const
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setAssetMode(m.id)}
+                        className={`rounded-md py-1.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                          assetMode === m.id
+                            ? 'bg-surface text-ink border border-line'
+                            : 'text-ink-muted hover:text-ink border border-transparent'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label htmlFor="ai-max-title" className="text-[11px] font-medium text-ink-muted">
+                      Max Title Length
+                    </label>
+                    <span className="text-[11px] font-mono tabular-nums font-semibold text-accent-text">
+                      {maxTitleLength} chars
+                    </span>
+                  </div>
+                  <input
+                    id="ai-max-title"
+                    type="range"
+                    min={40}
+                    max={200}
+                    step={5}
+                    value={maxTitleLength}
+                    onChange={(e) => setMaxTitleLength(Number(e.target.value))}
+                    className="w-full cursor-pointer mt-2"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label htmlFor="ai-kw-count" className="text-[11px] font-medium text-ink-muted">
+                      Keywords Count
+                    </label>
+                    <span className="text-[11px] font-mono tabular-nums font-semibold text-accent-text">
+                      {keywordCount} tags
+                    </span>
+                  </div>
+                  <input
+                    id="ai-kw-count"
+                    type="range"
+                    min={15}
+                    max={50}
+                    step={1}
+                    value={keywordCount}
+                    onChange={(e) => setKeywordCount(Number(e.target.value))}
+                    className="w-full cursor-pointer mt-2"
+                  />
+                </div>
+
+                <div className="flex items-end gap-2">
+                  <button
+                    type="button"
+                    disabled={isAiRunning || pendingAiCount === 0}
+                    onClick={() => void handleGenerateAllAi()}
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 disabled:opacity-40 text-white text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors"
+                  >
+                    <Wand2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    {isAiRunning
+                      ? 'তৈরি হচ্ছে...'
+                      : `Generate All AI (${pendingAiCount})`}
+                  </button>
+                  {isAiRunning && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        aiAbortRef.current = true;
+                        aiAbortControllerRef.current?.abort();
+                      }}
+                      className="inline-flex items-center gap-1 py-2 px-3 rounded-lg bg-rose-600 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      <Square className="w-3.5 h-3.5" aria-hidden="true" />
+                      Stop
+                    </button>
+                  )}
+                  {(items.length > 0 || styleHint || bannedKeywords) && !isProcessing && (
+                    <button
+                      type="button"
+                      onClick={handleClearAll}
+                      className="inline-flex items-center gap-1.5 py-2 px-3 rounded-lg border border-rose-500/35 bg-rose-500/10 hover:bg-rose-600 hover:text-white text-rose-700 dark:text-rose-300 text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      সব ক্লিয়ার
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-3 border-t border-line">
+                <input
+                  type="text"
+                  value={styleHint}
+                  onChange={(e) => setStyleHint(e.target.value)}
+                  placeholder="Optional style hint (যেমন: minimalist flat vector, isolated on white)..."
+                  className="w-full rounded-lg border border-line bg-surface-subtle px-3 py-2 text-xs text-ink placeholder:text-ink-muted focus:border-accent focus:outline-none"
+                />
+                <div className="flex items-center gap-3">
+                  <input
+                    type="text"
+                    value={bannedKeywords}
+                    onChange={(e) => setBannedKeywords(e.target.value)}
+                    placeholder="Banned words (comma separated: nike, apple, free)..."
+                    className="flex-1 rounded-lg border border-line bg-surface-subtle px-3 py-2 text-xs text-ink placeholder:text-ink-muted focus:border-accent focus:outline-none"
+                  />
+                  <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-ink-muted whitespace-nowrap cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={autoGenerateOnDrop}
+                      onChange={(e) => setAutoGenerateOnDrop(e.target.checked)}
+                      className="w-3.5 h-3.5"
+                    />
+                    Auto-AI
+                  </label>
+                </div>
+              </div>
+
+              <UserApiKeyPanel
+                activeKey={userApiKey}
+                onKeyChange={setUserApiKey}
+                onToast={showToast}
+              />
+            </section>
+
+            <UploadZone
+              compact={items.length > 0}
+              isProcessing={isProcessing}
+              onFilesSelected={handleFilesSelected}
+              onLoadSampleBatch={handleLoadSampleBatch}
+            />
+
+            {batchProgress && (
+              <BatchProgressBar
+                label={batchProgress.label}
+                current={batchProgress.current}
+                total={batchProgress.total}
+                currentFile={batchProgress.currentFile}
+              />
+            )}
+
+            {items.length > 0 && (
+              <>
+                {/* Workspace Filter & Selection Toolbar */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
+                    <div className="relative flex-1 min-w-[200px] max-w-xs">
+                      <Search
+                        className="w-4 h-4 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                        aria-hidden="true"
+                      />
+                      <input
+                        type="text"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="Search filename, title, keywords..."
+                        className="w-full rounded-lg bg-surface border border-line pl-9 pr-8 py-2 text-[13px] text-ink placeholder:text-ink-muted focus:border-accent focus:outline-none"
+                      />
+                      {searchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setSearchQuery('')}
+                          aria-label="Clear search"
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-muted hover:text-ink cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+
+                    <div
+                      role="group"
+                      aria-label="Filter by status"
+                      className="flex items-center gap-1 p-1 rounded-lg bg-surface border border-line"
+                    >
+                      {(
+                        [
+                          { id: 'all', label: 'All', count: stats.total },
+                          { id: 'ready', label: 'Ready', count: stats.ready },
+                          { id: 'incomplete', label: 'Incomplete', count: stats.incomplete },
+                          { id: 'error', label: 'Errors', count: stats.error },
+                        ] as Array<{ id: FilterMode; label: string; count: number }>
+                      ).map((tab) => {
+                        const active = filterMode === tab.id;
+                        return (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => setFilterMode(tab.id)}
+                            className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-accent-soft text-accent-text font-semibold'
+                                : 'text-ink-muted hover:text-ink'
+                            }`}
+                          >
+                            {tab.label}{' '}
+                            <span className="font-mono tabular-nums opacity-80">{tab.count}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <select
+                      aria-label="Sort files"
+                      value={sortMode}
+                      onChange={(e) => setSortMode(e.target.value as SortMode)}
+                      className="rounded-lg bg-surface border border-line px-2.5 py-2 text-xs font-medium text-ink focus:border-accent focus:outline-none cursor-pointer"
+                    >
+                      <option value="added">Sort: Added</option>
+                      <option value="filename">Sort: Filename</option>
+                      <option value="status">Sort: Needs attention</option>
+                      <option value="keywords">Sort: Keyword count</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={toggleSelectAllVisible}
+                      className="px-3 py-2 rounded-lg bg-surface border border-line text-xs font-medium text-ink hover:border-accent transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      {allVisibleSelected ? 'Deselect All' : 'Select All'}
+                    </button>
+                  </div>
+                </div>
+
+                <BulkApplyPanel
+                  platform={platform}
+                  totalCount={stats.total}
+                  selectedCount={stats.selected}
+                  canUndo={undoSnapshot !== null}
+                  onUndo={handleUndo}
+                  onApply={handleApplyBulkEdit}
+                />
+
+                {visibleItems.length > 0 ? (
+                  <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-4">
+                    {visibleItems.map((item) => (
+                      <AssetCard
+                        key={item.id}
+                        item={item}
+                        platform={platform}
+                        validation={validations.get(item.id)}
+                        onUpdate={handleUpdateItem}
+                        onRemove={handleRemoveItem}
+                        onPreview={handlePreviewItem}
+                        onAttachEpsPreview={handleAttachEpsPreview}
+                        onCleanKeywords={handleCleanKeywordsFeedback}
+                        onInspectMetadata={handleInspectItem}
+                        onEmbedJpg={handleEmbedAndDownloadJpeg}
+                        onGenerateAi={handleGenerateSingleAiItem}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="surface-card rounded-xl py-12 px-6 text-center">
+                    <p className="text-sm font-medium text-ink">
+                      No files match the current search or filter.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery('');
+                        setFilterMode('all');
+                      }}
+                      className="mt-3 px-4 py-2 rounded-lg border border-line bg-surface-subtle text-xs font-medium text-accent-text hover:border-accent transition-colors cursor-pointer"
+                    >
+                      Reset filters
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+          </main>
+
+          <ActionSidebar
+            platform={platform}
+            onPlatformChange={handlePlatformChange}
+            totalCount={stats.total}
+            readyCount={stats.ready}
+            incompleteCount={stats.incomplete}
+            errorCount={stats.error}
+            selectedCount={stats.selected}
+            aiCount={stats.aiCount}
+            onToggleAllAi={handleToggleAllAi}
+            activeFilter={filterMode}
+            onFilterChange={setFilterMode}
+            exportScope={exportScope}
+            onExportScopeChange={setExportScope}
+            includeBom={includeBom}
+            onIncludeBomChange={setIncludeBom}
+            includeAiColumn={includeAiColumn}
+            onIncludeAiColumnChange={setIncludeAiColumn}
+            exportableCount={exportItems.length}
+            canUndo={undoSnapshot !== null}
+            onUndo={handleUndo}
+            onOpenBulkEdit={() => setBulkOpen(true)}
+            onOpenCsvPreview={() => setCsvPreviewOpen(true)}
+            onExportCsv={handleExportCsv}
+            onExportZipBundle={() => void handleExportZipBundle()}
+            zipBusy={zipBusy}
+            extensionMode={extensionMode}
+            onExtensionModeChange={setExtensionMode}
+            onCopyCsv={handleCopyCsv}
+            csvCopied={csvCopied}
+            draftCount={draftCount}
+            onClearDrafts={handleClearDrafts}
+            onDownloadStandalone={handleDownloadStandalone}
+            shutterstockIssueCount={
+              checkPlatformCsvReadiness(exportItems, platform, extensionMode).rowIssues.length
+            }
+          />
+        </div>
+      )}
+
+      {activeTab === 'prompt' && (
+        <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6">
+          <PromptTab
+            sourceItems={items}
+            userApiKey={userApiKey}
+            onQuotaUpdate={handleQuotaUpdate}
+            onQuotaExceeded={handleQuotaExceeded}
+            onToast={(m, t) => showToast(m, t ?? 'success')}
+          />
+        </main>
+      )}
+
+      {activeTab === 'seo' && (
+        <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6">
+          <SeoEmbedTab
+            items={items}
+            onAddJpgFiles={(files) => void handleFilesSelected(files)}
+            onClearFiles={handleClearAll}
+            onToast={(m, t) => showToast(m, t ?? 'success')}
+          />
+        </main>
+      )}
+
+      {activeTab === 'tracker' && (
+        <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6">
+          <AdobeTrackerTab
+            userId={authUser.uid}
+            sourceItems={items}
+            onToast={(m, t) => showToast(m, t ?? 'success')}
+          />
+        </main>
+      )}
+
+      {activeTab === 'motion' && (
+        <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-5">
+          <MotionStudioTab
+            userApiKey={userApiKey}
+            remainingFreeVideos={remainingFreeVideos}
+            monthlyFreeVideoLimit={MONTHLY_FREE_VIDEO_LIMIT}
+            isUnlimited={isAdmin || isProActive || userApiKey.trim().length >= 20}
+            onQuotaUpdate={handleQuotaUpdate}
+            onQuotaExceeded={handleQuotaExceeded}
+            onToast={(m, t) => showToast(m, t ?? 'success')}
+          />
+        </main>
+      )}
+
+      {activeTab === 'upscale' && (
+        <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-6">
+          <UpscaleTab />
+        </main>
+      )}
+
+      {activeTab === 'trends' && (
+        <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
+          <TrendingNichesTab
+            userApiKey={userApiKey}
+            onQuotaUpdate={handleQuotaUpdate}
+            onQuotaExceeded={handleQuotaExceeded}
+            onToast={(m, t) => showToast(m, t ?? 'success')}
+          />
+        </main>
+      )}
+
+      {/* Pro Subscription & Pass-Key Modal */}
+      <ProModal
+        open={proModalOpen}
+        onClose={() => setProModalOpen(false)}
+        profile={profile}
+        isAdmin={isAdmin}
+        paymentSettings={paymentSettings}
+        initialPlan={proInitialPlan}
+        onRedeemKey={handleRedeemPassKey}
+        onOpenAdmin={isAdmin ? () => setAdminModalOpen(true) : undefined}
+        onOpenPricing={() => {
+          setProModalOpen(false);
+          setShowPricing(true);
+        }}
+        onCopyFeedback={(msg) => showToast(msg, 'success')}
+      />
+
+      {/* Owner Admin Panel (royutpol3@gmail.com only) */}
+      {isAdmin && (
+        <OwnerAdminModal
+          open={adminModalOpen}
+          onClose={() => {
+            setAdminModalOpen(false);
+            void refreshProfile();
+          }}
+          adminUid={authUser.uid}
+          paymentSettings={paymentSettings}
+          onPaymentSettingsUpdated={(next) => setPaymentSettings(next)}
+          onToast={(msg, type) => showToast(msg, type ?? 'success')}
+        />
+      )}
+
+      <BulkEditDrawer
+        open={bulkOpen}
+        platform={platform}
+        totalCount={stats.total}
+        selectedCount={stats.selected}
+        onClose={() => setBulkOpen(false)}
+        onApply={handleApplyBulkEdit}
+      />
+
+      <CsvPreviewModal
+        open={csvPreviewOpen}
+        items={exportItems}
+        platform={platform}
+        includeBom={includeBom}
+        includeAiColumn={includeAiColumn}
+        extensionMode={extensionMode}
+        onClose={() => setCsvPreviewOpen(false)}
+        onDownload={handleExportCsv}
+      />
+
+      <InspectMetadataModal
+        item={activeInspectItem}
+        onClose={() => setInspectId(null)}
+        onApplyFromXmp={handleApplyFromXmp}
+        onEmbedAndDownload={handleEmbedAndDownloadJpeg}
+      />
+
+      <PreviewModal
+        item={activePreviewItem}
+        hasPrev={previewIndex > 0}
+        hasNext={previewIndex >= 0 && previewIndex < previewableItems.length - 1}
+        onClose={() => setPreviewId(null)}
+        onPrev={() => {
+          if (previewIndex > 0) setPreviewId(previewableItems[previewIndex - 1].id);
+        }}
+        onNext={() => {
+          if (previewIndex < previewableItems.length - 1) {
+            setPreviewId(previewableItems[previewIndex + 1].id);
+          }
+        }}
+      />
+
+      <OfflineIndicator />
+
+      {toast && (
+        <div
+          key={toast.id}
+          role={toast.tone === 'error' ? 'alert' : 'status'}
+          aria-live={toast.tone === 'error' ? 'assertive' : 'polite'}
+          className={`fixed bottom-18 lg:bottom-5 left-4 lg:left-6 z-50 inline-flex items-center gap-2 rounded-lg bg-surface border px-3.5 py-2.5 text-xs font-medium text-ink shadow-md animate-scale-in max-w-[calc(100vw-2rem)] ${
+            toast.tone === 'error'
+              ? 'border-rose-400/70'
+              : toast.tone === 'success'
+                ? 'border-emerald-500/60'
+                : 'border-accent/55'
+          }`}
+        >
+          {toast.tone === 'error' ? (
+            <AlertCircle className="w-3.5 h-3.5 text-rose-500 shrink-0" aria-hidden="true" />
+          ) : toast.tone === 'success' ? (
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
+          ) : (
+            <Info className="w-3.5 h-3.5 text-accent-text shrink-0" aria-hidden="true" />
+          )}
+          <span className="truncate">{toast.message}</span>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            aria-label="Dismiss notification"
+            className="ml-1 text-ink-muted hover:text-ink cursor-pointer shrink-0"
+          >
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

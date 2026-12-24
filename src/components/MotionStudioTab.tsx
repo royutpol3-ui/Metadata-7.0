@@ -1,0 +1,1863 @@
+import {
+  AlertTriangle,
+  ChevronDown,
+  ChevronUp,
+  Download,
+  Film,
+  Image as ImageIcon,
+  KeyRound,
+  Layers,
+  Loader2,
+  Pause,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  ShieldCheck,
+  Shuffle,
+  SlidersHorizontal,
+  Sparkles,
+  Square,
+  Trash2,
+  Type,
+  Upload,
+  X,
+} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { QuotaExceededError, type QuotaUpdate } from '../services/aiService';
+import {
+  exportMotionStillPng,
+  exportMotionVideo,
+  generateMotionScene,
+  loadMotionDrafts,
+  loadMotionFingerprints,
+  saveMotionDrafts,
+  saveMotionFingerprint,
+  slugifyMotionTitle,
+  supportsWebCodecsH264,
+} from '../services/motionService';
+import { downloadBlob } from '../utils/jpegMetadata';
+import {
+  ALL_HERO_SUBJECTS,
+  ALL_MOTION_ARCHETYPES,
+  ARCHETYPE_LABELS,
+  COPY_SPACE_LABELS,
+  type CopySpaceSide,
+  countActiveSceneLayers,
+  estimateExportSizeMb,
+  HERO_SUBJECT_LABELS,
+  type MotionArchetype,
+  type MotionDraft,
+  type MotionHeroSubject,
+  type MotionMode,
+  type MotionQualityPreset,
+  type MotionRenderOverrides,
+  type MotionResolution,
+  type MotionScene,
+  type MotionStyle,
+  type MotionVisualMatch,
+  QUALITY_PRESET_MAP,
+  renderMotionFrame,
+  renderMotionThumbnailDataUrl,
+  RESOLUTION_MAP,
+  STARTER_MOTION_SCENES,
+} from '../utils/motionEngine';
+import {
+  assessStockUniqueness,
+  computeCanvasDHash,
+  diversifyMotionScene,
+  type MotionFingerprintRecord,
+} from '../utils/stockUniqueness';
+
+interface MotionStudioTabProps {
+  userApiKey: string;
+  remainingFreeVideos?: number;
+  monthlyFreeVideoLimit?: number;
+  isUnlimited?: boolean;
+  onQuotaUpdate: (quota: QuotaUpdate) => void;
+  onQuotaExceeded: (message: string) => void;
+  onToast: (message: string, tone?: 'info' | 'success' | 'error') => void;
+}
+
+const STYLE_OPTIONS: Array<{ id: MotionStyle; label: string }> = [
+  { id: 'auto', label: 'Auto Match' },
+  { id: 'smooth', label: 'Smooth Flow' },
+  { id: 'pulse', label: 'Dynamic Pulse' },
+  { id: 'parallax', label: '3D Parallax' },
+  { id: 'ambient', label: 'Clean Ambient' },
+];
+
+const QUICK_PROMPTS: Array<{ tag: string; text: string }> = [
+  { tag: '3D Tunnel', text: 'Infinite 3D glowing neon hexagon portal tunnel rushing forward in hyperspace' },
+  { tag: 'Mandala', text: 'Rotating golden sacred geometry lotus mandala for Ramadan and luxury intros' },
+  { tag: 'DNA Helix', text: 'Medical 3D rotating glowing cyan DNA double helix strand for science' },
+  { tag: 'Neon Rain', text: 'Futuristic cyberpunk glowing diagonal rain streaks with bottom ripples' },
+  { tag: 'Ocean', text: 'Deep underwater turquoise ocean sunlight caustics with rising crystal bubbles' },
+  { tag: 'Fireworks', text: 'Vibrant golden and magenta celebratory night sky firework bursts with sparks' },
+];
+
+function fileToBase64(file: File): Promise<{ base64: string; mimeType: string; dataUrl: string }> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      const comma = dataUrl.indexOf(',');
+      const base64 = comma >= 0 ? dataUrl.slice(comma + 1) : '';
+      resolve({ base64, mimeType: file.type || 'image/jpeg', dataUrl });
+    };
+    reader.onerror = () => reject(new Error('ইমেজ পড়া যায়নি।'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function loadHtmlImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('ইমেজ লোড হয়নি।'));
+    img.src = src;
+  });
+}
+
+export function MotionStudioTab({
+  userApiKey,
+  remainingFreeVideos,
+  monthlyFreeVideoLimit = 5,
+  isUnlimited = false,
+  onQuotaUpdate,
+  onQuotaExceeded,
+  onToast,
+}: MotionStudioTabProps) {
+  const [batchMode, setBatchMode] = useState<'single' | 'bulk'>('single');
+  const [mode, setMode] = useState<MotionMode>('text');
+  const [visualMatch, setVisualMatch] = useState<MotionVisualMatch>('exact');
+  const [motionStyle, setMotionStyle] = useState<MotionStyle>('auto');
+  const [archetypePreference, setArchetypePreference] = useState<MotionArchetype | 'auto'>('auto');
+  const [heroSubjectPreference, setHeroSubjectPreference] = useState<MotionHeroSubject | 'auto'>('auto');
+  const [copySpacePreference, setCopySpacePreference] = useState<CopySpaceSide | 'auto'>('auto');
+  const [prompt, setPrompt] = useState('');
+  const [bulkPrompts, setBulkPrompts] = useState(
+    'Infinite 3D glowing neon hexagon portal tunnel rushing forward\nRotating golden sacred geometry lotus mandala for Ramadan\nMedical 3D rotating glowing cyan DNA double helix strand'
+  );
+  const [bulkVariations, setBulkVariations] = useState(2);
+  const [notes, setNotes] = useState('');
+
+  // Studio export settings (Adobe Stock Pro defaults: 4K 8s 50 Mbps MP4)
+  const [resolution, setResolution] = useState<MotionResolution>('4k');
+  const [qualityPreset, setQualityPreset] = useState<MotionQualityPreset>('stock_pro');
+  const [durationSec, setDurationSec] = useState(8);
+  const [fps, setFps] = useState<30 | 60>(30);
+
+  // Live visual tuning overrides
+  const [showTuning, setShowTuning] = useState(false);
+  const [glowBoost, setGlowBoost] = useState(1.0);
+  const [grainBoost, setGrainBoost] = useState(1.0);
+  const [vignetteOverride, setVignetteOverride] = useState<number | null>(null);
+  const [zoomBoost, setZoomBoost] = useState(1.0);
+
+  // Reference image
+  const [refFileInfo, setRefFileInfo] = useState<{
+    name: string;
+    mimeType: string;
+    base64: string;
+    dataUrl: string;
+  } | null>(null);
+  const [refHtmlImage, setRefHtmlImage] = useState<HTMLImageElement | null>(null);
+  const [dragOver, setDragOver] = useState(false);
+
+  // Active scene & playback state
+  const [activeScene, setActiveScene] = useState<MotionScene | null>(null);
+  const [activeDraftId, setActiveDraftId] = useState<string | null>(null);
+  const [activeVisualMatch, setActiveVisualMatch] = useState<MotionVisualMatch>('remix');
+  const [activeRefImage, setActiveRefImage] = useState<HTMLImageElement | null>(null);
+  const [isPlaying, setIsPlaying] = useState(true);
+  const [speed, setSpeed] = useState(1);
+  const [progress, setProgress] = useState(0);
+
+  // Generation & export busy states
+  const [generating, setGenerating] = useState(false);
+  const [generatingLabel, setGeneratingLabel] = useState('');
+  const [exporting, setExporting] = useState(false);
+  const [exportProgress, setExportProgress] = useState(0);
+  const [exportLabel, setExportLabel] = useState('');
+  const [exportSubLabel, setExportSubLabel] = useState('');
+  const [lastExportInfo, setLastExportInfo] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const exportAbortRef = useRef<AbortController | null>(null);
+
+  // Draft library & Stock Uniqueness fingerprint history
+  const [drafts, setDrafts] = useState<MotionDraft[]>(() => loadMotionDrafts());
+  const [fingerprints, setFingerprints] = useState<MotionFingerprintRecord[]>(() => loadMotionFingerprints());
+  const [draftsExpanded, setDraftsExpanded] = useState(true);
+  const [presetThumbs, setPresetThumbs] = useState<Record<string, string>>({});
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const phaseRef = useRef(0);
+  const lastFrameTimeRef = useRef<number | null>(null);
+  const scrubbingRef = useRef(false);
+
+  const hasWebCodecs = useMemo(() => supportsWebCodecsH264(), []);
+  const estimatedMb = useMemo(
+    () => estimateExportSizeMb(resolution, durationSec, qualityPreset),
+    [resolution, durationSec, qualityPreset]
+  );
+
+  const renderOverrides: MotionRenderOverrides = useMemo(
+    () => ({
+      glowBoost,
+      grainBoost,
+      vignetteOverride,
+      zoomBoost,
+    }),
+    [glowBoost, grainBoost, vignetteOverride, zoomBoost]
+  );
+
+  const activeLayers = useMemo(
+    () => (activeScene ? countActiveSceneLayers(activeScene) : []),
+    [activeScene]
+  );
+
+  // Compute deterministic frame dHash for stock "Similar Content" checking
+  const computeSceneDHash = useCallback(
+    (
+      scene: MotionScene,
+      refImg: HTMLImageElement | null = null,
+      vMatch: MotionVisualMatch = 'remix',
+      overrides?: MotionRenderOverrides
+    ): string => {
+      try {
+        const probe = document.createElement('canvas');
+        probe.width = 160;
+        probe.height = 90;
+        const pCtx = probe.getContext('2d');
+        if (!pCtx) return '0000000000000000';
+        renderMotionFrame(pCtx, scene, 160, 90, 0.25, refImg, vMatch, overrides);
+        return computeCanvasDHash(probe);
+      } catch {
+        return '0000000000000000';
+      }
+    },
+    []
+  );
+
+  const activeDHash = useMemo(() => {
+    if (!activeScene) return '';
+    return computeSceneDHash(activeScene, activeRefImage, activeVisualMatch, renderOverrides);
+  }, [activeScene, activeRefImage, activeVisualMatch, renderOverrides, computeSceneDHash]);
+
+  const uniquenessReport = useMemo(() => {
+    if (!activeScene || !activeDHash) return null;
+    return assessStockUniqueness(activeScene, activeDHash, fingerprints, activeDraftId);
+  }, [activeScene, activeDHash, fingerprints, activeDraftId]);
+
+  useEffect(() => {
+    const thumbs: Record<string, string> = {};
+    for (const preset of STARTER_MOTION_SCENES) {
+      try {
+        thumbs[preset.id] = renderMotionThumbnailDataUrl(preset.scene, 280, 158);
+      } catch {
+        // ignore if canvas unavailable
+      }
+    }
+    setPresetThumbs(thumbs);
+  }, []);
+
+  useEffect(() => {
+    saveMotionDrafts(drafts);
+  }, [drafts]);
+
+  // Continuous smooth 60fps seamless loop preview renderer
+  useEffect(() => {
+    if (!activeScene || !canvasRef.current) return;
+    const canvas = canvasRef.current;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    let rafId = 0;
+    lastFrameTimeRef.current = performance.now();
+
+    const drawLoop = (now: number) => {
+      if (isPlaying && !scrubbingRef.current) {
+        const last = lastFrameTimeRef.current ?? now;
+        const dtSec = Math.min(0.1, (now - last) / 1000);
+        lastFrameTimeRef.current = now;
+        phaseRef.current = (phaseRef.current + (dtSec * speed) / Math.max(2, durationSec)) % 1;
+        setProgress(phaseRef.current);
+      } else {
+        lastFrameTimeRef.current = now;
+      }
+
+      renderMotionFrame(
+        ctx,
+        activeScene,
+        canvas.width,
+        canvas.height,
+        phaseRef.current,
+        activeRefImage,
+        activeVisualMatch,
+        renderOverrides
+      );
+      rafId = requestAnimationFrame(drawLoop);
+    };
+
+    rafId = requestAnimationFrame(drawLoop);
+    return () => cancelAnimationFrame(rafId);
+  }, [activeScene, isPlaying, speed, durationSec, activeRefImage, activeVisualMatch, renderOverrides]);
+
+  const handleImageFile = useCallback(
+    async (file: File) => {
+      if (!/^image\/(png|jpe?g|webp)$/i.test(file.type)) {
+        onToast('শুধু PNG, JPG অথবা WebP ইমেজ আপলোড করুন।', 'error');
+        return;
+      }
+      if (file.size > 10 * 1024 * 1024) {
+        onToast('ইমেজটি ১০ MB-এর কম হতে হবে।', 'error');
+        return;
+      }
+      try {
+        const { base64, mimeType, dataUrl } = await fileToBase64(file);
+        const img = await loadHtmlImage(dataUrl);
+        setRefFileInfo({ name: file.name, mimeType, base64, dataUrl });
+        setRefHtmlImage(img);
+        setMode('image');
+        setErrorMsg(null);
+      } catch {
+        onToast('ইমেজটি লোড করা যায়নি।', 'error');
+      }
+    },
+    [onToast]
+  );
+
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (const item of items) {
+        if (item.type.startsWith('image/')) {
+          const f = item.getAsFile();
+          if (f) {
+            void handleImageFile(f);
+            onToast('ক্লিপবোর্ড থেকে রেফারেন্স ইমেজ নেওয়া হয়েছে।', 'info');
+            break;
+          }
+        }
+      }
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [handleImageFile, onToast]);
+
+  const pushDraft = useCallback(
+    (
+      scene: MotionScene,
+      opts: {
+        mode: MotionMode;
+        visualMatch: MotionVisualMatch;
+        prompt: string;
+        notes: string;
+        refImg?: HTMLImageElement | null;
+      }
+    ) => {
+      const thumb = renderMotionThumbnailDataUrl(
+        scene,
+        280,
+        158,
+        opts.visualMatch === 'exact' ? opts.refImg : null,
+        opts.visualMatch
+      );
+      const draft: MotionDraft = {
+        id: `draft-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        title: scene.title,
+        createdAt: new Date().toISOString(),
+        mode: opts.mode,
+        visualMatch: opts.visualMatch,
+        prompt: opts.prompt,
+        notes: opts.notes,
+        thumbnailDataUrl: thumb,
+        scene,
+      };
+      setDrafts((prev) => [draft, ...prev].slice(0, 16));
+      return draft;
+    },
+    []
+  );
+
+  const resetTuning = () => {
+    setGlowBoost(1.0);
+    setGrainBoost(1.0);
+    setVignetteOverride(null);
+    setZoomBoost(1.0);
+  };
+
+  const handleClearReferenceImage = useCallback(
+    (showMessage = true) => {
+      const hadRefOnCanvas = Boolean(activeRefImage);
+      setRefFileInfo(null);
+      setRefHtmlImage(null);
+      setActiveRefImage(null);
+      setErrorMsg(null);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+      if (hadRefOnCanvas) {
+        setActiveScene(null);
+        setActiveDraftId(null);
+        setLastExportInfo(null);
+        setProgress(0);
+        phaseRef.current = 0;
+      }
+      if (showMessage) {
+        onToast('রেফারেন্স ইমেজ ডিলিট করা হয়েছে। এখন নতুন ইমেজ আপলোড করতে পারবেন।', 'info');
+      }
+    },
+    [activeRefImage, onToast]
+  );
+
+  const handleResetWorkspace = useCallback(
+    (openFilePickerAfter = false) => {
+      if (exporting) {
+        exportAbortRef.current?.abort();
+      }
+      setRefFileInfo(null);
+      setRefHtmlImage(null);
+      setActiveRefImage(null);
+      setActiveScene(null);
+      setActiveDraftId(null);
+      setActiveVisualMatch('remix');
+      setPrompt('');
+      setNotes('');
+      setErrorMsg(null);
+      setLastExportInfo(null);
+      setProgress(0);
+      phaseRef.current = 0;
+      setIsPlaying(true);
+      setShowTuning(false);
+      resetTuning();
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+      if (openFilePickerAfter) {
+        setMode('image');
+        window.setTimeout(() => {
+          fileInputRef.current?.click();
+        }, 60);
+      } else {
+        onToast('মোশন স্টুডিও ক্লিয়ার করা হয়েছে! নতুন ইমেজ বা প্রম্পট দিন।', 'info');
+      }
+    },
+    [exporting, onToast]
+  );
+
+  const hasWorkspaceData = Boolean(
+    refFileInfo || activeScene || activeRefImage || prompt.trim() || notes.trim() || lastExportInfo || errorMsg
+  );
+
+  const handleGenerate = async () => {
+    setErrorMsg(null);
+    if (mode === 'image' && !refFileInfo) {
+      setErrorMsg('প্রথমে একটি রেফারেন্স ইমেজ আপলোড বা Ctrl+V করে পেস্ট করুন।');
+      return;
+    }
+    if (mode === 'text' && batchMode === 'single' && !prompt.trim()) {
+      setErrorMsg('মোশন ভিডিওর জন্য একটি প্রম্পট লিখুন।');
+      return;
+    }
+
+    setGenerating(true);
+    try {
+      const avoidArchetypes = drafts.slice(0, 3).map((d) => d.scene.archetype);
+      const recentTitles = drafts.slice(0, 4).map((d) => d.title);
+
+      if (batchMode === 'single') {
+        setGeneratingLabel(
+          mode === 'image' ? 'ইমেজ থেকে ভিন্ন 4K সিন তৈরি হচ্ছে...' : 'প্রম্পট থেকে ভিন্ন 4K সিন তৈরি হচ্ছে...'
+        );
+        const { scene, quota } = await generateMotionScene({
+          mode,
+          visualMatch,
+          motionStyle,
+          archetypePreference,
+          heroSubjectPreference,
+          copySpaceSide: copySpacePreference,
+          avoidArchetypes,
+          recentTitles,
+          nonce: Math.floor(Math.random() * 89999) + 1000,
+          prompt: prompt.trim(),
+          notes: notes.trim(),
+          imageBase64: mode === 'image' ? refFileInfo?.base64 : undefined,
+          mimeType: mode === 'image' ? refFileInfo?.mimeType : undefined,
+          userApiKey,
+        });
+        if (quota) onQuotaUpdate(quota);
+        const useRefImg = mode === 'image' && visualMatch === 'exact' ? refHtmlImage : null;
+        setActiveScene(scene);
+        setActiveVisualMatch(mode === 'image' ? visualMatch : 'remix');
+        setActiveRefImage(useRefImg);
+        setIsPlaying(true);
+        phaseRef.current = 0;
+        setProgress(0);
+        setLastExportInfo(null);
+        resetTuning();
+        const draft = pushDraft(scene, {
+          mode,
+          visualMatch: mode === 'image' ? visualMatch : 'remix',
+          prompt: prompt.trim(),
+          notes: notes.trim(),
+          refImg: useRefImg,
+        });
+        setActiveDraftId(draft.id);
+        onToast(`"${scene.title}" (${ARCHETYPE_LABELS[scene.archetype]}) তৈরি হয়েছে!`, 'success');
+      } else {
+        const tasks: Array<{ prompt: string; variationHint: string }> =
+          mode === 'text'
+            ? bulkPrompts
+                .split('\n')
+                .map((l) => l.trim())
+                .filter(Boolean)
+                .slice(0, 6)
+                .map((p, idx) => ({ prompt: p, variationHint: `Unique concept & archetype #${idx + 1}` }))
+            : Array.from({ length: bulkVariations }, (_, idx) => ({
+                prompt: prompt.trim(),
+                variationHint: `Completely different variation ${idx + 1} of ${bulkVariations} with distinct archetype, palette, geometry, and camera direction.`,
+              }));
+
+        if (tasks.length === 0) {
+          setErrorMsg('অন্তত ১টি প্রম্পট লিখুন।');
+          return;
+        }
+
+        let lastScene: MotionScene | null = null;
+        let lastDraftId: string | null = null;
+        const useRefImg = mode === 'image' && visualMatch === 'exact' ? refHtmlImage : null;
+        const batchAvoid: MotionArchetype[] = [...avoidArchetypes];
+        const batchTitles: string[] = [...recentTitles];
+
+        for (let i = 0; i < tasks.length; i++) {
+          setGeneratingLabel(`বাল্ক জেনারেশন চলছে (${i + 1}/${tasks.length})...`);
+          const { scene, quota } = await generateMotionScene({
+            mode,
+            visualMatch,
+            motionStyle,
+            archetypePreference,
+            heroSubjectPreference,
+            copySpaceSide: copySpacePreference,
+            avoidArchetypes: batchAvoid.slice(-4),
+            recentTitles: batchTitles.slice(-4),
+            nonce: Math.floor(Math.random() * 89999) + 1000 + i * 777,
+            prompt: tasks[i].prompt,
+            notes: notes.trim(),
+            imageBase64: mode === 'image' ? refFileInfo?.base64 : undefined,
+            mimeType: mode === 'image' ? refFileInfo?.mimeType : undefined,
+            variationHint: tasks[i].variationHint,
+            userApiKey,
+          });
+          if (quota) onQuotaUpdate(quota);
+          batchAvoid.push(scene.archetype);
+          batchTitles.push(scene.title);
+          const draft = pushDraft(scene, {
+            mode,
+            visualMatch: mode === 'image' ? visualMatch : 'remix',
+            prompt: tasks[i].prompt,
+            notes: notes.trim(),
+            refImg: useRefImg,
+          });
+          lastScene = scene;
+          lastDraftId = draft.id;
+        }
+
+        if (lastScene) {
+          setActiveScene(lastScene);
+          setActiveVisualMatch(mode === 'image' ? visualMatch : 'remix');
+          setActiveRefImage(useRefImg);
+          setActiveDraftId(lastDraftId);
+          setIsPlaying(true);
+          phaseRef.current = 0;
+          setProgress(0);
+          resetTuning();
+          onToast(`${tasks.length}টি 4K মোশন লুপ Recent Drafts-এ সেভ হয়েছে!`, 'success');
+        }
+      }
+    } catch (err) {
+      if (err instanceof QuotaExceededError) {
+        onQuotaExceeded(err.message);
+        setErrorMsg(err.message);
+      } else {
+        const msg = err instanceof Error ? err.message : 'মোশন তৈরি করা যায়নি।';
+        setErrorMsg(msg);
+        onToast(msg, 'error');
+      }
+    } finally {
+      setGenerating(false);
+      setGeneratingLabel('');
+    }
+  };
+
+  const handleRestoreDraft = (draft: MotionDraft) => {
+    setActiveScene(draft.scene);
+    setActiveDraftId(draft.id);
+    setActiveVisualMatch(draft.visualMatch === 'exact' && refHtmlImage ? 'exact' : 'remix');
+    setActiveRefImage(draft.visualMatch === 'exact' && refHtmlImage ? refHtmlImage : null);
+    setPrompt(draft.prompt || '');
+    setIsPlaying(true);
+    phaseRef.current = 0;
+    setProgress(0);
+    setLastExportInfo(null);
+    setErrorMsg(null);
+    resetTuning();
+    onToast(`"${draft.title}" লোড হয়েছে।`, 'info');
+  };
+
+  const handleRestorePreset = (preset: (typeof STARTER_MOTION_SCENES)[number]) => {
+    setActiveScene(preset.scene);
+    setActiveDraftId(preset.id);
+    setActiveVisualMatch('remix');
+    setActiveRefImage(null);
+    setPrompt(preset.prompt);
+    setIsPlaying(true);
+    phaseRef.current = 0;
+    setProgress(0);
+    setLastExportInfo(null);
+    setErrorMsg(null);
+    resetTuning();
+  };
+
+  const handleExportVideo = async () => {
+    if (!activeScene || exporting) return;
+    const ctrl = new AbortController();
+    exportAbortRef.current = ctrl;
+    setExporting(true);
+    setExportProgress(0);
+    setExportLabel(`${RESOLUTION_MAP[resolution].label} · ${QUALITY_PRESET_MAP[qualityPreset].shortLabel}`);
+    setExportSubLabel('ফ্রেম-বাই-ফ্রেম হাই-বিটরেট এনকোডার শুরু হচ্ছে...');
+    try {
+      const res = await exportMotionVideo({
+        scene: activeScene,
+        resolution,
+        quality: qualityPreset,
+        durationSec,
+        fps,
+        referenceImage: activeRefImage,
+        visualMatch: activeVisualMatch,
+        overrides: renderOverrides,
+        onProgress: (fraction, text) => {
+          setExportProgress(fraction);
+          if (text) setExportSubLabel(text);
+        },
+        signal: ctrl.signal,
+      });
+      const filename = `${slugifyMotionTitle(activeScene.title)}-${resolution}-${res.bitrateMbps}mbps-${durationSec}s.${res.ext}`;
+      downloadBlob(res.blob, filename);
+      const exportHash = computeSceneDHash(activeScene, activeRefImage, activeVisualMatch, renderOverrides);
+      const updatedPrints = saveMotionFingerprint({
+        id: activeDraftId || `exp-${Date.now()}`,
+        title: activeScene.title,
+        archetype: activeScene.archetype,
+        heroSubject: activeScene.heroSubject,
+        palette: activeScene.palette,
+        copySpaceSide: activeScene.copySpaceSide,
+        dHash: exportHash,
+        exportedAt: new Date().toISOString(),
+      });
+      setFingerprints(updatedPrints);
+      const mb = (res.blob.size / (1024 * 1024)).toFixed(1);
+      const summary = `${res.width}×${res.height} · ${mb} MB · ${res.bitrateMbps} Mbps · ${res.frameCount} ফ্রেম · ${res.encoderName}`;
+      setLastExportInfo(summary);
+      onToast(`ডাউনলোড সম্পন্ন: ${mb} MB (.${res.ext}, ${res.bitrateMbps} Mbps)! ফিঙ্গারপ্রিন্ট সেভ হয়েছে।`, 'success');
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+        onToast(err instanceof Error ? err.message : 'ভিডিও এক্সপোর্ট ব্যর্থ হয়েছে।', 'error');
+      }
+    } finally {
+      setExporting(false);
+      setExportProgress(0);
+      setExportLabel('');
+      setExportSubLabel('');
+      exportAbortRef.current = null;
+    }
+  };
+
+  const handleBulkExport = async () => {
+    if (drafts.length === 0 || exporting) return;
+    const ctrl = new AbortController();
+    exportAbortRef.current = ctrl;
+    setExporting(true);
+    try {
+      const targets = drafts.slice(0, 5);
+      for (let i = 0; i < targets.length; i++) {
+        const d = targets[i];
+        setExportLabel(`বাল্ক ভিডিও (${i + 1}/${targets.length}): ${d.title}`);
+        setExportProgress(0);
+        const res = await exportMotionVideo({
+          scene: d.scene,
+          resolution,
+          quality: qualityPreset,
+          durationSec,
+          fps,
+          onProgress: (fraction, text) => {
+            setExportProgress(fraction);
+            if (text) setExportSubLabel(text);
+          },
+          signal: ctrl.signal,
+        });
+        downloadBlob(res.blob, `${slugifyMotionTitle(d.title)}-${resolution}-${res.bitrateMbps}mbps.${res.ext}`);
+        const dHash = computeSceneDHash(d.scene);
+        const updatedPrints = saveMotionFingerprint({
+          id: d.id,
+          title: d.scene.title,
+          archetype: d.scene.archetype,
+          heroSubject: d.scene.heroSubject,
+          palette: d.scene.palette,
+          copySpaceSide: d.scene.copySpaceSide,
+          dHash,
+          exportedAt: new Date().toISOString(),
+        });
+        setFingerprints(updatedPrints);
+      }
+      onToast(`${targets.length}টি স্টুডিও ভিডিও এক্সপোর্ট সম্পন্ন হয়েছে!`, 'success');
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+        onToast(err instanceof Error ? err.message : 'বাল্ক এক্সপোর্ট ব্যর্থ হয়েছে।', 'error');
+      }
+    } finally {
+      setExporting(false);
+      setExportProgress(0);
+      setExportLabel('');
+      setExportSubLabel('');
+      exportAbortRef.current = null;
+    }
+  };
+
+  const handleExportStill = async () => {
+    if (!activeScene) return;
+    try {
+      const blob = await exportMotionStillPng(
+        activeScene,
+        resolution,
+        phaseRef.current,
+        activeRefImage,
+        activeVisualMatch,
+        renderOverrides
+      );
+      downloadBlob(blob, `${slugifyMotionTitle(activeScene.title)}-${resolution}-still.png`);
+      onToast(`${resolution.toUpperCase()} Still PNG ডাউনলোড হয়েছে!`, 'success');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'PNG এক্সপোর্ট ব্যর্থ হয়েছে।', 'error');
+    }
+  };
+
+  const handleMakeUnique = () => {
+    if (!activeScene) return;
+    const diversified = diversifyMotionScene(activeScene, Date.now());
+    setActiveScene(diversified);
+    setActiveDraftId(`unique-${Date.now()}`);
+    const nextHash = computeSceneDHash(diversified, activeRefImage, activeVisualMatch, renderOverrides);
+    const report = assessStockUniqueness(diversified, nextHash, fingerprints, null);
+    onToast(
+      `সিন ইউনিক করা হয়েছে! এখন ${report.uniquenessPercent}% আলাদা (Copy Space: ${COPY_SPACE_LABELS[diversified.copySpaceSide]})।`,
+      'success'
+    );
+  };
+
+  const handleSaveCurrentDraft = () => {
+    if (!activeScene) return;
+    const draft = pushDraft(activeScene, {
+      mode,
+      visualMatch: activeVisualMatch,
+      prompt: prompt.trim(),
+      notes: notes.trim(),
+      refImg: activeRefImage,
+    });
+    setActiveDraftId(draft.id);
+    onToast('Recent Drafts-এ সেভ হয়েছে!', 'success');
+  };
+
+  const combinedDraftCount = drafts.length + STARTER_MOTION_SCENES.length;
+  const hasOwnGeminiKey = useMemo(() => userApiKey.trim().length >= 20, [userApiKey]);
+
+  return (
+    <div className="space-y-4">
+      {/* Studio Top Bar */}
+      <div className="rounded-xl border border-line bg-surface px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-lg bg-accent flex items-center justify-center text-accent-ink font-black text-sm">
+            M
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm font-extrabold tracking-tight text-ink">MotionGen</span>
+            <span className="px-1.5 py-0.5 rounded bg-accent text-accent-ink text-[10px] font-black">
+              PRO
+            </span>
+            <span
+              className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold ${
+                hasWebCodecs
+                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-surface-subtle border-line text-accent-text'
+              }`}
+            >
+              {hasWebCodecs ? 'Studio H.264 MP4 (Frame-Accurate)' : '4K Seamless Motion'}
+            </span>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold ${
+              hasOwnGeminiKey
+                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-300'
+                : 'bg-surface-subtle border-line text-ink-muted'
+            }`}
+          >
+            <KeyRound className="w-3.5 h-3.5" />
+            {hasOwnGeminiKey ? 'Gemini (Own Key)' : 'Gemini (Server AI)'}
+          </span>
+          <button
+            type="button"
+            disabled={drafts.length === 0 || exporting}
+            onClick={() => void handleBulkExport()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-subtle hover:bg-surface-hover disabled:opacity-45 border border-line text-xs font-semibold text-ink cursor-pointer"
+          >
+            <Layers className="w-3.5 h-3.5" />
+            Bulk Export ({Math.min(drafts.length, 5)})
+          </button>
+          <button
+            type="button"
+            disabled={!hasWorkspaceData || generating}
+            onClick={() => handleResetWorkspace(false)}
+            title="ইমেজ, প্রম্পট ও বর্তমান ভিডিও ক্লিয়ার করে নতুন কাজ শুরু করুন"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 disabled:opacity-40 border border-rose-500/35 text-xs font-semibold text-rose-700 dark:text-rose-300 cursor-pointer transition-colors"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            ক্লিয়ার / নতুন কাজ
+          </button>
+        </div>
+      </div>
+
+      {/* 3-Column Motion Studio Workspace */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+        {/* LEFT PANEL: Controls */}
+        <aside className="xl:col-span-3 space-y-3.5">
+          <div className="rounded-xl border border-line bg-surface p-4 space-y-3.5">
+            {/* Single / Bulk Switch */}
+            <div className="grid grid-cols-2 rounded-lg bg-surface-subtle p-1 border border-line">
+              {(['single', 'bulk'] as const).map((bm) => (
+                <button
+                  key={bm}
+                  type="button"
+                  onClick={() => setBatchMode(bm)}
+                  className={`py-1.5 rounded-md text-xs font-bold transition-colors cursor-pointer ${
+                    batchMode === bm
+                      ? 'bg-accent text-accent-ink'
+                      : 'text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  {bm === 'single' ? 'Single' : 'Bulk'}
+                </button>
+              ))}
+            </div>
+
+            {/* Image to Motion / Text to Motion */}
+            <div className="grid grid-cols-2 rounded-lg bg-surface-subtle p-1 border border-line gap-1">
+              <button
+                type="button"
+                onClick={() => setMode('image')}
+                className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md text-[11px] font-bold cursor-pointer ${
+                  mode === 'image'
+                    ? 'bg-accent-soft text-accent-text border border-accent/60'
+                    : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                <ImageIcon className="w-3.5 h-3.5" />
+                Image to Motion
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('text')}
+                className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md text-[11px] font-bold cursor-pointer ${
+                  mode === 'text'
+                    ? 'bg-accent-soft text-accent-text border border-accent/60'
+                    : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                <Type className="w-3.5 h-3.5" />
+                Text to Motion
+              </button>
+            </div>
+
+            {/* Image Dropzone */}
+            {mode === 'image' && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-[11px] font-semibold text-ink-muted">
+                    Reference Image
+                  </label>
+                  {refFileInfo && (
+                    <button
+                      type="button"
+                      disabled={generating || exporting}
+                      onClick={() => handleClearReferenceImage(true)}
+                      className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-rose-600 dark:text-rose-400 hover:underline disabled:opacity-45 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      ইমেজ ডিলিট
+                    </button>
+                  )}
+                </div>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void handleImageFile(f);
+                    e.target.value = '';
+                  }}
+                />
+                {refFileInfo ? (
+                  <div className="space-y-2">
+                    <div className="relative rounded-lg overflow-hidden border border-accent/60 bg-surface-subtle">
+                      <img
+                        src={refFileInfo.dataUrl}
+                        alt="Reference"
+                        className="w-full h-32 object-cover"
+                      />
+                      <button
+                        type="button"
+                        disabled={generating || exporting}
+                        onClick={() => handleClearReferenceImage(true)}
+                        aria-label="Delete reference image"
+                        title="ইমেজ ডিলিট করুন"
+                        className="absolute top-1.5 right-1.5 p-1 rounded-md bg-black/75 hover:bg-rose-600 text-white disabled:opacity-45 cursor-pointer transition-colors"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                      <div className="absolute inset-x-0 bottom-0 bg-black/75 backdrop-blur-xs px-2.5 py-1.5 flex items-center justify-between gap-2">
+                        <span className="text-[10.5px] font-medium text-white truncate">
+                          {refFileInfo.name}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        disabled={generating || exporting}
+                        onClick={() => fileInputRef.current?.click()}
+                        className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg border border-line bg-surface-subtle hover:border-accent hover:text-accent-text disabled:opacity-45 text-[11px] font-semibold text-ink cursor-pointer transition-colors"
+                      >
+                        <Upload className="w-3 h-3" />
+                        ইমেজ বদলান
+                      </button>
+                      <button
+                        type="button"
+                        disabled={generating || exporting}
+                        onClick={() => handleClearReferenceImage(true)}
+                        className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg border border-rose-500/40 bg-rose-500/12 hover:bg-rose-600 hover:text-white disabled:opacity-45 text-[11px] font-semibold text-rose-700 dark:text-rose-300 cursor-pointer transition-colors"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        ডিলিট করুন
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setDragOver(true);
+                    }}
+                    onDragLeave={() => setDragOver(false)}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setDragOver(false);
+                      const f = e.dataTransfer.files?.[0];
+                      if (f) void handleImageFile(f);
+                    }}
+                    className={`w-full rounded-lg border-2 border-dashed px-3 py-6 text-center transition-colors cursor-pointer ${
+                      dragOver
+                        ? 'border-accent bg-accent-soft'
+                        : 'border-line bg-surface-subtle hover:border-accent/70'
+                    }`}
+                  >
+                    <Upload className="w-5 h-5 mx-auto text-accent-text mb-1.5" />
+                    <p className="text-xs font-semibold text-ink">
+                      Drop image, browse, or Ctrl+V
+                    </p>
+                    <p className="text-[10px] text-ink-muted mt-0.5">PNG, JPG, or WebP</p>
+                  </button>
+                )}
+
+                {/* Visual Match */}
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <span className="text-[11px] font-semibold text-ink-muted">Visual Match</span>
+                  <div className="inline-flex rounded-md bg-surface-subtle border border-line p-0.5">
+                    {(
+                      [
+                        { id: 'exact', label: 'Exact Match' },
+                        { id: 'remix', label: 'Creative Remix' },
+                      ] as const
+                    ).map((vm) => (
+                      <button
+                        key={vm.id}
+                        type="button"
+                        onClick={() => setVisualMatch(vm.id)}
+                        className={`px-2 py-1 rounded text-[10px] font-bold cursor-pointer ${
+                          visualMatch === vm.id
+                            ? 'bg-accent text-accent-ink'
+                            : 'text-ink-muted hover:text-ink'
+                        }`}
+                      >
+                        {vm.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {batchMode === 'bulk' && (
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <span className="text-[11px] font-semibold text-ink-muted">Variations</span>
+                    <div className="inline-flex gap-1">
+                      {[2, 3, 4].map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() => setBulkVariations(n)}
+                          className={`w-7 h-7 rounded text-xs font-bold border cursor-pointer ${
+                            bulkVariations === n
+                              ? 'bg-accent border-accent text-accent-ink'
+                              : 'bg-surface-subtle border-line text-ink-muted'
+                          }`}
+                        >
+                          {n}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Text Prompt */}
+            {mode === 'text' && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-[11px] font-semibold text-ink-muted">
+                    {batchMode === 'bulk' ? 'Prompts (প্রতি লাইনে ১টি, সর্বোচ্চ ৬টি)' : 'Motion Prompt'}
+                  </label>
+                  {(batchMode === 'bulk' ? bulkPrompts : prompt).trim() && (
+                    <button
+                      type="button"
+                      onClick={() => (batchMode === 'bulk' ? setBulkPrompts('') : setPrompt(''))}
+                      className="text-[10px] font-semibold text-ink-muted hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
+                    >
+                      ক্লিয়ার
+                    </button>
+                  )}
+                </div>
+                {batchMode === 'bulk' ? (
+                  <textarea
+                    rows={4}
+                    value={bulkPrompts}
+                    onChange={(e) => setBulkPrompts(e.target.value)}
+                    placeholder="প্রতি লাইনে একটি করে মোশন ব্যাকগ্রাউন্ড প্রম্পট লিখুন..."
+                    className="w-full rounded-lg border border-line bg-surface-subtle px-3 py-2 text-xs text-ink resize-none"
+                  />
+                ) : (
+                  <>
+                    <textarea
+                      rows={3}
+                      value={prompt}
+                      onChange={(e) => setPrompt(e.target.value)}
+                      placeholder="যেমন: Futuristic cyber AI network with glowing cyan neon ribbons, stars and rings..."
+                      className="w-full rounded-lg border border-line bg-surface-subtle px-3 py-2 text-xs text-ink resize-none"
+                    />
+                    <div className="flex flex-wrap gap-1">
+                      {QUICK_PROMPTS.map((qp) => (
+                        <button
+                          key={qp.tag}
+                          type="button"
+                          onClick={() => setPrompt(qp.text)}
+                          className="text-[10px] font-semibold px-2 py-0.5 rounded bg-surface-subtle border border-line text-ink-muted hover:text-accent-text hover:border-accent/60 cursor-pointer"
+                        >
+                          {qp.tag}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* Scene Type (12 Visual Archetypes) */}
+            <div className="space-y-1">
+              <label className="block text-[11px] font-semibold text-ink-muted">
+                Scene Visual Type (12 Styles)
+              </label>
+              <select
+                value={archetypePreference}
+                onChange={(e) => setArchetypePreference(e.target.value as MotionArchetype | 'auto')}
+                className="w-full rounded-lg border border-line bg-surface-subtle px-2.5 py-1.5 text-[11px] font-semibold text-ink"
+              >
+                <option value="auto">Auto — AI প্রম্পট অনুযায়ী বাছবে</option>
+                {ALL_MOTION_ARCHETYPES.map((arch) => (
+                  <option key={arch} value={arch}>
+                    {ARCHETYPE_LABELS[arch]}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Hero Focal Subject (boosts prompt match to ~90%) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <label className="block text-[10px] font-semibold text-ink-muted">
+                  Focal Hero Subject
+                </label>
+                <select
+                  value={heroSubjectPreference}
+                  onChange={(e) => setHeroSubjectPreference(e.target.value as MotionHeroSubject | 'auto')}
+                  className="w-full rounded-lg border border-line bg-surface-subtle px-2 py-1.5 text-[10px] font-semibold text-ink"
+                >
+                  <option value="auto">Auto (AI Decides)</option>
+                  {ALL_HERO_SUBJECTS.map((subj) => (
+                    <option key={subj} value={subj}>
+                      {HERO_SUBJECT_LABELS[subj]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="block text-[10px] font-semibold text-ink-muted">
+                  Copy Space
+                </label>
+                <select
+                  value={copySpacePreference}
+                  onChange={(e) => setCopySpacePreference(e.target.value as CopySpaceSide | 'auto')}
+                  className="w-full rounded-lg border border-line bg-surface-subtle px-2 py-1.5 text-[10px] font-semibold text-ink"
+                >
+                  <option value="auto">Auto / Prompt</option>
+                  {(['none', 'left', 'right', 'center'] as CopySpaceSide[]).map((side) => (
+                    <option key={side} value={side}>
+                      {COPY_SPACE_LABELS[side]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Motion Style Pills */}
+            <div className="space-y-1.5">
+              <span className="block text-[11px] font-semibold text-ink-muted">Motion Style</span>
+              <div className="flex flex-wrap gap-1.5">
+                {STYLE_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setMotionStyle(opt.id)}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border cursor-pointer ${
+                      motionStyle === opt.id
+                        ? 'bg-accent border-accent text-accent-ink'
+                        : 'bg-surface-subtle border-line text-ink-muted hover:text-ink'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Motion Notes */}
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-[11px] font-semibold text-ink-muted">
+                  Motion Notes (Optional)
+                </label>
+                {notes && (
+                  <button
+                    type="button"
+                    onClick={() => setNotes('')}
+                    className="text-[10px] font-semibold text-ink-muted hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
+                  >
+                    ক্লিয়ার
+                  </button>
+                )}
+              </div>
+              <input
+                type="text"
+                maxLength={250}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="যেমন: golden bokeh, rotating rings, glowing rays..."
+                className="w-full rounded-lg border border-line bg-surface-subtle px-3 py-1.5 text-xs text-ink"
+              />
+            </div>
+
+            {/* Studio Export Settings */}
+            <div className="space-y-2.5 pt-2 border-t border-line">
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[10px] font-semibold text-ink-muted">
+                    Video Quality / Bitrate
+                  </label>
+                  <span className="text-[10px] font-mono text-emerald-700 dark:text-emerald-300 font-bold">
+                    ~{estimatedMb} MB MP4
+                  </span>
+                </div>
+                <select
+                  value={qualityPreset}
+                  onChange={(e) => setQualityPreset(e.target.value as MotionQualityPreset)}
+                  className="w-full rounded-md border border-line bg-surface-subtle px-2 py-1.5 text-[11px] font-semibold text-ink"
+                >
+                  {(Object.keys(QUALITY_PRESET_MAP) as MotionQualityPreset[]).map((k) => (
+                    <option key={k} value={k}>
+                      {QUALITY_PRESET_MAP[k].label}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[10px] text-ink-muted mt-1">
+                  {QUALITY_PRESET_MAP[qualityPreset].desc}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-[10px] text-ink-muted mb-1">Resolution</label>
+                  <select
+                    value={resolution}
+                    onChange={(e) => setResolution(e.target.value as MotionResolution)}
+                    className="w-full rounded-md border border-line bg-surface-subtle px-1.5 py-1.5 text-[11px] font-semibold text-ink"
+                  >
+                    <option value="4k">4K UHD</option>
+                    <option value="1080p">1080p HD</option>
+                    <option value="720p">720p</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] text-ink-muted mb-1">Duration</label>
+                  <select
+                    value={durationSec}
+                    onChange={(e) => setDurationSec(Number(e.target.value))}
+                    className="w-full rounded-md border border-line bg-surface-subtle px-1.5 py-1.5 text-[11px] font-semibold text-ink"
+                  >
+                    <option value={5}>5 sec</option>
+                    <option value={6}>6 sec</option>
+                    <option value={8}>8 sec</option>
+                    <option value={10}>10 sec</option>
+                    <option value={15}>15 sec</option>
+                    <option value={20}>20 sec</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] text-ink-muted mb-1">FPS</label>
+                  <select
+                    value={fps}
+                    onChange={(e) => setFps(Number(e.target.value) === 60 ? 60 : 30)}
+                    className="w-full rounded-md border border-line bg-surface-subtle px-1.5 py-1.5 text-[11px] font-semibold text-ink"
+                  >
+                    <option value={30}>30 FPS</option>
+                    <option value={60}>60 FPS</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            {errorMsg && (
+              <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-800 dark:text-rose-200">
+                {errorMsg}
+              </div>
+            )}
+
+            {!isUnlimited && remainingFreeVideos !== undefined && (
+              <p className="text-[11px] text-ink-muted flex items-center justify-between gap-2 tabular-nums">
+                <span>মাসিক ফ্রি ভিডিও কোটা:</span>
+                <span className={remainingFreeVideos > 0 ? 'font-semibold text-ink' : 'font-semibold text-rose-600 dark:text-rose-400'}>
+                  {remainingFreeVideos} / {monthlyFreeVideoLimit} বাকি
+                </span>
+              </p>
+            )}
+
+            {/* Primary Generate CTA */}
+            <button
+              type="button"
+              disabled={generating || exporting}
+              onClick={() => void handleGenerate()}
+              className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-accent-ink text-xs font-extrabold cursor-pointer transition-colors"
+            >
+              {generating ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  {generatingLabel || 'তৈরি হচ্ছে...'}
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-4 h-4" />
+                  {mode === 'image' ? 'Generate Motion from Image' : 'Generate Motion from Prompt'}
+                </>
+              )}
+            </button>
+
+            {hasWorkspaceData && (
+              <button
+                type="button"
+                disabled={generating || exporting}
+                onClick={() => handleResetWorkspace(false)}
+                className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-rose-500/35 bg-rose-500/10 hover:bg-rose-600 hover:text-white disabled:opacity-45 text-rose-700 dark:text-rose-300 text-xs font-semibold cursor-pointer transition-colors"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                সব ক্লিয়ার করে নতুন শুরু করুন
+              </button>
+            )}
+          </div>
+        </aside>
+
+        {/* CENTER STAGE: Live 4K Motion Canvas */}
+        <section className="xl:col-span-6 space-y-3.5">
+          {!activeScene ? (
+            <div className="rounded-xl border border-line bg-surface aspect-video flex flex-col items-center justify-center p-8 text-center">
+              <div className="w-12 h-12 rounded-xl bg-accent-soft border border-accent/25 flex items-center justify-center text-accent-text text-xl font-black mb-4">
+                M
+              </div>
+              <h2 className="text-lg font-extrabold text-ink">Your motion canvas is ready</h2>
+              <p className="text-xs text-ink-muted max-w-md mt-1.5">
+                বাম পাশ থেকে প্রম্পট লিখে বা রেফারেন্স ইমেজ দিয়ে সাথে সাথে মাল্টি-লেয়ার{' '}
+                <strong className="text-accent-text">4K H.264 MP4</strong> (~{estimatedMb} MB @{' '}
+                {QUALITY_PRESET_MAP[qualityPreset].shortLabel}) স্টুডিও ভিডিও তৈরি করুন।
+              </p>
+              <button
+                type="button"
+                onClick={() => handleRestorePreset(STARTER_MOTION_SCENES[1])}
+                className="mt-5 inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-surface-subtle hover:bg-surface-hover border border-line text-xs font-bold text-accent-text cursor-pointer"
+              >
+                <Play className="w-3.5 h-3.5" />
+                ডেমো 4K সিন দেখুন
+              </button>
+            </div>
+          ) : (
+            <div className="rounded-xl border border-line bg-surface overflow-hidden">
+              {/* Live 16:9 Canvas Viewport */}
+              <div className="relative aspect-video bg-black">
+                <canvas
+                  ref={canvasRef}
+                  width={1280}
+                  height={720}
+                  className="w-full h-full block"
+                />
+                <div className="absolute top-2.5 left-2.5 flex flex-wrap items-center gap-1.5">
+                  <span className="px-2 py-0.5 rounded bg-black/70 backdrop-blur-sm border border-white/15 text-[10px] font-bold text-teal-200">
+                    SEAMLESS LOOP · {durationSec}s · {fps} FPS
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-black/70 backdrop-blur-sm border border-emerald-400/40 text-[10px] font-mono font-bold text-emerald-300">
+                    {resolution.toUpperCase()} · {QUALITY_PRESET_MAP[qualityPreset].shortLabel} · ~{estimatedMb} MB
+                  </span>
+                </div>
+
+                {exporting && (
+                  <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-xs flex flex-col items-center justify-center p-6 text-center gap-3">
+                    <Loader2 className="w-7 h-7 text-teal-300 animate-spin" />
+                    <div>
+                      <p className="text-sm font-bold text-white">{exportLabel}</p>
+                      {exportSubLabel && (
+                        <p className="text-[11px] font-mono text-teal-200 mt-0.5">{exportSubLabel}</p>
+                      )}
+                    </div>
+                    <div className="w-72 max-w-full h-2.5 rounded-full bg-white/15 overflow-hidden">
+                      <div
+                        className="h-full bg-teal-400 transition-all duration-150"
+                        style={{ width: `${Math.round(exportProgress * 100)}%` }}
+                      />
+                    </div>
+                    <span className="text-xs font-mono text-emerald-300 font-bold">
+                      {Math.round(exportProgress * 100)}%
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => exportAbortRef.current?.abort()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-rose-500/25 border border-rose-400/50 text-xs font-semibold text-rose-100 cursor-pointer"
+                    >
+                      <Square className="w-3 h-3" />
+                      বাতিল করুন
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Player Controls */}
+              <div className="p-3.5 border-t border-line space-y-3">
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setIsPlaying((p) => !p)}
+                    className="w-8 h-8 rounded-lg bg-accent hover:bg-accent-hover text-accent-ink flex items-center justify-center cursor-pointer shrink-0"
+                    title={isPlaying ? 'Pause' : 'Play'}
+                  >
+                    {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+                  </button>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.005}
+                    value={progress}
+                    onMouseDown={() => {
+                      scrubbingRef.current = true;
+                    }}
+                    onMouseUp={() => {
+                      scrubbingRef.current = false;
+                    }}
+                    onTouchStart={() => {
+                      scrubbingRef.current = true;
+                    }}
+                    onTouchEnd={() => {
+                      scrubbingRef.current = false;
+                    }}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      phaseRef.current = val;
+                      setProgress(val);
+                    }}
+                    className="flex-1 accent-accent cursor-pointer"
+                  />
+                  <span className="text-[11px] font-mono tabular-nums text-ink-muted shrink-0">
+                    {(progress * durationSec).toFixed(1)}s / {durationSec}s
+                  </span>
+                  <select
+                    value={speed}
+                    onChange={(e) => setSpeed(Number(e.target.value))}
+                    className="rounded-md border border-line bg-surface-subtle px-1.5 py-1 text-[11px] font-mono text-ink"
+                  >
+                    <option value={0.5}>0.5×</option>
+                    <option value={1}>1×</option>
+                    <option value={1.5}>1.5×</option>
+                    <option value={2}>2×</option>
+                  </select>
+                </div>
+
+                {/* Title + Palette + Active Layer Chips */}
+                <div className="space-y-2 pt-2 border-t border-line">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <h3 className="text-sm font-bold text-ink truncate">
+                          {activeScene.title}
+                        </h3>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {activeScene.palette.map((hex, i) => (
+                            <span
+                              key={`${hex}-${i}`}
+                              title={hex}
+                              className="w-3 h-3 rounded-full border border-white/25"
+                              style={{ backgroundColor: hex }}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                      {activeScene.description && (
+                        <p className="text-[11px] text-ink-muted truncate">
+                          {activeScene.description}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={exporting}
+                        onClick={handleMakeUnique}
+                        title="Anti-Similar: কালার, এঙ্গেল, ফোকাল পজিশন ও কপি-স্পেস বদলে সম্পূর্ণ আলাদা করুন"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-violet-500/20 hover:bg-violet-500/30 border border-violet-400/50 text-[11px] font-bold text-violet-800 dark:text-violet-200 cursor-pointer"
+                      >
+                        <Shuffle className="w-3.5 h-3.5" />
+                        Make Unique
+                      </button>
+                      <button
+                        type="button"
+                        disabled={exporting}
+                        onClick={() => void handleExportVideo()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-accent-ink text-xs font-extrabold cursor-pointer"
+                      >
+                        <Film className="w-3.5 h-3.5" />
+                        Export {resolution.toUpperCase()} MP4
+                      </button>
+                      <button
+                        type="button"
+                        disabled={exporting}
+                        onClick={() => void handleExportStill()}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-surface-subtle hover:bg-surface-hover border border-line text-[11px] font-semibold text-ink cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        PNG
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowTuning((s) => !s)}
+                        title="Pro Visual Tuning"
+                        className={`p-1.5 rounded-lg border cursor-pointer ${
+                          showTuning
+                            ? 'bg-accent-soft border-accent text-accent-text'
+                            : 'bg-surface-subtle hover:bg-surface-hover border-line text-ink-muted'
+                        }`}
+                      >
+                        <SlidersHorizontal className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleSaveCurrentDraft}
+                        title="Save to Drafts"
+                        className="p-1.5 rounded-lg bg-surface-subtle hover:bg-surface-hover border border-line text-accent-text cursor-pointer"
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={generating}
+                        onClick={() => void handleGenerate()}
+                        title="Regenerate Variation"
+                        className="p-1.5 rounded-lg bg-surface-subtle hover:bg-surface-hover border border-line text-ink-muted hover:text-ink cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={exporting || generating}
+                        onClick={() => handleResetWorkspace(false)}
+                        title="ভিডিও ও রেফারেন্স ইমেজ ক্লিয়ার করে নতুন কাজ শুরু করুন"
+                        className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-rose-500/12 hover:bg-rose-600 hover:text-white border border-rose-500/35 text-rose-700 dark:text-rose-300 text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-45"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        ক্লিয়ার
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Stock Similar-Content Shield & Prompt Match Report */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {uniquenessReport && (
+                      <div
+                        className={`inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold ${
+                          uniquenessReport.level === 'similar'
+                            ? 'bg-rose-500/15 border-rose-500/50 text-rose-800 dark:text-rose-200'
+                            : uniquenessReport.level === 'caution'
+                              ? 'bg-amber-500/15 border-amber-500/50 text-amber-800 dark:text-amber-200'
+                              : 'bg-emerald-500/15 border-emerald-500/45 text-emerald-800 dark:text-emerald-200'
+                        }`}
+                      >
+                        {uniquenessReport.level === 'unique' ? (
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                        ) : (
+                          <AlertTriangle className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {uniquenessReport.level === 'similar'
+                            ? `SIMILAR RISK · ${uniquenessReport.uniquenessPercent}% আলাদা`
+                            : uniquenessReport.level === 'caution'
+                              ? `CAUTION · ${uniquenessReport.uniquenessPercent}% আলাদা`
+                              : `UNIQUE · ${uniquenessReport.uniquenessPercent}% আলাদা`}
+                        </span>
+                        {uniquenessReport.closestTitle && uniquenessReport.level !== 'unique' && (
+                          <span className="font-normal opacity-85">
+                            (কাছাকাছি: {uniquenessReport.closestTitle})
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {typeof activeScene.promptMatchScore === 'number' && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-sky-500/40 bg-sky-500/15 text-[11px] font-bold text-teal-800 dark:text-teal-200">
+                        <Sparkles className="w-3 h-3" />
+                        Prompt Match: {activeScene.promptMatchScore}%
+                      </span>
+                    )}
+
+                    {fingerprints.length > 0 && (
+                      <span className="text-[10px] text-ink-muted">
+                        {fingerprints.length}টি পূর্বের এক্সপোর্টের সাথে চেক করা হয়েছে
+                      </span>
+                    )}
+                  </div>
+
+                  {uniquenessReport && uniquenessReport.level !== 'unique' && uniquenessReport.reasons.length > 0 && (
+                    <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[10px] text-amber-900 dark:text-amber-100">
+                      <span>সতর্কতার কারণ: {uniquenessReport.reasons.join(' · ')}</span>
+                      <button
+                        type="button"
+                        onClick={handleMakeUnique}
+                        className="font-bold text-violet-800 dark:text-violet-200 hover:underline cursor-pointer"
+                      >
+                        এখনই Make Unique করুন →
+                      </button>
+                    </div>
+                  )}
+
+                  {activeScene.matchedElements && activeScene.matchedElements.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span className="text-[10px] text-ink-muted mr-1">Matched:</span>
+                      {activeScene.matchedElements.map((el) => (
+                        <span
+                          key={el}
+                          className="px-2 py-0.5 rounded bg-sky-500/10 border border-sky-400/25 text-[10px] text-teal-800 dark:text-teal-200"
+                        >
+                          ✓ {el}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Layer Chips */}
+                  {activeLayers.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {activeLayers.map((l) => (
+                        <span
+                          key={l.label}
+                          className="px-2 py-0.5 rounded bg-surface-subtle border border-line text-[10px] font-mono text-accent-text"
+                        >
+                          {l.label}
+                          {typeof l.count === 'number' ? ` · ${l.count}` : ''}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Collapsible Pro Tuning Sliders */}
+                  {showTuning && (
+                    <div className="rounded-lg border border-line bg-surface-subtle p-3 space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold text-ink">
+                          Pro Visual Tuning (Live Preview & Export)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={resetTuning}
+                          className="inline-flex items-center gap-1 text-[10px] font-semibold text-accent-text hover:underline cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          রিসেট
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-[10px]">
+                        <label className="space-y-1">
+                          <div className="flex justify-between text-ink-muted">
+                            <span>Glow / Bloom</span>
+                            <span className="font-mono text-ink">{glowBoost.toFixed(1)}×</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0.5}
+                            max={1.8}
+                            step={0.05}
+                            value={glowBoost}
+                            onChange={(e) => setGlowBoost(Number(e.target.value))}
+                            className="w-full accent-accent"
+                          />
+                        </label>
+                        <label className="space-y-1">
+                          <div className="flex justify-between text-ink-muted">
+                            <span>4K Grain</span>
+                            <span className="font-mono text-ink">{grainBoost.toFixed(1)}×</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={2.4}
+                            step={0.1}
+                            value={grainBoost}
+                            onChange={(e) => setGrainBoost(Number(e.target.value))}
+                            className="w-full accent-accent"
+                          />
+                        </label>
+                        <label className="space-y-1">
+                          <div className="flex justify-between text-ink-muted">
+                            <span>Vignette</span>
+                            <span className="font-mono text-ink">
+                              {Math.round((vignetteOverride ?? activeScene.vignetteOpacity) * 100)}%
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={0.85}
+                            step={0.02}
+                            value={vignetteOverride ?? activeScene.vignetteOpacity}
+                            onChange={(e) => setVignetteOverride(Number(e.target.value))}
+                            className="w-full accent-accent"
+                          />
+                        </label>
+                        <label className="space-y-1">
+                          <div className="flex justify-between text-ink-muted">
+                            <span>Camera Drift</span>
+                            <span className="font-mono text-ink">{zoomBoost.toFixed(1)}×</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={2.0}
+                            step={0.1}
+                            value={zoomBoost}
+                            onChange={(e) => setZoomBoost(Number(e.target.value))}
+                            className="w-full accent-accent"
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  )}
+
+                  {lastExportInfo && (
+                    <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-emerald-800 dark:text-emerald-200">
+                      <span className="font-mono">সর্বশেষ এক্সপোর্ট: {lastExportInfo}</span>
+                      <button
+                        type="button"
+                        onClick={() => handleResetWorkspace(mode === 'image')}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        {mode === 'image' ? 'ক্লিয়ার ও নতুন ইমেজ দিন' : 'ক্লিয়ার করে নতুন কাজ'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Export Info Strip */}
+          <div className="rounded-xl border border-line bg-surface/80 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
+            <span>
+              <strong className="text-ink">কেন এখন বড় ও শার্প MP4 হবে?</strong> WebCodecs H.264 ফ্রেম-বাই-ফ্রেম{' '}
+              <span className="text-emerald-700 dark:text-emerald-300 font-semibold">25 / 50 / 80 Mbps</span> কনস্ট্যান্ট বিটরেট ও অ্যান্টি-ব্যান্ডিং 4K ফিল্ম গ্রেইন ব্যবহার করা হয়েছে—একটি ফ্রেমও ড্রপ হয় না।
+            </span>
+          </div>
+        </section>
+
+        {/* RIGHT PANEL: Library / Recent Drafts */}
+        <aside className="xl:col-span-3">
+          <div className="rounded-xl border border-line bg-surface p-3.5 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-extrabold text-ink">
+                Library ({drafts.length})
+              </span>
+              {drafts.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDrafts([]);
+                    onToast('সব সেভ করা Draft মুছে ফেলা হয়েছে।', 'info');
+                  }}
+                  className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 hover:underline cursor-pointer"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+
+            <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-2.5 space-y-2.5">
+              <button
+                type="button"
+                onClick={() => setDraftsExpanded((e) => !e)}
+                className="w-full flex items-center justify-between text-xs font-bold text-amber-800 dark:text-amber-200 cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  Recent Drafts
+                  <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-[10px] font-mono">
+                    {combinedDraftCount}
+                  </span>
+                </span>
+                {draftsExpanded ? (
+                  <ChevronUp className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                )}
+              </button>
+
+              {draftsExpanded && (
+                <div className="grid grid-cols-2 gap-2 max-h-[540px] overflow-y-auto pr-0.5">
+                  {drafts.map((draft) => {
+                    const isActive = activeDraftId === draft.id;
+                    return (
+                      <div
+                        key={draft.id}
+                        className={`group relative rounded-lg overflow-hidden border bg-surface-subtle text-left transition-colors ${
+                          isActive
+                            ? 'border-accent'
+                            : 'border-line hover:border-accent/60'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleRestoreDraft(draft)}
+                          className="w-full text-left cursor-pointer"
+                        >
+                          <div className="relative aspect-video bg-black">
+                            {draft.thumbnailDataUrl && (
+                              <img
+                                src={draft.thumbnailDataUrl}
+                                alt={draft.title}
+                                className="w-full h-full object-cover"
+                              />
+                            )}
+                            <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-amber-600/90 text-[8px] font-black text-white">
+                              DRAFT
+                            </span>
+                          </div>
+                          <div className="p-1.5">
+                            <p className="text-[10px] font-bold text-ink truncate">
+                              {draft.title}
+                            </p>
+                            <p className="text-[9px] text-ink-muted">Click to restore</p>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDrafts((prev) => prev.filter((x) => x.id !== draft.id))}
+                          title="মুছুন"
+                          className="absolute top-1 right-1 p-1 rounded bg-black/75 hover:bg-rose-600 text-rose-200 hover:text-white opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer"
+                        >
+                          <Trash2 className="w-2.5 h-2.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+
+                  {STARTER_MOTION_SCENES.map((preset) => {
+                    const isActive = activeDraftId === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => handleRestorePreset(preset)}
+                        className={`rounded-lg overflow-hidden border bg-surface-subtle text-left cursor-pointer transition-colors ${
+                          isActive
+                            ? 'border-accent'
+                            : 'border-line hover:border-accent/60'
+                        }`}
+                      >
+                        <div className="relative aspect-video bg-black">
+                          {presetThumbs[preset.id] && (
+                            <img
+                              src={presetThumbs[preset.id]}
+                              alt={preset.scene.title}
+                              className="w-full h-full object-cover"
+                            />
+                          )}
+                          <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-accent/90 text-[8px] font-black text-accent-ink">
+                            PRESET
+                          </span>
+                        </div>
+                        <div className="p-1.5">
+                          <p className="text-[10px] font-bold text-ink truncate">
+                            {preset.scene.title}
+                          </p>
+                          <p className="text-[9px] text-ink-muted">Click to preview</p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}
