@@ -46,6 +46,7 @@ import { TrendingNichesTab } from './components/TrendingNichesTab';
 import { UploadZone } from './components/UploadZone';
 import { UpscaleTab } from './components/UpscaleTab';
 import { UserApiKeyPanel } from './components/UserApiKeyPanel';
+import { ApiKeyModal } from './components/ApiKeyModal';
 import { useTheme } from './hooks/useTheme';
 import { mapCategoryBetweenPlatforms, PLATFORM_PRESETS } from './data/presets';
 import {
@@ -167,6 +168,7 @@ export default function App() {
   const [proModalOpen, setProModalOpen] = useState(false);
   const [proInitialPlan, setProInitialPlan] = useState<'1m' | '6m'>('1m');
   const [adminModalOpen, setAdminModalOpen] = useState(false);
+  const [apiKeyModalOpen, setApiKeyModalOpen] = useState(false);
   const [showPricing, setShowPricing] = useState(false);
   const [retryingProfile, setRetryingProfile] = useState(false);
 
@@ -1596,6 +1598,15 @@ export default function App() {
         onOpenAdminModal={() => setAdminModalOpen(true)}
         onSignOut={handleSignOut}
         onClearAll={handleClearAll}
+        hasOwnApiKey={userApiKey.trim().length >= 20}
+        onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
+      />
+      <ApiKeyModal
+        open={apiKeyModalOpen}
+        activeKey={userApiKey}
+        onClose={() => setApiKeyModalOpen(false)}
+        onKeyChange={setUserApiKey}
+        onToast={showToast}
       />
 
       {/* Retryable banner if user profile failed to load after sign-in */}

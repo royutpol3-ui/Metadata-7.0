@@ -1266,6 +1266,11 @@ export function MotionStudioTab({
             {errorMsg && (
               <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-800 dark:text-rose-200">
                 {errorMsg}
+                {!hasOwnGeminiKey && (
+                  <p className="mt-1.5 font-semibold">
+                    সমাধান: উপরের হেডারে থাকা <span className="underline">API Key</span> বাটনে ক্লিক করে নিজের ফ্রি Gemini API Key দিন।
+                  </p>
+                )}
               </div>
             )}
 
