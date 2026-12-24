@@ -2563,3 +2563,136 @@ export const STARTER_MOTION_SCENES: Array<{ id: string; scene: MotionScene; prom
     }),
   },
 ];
+
+const LOCAL_PALETTE_KEYWORDS: Array<{ re: RegExp; colors: [string, string, string] }> = [
+  { re: /\b(emerald|ramadan|eid|islamic|jade)\b/i, colors: ['#022c22', '#047857', '#fbbf24'] },
+  { re: /\b(gold|golden|luxury|champagne|amber|honey|brass)\b/i, colors: ['#120a02', '#92400e', '#fde68a'] },
+  { re: /\b(red|crimson|ruby|scarlet|valentine|love|blood)\b/i, colors: ['#1f0409', '#be123c', '#fda4af'] },
+  { re: /\b(pink|rose|magenta|sakura|cherry|blossom|pastel)\b/i, colors: ['#23071d', '#db2777', '#f9a8d4'] },
+  { re: /\b(purple|violet|lavender|indigo|synthwave|vaporwave)\b/i, colors: ['#0c0524', '#6d28d9', '#e879f9'] },
+  { re: /\b(cyan|aqua|turquoise|teal|ocean|underwater|ice|winter)\b/i, colors: ['#02131d', '#0284c7', '#5eead4'] },
+  { re: /\b(green|forest|nature|leaf|leaves|botanical|mint|lime)\b/i, colors: ['#04170c', '#15803d', '#86efac'] },
+  { re: /\b(orange|sunset|sunrise|autumn|fire|flame|warm|desert)\b/i, colors: ['#1c0b04', '#ea580c', '#fde047'] },
+  { re: /\b(blue|navy|midnight|cosmos|galaxy|space|night|cyber)\b/i, colors: ['#020617', '#1d4ed8', '#38bdf8'] },
+  { re: /\b(white|silver|minimal|minimalist|pearl|marble|clean|cream)\b/i, colors: ['#1e293b', '#64748b', '#f8fafc'] },
+  { re: /\b(black|obsidian|monochrome|noir|dark|shadow)\b/i, colors: ['#020617', '#334155', '#e2e8f0'] },
+];
+
+const LOCAL_FALLBACK_PALETTES: Array<[string, string, string]> = [
+  ['#020617', '#1d4ed8', '#38bdf8'],
+  ['#0f051d', '#7c3aed', '#f472b6'],
+  ['#021c1e', '#0d9488', '#fde68a'],
+  ['#180904', '#c2410c', '#fef08a'],
+  ['#041322', '#0369a1', '#67e8f9'],
+  ['#17071e', '#a21caf', '#fb923c'],
+];
+
+function extractPaletteFromPromptText(prompt: string, seed: number): string[] {
+  const matched: string[] = [];
+  for (const entry of LOCAL_PALETTE_KEYWORDS) {
+    if (entry.re.test(prompt)) {
+      if (matched.length === 0) {
+        matched.push(entry.colors[0], entry.colors[1], entry.colors[2]);
+      } else {
+        matched[2] = entry.colors[2];
+        break;
+      }
+    }
+  }
+  if (matched.length === 3) return matched;
+  return [...LOCAL_FALLBACK_PALETTES[Math.abs(seed) % LOCAL_FALLBACK_PALETTES.length]];
+}
+
+export function buildLocalMotionSceneFromPrompt(params: {
+  prompt: string;
+  motionStyle: MotionStyle;
+  archetypePreference?: MotionArchetype | 'auto';
+  heroSubjectPreference?: MotionHeroSubject | 'auto';
+  copySpaceSide?: CopySpaceSide | 'auto';
+  avoidArchetypes?: MotionArchetype[];
+  nonce?: number;
+  customPalette?: string[];
+}): MotionScene {
+  const cleanPrompt = params.prompt.trim();
+  const seed = Math.abs(Math.floor(params.nonce ?? hashPromptSeed(cleanPrompt))) || 4242;
+
+  let archetype: MotionArchetype =
+    params.archetypePreference && params.archetypePreference !== 'auto'
+      ? params.archetypePreference
+      : detectArchetypeFromText(cleanPrompt, seed);
+
+  if (
+    (!params.archetypePreference || params.archetypePreference === 'auto') &&
+    params.avoidArchetypes?.includes(archetype) &&
+    !/mandala|dna|tunnel|firework|rain|matrix|petal|leaf|ocean|aurora|grid|mountain|crystal|prism|ramadan|eid/.test(
+      cleanPrompt.toLowerCase()
+    )
+  ) {
+    const candidates = ALL_MOTION_ARCHETYPES.filter((a) => !params.avoidArchetypes?.includes(a));
+    if (candidates.length > 0) {
+      archetype = candidates[seed % candidates.length];
+    }
+  }
+
+  const heroSubject: MotionHeroSubject =
+    params.heroSubjectPreference && params.heroSubjectPreference !== 'auto'
+      ? params.heroSubjectPreference
+      : detectHeroSubjectFromText(cleanPrompt);
+
+  const copySpaceSide: CopySpaceSide =
+    params.copySpaceSide && params.copySpaceSide !== 'auto'
+      ? params.copySpaceSide
+      : detectCopySpaceFromText(cleanPrompt);
+
+  const palette =
+    params.customPalette && params.customPalette.length >= 2
+      ? params.customPalette.slice(0, 3)
+      : extractPaletteFromPromptText(cleanPrompt, seed);
+  const words = cleanPrompt
+    .replace(/[^\p{L}\p{N}\s-]/gu, ' ')
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 5);
+  const titleBase =
+    words.length > 0
+      ? words.map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ')
+      : ARCHETYPE_LABELS[archetype];
+  const title = titleBase.slice(0, 48);
+
+  const matchedElements: string[] = [ARCHETYPE_LABELS[archetype]];
+  if (heroSubject !== 'none') matchedElements.push(HERO_SUBJECT_LABELS[heroSubject]);
+  if (copySpaceSide !== 'none') matchedElements.push(COPY_SPACE_LABELS[copySpaceSide]);
+  matchedElements.push('Color Matched', 'Seamless 4K Loop');
+
+  const rawScene = sanitizeMotionScene(
+    {
+      title,
+      description: `Seamless 4K looping motion scene generated directly from your prompt: ${cleanPrompt.slice(0, 120)}.`,
+      archetype,
+      heroSubject,
+      copySpaceSide,
+      focalX: computeFocalXForCopySpace(copySpaceSide, 44 + (seed % 13)),
+      focalY: 46 + (seed % 9),
+      focalScale: 0.92 + ((seed % 25) / 100),
+      promptMatchScore: 86 + (seed % 9),
+      matchedElements: matchedElements.slice(0, 5),
+      seed,
+      polygonSides: 4 + (seed % 5),
+      directionAngleDeg: seed % 360,
+      backgroundAngleDeg: (seed * 7) % 360,
+      style: params.motionStyle,
+      palette,
+      vignetteOpacity: 0.34,
+      filmGrain: 0.055,
+      cameraZoom: 0.04,
+    },
+    params.motionStyle
+  );
+
+  return enrichMotionSceneFromPrompt(
+    rawScene,
+    params.archetypePreference && params.archetypePreference !== 'auto' ? '' : cleanPrompt,
+    false
+  );
+}
+

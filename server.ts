@@ -844,6 +844,32 @@ function parseJsonSafe<T>(rawText: string): T {
   return JSON.parse(cleaned) as T;
 }
 
+function extractGeminiErrorDetails(err: unknown): {
+  statusCode: number | null;
+  message: string;
+  body: string;
+  combined: string;
+} {
+  const message = err instanceof Error ? err.message : String(err);
+  const e =
+    err && typeof err === 'object'
+      ? (err as { status?: unknown; statusCode?: unknown; body?: unknown })
+      : null;
+  const rawStatus =
+    typeof e?.status === 'number'
+      ? e.status
+      : typeof e?.statusCode === 'number'
+        ? e.statusCode
+        : null;
+  const statusMatch = !rawStatus
+    ? message.match(/\b(400|401|403|404|429|500|502|503|504)\b/)
+    : null;
+  const statusCode = rawStatus ?? (statusMatch ? Number(statusMatch[1]) : null);
+  const body = typeof e?.body === 'string' ? e.body : '';
+  const combined = `${message} ${body}`.trim();
+  return { statusCode, message, body, combined };
+}
+
 function isDailyQuotaMessage(msg: string): boolean {
   return /requests per day|per day on free tier|retry in \d+h|daily quota/i.test(msg);
 }
@@ -874,14 +900,25 @@ async function callGeminiWithRetry<T>(
       return await withTimeout(fn(), timeoutMs);
     } catch (err) {
       lastError = err;
-      const msg = err instanceof Error ? err.message : String(err);
-      // Never retry daily quota exhaustion — failing fast saves 30+ seconds of wasted wait!
-      if (isDailyQuotaMessage(msg)) {
+      const details = extractGeminiErrorDetails(err);
+      // Never retry daily quota exhaustion or auth failures — fail fast!
+      if (
+        isDailyQuotaMessage(details.combined) ||
+        details.statusCode === 401 ||
+        details.statusCode === 403 ||
+        /UNAUTHENTICATED|API_KEY_INVALID|API key not valid|ACCESS_TOKEN_TYPE_UNSUPPORTED|PERMISSION_DENIED/i.test(
+          details.combined
+        )
+      ) {
         throw err;
       }
       const isRetryable =
+        details.statusCode === 500 ||
+        details.statusCode === 502 ||
+        details.statusCode === 503 ||
+        details.statusCode === 504 ||
         /500|502|503|504|overloaded|timeout|AI_REQUEST_TIMEOUT|ECONNRESET|ETIMEDOUT|fetch failed|UNAVAILABLE/i.test(
-          msg
+          details.combined
         );
       if (!isRetryable || attempt === maxAttempts) {
         throw err;
@@ -987,7 +1024,9 @@ function formatGeminiErrorMessage(
   err: unknown,
   usingUserKey: boolean
 ): { status: number; code: string; message: string } {
-  const raw = err instanceof Error ? err.message : String(err);
+  const details = extractGeminiErrorDetails(err);
+  const raw = details.message;
+  const combined = details.combined;
   if (raw === 'SERVER_API_KEY_MISSING') {
     return {
       status: 503,
@@ -1026,16 +1065,22 @@ function formatGeminiErrorMessage(
       message: 'অ্যাকাউন্ট ডাটাবেজে সাময়িক সমস্যা হয়েছে। একটু পর আবার চেষ্টা করুন।',
     };
   }
-  if (/API_KEY_INVALID|API key not valid|403|PERMISSION_DENIED/i.test(raw)) {
+  if (
+    details.statusCode === 401 ||
+    details.statusCode === 403 ||
+    /401|UNAUTHENTICATED|ACCESS_TOKEN_TYPE_UNSUPPORTED|API_KEY_INVALID|API key not valid|403|PERMISSION_DENIED/i.test(
+      combined
+    )
+  ) {
     return {
       status: 401,
       code: 'API_KEY_INVALID',
       message: usingUserKey
-        ? 'আপনার দেওয়া Google API Key টি সঠিক নয় বা বন্ধ আছে। নতুন Key দিয়ে চেষ্টা করুন।'
-        : 'সার্ভারের AI কনফিগারেশনে সমস্যা হয়েছে। নিজের Google API Key ব্যবহার করুন।',
+        ? 'আপনার দেওয়া Google API Key টি সঠিক নয় বা বন্ধ আছে। নতুন সঠিক Key দিয়ে আবার চেষ্টা করুন।'
+        : 'সার্ভারের Google API Key টি সঠিক নয় বা মেয়াদোত্তীর্ণ হয়েছে। Settings > Secrets (বা Vercel Environment Variables)-এ সঠিক GEMINI_API_KEY দিন, অথবা উপরের "নিজের Google API Key" অপশনে নিজের Key ব্যবহার করুন।',
     };
   }
-  if (isDailyQuotaMessage(raw)) {
+  if (isDailyQuotaMessage(combined)) {
     return {
       status: 429,
       code: 'DAILY_QUOTA_EXCEEDED',
@@ -1044,24 +1089,31 @@ function formatGeminiErrorMessage(
         : 'সার্ভারের আজকের ফ্রি AI লিমিট শেষ হয়ে গেছে! উপরের "নিজের Google API Key" অপশনে নিজের Key দিন।',
     };
   }
-  if (/429|RESOURCE_EXHAUSTED/i.test(raw)) {
+  if (details.statusCode === 429 || /429|RESOURCE_EXHAUSTED/i.test(combined)) {
     return {
       status: 429,
       code: 'RATE_LIMIT',
       message: 'একসাথে অনেক রিকোয়েস্ট গেছে। কয়েক সেকেন্ড পরে আবার চেষ্টা করুন।',
     };
   }
-  if (/AI_REQUEST_TIMEOUT|timeout|ETIMEDOUT/i.test(raw)) {
+  if (/AI_REQUEST_TIMEOUT|timeout|ETIMEDOUT/i.test(combined)) {
     return {
       status: 504,
       code: 'TIMEOUT',
       message: 'AI সার্ভার থেকে উত্তর আসতে দেরি হয়েছে। আবার চেষ্টা করুন।',
     };
   }
+  const cleanMsg = raw
+    .replace(/:\s*\{"httpMeta"[\s\S]*$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 120);
   return {
     status: 502,
     code: 'AI_ERROR',
-    message: `AI প্রসেসিংয়ে সমস্যা হয়েছে (${raw.slice(0, 120)})। আবার চেষ্টা করুন।`,
+    message: cleanMsg
+      ? `AI প্রসেসিংয়ে সমস্যা হয়েছে (${cleanMsg})। আবার চেষ্টা করুন।`
+      : 'AI প্রসেসিংয়ে সমস্যা হয়েছে। আবার চেষ্টা করুন।',
   };
 }
 

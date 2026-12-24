@@ -184,6 +184,7 @@ export function PromptTab({
         try {
           const result = await generateAiPrompt({
             imageBlob: target.blob,
+            filename: target.filename,
             aspectRatio,
             detailLevel,
             userApiKey,

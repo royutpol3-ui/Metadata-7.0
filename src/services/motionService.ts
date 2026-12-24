@@ -43,6 +43,17 @@ export interface GenerateMotionSceneParams {
   userApiKey?: string;
 }
 
+export class MotionApiError extends Error {
+  status: number;
+  code: string;
+  constructor(message: string, status: number, code: string) {
+    super(message);
+    this.name = 'MotionApiError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
 export async function generateMotionScene(
   params: GenerateMotionSceneParams
 ): Promise<{ scene: MotionScene; quota: QuotaUpdate | null }> {
@@ -100,7 +111,11 @@ export async function generateMotionScene(
     );
   }
   if (!res.ok || !data.scene) {
-    throw new Error(data.message || `মোশন তৈরি করা যায়নি (HTTP ${res.status})।`);
+    throw new MotionApiError(
+      data.message || `মোশন তৈরি করা যায়নি (HTTP ${res.status})।`,
+      res.status,
+      data.code || 'MOTION_API_ERROR'
+    );
   }
 
   const sanitized = sanitizeMotionScene(data.scene, params.motionStyle);

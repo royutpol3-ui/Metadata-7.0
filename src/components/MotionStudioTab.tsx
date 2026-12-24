@@ -31,16 +31,19 @@ import {
   generateMotionScene,
   loadMotionDrafts,
   loadMotionFingerprints,
+  MotionApiError,
   saveMotionDrafts,
   saveMotionFingerprint,
   slugifyMotionTitle,
   supportsWebCodecsH264,
 } from '../services/motionService';
 import { downloadBlob } from '../utils/jpegMetadata';
+import { analyzeImageVisuals } from '../utils/localFallback';
 import {
   ALL_HERO_SUBJECTS,
   ALL_MOTION_ARCHETYPES,
   ARCHETYPE_LABELS,
+  buildLocalMotionSceneFromPrompt,
   COPY_SPACE_LABELS,
   type CopySpaceSide,
   countActiveSceneLayers,
@@ -471,26 +474,63 @@ export function MotionStudioTab({
       const recentTitles = drafts.slice(0, 4).map((d) => d.title);
 
       if (batchMode === 'single') {
+        const nonce = Math.floor(Math.random() * 89999) + 1000;
         setGeneratingLabel(
           mode === 'image' ? 'ইমেজ থেকে ভিন্ন 4K সিন তৈরি হচ্ছে...' : 'প্রম্পট থেকে ভিন্ন 4K সিন তৈরি হচ্ছে...'
         );
-        const { scene, quota } = await generateMotionScene({
-          mode,
-          visualMatch,
-          motionStyle,
-          archetypePreference,
-          heroSubjectPreference,
-          copySpaceSide: copySpacePreference,
-          avoidArchetypes,
-          recentTitles,
-          nonce: Math.floor(Math.random() * 89999) + 1000,
-          prompt: prompt.trim(),
-          notes: notes.trim(),
-          imageBase64: mode === 'image' ? refFileInfo?.base64 : undefined,
-          mimeType: mode === 'image' ? refFileInfo?.mimeType : undefined,
-          userApiKey,
-        });
-        if (quota) onQuotaUpdate(quota);
+        let scene: MotionScene;
+        let usedLocalFallback = false;
+        try {
+          const result = await generateMotionScene({
+            mode,
+            visualMatch,
+            motionStyle,
+            archetypePreference,
+            heroSubjectPreference,
+            copySpaceSide: copySpacePreference,
+            avoidArchetypes,
+            recentTitles,
+            nonce,
+            prompt: prompt.trim(),
+            notes: notes.trim(),
+            imageBase64: mode === 'image' ? refFileInfo?.base64 : undefined,
+            mimeType: mode === 'image' ? refFileInfo?.mimeType : undefined,
+            userApiKey,
+          });
+          scene = result.scene;
+          if (result.quota) onQuotaUpdate(result.quota);
+        } catch (aiErr) {
+          if (
+            aiErr instanceof MotionApiError &&
+            (aiErr.code === 'API_KEY_INVALID' ||
+              aiErr.code === 'SERVER_KEY_MISSING' ||
+              aiErr.status === 404)
+          ) {
+            let customPalette: string[] | undefined;
+            if (mode === 'image' && refFileInfo?.dataUrl) {
+              const refBlob = await (await fetch(refFileInfo.dataUrl)).blob();
+              const visual = await analyzeImageVisuals(refBlob);
+              customPalette = visual.dominantHexes;
+            }
+            scene = buildLocalMotionSceneFromPrompt({
+              prompt:
+                prompt.trim() ||
+                refFileInfo?.name?.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ') ||
+                'ambient luxury motion background',
+              motionStyle,
+              archetypePreference,
+              heroSubjectPreference:
+                mode === 'image' && visualMatch === 'exact' ? 'none' : heroSubjectPreference,
+              copySpaceSide: copySpacePreference,
+              avoidArchetypes,
+              nonce,
+              customPalette,
+            });
+            usedLocalFallback = true;
+          } else {
+            throw aiErr;
+          }
+        }
         const useRefImg = mode === 'image' && visualMatch === 'exact' ? refHtmlImage : null;
         setActiveScene(scene);
         setActiveVisualMatch(mode === 'image' ? visualMatch : 'remix');
@@ -508,7 +548,12 @@ export function MotionStudioTab({
           refImg: useRefImg,
         });
         setActiveDraftId(draft.id);
-        onToast(`"${scene.title}" (${ARCHETYPE_LABELS[scene.archetype]}) তৈরি হয়েছে!`, 'success');
+        onToast(
+          usedLocalFallback
+            ? `"${scene.title}" লোকাল 4K ইঞ্জিনে তৈরি হয়েছে (API ছাড়াই চালু)!`
+            : `"${scene.title}" (${ARCHETYPE_LABELS[scene.archetype]}) তৈরি হয়েছে!`,
+          usedLocalFallback ? 'info' : 'success'
+        );
       } else {
         const tasks: Array<{ prompt: string; variationHint: string }> =
           mode === 'text'
@@ -530,30 +575,90 @@ export function MotionStudioTab({
 
         let lastScene: MotionScene | null = null;
         let lastDraftId: string | null = null;
+        let usedLocalFallback = false;
         const useRefImg = mode === 'image' && visualMatch === 'exact' ? refHtmlImage : null;
         const batchAvoid: MotionArchetype[] = [...avoidArchetypes];
         const batchTitles: string[] = [...recentTitles];
 
         for (let i = 0; i < tasks.length; i++) {
+          const nonce = Math.floor(Math.random() * 89999) + 1000 + i * 777;
           setGeneratingLabel(`বাল্ক জেনারেশন চলছে (${i + 1}/${tasks.length})...`);
-          const { scene, quota } = await generateMotionScene({
-            mode,
-            visualMatch,
-            motionStyle,
-            archetypePreference,
-            heroSubjectPreference,
-            copySpaceSide: copySpacePreference,
-            avoidArchetypes: batchAvoid.slice(-4),
-            recentTitles: batchTitles.slice(-4),
-            nonce: Math.floor(Math.random() * 89999) + 1000 + i * 777,
-            prompt: tasks[i].prompt,
-            notes: notes.trim(),
-            imageBase64: mode === 'image' ? refFileInfo?.base64 : undefined,
-            mimeType: mode === 'image' ? refFileInfo?.mimeType : undefined,
-            variationHint: tasks[i].variationHint,
-            userApiKey,
-          });
-          if (quota) onQuotaUpdate(quota);
+          let scene: MotionScene;
+          if (usedLocalFallback) {
+            let customPalette: string[] | undefined;
+            if (mode === 'image' && refFileInfo?.dataUrl) {
+              const refBlob = await (await fetch(refFileInfo.dataUrl)).blob();
+              const visual = await analyzeImageVisuals(refBlob);
+              customPalette = visual.dominantHexes;
+            }
+            scene = buildLocalMotionSceneFromPrompt({
+              prompt:
+                tasks[i].prompt ||
+                refFileInfo?.name?.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ') ||
+                'ambient luxury motion background',
+              motionStyle,
+              archetypePreference,
+              heroSubjectPreference:
+                mode === 'image' && visualMatch === 'exact' ? 'none' : heroSubjectPreference,
+              copySpaceSide: copySpacePreference,
+              avoidArchetypes: batchAvoid.slice(-4),
+              nonce,
+              customPalette,
+            });
+          } else {
+            try {
+              const result = await generateMotionScene({
+                mode,
+                visualMatch,
+                motionStyle,
+                archetypePreference,
+                heroSubjectPreference,
+                copySpaceSide: copySpacePreference,
+                avoidArchetypes: batchAvoid.slice(-4),
+                recentTitles: batchTitles.slice(-4),
+                nonce,
+                prompt: tasks[i].prompt,
+                notes: notes.trim(),
+                imageBase64: mode === 'image' ? refFileInfo?.base64 : undefined,
+                mimeType: mode === 'image' ? refFileInfo?.mimeType : undefined,
+                variationHint: tasks[i].variationHint,
+                userApiKey,
+              });
+              scene = result.scene;
+              if (result.quota) onQuotaUpdate(result.quota);
+            } catch (aiErr) {
+              if (
+                aiErr instanceof MotionApiError &&
+                (aiErr.code === 'API_KEY_INVALID' ||
+                  aiErr.code === 'SERVER_KEY_MISSING' ||
+                  aiErr.status === 404)
+              ) {
+                usedLocalFallback = true;
+                let customPalette: string[] | undefined;
+                if (mode === 'image' && refFileInfo?.dataUrl) {
+                  const refBlob = await (await fetch(refFileInfo.dataUrl)).blob();
+                  const visual = await analyzeImageVisuals(refBlob);
+                  customPalette = visual.dominantHexes;
+                }
+                scene = buildLocalMotionSceneFromPrompt({
+                  prompt:
+                    tasks[i].prompt ||
+                    refFileInfo?.name?.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ') ||
+                    'ambient luxury motion background',
+                  motionStyle,
+                  archetypePreference,
+                  heroSubjectPreference:
+                    mode === 'image' && visualMatch === 'exact' ? 'none' : heroSubjectPreference,
+                  copySpaceSide: copySpacePreference,
+                  avoidArchetypes: batchAvoid.slice(-4),
+                  nonce,
+                  customPalette,
+                });
+              } else {
+                throw aiErr;
+              }
+            }
+          }
           batchAvoid.push(scene.archetype);
           batchTitles.push(scene.title);
           const draft = pushDraft(scene, {
@@ -576,7 +681,12 @@ export function MotionStudioTab({
           phaseRef.current = 0;
           setProgress(0);
           resetTuning();
-          onToast(`${tasks.length}টি 4K মোশন লুপ Recent Drafts-এ সেভ হয়েছে!`, 'success');
+          onToast(
+            usedLocalFallback
+              ? `${tasks.length}টি 4K মোশন লুপ লোকাল ইঞ্জিনে তৈরি হয়ে সেভ হয়েছে!`
+              : `${tasks.length}টি 4K মোশন লুপ Recent Drafts-এ সেভ হয়েছে!`,
+            usedLocalFallback ? 'info' : 'success'
+          );
         }
       }
     } catch (err) {

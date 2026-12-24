@@ -102980,6 +102980,16 @@ function parseJsonSafe(rawText) {
   const cleaned = rawText.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
   return JSON.parse(cleaned);
 }
+function extractGeminiErrorDetails(err) {
+  const message = err instanceof Error ? err.message : String(err);
+  const e = err && typeof err === "object" ? err : null;
+  const rawStatus = typeof e?.status === "number" ? e.status : typeof e?.statusCode === "number" ? e.statusCode : null;
+  const statusMatch = !rawStatus ? message.match(/\b(400|401|403|404|429|500|502|503|504)\b/) : null;
+  const statusCode = rawStatus ?? (statusMatch ? Number(statusMatch[1]) : null);
+  const body = typeof e?.body === "string" ? e.body : "";
+  const combined = `${message} ${body}`.trim();
+  return { statusCode, message, body, combined };
+}
 function isDailyQuotaMessage(msg) {
   return /requests per day|per day on free tier|retry in \d+h|daily quota/i.test(msg);
 }
@@ -103005,12 +103015,14 @@ async function callGeminiWithRetry(fn, opts) {
       return await withTimeout(fn(), timeoutMs);
     } catch (err) {
       lastError = err;
-      const msg = err instanceof Error ? err.message : String(err);
-      if (isDailyQuotaMessage(msg)) {
+      const details = extractGeminiErrorDetails(err);
+      if (isDailyQuotaMessage(details.combined) || details.statusCode === 401 || details.statusCode === 403 || /UNAUTHENTICATED|API_KEY_INVALID|API key not valid|ACCESS_TOKEN_TYPE_UNSUPPORTED|PERMISSION_DENIED/i.test(
+        details.combined
+      )) {
         throw err;
       }
-      const isRetryable = /500|502|503|504|overloaded|timeout|AI_REQUEST_TIMEOUT|ECONNRESET|ETIMEDOUT|fetch failed|UNAVAILABLE/i.test(
-        msg
+      const isRetryable = details.statusCode === 500 || details.statusCode === 502 || details.statusCode === 503 || details.statusCode === 504 || /500|502|503|504|overloaded|timeout|AI_REQUEST_TIMEOUT|ECONNRESET|ETIMEDOUT|fetch failed|UNAVAILABLE/i.test(
+        details.combined
       );
       if (!isRetryable || attempt === maxAttempts) {
         throw err;
@@ -103078,7 +103090,9 @@ function normalizeMetadata(parsed, assetType, maxTitleLength, keywordCount, bann
   };
 }
 function formatGeminiErrorMessage(err, usingUserKey) {
-  const raw = err instanceof Error ? err.message : String(err);
+  const details = extractGeminiErrorDetails(err);
+  const raw = details.message;
+  const combined = details.combined;
   if (raw === "SERVER_API_KEY_MISSING") {
     return {
       status: 503,
@@ -103116,38 +103130,41 @@ function formatGeminiErrorMessage(err, usingUserKey) {
       message: "\u0985\u09CD\u09AF\u09BE\u0995\u09BE\u0989\u09A8\u09CD\u099F \u09A1\u09BE\u099F\u09BE\u09AC\u09C7\u099C\u09C7 \u09B8\u09BE\u09AE\u09DF\u09BF\u0995 \u09B8\u09AE\u09B8\u09CD\u09AF\u09BE \u09B9\u09DF\u09C7\u099B\u09C7\u0964 \u098F\u0995\u099F\u09C1 \u09AA\u09B0 \u0986\u09AC\u09BE\u09B0 \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09C1\u09A8\u0964"
     };
   }
-  if (/API_KEY_INVALID|API key not valid|403|PERMISSION_DENIED/i.test(raw)) {
+  if (details.statusCode === 401 || details.statusCode === 403 || /401|UNAUTHENTICATED|ACCESS_TOKEN_TYPE_UNSUPPORTED|API_KEY_INVALID|API key not valid|403|PERMISSION_DENIED/i.test(
+    combined
+  )) {
     return {
       status: 401,
       code: "API_KEY_INVALID",
-      message: usingUserKey ? "\u0986\u09AA\u09A8\u09BE\u09B0 \u09A6\u09C7\u0993\u09DF\u09BE Google API Key \u099F\u09BF \u09B8\u09A0\u09BF\u0995 \u09A8\u09DF \u09AC\u09BE \u09AC\u09A8\u09CD\u09A7 \u0986\u099B\u09C7\u0964 \u09A8\u09A4\u09C1\u09A8 Key \u09A6\u09BF\u09DF\u09C7 \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09C1\u09A8\u0964" : "\u09B8\u09BE\u09B0\u09CD\u09AD\u09BE\u09B0\u09C7\u09B0 AI \u0995\u09A8\u09AB\u09BF\u0997\u09BE\u09B0\u09C7\u09B6\u09A8\u09C7 \u09B8\u09AE\u09B8\u09CD\u09AF\u09BE \u09B9\u09DF\u09C7\u099B\u09C7\u0964 \u09A8\u09BF\u099C\u09C7\u09B0 Google API Key \u09AC\u09CD\u09AF\u09AC\u09B9\u09BE\u09B0 \u0995\u09B0\u09C1\u09A8\u0964"
+      message: usingUserKey ? "\u0986\u09AA\u09A8\u09BE\u09B0 \u09A6\u09C7\u0993\u09DF\u09BE Google API Key \u099F\u09BF \u09B8\u09A0\u09BF\u0995 \u09A8\u09DF \u09AC\u09BE \u09AC\u09A8\u09CD\u09A7 \u0986\u099B\u09C7\u0964 \u09A8\u09A4\u09C1\u09A8 \u09B8\u09A0\u09BF\u0995 Key \u09A6\u09BF\u09DF\u09C7 \u0986\u09AC\u09BE\u09B0 \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09C1\u09A8\u0964" : '\u09B8\u09BE\u09B0\u09CD\u09AD\u09BE\u09B0\u09C7\u09B0 Google API Key \u099F\u09BF \u09B8\u09A0\u09BF\u0995 \u09A8\u09DF \u09AC\u09BE \u09AE\u09C7\u09DF\u09BE\u09A6\u09CB\u09A4\u09CD\u09A4\u09C0\u09B0\u09CD\u09A3 \u09B9\u09DF\u09C7\u099B\u09C7\u0964 Settings > Secrets (\u09AC\u09BE Vercel Environment Variables)-\u098F \u09B8\u09A0\u09BF\u0995 GEMINI_API_KEY \u09A6\u09BF\u09A8, \u0985\u09A5\u09AC\u09BE \u0989\u09AA\u09B0\u09C7\u09B0 "\u09A8\u09BF\u099C\u09C7\u09B0 Google API Key" \u0985\u09AA\u09B6\u09A8\u09C7 \u09A8\u09BF\u099C\u09C7\u09B0 Key \u09AC\u09CD\u09AF\u09AC\u09B9\u09BE\u09B0 \u0995\u09B0\u09C1\u09A8\u0964'
     };
   }
-  if (isDailyQuotaMessage(raw)) {
+  if (isDailyQuotaMessage(combined)) {
     return {
       status: 429,
       code: "DAILY_QUOTA_EXCEEDED",
       message: usingUserKey ? "\u0986\u09AA\u09A8\u09BE\u09B0 Google API Key-\u098F\u09B0 \u0986\u099C\u0995\u09C7\u09B0 \u09AB\u09CD\u09B0\u09BF \u09B2\u09BF\u09AE\u09BF\u099F \u09B6\u09C7\u09B7 \u09B9\u09DF\u09C7\u099B\u09C7\u0964 \u0985\u09A8\u09CD\u09AF Key \u0985\u09A5\u09AC\u09BE \u09AA\u09C7\u0987\u09A1 Key \u09A6\u09BF\u09A8\u0964" : '\u09B8\u09BE\u09B0\u09CD\u09AD\u09BE\u09B0\u09C7\u09B0 \u0986\u099C\u0995\u09C7\u09B0 \u09AB\u09CD\u09B0\u09BF AI \u09B2\u09BF\u09AE\u09BF\u099F \u09B6\u09C7\u09B7 \u09B9\u09DF\u09C7 \u0997\u09C7\u099B\u09C7! \u0989\u09AA\u09B0\u09C7\u09B0 "\u09A8\u09BF\u099C\u09C7\u09B0 Google API Key" \u0985\u09AA\u09B6\u09A8\u09C7 \u09A8\u09BF\u099C\u09C7\u09B0 Key \u09A6\u09BF\u09A8\u0964'
     };
   }
-  if (/429|RESOURCE_EXHAUSTED/i.test(raw)) {
+  if (details.statusCode === 429 || /429|RESOURCE_EXHAUSTED/i.test(combined)) {
     return {
       status: 429,
       code: "RATE_LIMIT",
       message: "\u098F\u0995\u09B8\u09BE\u09A5\u09C7 \u0985\u09A8\u09C7\u0995 \u09B0\u09BF\u0995\u09CB\u09DF\u09C7\u09B8\u09CD\u099F \u0997\u09C7\u099B\u09C7\u0964 \u0995\u09DF\u09C7\u0995 \u09B8\u09C7\u0995\u09C7\u09A8\u09CD\u09A1 \u09AA\u09B0\u09C7 \u0986\u09AC\u09BE\u09B0 \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09C1\u09A8\u0964"
     };
   }
-  if (/AI_REQUEST_TIMEOUT|timeout|ETIMEDOUT/i.test(raw)) {
+  if (/AI_REQUEST_TIMEOUT|timeout|ETIMEDOUT/i.test(combined)) {
     return {
       status: 504,
       code: "TIMEOUT",
       message: "AI \u09B8\u09BE\u09B0\u09CD\u09AD\u09BE\u09B0 \u09A5\u09C7\u0995\u09C7 \u0989\u09A4\u09CD\u09A4\u09B0 \u0986\u09B8\u09A4\u09C7 \u09A6\u09C7\u09B0\u09BF \u09B9\u09DF\u09C7\u099B\u09C7\u0964 \u0986\u09AC\u09BE\u09B0 \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09C1\u09A8\u0964"
     };
   }
+  const cleanMsg = raw.replace(/:\s*\{"httpMeta"[\s\S]*$/i, "").replace(/\s+/g, " ").trim().slice(0, 120);
   return {
     status: 502,
     code: "AI_ERROR",
-    message: `AI \u09AA\u09CD\u09B0\u09B8\u09C7\u09B8\u09BF\u0982\u09DF\u09C7 \u09B8\u09AE\u09B8\u09CD\u09AF\u09BE \u09B9\u09DF\u09C7\u099B\u09C7 (${raw.slice(0, 120)})\u0964 \u0986\u09AC\u09BE\u09B0 \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09C1\u09A8\u0964`
+    message: cleanMsg ? `AI \u09AA\u09CD\u09B0\u09B8\u09C7\u09B8\u09BF\u0982\u09DF\u09C7 \u09B8\u09AE\u09B8\u09CD\u09AF\u09BE \u09B9\u09DF\u09C7\u099B\u09C7 (${cleanMsg})\u0964 \u0986\u09AC\u09BE\u09B0 \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09C1\u09A8\u0964` : "AI \u09AA\u09CD\u09B0\u09B8\u09C7\u09B8\u09BF\u0982\u09DF\u09C7 \u09B8\u09AE\u09B8\u09CD\u09AF\u09BE \u09B9\u09DF\u09C7\u099B\u09C7\u0964 \u0986\u09AC\u09BE\u09B0 \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09C1\u09A8\u0964"
   };
 }
 var app = (0, import_express.default)();

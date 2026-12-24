@@ -12,6 +12,22 @@ import type {
   TrendWindowDays,
   TrendingNicheItem,
 } from '../utils/trendingNiches';
+import {
+  analyzeImageVisuals,
+  buildLocalNichePrompts,
+  buildLocalReversePrompts,
+  buildLocalStockMetadata,
+  buildLocalTrendingNiches,
+} from '../utils/localFallback';
+
+function isAiServerUnavailable(res: Response, payload: { code?: string }): boolean {
+  return (
+    res.status === 404 ||
+    res.status === 503 ||
+    payload.code === 'API_KEY_INVALID' ||
+    payload.code === 'SERVER_KEY_MISSING'
+  );
+}
 
 const USER_GEMINI_KEY_STORAGE = 'roy-metadata-pro:user-gemini-key:v1';
 
@@ -505,6 +521,19 @@ export async function generateAiMetadata(params: {
   }
 
   if (!res.ok || !payload.metadata) {
+    if (isAiServerUnavailable(res, payload)) {
+      const visual = await analyzeImageVisuals(params.imageBlob);
+      const localMeta = buildLocalStockMetadata({
+        visual,
+        filename: params.filename,
+        assetType: params.assetType,
+        maxTitleLength: params.maxTitleLength,
+        keywordCount: params.keywordCount,
+        styleHint: params.styleHint,
+        bannedKeywords: params.bannedKeywords,
+      });
+      return { metadata: localMeta, quota: null };
+    }
     throw new Error(payload.message || 'AI মেটাডেটা তৈরি করা যায়নি। আবার চেষ্টা করুন।');
   }
 
@@ -602,6 +631,24 @@ export async function generateAiMetadataBatch(params: {
   }
 
   if (!res.ok || !Array.isArray(payload.results)) {
+    if (isAiServerUnavailable(res, payload)) {
+      const localResults: BatchMetadataItemResult[] = await Promise.all(
+        params.items.map(async (it) => {
+          const visual = await analyzeImageVisuals(it.imageBlob);
+          const metadata = buildLocalStockMetadata({
+            visual,
+            filename: it.filename,
+            assetType: it.assetType,
+            maxTitleLength: params.maxTitleLength,
+            keywordCount: params.keywordCount,
+            styleHint: params.styleHint,
+            bannedKeywords: params.bannedKeywords,
+          });
+          return { id: it.id, ok: true, metadata };
+        })
+      );
+      return { results: localResults, quota: null };
+    }
     throw new Error(payload.message || 'ব্যাচ AI মেটাডেটা তৈরি করা যায়নি।');
   }
 
@@ -610,6 +657,7 @@ export async function generateAiMetadataBatch(params: {
 
 export async function generateAiPrompt(params: {
   imageBlob: Blob;
+  filename?: string;
   aspectRatio: string;
   detailLevel: 'detailed' | 'concise' | 'vector';
   userApiKey?: string;
@@ -649,6 +697,16 @@ export async function generateAiPrompt(params: {
   }
 
   if (!res.ok || !payload.prompts) {
+    if (isAiServerUnavailable(res, payload)) {
+      const visual = await analyzeImageVisuals(params.imageBlob);
+      const localPrompts = buildLocalReversePrompts({
+        visual,
+        filename: params.filename,
+        aspectRatio: params.aspectRatio,
+        detailLevel: params.detailLevel,
+      });
+      return { prompts: localPrompts, quota: null };
+    }
     throw new Error(payload.message || 'প্রম্পট তৈরি করা যায়নি। আবার চেষ্টা করুন।');
   }
 
@@ -703,6 +761,19 @@ export async function fetchTrendingStockNiches(params: {
   }
 
   if (!res.ok || !Array.isArray(payload.niches)) {
+    if (isAiServerUnavailable(res, payload)) {
+      const local = buildLocalTrendingNiches({
+        windowDays: params.windowDays,
+        assetFilter: params.assetFilter,
+        focusTopic: params.focusTopic,
+      });
+      return {
+        ...local,
+        sources: [],
+        cached: false,
+        quota: null,
+      };
+    }
     throw new Error(payload.message || 'ট্রেন্ডিং নিস এনালাইসিস করা যায়নি। আবার চেষ্টা করুন।');
   }
 
@@ -766,6 +837,16 @@ export async function generateNichePrompts(params: {
   }
 
   if (!res.ok || !Array.isArray(payload.prompts)) {
+    if (isAiServerUnavailable(res, payload)) {
+      const localPrompts = buildLocalNichePrompts({
+        nicheName: params.nicheName,
+        keywords: params.keywords,
+        assetType: params.assetType,
+        previousTitles: params.previousTitles,
+        variationNonce: params.variationNonce,
+      });
+      return { prompts: localPrompts, quota: null };
+    }
     throw new Error(payload.message || 'নিসের প্রম্পট তৈরি করা যায়নি। আবার চেষ্টা করুন।');
   }
 
