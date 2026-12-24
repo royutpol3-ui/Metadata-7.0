@@ -72,7 +72,14 @@ const trendAnalysisCache = new Map<
 const MAX_BATCH_SIZE = 5;
 const PORT = Number(process.env.PORT) || 3000;
 
-const firebaseConfigPath = path.resolve(__dirname, 'firebase-applet-config.json');
+const firebaseConfigCandidates = [
+  path.resolve(__dirname, 'firebase-applet-config.json'),
+  path.resolve(__dirname, '..', 'firebase-applet-config.json'),
+  path.resolve(process.cwd(), 'firebase-applet-config.json'),
+];
+const firebaseConfigPath =
+  firebaseConfigCandidates.find((candidate) => fs.existsSync(candidate)) ??
+  firebaseConfigCandidates[0];
 const firebaseConfig = JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf8')) as {
   projectId: string;
   firestoreDatabaseId: string;
@@ -2821,7 +2828,12 @@ async function startServer() {
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start server:', err);
-  process.exit(1);
-});
+export { app };
+export default app;
+
+if (!process.env.VERCEL) {
+  startServer().catch((err) => {
+    console.error('Failed to start server:', err);
+    process.exit(1);
+  });
+}

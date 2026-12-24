@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "buildCommand": "npm run build && npm run build:api",
+  "outputDirectory": "dist",
+  "functions": {
+    "api/index.mjs": {
+      "maxDuration": 60,
+      "includeFiles": "firebase-applet-config.json"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/api/(.*)",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/((?!api/|assets/|icon\\.svg|apple-touch-icon\\.png|pwa-|manifest\\.webmanifest|sw\\.js|workbox-|roy-metadata-pro\\.html).*)",
+      "destination": "/index.html"
+    }
+  ]
+}
