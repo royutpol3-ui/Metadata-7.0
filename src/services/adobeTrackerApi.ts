@@ -40,6 +40,14 @@ export interface LiveAdobeSearchResponse {
     aiCount: number;
     humanCount: number;
   };
+  meta?: {
+    requestedLimit: number;
+    rawCount: number;
+    dedupedCount: number;
+    creatorMismatchCount: number;
+    filteredOutCount: number;
+    downloadsMissingCount: number;
+  };
 }
 
 export function getSavedApifyToken(): string {

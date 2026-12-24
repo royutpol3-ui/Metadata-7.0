@@ -111,3 +111,32 @@ test('copy-space detection shifts focal X away from buyer text zone', () => {
   assert.equal(scene.copySpaceSide, 'left');
   assert.equal(scene.focalX, 71);
 });
+
+test('buildLocalMotionSceneFromPrompt produces distinct seeds, palettes, and layouts across different users', async () => {
+  const { buildLocalMotionSceneFromPrompt } = await import('./motionEngine');
+  const scenes = Array.from({ length: 12 }, (_, idx) =>
+    buildLocalMotionSceneFromPrompt({
+      prompt: 'golden luxury ambient background',
+      motionStyle: 'smooth',
+      entropySalt: `user-${idx}-session`,
+      nonce: 10000 + idx * 7919,
+    })
+  );
+
+  const uniqueSeeds = new Set(scenes.map((s) => s.seed));
+  const uniquePalettes = new Set(scenes.map((s) => s.palette.join(',')));
+  const uniqueAngles = new Set(scenes.map((s) => s.backgroundAngleDeg));
+  const uniqueVariants = new Set(scenes.map((s) => s.layoutVariant));
+  const uniqueArchetypes = new Set(scenes.map((s) => s.archetype));
+
+  assert.equal(uniqueSeeds.size, 12);
+  assert.equal(uniquePalettes.size, 12);
+  assert.ok(uniqueAngles.size >= 10);
+  assert.ok(uniqueVariants.size >= 5);
+  assert.ok(uniqueArchetypes.size >= 3);
+  for (const s of scenes) {
+    assert.ok(s.palette.length >= 4);
+    assert.ok(s.meshBlobs.length >= 2);
+    assert.ok(s.particles.length >= 1);
+  }
+});

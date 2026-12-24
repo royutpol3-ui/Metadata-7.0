@@ -205,10 +205,11 @@ export function LiveAdobeTracker({ onToast }: LiveAdobeTrackerProps) {
     async (explicitQuery?: string, explicitMode?: TrackerSearchMode) => {
       const raw = (explicitQuery ?? queryInput).trim();
       const activeMode = explicitMode ?? mode;
-      const parsed = parseAdobeTrackerQuery(raw, activeMode);
+      const safeLimit = Math.max(1, Math.min(100, filesToLoad || 20));
+      const parsed = parseAdobeTrackerQuery(raw, activeMode, { preferCreator: safeLimit > 1 });
       if (!parsed) {
         setSearchError(
-          'সঠিক Contributor ID (যেমন creator:213371976), Asset ID (যেমন 2259125823), Adobe URL বা Keyword দিন।'
+          'সঠিক Contributor ID (যেমন 213371976 বা creator:213371976), Asset ID (যেমন 2259125823), Adobe URL বা Keyword দিন।'
         );
         return;
       }
@@ -468,7 +469,7 @@ export function LiveAdobeTracker({ onToast }: LiveAdobeTrackerProps) {
               onChange={(e) => setMode(e.target.value as TrackerSearchMode)}
               className="rounded-lg border border-line bg-surface px-3 py-2.5 text-xs font-semibold text-ink md:w-40 shrink-0"
             >
-              <option value="auto">Keyword / Asset</option>
+              <option value="auto">Auto (ID / Keyword / URL)</option>
               <option value="creator">Creator ID</option>
               <option value="asset">Asset ID</option>
               <option value="url">Adobe URL</option>
@@ -480,7 +481,7 @@ export function LiveAdobeTracker({ onToast }: LiveAdobeTrackerProps) {
                 type="text"
                 value={queryInput}
                 onChange={(e) => setQueryInput(e.target.value)}
-                placeholder="যেমন: creator:213371976, 2259125823, keyword বা Adobe Stock URL..."
+                placeholder="যেমন: 213371976 (Creator ID), creator:213371976, Asset ID বা URL..."
                 className="w-full rounded-lg border border-line bg-surface pl-9 pr-28 py-2.5 text-xs sm:text-sm text-ink placeholder:text-ink-muted/60 focus:border-accent focus:outline-none"
               />
               <div className="absolute right-2 flex items-center gap-1">
@@ -765,6 +766,9 @@ export function LiveAdobeTracker({ onToast }: LiveAdobeTrackerProps) {
               <p className="text-[11px] text-ink-muted">মোট ইমেজ পাওয়া গেছে</p>
               <p className="text-2xl font-bold font-mono tabular-nums text-ink mt-1">
                 {response.summary.totalAssets}
+                {response.meta && response.meta.requestedLimit > 1 && response.meta.requestedLimit !== response.summary.totalAssets && (
+                  <span className="text-sm font-normal text-ink-muted"> / {response.meta.requestedLimit}</span>
+                )}
               </p>
               <p className="text-[10px] font-mono text-accent-text truncate mt-0.5">
                 {response.query.displayLabel}
@@ -810,6 +814,25 @@ export function LiveAdobeTracker({ onToast }: LiveAdobeTrackerProps) {
               </p>
             </div>
           </section>
+
+          {response.meta &&
+            (response.meta.creatorMismatchCount > 0 ||
+              (response.summary.totalAssets > 0 &&
+                response.meta.downloadsMissingCount === response.summary.totalAssets)) && (
+              <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-800 dark:text-amber-200 space-y-1">
+                {response.meta.creatorMismatchCount > 0 && (
+                  <p>
+                    সঠিক রিপোর্টের জন্য অন্য Creator-এর {response.meta.creatorMismatchCount}টি ভুল ফাইল বাদ দেওয়া হয়েছে।
+                  </p>
+                )}
+                {response.summary.totalAssets > 0 &&
+                  response.meta.downloadsMissingCount === response.summary.totalAssets && (
+                    <p>
+                      এই Apify Actor ({response.actorId}) ডাউনলোড সংখ্যা পাঠায়নি—তাই `N/A` দেখাচ্ছে। আসল ডাউনলোড সংখ্যার জন্য Apify API সেটিংস থেকে অন্য Actor (যেমন clearpath~adobe-stock-scraper) বাছুন।
+                    </p>
+                  )}
+              </div>
+            )}
 
           {/* Results Toolbar */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">

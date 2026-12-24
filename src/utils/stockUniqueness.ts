@@ -212,68 +212,108 @@ export function assessStockUniqueness(
 }
 
 /**
- * Mutates a MotionScene (hue shift, angle, focal position, copy space, seed, polygon sides)
- * so it remains faithful to the prompt's subject while becoming strongly distinct for stock submission.
+ * Mutates a MotionScene (hue shift, layoutVariant, camera roll, angle, focal position,
+ * copy space, seed, polygon sides) so it remains faithful to the prompt's subject while
+ * becoming strongly distinct for stock submission.
  */
-export function diversifyMotionScene(scene: MotionScene, stepNonce = Date.now()): MotionScene {
-  const hueShift = 38 + ((Math.abs(stepNonce) % 140) + 20);
-  const newSeed = Math.abs(Math.floor(scene.seed * 1.37 + (stepNonce % 7919))) % 90000 + 1000;
+export function diversifyMotionScene(
+  scene: MotionScene,
+  stepNonce = Date.now(),
+  opts?: { rotateArchetype?: boolean; avoidArchetypes?: MotionScene['archetype'][] }
+): MotionScene {
+  const safeNonce = Math.abs(Math.floor(stepNonce)) || 1;
+  const hueShift = 58 + ((safeNonce % 190) + 25);
+  const newSeed = (Math.abs(Math.floor(scene.seed * 1.37 + (safeNonce % 7919))) % 890_000) + 1000;
   const shiftedPalette = scene.palette.map((hex, i) => {
     const hsl = hexToHsl(hex);
-    // Shift hue cleanly while preserving contrast & dark/light hierarchy
-    const delta = i === 0 ? hueShift * 0.45 : hueShift;
-    return hslToHex(hsl.h + delta, Math.min(0.95, Math.max(0.25, hsl.s)), hsl.l);
+    // Shift hue decisively across stops while preserving dark/light luminance hierarchy
+    const delta = i === 0 ? hueShift * 0.55 : i === 1 ? hueShift : hueShift + ((newSeed % 55) - 27);
+    const satBoost = Math.min(0.95, Math.max(0.28, hsl.s + ((newSeed % 11) - 5) * 0.02));
+    return hslToHex(hsl.h + delta, satBoost, hsl.l);
   });
 
   const copySides = ['none', 'left', 'right'] as const;
   const currentCopy = scene.copySpaceSide || 'none';
-  const nextCopy = copySides[(copySides.indexOf(currentCopy as (typeof copySides)[number]) + 1) % copySides.length];
+  const nextCopy =
+    copySides[(copySides.indexOf(currentCopy as (typeof copySides)[number]) + 1) % copySides.length];
 
-  const focalX = nextCopy === 'left' ? 71 : nextCopy === 'right' ? 29 : 42 + (newSeed % 17);
-  const focalY = 38 + ((newSeed >> 2) % 24);
+  const focalX = nextCopy === 'left' ? 71 : nextCopy === 'right' ? 29 : 26 + (newSeed % 48);
+  const focalY = 28 + ((newSeed >> 2) % 44);
+  const nextVariant = ((scene.layoutVariant ?? 0) + 1 + (newSeed % 7)) % 8;
+  const nextRoll = (((newSeed % 28) - 14) || 5);
+  const nextHueSecondary = ((newSeed % 90) - 45);
+  const nextDepth = 2 + (newSeed % 3);
+
+  let nextArchetype = scene.archetype;
+  if (opts?.rotateArchetype) {
+    const pool: MotionScene['archetype'][] = [
+      'landscape',
+      'tunnel',
+      'rain',
+      'mandala',
+      'dna',
+      'ocean',
+      'aurora',
+      'matrix_grid',
+      'fireworks',
+      'leaves_petals',
+      'geometric',
+      'liquid_silk',
+    ];
+    const blocked = new Set<MotionScene['archetype']>([scene.archetype, ...(opts.avoidArchetypes || [])]);
+    const candidates = pool.filter((a) => !blocked.has(a));
+    if (candidates.length > 0) {
+      nextArchetype = candidates[newSeed % candidates.length];
+    }
+  }
 
   return {
     ...scene,
+    archetype: nextArchetype,
     seed: newSeed,
+    layoutVariant: nextVariant,
+    cameraRollDeg: nextRoll,
+    secondaryHueShiftDeg: nextHueSecondary,
+    depthLayers: nextDepth,
     palette: shiftedPalette,
-    backgroundAngleDeg: (scene.backgroundAngleDeg + 52 + (newSeed % 40)) % 360,
-    polygonSides: 3 + (((scene.polygonSides ?? 6) - 2 + 2) % 8),
-    directionAngleDeg: ((scene.directionAngleDeg ?? 95) + 18) % 130,
+    backgroundAngleDeg: (scene.backgroundAngleDeg + 67 + (newSeed % 83)) % 360,
+    polygonSides: 3 + (((scene.polygonSides ?? 6) - 2 + 2 + (newSeed % 5)) % 9),
+    directionAngleDeg: (((scene.directionAngleDeg ?? 95) + 42 + (newSeed % 110)) % 360) - 180,
     copySpaceSide: nextCopy,
     focalX,
     focalY,
-    focalScale: 0.85 + ((newSeed % 35) / 100),
-    filmGrain: Math.max(0.05, Math.min(0.11, scene.filmGrain + ((newSeed % 3) - 1) * 0.01)),
+    focalScale: 0.72 + ((newSeed % 58) / 100),
+    filmGrain: Math.max(0.048, Math.min(0.11, scene.filmGrain + ((newSeed % 3) - 1) * 0.01)),
     meshBlobs: scene.meshBlobs.map((b, idx) => ({
       ...b,
-      color: shiftedPalette[idx % shiftedPalette.length],
-      x: (100 - b.x + (idx * 17)) % 92 + 4,
-      y: (100 - b.y + (idx * 13)) % 88 + 6,
+      color: shiftedPalette[(idx + 1) % shiftedPalette.length],
+      x: ((100 - b.x + idx * 23 + (newSeed % 19)) % 88) + 6,
+      y: ((100 - b.y + idx * 17 + (newSeed % 17)) % 84) + 8,
       phase: (b.phase + 0.37 + idx * 0.14) % 1,
     })),
     particles: scene.particles.map((p, idx) => ({
       ...p,
-      color: shiftedPalette[(shiftedPalette.length - 1 - (idx % shiftedPalette.length))],
-      seed: newSeed + 101 + idx * 29,
+      color: shiftedPalette[shiftedPalette.length - 1 - (idx % shiftedPalette.length)],
+      seed: newSeed + 101 + idx * 47,
       driftX: p.driftX === 0 ? (newSeed % 2 === 0 ? 1 : -1) : -p.driftX,
     })),
     waves: scene.waves.map((w, idx) => ({
       ...w,
       color: shiftedPalette[(idx + 1) % shiftedPalette.length],
-      phase: (w.phase + 0.41) % 1,
-      frequency: Math.max(0.8, Math.min(4.5, w.frequency + (idx % 2 === 0 ? 0.4 : -0.3))),
+      phase: (w.phase + 0.41 + (idx * 0.13)) % 1,
+      frequency: Math.max(0.8, Math.min(4.5, w.frequency + (idx % 2 === 0 ? 0.55 : -0.4))),
     })),
     ribbons: scene.ribbons.map((r, idx) => ({
       ...r,
       colorA: shiftedPalette[(idx + 1) % shiftedPalette.length],
       colorB: shiftedPalette[(idx + 2) % shiftedPalette.length],
-      phase: (r.phase + 0.33) % 1,
+      phase: (r.phase + 0.33 + idx * 0.17) % 1,
     })),
     mountains: scene.mountains.map((m, idx) => ({
       ...m,
       color: shiftedPalette[Math.min(idx, shiftedPalette.length - 1)],
-      seed: newSeed + idx * 43,
-      peaks: 3 + ((m.peaks + 2) % 7),
+      seed: newSeed + idx * 59,
+      peaks: 3 + ((m.peaks + 2 + (newSeed % 3)) % 8),
     })),
   };
 }

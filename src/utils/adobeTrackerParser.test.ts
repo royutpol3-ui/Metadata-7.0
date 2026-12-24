@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   buildApifyActorInput,
+  filterAndValidateLiveAssets,
   formatUploadAge,
   getAdobeImageFilename,
   normalizeApifyAdobeAsset,
   parseAdobeTrackerQuery,
   sortLiveAdobeAssets,
-} from './adobeTrackerParser';
+} from './adobeTrackerParser.ts';
 
 test('parseAdobeTrackerQuery handles creator prefix and contributor URLs', () => {
   const byPrefix = parseAdobeTrackerQuery('creator:213371976');
@@ -101,7 +102,7 @@ test('buildApifyActorInput matches exact schemas for apimy, clearpath, and hyper
   assert.equal(apimyAsset.sortBy, 'newest');
   assert.equal(apimyAsset.contentType, 'photo');
   assert.equal(apimyAsset.aiGenerated, 'only');
-  assert.deepEqual(apimyAsset.startUrls, [{ url: 'https://stock.adobe.com/images/id/2259125823' }]);
+  assert.deepEqual(apimyAsset.startUrls, ['https://stock.adobe.com/images/id/2259125823']);
 
   const clearpathCreator = buildApifyActorInput({
     actorId: 'clearpath~adobe-stock-scraper',
@@ -159,4 +160,72 @@ test('normalizeApifyAdobeAsset parses Unix timestamps & getAdobeImageFilename sa
   assert.equal(getAdobeImageFilename({ id: '2259125823', title: 'Test' }, 'image/jpeg'), 'adobe-stock-2259125823.jpg');
   assert.equal(getAdobeImageFilename({ id: '../bad id!', title: 'Test' }, 'image/png'), 'adobe-stock-badid.png');
 });
+
+test('parseAdobeTrackerQuery treats bare 9-digit contributor IDs as creator when preferCreator is true', () => {
+  const creator = parseAdobeTrackerQuery('213371976', 'auto', { preferCreator: true });
+  assert.equal(creator?.kind, 'creator');
+  assert.equal(creator?.creatorId, '213371976');
+
+  // 10-digit asset ID stays asset even when preferCreator is true
+  const asset = parseAdobeTrackerQuery('2259125823', 'auto', { preferCreator: true });
+  assert.equal(asset?.kind, 'asset');
+  assert.equal(asset?.assetId, '2259125823');
+});
+
+test('normalizeApifyAdobeAsset extracts is_ai_generated, creator_url, and nested creator/stats', () => {
+  const a = normalizeApifyAdobeAsset({
+    id: '628193452',
+    title: 'Tropical beach',
+    creator_url: 'https://stock.adobe.com/contributor/204859123/sample-artist',
+    contributor: { name: 'Sample Artist' },
+    stats: { downloads: 1420, views: 38900 },
+    is_ai_generated: true,
+    upload_date: '2025-05-14',
+  });
+  assert.equal(a.creatorId, '204859123');
+  assert.equal(a.creatorName, 'Sample Artist');
+  assert.equal(a.downloads, 1420);
+  assert.equal(a.views, 38900);
+  assert.equal(a.isAi, true);
+  assert.equal(a.creationDate, '2025-05-14');
+
+  const b = normalizeApifyAdobeAsset({
+    id: '628193453',
+    creatorId: '',
+    creator_url: 'https://stock.adobe.com/contributor/213371976/jane-doe',
+    contributor: 'Jane Doe',
+  });
+  assert.equal(b.creatorId, '213371976');
+  assert.equal(b.creatorName, 'Jane Doe');
+});
+
+test('filterAndValidateLiveAssets deduplicates, removes wrong creators/errors, filters AI/type, and caps to limit', () => {
+  const parsed = parseAdobeTrackerQuery('213371976', 'creator')!;
+  const res = filterAndValidateLiveAssets(
+    [
+      { error: 'rate limit hint' },
+      { id: '1', title: 'Mine A', creatorId: '213371976', downloads: 10, type: 'photo', is_ai_generated: false },
+      { id: '1', title: 'Mine A Dup', creatorId: '213371976', downloads: 10, type: 'photo', is_ai_generated: false },
+      { id: '2', title: 'Wrong Creator', creatorId: '999999999', downloads: 5000, type: 'photo', is_ai_generated: false },
+      { id: '3', title: 'Mine B', creatorId: '213371976', downloads: 50, type: 'photo', is_ai_generated: false },
+      { id: '4', title: 'Mine AI', creatorId: '213371976', downloads: 80, type: 'photo', is_ai_generated: true },
+      { id: '5', title: 'Mine C', creatorId: '213371976', downloads: 30, type: 'photo', is_ai_generated: false },
+    ],
+    {
+      parsed,
+      sortBy: 'most_downloaded',
+      contentType: 'photo',
+      aiFilter: 'exclude',
+      limit: 2,
+    }
+  );
+  assert.equal(res.creatorMismatchCount, 1);
+  assert.equal(res.assets.length, 2);
+  assert.deepEqual(
+    res.assets.map((a) => a.id),
+    ['3', '5']
+  );
+  assert.equal(res.downloadsMissingCount, 0);
+});
+
 

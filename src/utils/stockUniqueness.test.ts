@@ -67,4 +67,9 @@ test('diversifyMotionScene changes seed, palette, background angle, and copy-spa
   assert.notEqual(mut.seed, orig.seed);
   assert.notEqual(mut.backgroundAngleDeg, orig.backgroundAngleDeg);
   assert.notDeepEqual(mut.palette, orig.palette);
+  assert.equal(typeof mut.layoutVariant, 'number');
+  assert.equal(typeof mut.cameraRollDeg, 'number');
+
+  const rotated = diversifyMotionScene(orig, 444555, { rotateArchetype: true });
+  assert.notEqual(rotated.archetype, orig.archetype);
 });

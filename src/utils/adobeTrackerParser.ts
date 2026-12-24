@@ -28,13 +28,24 @@ export interface LiveAdobeAsset {
   premium: string;
 }
 
+export interface ParseAdobeQueryOptions {
+  /**
+   * When mode is 'auto' and the user types a bare 9-digit Adobe Stock ID
+   * (typically starting with 20/21) while requesting multiple items (e.g. 20),
+   * treat it as a Contributor/Creator ID instead of a single Asset ID.
+   */
+  preferCreator?: boolean;
+}
+
 /**
  * Parses user input such as "creator:213371976", a contributor URL,
- * an Adobe Stock asset ID ("2259125823"), an asset URL, or a keyword.
+ * a bare contributor ID when preferCreator is set, an Adobe Stock asset ID
+ * ("2259125823"), an asset URL, or a keyword.
  */
 export function parseAdobeTrackerQuery(
   rawInput: string,
-  mode: TrackerSearchMode = 'auto'
+  mode: TrackerSearchMode = 'auto',
+  opts: ParseAdobeQueryOptions = {}
 ): ParsedAdobeQuery | null {
   const input = rawInput.trim();
   if (!input) return null;
@@ -83,6 +94,17 @@ export function parseAdobeTrackerQuery(
       kind: 'url',
       url: input,
       displayLabel: input.replace(/^https?:\/\/(?:www\.)?/i, '').slice(0, 48),
+    };
+  }
+
+  // Adobe Stock contributor IDs are commonly 9 digits starting with 20/21/22.
+  // When the user explicitly asks to load multiple assets (> 1) in 'auto' mode,
+  // treat that bare contributor ID as a Creator Portfolio query instead of a single Asset ID.
+  if (mode === 'auto' && opts.preferCreator && /^2[0-2]\d{7}$/.test(input)) {
+    return {
+      kind: 'creator',
+      creatorId: input,
+      displayLabel: `creator:${input}`,
     };
   }
 
@@ -144,67 +166,170 @@ function toKeywordsArray(raw: unknown): string[] {
   return [];
 }
 
+function extractNestedRecord(val: unknown): Record<string, unknown> | null {
+  return val && typeof val === 'object' && !Array.isArray(val)
+    ? (val as Record<string, unknown>)
+    : null;
+}
+
+function extractCreatorIdFromUrl(rawUrl: unknown): string {
+  const s = String(rawUrl ?? '').trim();
+  if (!s) return '';
+  const m = s.match(/contributor\/(\d{4,15})/i);
+  return m ? m[1] : '';
+}
+
+function extractAssetIdFromUrl(rawUrl: unknown): string {
+  const s = String(rawUrl ?? '').trim();
+  if (!s) return '';
+  const m = s.match(/\/(?:images|video|vectors|illustrations|templates)\/(?:[^/]+\/)?(\d{6,14})(?:[/?#]|$)/i);
+  return m ? m[1] : '';
+}
+
+function parseOptionalBoolean(val: unknown): boolean | null {
+  if (typeof val === 'boolean') return val;
+  if (typeof val === 'number') {
+    if (val === 1) return true;
+    if (val === 0) return false;
+  }
+  if (typeof val === 'string') {
+    const lower = val.trim().toLowerCase();
+    if (lower === 'true' || lower === 'yes' || lower === '1') return true;
+    if (lower === 'false' || lower === 'no' || lower === '0') return false;
+  }
+  return null;
+}
+
 /**
  * Normalizes records returned by Apify Adobe Stock scrapers (apimy, clearpath, hyperbach, etc.)
- * into a single consistent LiveAdobeAsset shape.
+ * into a single consistent LiveAdobeAsset shape without falsely masking mismatched creator IDs.
  */
-export function normalizeApifyAdobeAsset(raw: Record<string, unknown>, fallbackCreatorId = ''): LiveAdobeAsset {
-  const idRaw = raw.id ?? raw.assetId ?? raw.asset_id ?? raw.mediaId ?? raw.media_id ?? '';
-  const id = String(idRaw).trim();
+export function normalizeApifyAdobeAsset(
+  raw: Record<string, unknown>,
+  fallbackCreatorId = ''
+): LiveAdobeAsset {
+  const detailsUrlRaw = String(
+    raw.detailsUrl ?? raw.details_url ?? raw.url ?? raw.link ?? raw.assetUrl ?? ''
+  ).trim();
 
-  const title = String(raw.title ?? raw.name ?? raw.description ?? (id ? `Adobe Asset #${id}` : 'Untitled Asset')).trim();
+  const idRaw =
+    raw.id ??
+    raw.assetId ??
+    raw.asset_id ??
+    raw.mediaId ??
+    raw.media_id ??
+    extractAssetIdFromUrl(detailsUrlRaw);
+  const id = String(idRaw ?? '').trim();
+
+  const title = String(
+    raw.title ?? raw.name ?? raw.description ?? (id ? `Adobe Asset #${id}` : '')
+  ).trim();
 
   const thumbnailUrl = String(
     raw.thumbnailUrl ??
       raw.thumbnail_url ??
-      raw.thumbnail_500_url ??
       raw.thumbnail_1000_url ??
+      raw.thumbnail_500_url ??
+      raw.thumbnail_240_url ??
       raw.thumbnail ??
       raw.previewUrl ??
       raw.preview_url ??
       raw.imageUrl ??
+      raw.image_url ??
       ''
   ).trim();
 
-  const detailsUrlRaw = String(
-    raw.detailsUrl ?? raw.details_url ?? raw.url ?? raw.link ?? raw.assetUrl ?? ''
-  ).trim();
   const detailsUrl =
-    detailsUrlRaw || (id ? `https://stock.adobe.com/images/id/${encodeURIComponent(id)}` : 'https://stock.adobe.com');
+    detailsUrlRaw ||
+    (id ? `https://stock.adobe.com/images/id/${encodeURIComponent(id)}` : 'https://stock.adobe.com');
 
+  const statsObj = extractNestedRecord(raw.stats ?? raw.metrics);
   const downloads = toFiniteNumberOrNull(
-    raw.downloads ?? raw.nbDownloads ?? raw.nb_downloads ?? raw.downloadCount ?? raw.download_count
+    raw.downloads ??
+      raw.nbDownloads ??
+      raw.nb_downloads ??
+      raw.downloadCount ??
+      raw.download_count ??
+      raw.totalDownloads ??
+      raw.total_downloads ??
+      statsObj?.downloads
   );
   const views = toFiniteNumberOrNull(
-    raw.views ?? raw.nbViews ?? raw.nb_views ?? raw.viewCount ?? raw.view_count
+    raw.views ??
+      raw.nbViews ??
+      raw.nb_views ??
+      raw.viewCount ??
+      raw.view_count ??
+      raw.totalViews ??
+      raw.total_views ??
+      statsObj?.views
   );
 
-  const creatorId = String(
-    raw.creatorId ?? raw.creator_id ?? raw.authorId ?? fallbackCreatorId ?? ''
+  const creatorObj = extractNestedRecord(raw.creator ?? raw.author ?? raw.contributor);
+  const explicitCreatorId = String(
+    raw.creatorId ||
+      raw.creator_id ||
+      raw.authorId ||
+      raw.author_id ||
+      creatorObj?.id ||
+      extractCreatorIdFromUrl(raw.creator_url || raw.creatorUrl || raw.authorUrl || raw.author_url) ||
+      ''
   ).trim();
-  const creatorName = String(
-    raw.creatorName ?? raw.creator_name ?? raw.authorName ?? raw.author ?? raw.contributor ?? ''
-  ).trim();
+  const creatorId = explicitCreatorId || fallbackCreatorId.trim();
+
+  const creatorNameRaw =
+    raw.creatorName ||
+    raw.creator_name ||
+    raw.authorName ||
+    raw.author_name ||
+    creatorObj?.name ||
+    (typeof raw.author === 'string' ? raw.author : '') ||
+    (typeof raw.contributor === 'string' ? raw.contributor : '') ||
+    '';
+  const creatorName = String(creatorNameRaw).trim();
 
   const contentTypeRaw = String(
-    raw.contentType ?? raw.content_type ?? raw.mediaType ?? raw.media_type ?? raw.assetType ?? raw.type ?? 'Image'
+    raw.contentType ??
+      raw.content_type ??
+      raw.mediaType ??
+      raw.media_type ??
+      raw.assetType ??
+      raw.type ??
+      'Image'
   ).trim();
 
+  const isAiCandidates = [
+    raw.is_ai_generated,
+    raw.isAiGenerated,
+    raw.ai_generated,
+    raw.is_ai,
+    raw.isGenerativeAI,
+    raw.isGenerativeAi,
+    raw.is_gentech,
+    raw.isAI,
+    raw.aiGenerated,
+    raw.generativeAI,
+  ];
   let isAi: boolean | null = null;
-  if (typeof raw.isGenerativeAI === 'boolean') isAi = raw.isGenerativeAI;
-  else if (typeof raw.isGenerativeAi === 'boolean') isAi = raw.isGenerativeAi;
-  else if (typeof raw.is_gentech === 'boolean') isAi = raw.is_gentech;
-  else if (typeof raw.isAI === 'boolean') isAi = raw.isAI;
-  else if (typeof raw.aiGenerated === 'boolean') isAi = raw.aiGenerated;
+  for (const candidate of isAiCandidates) {
+    const parsedBool = parseOptionalBoolean(candidate);
+    if (parsedBool !== null) {
+      isAi = parsedBool;
+      break;
+    }
+  }
 
   const rawDateCandidate =
     raw.createdAt ??
+    raw.created_at ??
     raw.creation_date ??
     raw.creationDate ??
     raw.uploadDate ??
     raw.upload_date ??
     raw.publishedAt ??
+    raw.published_at ??
     raw.publishDate ??
+    raw.releaseDate ??
     raw.date_created ??
     raw.date ??
     '';
@@ -387,10 +512,129 @@ export function buildApifyActorInput(opts: ApifyInputOptions): Record<string, un
   if (parsed.kind === 'creator' && parsed.creatorId) {
     input.creatorIds = [parsed.creatorId];
   } else if ((parsed.kind === 'asset' || parsed.kind === 'url') && parsed.url) {
-    input.startUrls = [{ url: parsed.url }];
+    input.startUrls = [parsed.url];
   } else if (parsed.keyword) {
     input.searchQueries = [parsed.keyword];
   }
   return input;
+}
+
+export interface ValidateAssetsOptions {
+  parsed: ParsedAdobeQuery;
+  sortBy: TrackerSortBy;
+  contentType: TrackerContentType;
+  aiFilter: TrackerAiFilter;
+  limit: number;
+}
+
+export interface ValidatedAssetsResult {
+  assets: LiveAdobeAsset[];
+  rawCount: number;
+  dedupedCount: number;
+  creatorMismatchCount: number;
+  filteredOutCount: number;
+  downloadsMissingCount: number;
+}
+
+function matchesContentTypeFilter(assetTypeRaw: string, filter: TrackerContentType): boolean {
+  if (filter === 'all') return true;
+  const t = assetTypeRaw.toLowerCase();
+  if (!t || t === 'image' || t === 'all') return true;
+  if (filter === 'photo') return /photo|image/.test(t) && !/vector|illustration|video|template/.test(t);
+  if (filter === 'vector') return /vector|eps|svg/.test(t);
+  if (filter === 'illustration') return /illustrat|drawing|art/.test(t);
+  if (filter === 'video') return /video|footage|clip|motion/.test(t);
+  if (filter === 'template') return /template|psd|mockup/.test(t);
+  return true;
+}
+
+/**
+ * Normalizes raw Apify dataset items into clean, deduplicated, creator-verified,
+ * filter-compliant, strictly limit-capped LiveAdobeAsset records.
+ */
+export function filterAndValidateLiveAssets(
+  rawItems: unknown[],
+  opts: ValidateAssetsOptions
+): ValidatedAssetsResult {
+  const maxItems =
+    opts.parsed.kind === 'asset' ? 1 : Math.max(1, Math.min(100, Math.floor(opts.limit || 20)));
+  const rawRecords = rawItems.filter(
+    (item): item is Record<string, unknown> => Boolean(item && typeof item === 'object' && !Array.isArray(item))
+  );
+  const rawCount = rawRecords.length;
+
+  const seenIds = new Set<string>();
+  const deduped: LiveAdobeAsset[] = [];
+  let creatorMismatchCount = 0;
+  let filteredOutCount = 0;
+
+  for (const record of rawRecords) {
+    // Skip Apify error/info placeholder rows (e.g. { error: "No results" })
+    if (record.error && !record.id && !record.assetId && !record.asset_id) {
+      filteredOutCount += 1;
+      continue;
+    }
+
+    // Do NOT pass fallbackCreatorId before checking explicit creator match!
+    const normalized = normalizeApifyAdobeAsset(record, '');
+    if (!normalized.id && !normalized.thumbnailUrl) {
+      filteredOutCount += 1;
+      continue;
+    }
+
+    const dedupeKey = normalized.id || normalized.thumbnailUrl;
+    if (seenIds.has(dedupeKey)) {
+      filteredOutCount += 1;
+      continue;
+    }
+    seenIds.add(dedupeKey);
+
+    if (opts.parsed.kind === 'creator' && opts.parsed.creatorId) {
+      if (normalized.creatorId && normalized.creatorId !== opts.parsed.creatorId) {
+        creatorMismatchCount += 1;
+        filteredOutCount += 1;
+        continue;
+      }
+      if (!normalized.creatorId) {
+        normalized.creatorId = opts.parsed.creatorId;
+      }
+    }
+
+    if (opts.parsed.kind === 'asset' && opts.parsed.assetId && normalized.id) {
+      if (normalized.id !== opts.parsed.assetId) {
+        filteredOutCount += 1;
+        continue;
+      }
+    }
+
+    if (!matchesContentTypeFilter(normalized.contentType, opts.contentType)) {
+      filteredOutCount += 1;
+      continue;
+    }
+
+    if (opts.aiFilter === 'only' && normalized.isAi === false) {
+      filteredOutCount += 1;
+      continue;
+    }
+    if (opts.aiFilter === 'exclude' && normalized.isAi === true) {
+      filteredOutCount += 1;
+      continue;
+    }
+
+    deduped.push(normalized);
+  }
+
+  const sorted = sortLiveAdobeAssets(deduped, opts.sortBy);
+  const assets = sorted.slice(0, maxItems);
+  const downloadsMissingCount = assets.filter((a) => a.downloads === null).length;
+
+  return {
+    assets,
+    rawCount,
+    dedupedCount: deduped.length,
+    creatorMismatchCount,
+    filteredOutCount,
+    downloadsMissingCount,
+  };
 }
 

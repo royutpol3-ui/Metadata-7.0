@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express, { type Request, type Response, type NextFunction } from 'express';
+import crypto from 'node:crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -8,9 +9,8 @@ import { initializeApp, getApps, getApp } from 'firebase-admin/app';
 import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
 import {
   buildApifyActorInput,
-  normalizeApifyAdobeAsset,
+  filterAndValidateLiveAssets,
   parseAdobeTrackerQuery,
-  sortLiveAdobeAssets,
   type TrackerAiFilter,
   type TrackerContentType,
   type TrackerSearchMode,
@@ -1782,8 +1782,15 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
     const recentTitles = Array.isArray(body.recentTitles)
       ? body.recentTitles.filter((t): t is string => typeof t === 'string').slice(0, 6)
       : [];
+    const userSaltRaw = `${req.authUser?.uid || 'anon'}:${Date.now()}:${crypto.randomBytes(4).toString('hex')}`;
+    let userHash = 2166136261;
+    for (let i = 0; i < userSaltRaw.length; i++) {
+      userHash ^= userSaltRaw.charCodeAt(i);
+      userHash = Math.imul(userHash, 16777619);
+    }
+    const clientNonce = Math.abs(Math.floor(Number(body.nonce) || 0));
     const creativeSeed =
-      Math.abs(Math.floor(Number(body.nonce) || Math.floor(Math.random() * 89999) + 1000)) || 4242;
+      (Math.abs(userHash ^ Math.imul(clientNonce || 1337, 2654435761)) % 899_000) + 1000;
     const prompt = String(body.prompt || '').trim().slice(0, 600);
     const notes = String(body.notes || '').trim().slice(0, 300);
     const variationHint = String(body.variationHint || '').trim().slice(0, 120);
@@ -1829,8 +1836,8 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
       recentTitles.length > 0
         ? `ANTI-SIMILAR RULE: Do NOT reuse similar titles, palettes, or angles from: ${recentTitles.join(' | ')}.`
         : '',
-      `Creative uniqueness seed: ${creativeSeed}. Vary backgroundAngleDeg, polygonSides (3-12), directionAngleDeg, focalX (20-80), focalY (30-70), and focalScale (0.7-1.35).`,
-      'COLOR FIDELITY RULE: Extract the EXACT colors named in the prompt (e.g., if user asks for emerald green & gold, red & black, pastel pink, navy & cyan, white minimalist — palette MUST faithfully reflect those exact colors!).',
+      `Creative uniqueness seed: ${creativeSeed}. Vary layoutVariant (integer 0-7 for completely distinct framing/geometry), cameraRollDeg (-12 to 12), secondaryHueShiftDeg (-40 to 40), depthLayers (2-4), backgroundAngleDeg (0-359), polygonSides (3-12), directionAngleDeg (-180 to 180), focalX (20-80), focalY (28-72), and focalScale (0.7-1.35). Output a rich 4-color #RRGGBB cinema palette (deep shadow, rich midtone, vibrant secondary, luminous highlight) — NEVER reuse default/stock hex triplets across different prompts.`,
+      'COLOR FIDELITY RULE: Extract the EXACT colors named in the prompt (e.g., if user asks for emerald green & gold, red & black, pastel pink, navy & cyan, white minimalist — palette MUST faithfully reflect those exact colors, with subtle unique cinematic shade nuance!).',
       'MATCH REPORT: Return "promptMatchScore" (integer 75..98 honestly estimating visual alignment with the prompt) and "matchedElements" (array of 3-5 short tags listing what the scene literally matches, e.g. ["Golden Palette","Crescent Moon","Hanging Lantern","Left Copy Space"]).',
       mode === 'image'
         ? visualMatch === 'exact'
@@ -1881,6 +1888,10 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
               promptMatchScore: { type: 'integer' },
               matchedElements: { type: 'array', items: { type: 'string' } },
               seed: { type: 'integer' },
+              layoutVariant: { type: 'integer' },
+              cameraRollDeg: { type: 'number' },
+              secondaryHueShiftDeg: { type: 'number' },
+              depthLayers: { type: 'integer' },
               polygonSides: { type: 'integer' },
               directionAngleDeg: { type: 'number' },
               style: { type: 'string' },
@@ -2608,11 +2619,12 @@ app.post('/api/adobe-tracker/search', requireAuth, async (req: AuthedRequest, re
       ? body.mode
       : 'auto';
 
-  const parsed = parseAdobeTrackerQuery(rawQuery, mode);
+  const limitNum = Math.max(1, Math.min(100, Math.floor(Number(body.limit) || 20)));
+  const parsed = parseAdobeTrackerQuery(rawQuery, mode, { preferCreator: limitNum > 1 });
   if (!parsed) {
     res.status(400).json({
       code: 'INVALID_QUERY',
-      message: 'সঠিক Contributor ID (যেমন creator:213371976), Asset ID, Adobe URL বা Keyword দিন।',
+      message: 'সঠিক Contributor ID (যেমন 213371976 বা creator:213371976), Asset ID, Adobe URL বা Keyword দিন।',
     });
     return;
   }
@@ -2634,7 +2646,6 @@ app.post('/api/adobe-tracker/search', requireAuth, async (req: AuthedRequest, re
   const aiFilter: TrackerAiFilter =
     body.aiFilter === 'exclude' || body.aiFilter === 'only' ? body.aiFilter : 'all';
 
-  const limitNum = Math.max(1, Math.min(100, Math.floor(Number(body.limit) || 20)));
   const actorId = sanitizeActorId(body.actorId);
 
   const actorInput = buildApifyActorInput({
@@ -2695,12 +2706,29 @@ app.post('/api/adobe-tracker/search', requireAuth, async (req: AuthedRequest, re
 
     const rawItems = await apifyRes.json();
     const list = Array.isArray(rawItems) ? rawItems : [];
-    const normalized = list
-      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
-      .map((item) => normalizeApifyAdobeAsset(item, parsed.creatorId || ''))
-      .filter((asset) => Boolean(asset.id || asset.title));
+    const validated = filterAndValidateLiveAssets(list, {
+      parsed,
+      sortBy,
+      contentType,
+      aiFilter,
+      limit: limitNum,
+    });
 
-    const sorted = sortLiveAdobeAssets(normalized, sortBy);
+    if (
+      parsed.kind === 'creator' &&
+      parsed.creatorId &&
+      validated.rawCount > 0 &&
+      validated.creatorMismatchCount > 0 &&
+      validated.assets.length === 0
+    ) {
+      res.status(502).json({
+        code: 'CREATOR_MISMATCH',
+        message: `নির্বাচিত Apify Actor (${actorId}) Creator ID ${parsed.creatorId}-এর পরিবর্তে অন্য Creator-এর ইমেজ পাঠিয়েছে। Apify API সেটিংস থেকে অন্য Actor (যেমন clearpath~adobe-stock-scraper) বাছুন অথবা সরাসরি Adobe contributor URL দিন।`,
+      });
+      return;
+    }
+
+    const sorted = validated.assets;
 
     let totalDownloads = 0;
     let downloadsAvailableCount = 0;
@@ -2737,6 +2765,14 @@ app.post('/api/adobe-tracker/search', requireAuth, async (req: AuthedRequest, re
         topDownloads,
         aiCount,
         humanCount,
+      },
+      meta: {
+        requestedLimit: parsed.kind === 'asset' ? 1 : limitNum,
+        rawCount: validated.rawCount,
+        dedupedCount: validated.dedupedCount,
+        creatorMismatchCount: validated.creatorMismatchCount,
+        filteredOutCount: validated.filteredOutCount,
+        downloadsMissingCount: validated.downloadsMissingCount,
       },
     });
   } catch (err) {

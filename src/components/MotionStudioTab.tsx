@@ -99,6 +99,35 @@ const QUICK_PROMPTS: Array<{ tag: string; text: string }> = [
   { tag: 'Fireworks', text: 'Vibrant golden and magenta celebratory night sky firework bursts with sparks' },
 ];
 
+const CLIENT_ENTROPY_KEY = 'roy-metadata-pro:motion-entropy-v1';
+
+function getMotionEntropySalt(): string {
+  try {
+    const existing = window.localStorage.getItem(CLIENT_ENTROPY_KEY);
+    if (existing && existing.length >= 12) return existing;
+    const bytes = new Uint32Array(4);
+    if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+      crypto.getRandomValues(bytes);
+    } else {
+      for (let i = 0; i < 4; i++) bytes[i] = Math.floor(Math.random() * 0xffffffff);
+    }
+    const salt = Array.from(bytes, (b) => b.toString(36)).join('-');
+    window.localStorage.setItem(CLIENT_ENTROPY_KEY, salt);
+    return salt;
+  } catch {
+    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  }
+}
+
+function createCryptoNonce(): number {
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    const buf = new Uint32Array(1);
+    crypto.getRandomValues(buf);
+    return (buf[0] % 899_000_000) + 1000;
+  }
+  return Math.floor(Math.random() * 899_000_000) + 1000;
+}
+
 function fileToBase64(file: File): Promise<{ base64: string; mimeType: string; dataUrl: string }> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -470,11 +499,44 @@ export function MotionStudioTab({
 
     setGenerating(true);
     try {
-      const avoidArchetypes = drafts.slice(0, 3).map((d) => d.scene.archetype);
-      const recentTitles = drafts.slice(0, 4).map((d) => d.title);
+      const entropySalt = getMotionEntropySalt();
+      const recentFpArchetypes = fingerprints.slice(0, 6).map((f) => f.archetype as MotionArchetype);
+      const avoidArchetypes = Array.from(
+        new Set<MotionArchetype>([
+          ...drafts.slice(0, 4).map((d) => d.scene.archetype),
+          ...recentFpArchetypes,
+        ])
+      ).slice(0, 8);
+      const recentTitles = drafts.slice(0, 6).map((d) => d.title);
+
+      const pickMostUniqueScene = (
+        candidate: MotionScene,
+        useRefImg: HTMLImageElement | null,
+        vm: MotionVisualMatch
+      ): MotionScene => {
+        if (vm === 'exact' || fingerprints.length === 0) return candidate;
+        const baseHash = computeSceneDHash(candidate, useRefImg, vm, renderOverrides);
+        let bestScene = candidate;
+        let bestSim = assessStockUniqueness(candidate, baseHash, fingerprints, null).similarityPercent;
+        if (bestSim <= 38) return candidate;
+        const allowRotate = archetypePreference === 'auto';
+        for (let attempt = 0; attempt < 4 && bestSim > 38; attempt++) {
+          const trial = diversifyMotionScene(bestScene, createCryptoNonce() + attempt * 997, {
+            rotateArchetype: allowRotate && attempt >= 1,
+            avoidArchetypes,
+          });
+          const trialHash = computeSceneDHash(trial, useRefImg, vm, renderOverrides);
+          const trialSim = assessStockUniqueness(trial, trialHash, fingerprints, null).similarityPercent;
+          if (trialSim < bestSim) {
+            bestSim = trialSim;
+            bestScene = trial;
+          }
+        }
+        return bestScene;
+      };
 
       if (batchMode === 'single') {
-        const nonce = Math.floor(Math.random() * 89999) + 1000;
+        const nonce = createCryptoNonce();
         setGeneratingLabel(
           mode === 'image' ? 'ইমেজ থেকে ভিন্ন 4K সিন তৈরি হচ্ছে...' : 'প্রম্পট থেকে ভিন্ন 4K সিন তৈরি হচ্ছে...'
         );
@@ -524,6 +586,7 @@ export function MotionStudioTab({
               copySpaceSide: copySpacePreference,
               avoidArchetypes,
               nonce,
+              entropySalt,
               customPalette,
             });
             usedLocalFallback = true;
@@ -532,8 +595,10 @@ export function MotionStudioTab({
           }
         }
         const useRefImg = mode === 'image' && visualMatch === 'exact' ? refHtmlImage : null;
+        const effectiveVm: MotionVisualMatch = mode === 'image' ? visualMatch : 'remix';
+        scene = pickMostUniqueScene(scene, useRefImg, effectiveVm);
         setActiveScene(scene);
-        setActiveVisualMatch(mode === 'image' ? visualMatch : 'remix');
+        setActiveVisualMatch(effectiveVm);
         setActiveRefImage(useRefImg);
         setIsPlaying(true);
         phaseRef.current = 0;
@@ -542,7 +607,7 @@ export function MotionStudioTab({
         resetTuning();
         const draft = pushDraft(scene, {
           mode,
-          visualMatch: mode === 'image' ? visualMatch : 'remix',
+          visualMatch: effectiveVm,
           prompt: prompt.trim(),
           notes: notes.trim(),
           refImg: useRefImg,
@@ -581,7 +646,7 @@ export function MotionStudioTab({
         const batchTitles: string[] = [...recentTitles];
 
         for (let i = 0; i < tasks.length; i++) {
-          const nonce = Math.floor(Math.random() * 89999) + 1000 + i * 777;
+          const nonce = createCryptoNonce() + i * 7919;
           setGeneratingLabel(`বাল্ক জেনারেশন চলছে (${i + 1}/${tasks.length})...`);
           let scene: MotionScene;
           if (usedLocalFallback) {
@@ -601,8 +666,9 @@ export function MotionStudioTab({
               heroSubjectPreference:
                 mode === 'image' && visualMatch === 'exact' ? 'none' : heroSubjectPreference,
               copySpaceSide: copySpacePreference,
-              avoidArchetypes: batchAvoid.slice(-4),
+              avoidArchetypes: batchAvoid.slice(-8),
               nonce,
+              entropySalt,
               customPalette,
             });
           } else {
@@ -614,8 +680,8 @@ export function MotionStudioTab({
                 archetypePreference,
                 heroSubjectPreference,
                 copySpaceSide: copySpacePreference,
-                avoidArchetypes: batchAvoid.slice(-4),
-                recentTitles: batchTitles.slice(-4),
+                avoidArchetypes: batchAvoid.slice(-8),
+                recentTitles: batchTitles.slice(-6),
                 nonce,
                 prompt: tasks[i].prompt,
                 notes: notes.trim(),
@@ -650,8 +716,9 @@ export function MotionStudioTab({
                   heroSubjectPreference:
                     mode === 'image' && visualMatch === 'exact' ? 'none' : heroSubjectPreference,
                   copySpaceSide: copySpacePreference,
-                  avoidArchetypes: batchAvoid.slice(-4),
+                  avoidArchetypes: batchAvoid.slice(-8),
                   nonce,
+                  entropySalt,
                   customPalette,
                 });
               } else {
@@ -659,11 +726,13 @@ export function MotionStudioTab({
               }
             }
           }
+          const effectiveVm: MotionVisualMatch = mode === 'image' ? visualMatch : 'remix';
+          scene = pickMostUniqueScene(scene, useRefImg, effectiveVm);
           batchAvoid.push(scene.archetype);
           batchTitles.push(scene.title);
           const draft = pushDraft(scene, {
             mode,
-            visualMatch: mode === 'image' ? visualMatch : 'remix',
+            visualMatch: effectiveVm,
             prompt: tasks[i].prompt,
             notes: notes.trim(),
             refImg: useRefImg,
@@ -859,13 +928,20 @@ export function MotionStudioTab({
 
   const handleMakeUnique = () => {
     if (!activeScene) return;
-    const diversified = diversifyMotionScene(activeScene, Date.now());
+    const nonce = createCryptoNonce();
+    const curHash = computeSceneDHash(activeScene, activeRefImage, activeVisualMatch, renderOverrides);
+    const curReport = assessStockUniqueness(activeScene, curHash, fingerprints, null);
+    const avoid = fingerprints.slice(0, 6).map((f) => f.archetype as MotionArchetype);
+    const diversified = diversifyMotionScene(activeScene, nonce, {
+      rotateArchetype: archetypePreference === 'auto' && curReport.similarityPercent >= 35,
+      avoidArchetypes: avoid,
+    });
     setActiveScene(diversified);
     setActiveDraftId(`unique-${Date.now()}`);
     const nextHash = computeSceneDHash(diversified, activeRefImage, activeVisualMatch, renderOverrides);
     const report = assessStockUniqueness(diversified, nextHash, fingerprints, null);
     onToast(
-      `সিন ইউনিক করা হয়েছে! এখন ${report.uniquenessPercent}% আলাদা (Copy Space: ${COPY_SPACE_LABELS[diversified.copySpaceSide]})।`,
+      `সিন ইউনিক করা হয়েছে! এখন ${report.uniquenessPercent}% আলাদা (${ARCHETYPE_LABELS[diversified.archetype]} · Copy Space: ${COPY_SPACE_LABELS[diversified.copySpaceSide]})।`,
       'success'
     );
   };

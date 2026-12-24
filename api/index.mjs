@@ -45,7 +45,7 @@ var require_main = __commonJS({
     var fs4 = __require("fs");
     var path3 = __require("path");
     var os = __require("os");
-    var crypto2 = __require("crypto");
+    var crypto3 = __require("crypto");
     var TIPS = [
       "\u25C8 encrypted .env [www.dotenvx.com]",
       "\u25C8 secrets for agents [www.dotenvx.com]",
@@ -289,7 +289,7 @@ var require_main = __commonJS({
       const authTag = ciphertext.subarray(-16);
       ciphertext = ciphertext.subarray(12, -16);
       try {
-        const aesgcm = crypto2.createDecipheriv("aes-256-gcm", key, nonce);
+        const aesgcm = crypto3.createDecipheriv("aes-256-gcm", key, nonce);
         aesgcm.setAuthTag(authTag);
         return `${aesgcm.update(ciphertext)}${aesgcm.final()}`;
       } catch (error) {
@@ -21250,14 +21250,14 @@ var require_etag = __commonJS({
   "node_modules/etag/index.js"(exports, module) {
     "use strict";
     module.exports = etag;
-    var crypto2 = __require("crypto");
+    var crypto3 = __require("crypto");
     var Stats = __require("fs").Stats;
     var toString = Object.prototype.toString;
     function entitytag(entity) {
       if (entity.length === 0) {
         return '"0-2jmj7l5rSw0yVb/vlWAYkK/YBwk"';
       }
-      var hash = crypto2.createHash("sha1").update(entity, "utf8").digest("base64").substring(0, 27);
+      var hash = crypto3.createHash("sha1").update(entity, "utf8").digest("base64").substring(0, 27);
       var len = typeof entity === "string" ? Buffer.byteLength(entity, "utf8") : entity.length;
       return '"' + len.toString(16) + "-" + hash + '"';
     }
@@ -24175,11 +24175,11 @@ var require_request = __commonJS({
 // node_modules/cookie-signature/index.js
 var require_cookie_signature = __commonJS({
   "node_modules/cookie-signature/index.js"(exports) {
-    var crypto2 = __require("crypto");
+    var crypto3 = __require("crypto");
     exports.sign = function(val, secret) {
       if ("string" !== typeof val) throw new TypeError("Cookie value must be provided as a string.");
       if (null == secret) throw new TypeError("Secret key must be provided.");
-      return val + "." + crypto2.createHmac("sha256", secret).update(val).digest("base64").replace(/\=+$/, "");
+      return val + "." + crypto3.createHmac("sha256", secret).update(val).digest("base64").replace(/\=+$/, "");
     };
     exports.unsign = function(val, secret) {
       if ("string" !== typeof val) throw new TypeError("Signed cookie string must be provided.");
@@ -24188,7 +24188,7 @@ var require_cookie_signature = __commonJS({
       return sha1(mac) == sha1(val) ? str : false;
     };
     function sha1(str) {
-      return crypto2.createHash("sha1").update(str).digest("hex");
+      return crypto3.createHash("sha1").update(str).digest("hex");
     }
   }
 });
@@ -36701,22 +36701,22 @@ var require_crypto2 = __commonJS({
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.NodeCrypto = void 0;
-    var crypto2 = __require("crypto");
+    var crypto3 = __require("crypto");
     var NodeCrypto = class {
       async sha256DigestBase64(str) {
-        return crypto2.createHash("sha256").update(str).digest("base64");
+        return crypto3.createHash("sha256").update(str).digest("base64");
       }
       randomBytesBase64(count) {
-        return crypto2.randomBytes(count).toString("base64");
+        return crypto3.randomBytes(count).toString("base64");
       }
       async verify(pubkey, data, signature) {
-        const verifier = crypto2.createVerify("RSA-SHA256");
+        const verifier = crypto3.createVerify("RSA-SHA256");
         verifier.update(data);
         verifier.end();
         return verifier.verify(pubkey, signature, "base64");
       }
       async sign(privateKey, data) {
-        const signer = crypto2.createSign("RSA-SHA256");
+        const signer = crypto3.createSign("RSA-SHA256");
         signer.update(data);
         signer.end();
         return signer.sign(privateKey, "base64");
@@ -36734,7 +36734,7 @@ var require_crypto2 = __commonJS({
        *   string in hexadecimal encoding.
        */
       async sha256DigestHex(str) {
-        return crypto2.createHash("sha256").update(str).digest("hex");
+        return crypto3.createHash("sha256").update(str).digest("hex");
       }
       /**
        * Computes the HMAC hash of a message using the provided crypto key and the
@@ -36746,7 +36746,7 @@ var require_crypto2 = __commonJS({
        */
       async signWithHmacSha256(key, msg) {
         const cryptoKey = typeof key === "string" ? key : toBuffer(key);
-        return toArrayBuffer(crypto2.createHmac("sha256", cryptoKey).update(msg).digest());
+        return toArrayBuffer(crypto3.createHmac("sha256", cryptoKey).update(msg).digest());
       }
     };
     exports.NodeCrypto = NodeCrypto;
@@ -37601,10 +37601,10 @@ var require_oauth2client = __commonJS({
        * https://github.com/googleapis/google-auth-library-nodejs/blob/main/samples/oauth2-codeVerifier.js
        */
       async generateCodeVerifierAsync() {
-        const crypto2 = (0, crypto_1.createCrypto)();
-        const randomString = crypto2.randomBytesBase64(96);
+        const crypto3 = (0, crypto_1.createCrypto)();
+        const randomString = crypto3.randomBytesBase64(96);
         const codeVerifier = randomString.replace(/\+/g, "~").replace(/=/g, "_").replace(/\//g, "-");
-        const unencodedCodeChallenge = await crypto2.sha256DigestBase64(codeVerifier);
+        const unencodedCodeChallenge = await crypto3.sha256DigestBase64(codeVerifier);
         const codeChallenge = unencodedCodeChallenge.split("=")[0].replace(/\+/g, "-").replace(/\//g, "_");
         return { codeVerifier, codeChallenge };
       }
@@ -38045,7 +38045,7 @@ var require_oauth2client = __commonJS({
        * @return Returns a promise resolving to LoginTicket on verification.
        */
       async verifySignedJwtWithCertsAsync(jwt, certs, requiredAudience, issuers, maxExpiry) {
-        const crypto2 = (0, crypto_1.createCrypto)();
+        const crypto3 = (0, crypto_1.createCrypto)();
         if (!maxExpiry) {
           maxExpiry = _OAuth2Client.DEFAULT_MAX_TOKEN_LIFETIME_SECS_;
         }
@@ -38058,7 +38058,7 @@ var require_oauth2client = __commonJS({
         let envelope;
         let payload;
         try {
-          envelope = JSON.parse(crypto2.decodeBase64StringUtf8(segments[0]));
+          envelope = JSON.parse(crypto3.decodeBase64StringUtf8(segments[0]));
         } catch (err) {
           if (err instanceof Error) {
             err.message = `Can't parse token envelope: ${segments[0]}': ${err.message}`;
@@ -38069,7 +38069,7 @@ var require_oauth2client = __commonJS({
           throw new Error("Can't parse token envelope: " + segments[0]);
         }
         try {
-          payload = JSON.parse(crypto2.decodeBase64StringUtf8(segments[1]));
+          payload = JSON.parse(crypto3.decodeBase64StringUtf8(segments[1]));
         } catch (err) {
           if (err instanceof Error) {
             err.message = `Can't parse token payload '${segments[0]}`;
@@ -38086,7 +38086,7 @@ var require_oauth2client = __commonJS({
         if (envelope.alg === "ES256") {
           signature = formatEcdsa.joseToDer(signature, "ES256").toString("base64");
         }
-        const verified = await crypto2.verify(cert2, signed, signature);
+        const verified = await crypto3.verify(cert2, signed, signature);
         if (!verified) {
           throw new Error("Invalid token signature: " + jwt);
         }
@@ -38461,14 +38461,14 @@ var require_buffer_equal_constant_time = __commonJS({
 var require_jwa = __commonJS({
   "node_modules/jwa/index.js"(exports, module) {
     var Buffer4 = require_safe_buffer().Buffer;
-    var crypto2 = __require("crypto");
+    var crypto3 = __require("crypto");
     var formatEcdsa = require_ecdsa_sig_formatter();
     var util = __require("util");
     var MSG_INVALID_ALGORITHM = '"%s" is not a valid algorithm.\n  Supported algorithms are:\n  "HS256", "HS384", "HS512", "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512" and "none".';
     var MSG_INVALID_SECRET = "secret must be a string or buffer";
     var MSG_INVALID_VERIFIER_KEY = "key must be a string or a buffer";
     var MSG_INVALID_SIGNER_KEY = "key must be a string, a buffer or an object";
-    var supportsKeyObjects = typeof crypto2.createPublicKey === "function";
+    var supportsKeyObjects = typeof crypto3.createPublicKey === "function";
     if (supportsKeyObjects) {
       MSG_INVALID_VERIFIER_KEY += " or a KeyObject";
       MSG_INVALID_SECRET += "or a KeyObject";
@@ -38558,17 +38558,17 @@ var require_jwa = __commonJS({
       return function sign(thing, secret) {
         checkIsSecretKey(secret);
         thing = normalizeInput(thing);
-        var hmac2 = crypto2.createHmac("sha" + bits, secret);
+        var hmac2 = crypto3.createHmac("sha" + bits, secret);
         var sig2 = (hmac2.update(thing), hmac2.digest("base64"));
         return fromBase64(sig2);
       };
     }
     var bufferEqual;
-    var timingSafeEqual2 = "timingSafeEqual" in crypto2 ? function timingSafeEqual3(a, b) {
+    var timingSafeEqual2 = "timingSafeEqual" in crypto3 ? function timingSafeEqual3(a, b) {
       if (a.byteLength !== b.byteLength) {
         return false;
       }
-      return crypto2.timingSafeEqual(a, b);
+      return crypto3.timingSafeEqual(a, b);
     } : function timingSafeEqual3(a, b) {
       if (!bufferEqual) {
         bufferEqual = require_buffer_equal_constant_time();
@@ -38585,7 +38585,7 @@ var require_jwa = __commonJS({
       return function sign(thing, privateKey) {
         checkIsPrivateKey(privateKey);
         thing = normalizeInput(thing);
-        var signer = crypto2.createSign("RSA-SHA" + bits);
+        var signer = crypto3.createSign("RSA-SHA" + bits);
         var sig2 = (signer.update(thing), signer.sign(privateKey, "base64"));
         return fromBase64(sig2);
       };
@@ -38595,7 +38595,7 @@ var require_jwa = __commonJS({
         checkIsPublicKey(publicKey);
         thing = normalizeInput(thing);
         signature = toBase64(signature);
-        var verifier = crypto2.createVerify("RSA-SHA" + bits);
+        var verifier = crypto3.createVerify("RSA-SHA" + bits);
         verifier.update(thing);
         return verifier.verify(publicKey, signature, "base64");
       };
@@ -38604,11 +38604,11 @@ var require_jwa = __commonJS({
       return function sign(thing, privateKey) {
         checkIsPrivateKey(privateKey);
         thing = normalizeInput(thing);
-        var signer = crypto2.createSign("RSA-SHA" + bits);
+        var signer = crypto3.createSign("RSA-SHA" + bits);
         var sig2 = (signer.update(thing), signer.sign({
           key: privateKey,
-          padding: crypto2.constants.RSA_PKCS1_PSS_PADDING,
-          saltLength: crypto2.constants.RSA_PSS_SALTLEN_DIGEST
+          padding: crypto3.constants.RSA_PKCS1_PSS_PADDING,
+          saltLength: crypto3.constants.RSA_PSS_SALTLEN_DIGEST
         }, "base64"));
         return fromBase64(sig2);
       };
@@ -38618,12 +38618,12 @@ var require_jwa = __commonJS({
         checkIsPublicKey(publicKey);
         thing = normalizeInput(thing);
         signature = toBase64(signature);
-        var verifier = crypto2.createVerify("RSA-SHA" + bits);
+        var verifier = crypto3.createVerify("RSA-SHA" + bits);
         verifier.update(thing);
         return verifier.verify({
           key: publicKey,
-          padding: crypto2.constants.RSA_PKCS1_PSS_PADDING,
-          saltLength: crypto2.constants.RSA_PSS_SALTLEN_DIGEST
+          padding: crypto3.constants.RSA_PKCS1_PSS_PADDING,
+          saltLength: crypto3.constants.RSA_PSS_SALTLEN_DIGEST
         }, signature, "base64");
       };
     }
@@ -41199,14 +41199,14 @@ var require_awsrequestsigner = __commonJS({
       }
     };
     exports.AwsRequestSigner = AwsRequestSigner;
-    async function sign(crypto2, key, msg) {
-      return await crypto2.signWithHmacSha256(key, msg);
+    async function sign(crypto3, key, msg) {
+      return await crypto3.signWithHmacSha256(key, msg);
     }
-    async function getSigningKey(crypto2, key, dateStamp, region, serviceName) {
-      const kDate = await sign(crypto2, `AWS4${key}`, dateStamp);
-      const kRegion = await sign(crypto2, kDate, region);
-      const kService = await sign(crypto2, kRegion, serviceName);
-      const kSigning = await sign(crypto2, kService, "aws4_request");
+    async function getSigningKey(crypto3, key, dateStamp, region, serviceName) {
+      const kDate = await sign(crypto3, `AWS4${key}`, dateStamp);
+      const kRegion = await sign(crypto3, kDate, region);
+      const kService = await sign(crypto3, kRegion, serviceName);
+      const kSigning = await sign(crypto3, kService, "aws4_request");
       return kSigning;
     }
     async function generateAuthenticationHeaderMap(options) {
@@ -42172,7 +42172,7 @@ var require_gdchclient = __commonJS({
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.GdchClient = exports.GDCH_SERVICE_ACCOUNT_TYPE = void 0;
-    var crypto2 = __require("crypto");
+    var crypto3 = __require("crypto");
     var fs4 = __require("fs");
     var https2 = __require("https");
     var oauth2client_1 = require_oauth2client();
@@ -42363,7 +42363,7 @@ var require_gdchclient = __commonJS({
         const encodedHeader = this.base64UrlEncode(JSON.stringify(header));
         const encodedPayload = this.base64UrlEncode(JSON.stringify(payload));
         const signingInput = `${encodedHeader}.${encodedPayload}`;
-        const signature = crypto2.sign("sha256", Buffer.from(signingInput), {
+        const signature = crypto3.sign("sha256", Buffer.from(signingInput), {
           key: this.privateKey,
           dsaEncoding: "ieee-p1363"
         });
@@ -43226,24 +43226,24 @@ var require_googleauth = __commonJS({
           const signed = await client.sign(data);
           return signed.signedBlob;
         }
-        const crypto2 = (0, crypto_1.createCrypto)();
+        const crypto3 = (0, crypto_1.createCrypto)();
         if (client instanceof jwtclient_1.JWT && client.key) {
-          const sign = await crypto2.sign(client.key, data);
+          const sign = await crypto3.sign(client.key, data);
           return sign;
         }
         const creds = await this.getCredentials();
         if (!creds.client_email) {
           throw new Error("Cannot sign data without `client_email`.");
         }
-        return this.signBlob(crypto2, creds.client_email, data, endpoint);
+        return this.signBlob(crypto3, creds.client_email, data, endpoint);
       }
-      async signBlob(crypto2, emailOrUniqueId, data, endpoint) {
+      async signBlob(crypto3, emailOrUniqueId, data, endpoint) {
         const url = new URL(endpoint + `${emailOrUniqueId}:signBlob`);
         const res = await this.request({
           method: "POST",
           url: url.href,
           data: {
-            payload: crypto2.encodeBase64StringUtf8(data)
+            payload: crypto3.encodeBase64StringUtf8(data)
           },
           retry: true,
           retryConfig: {
@@ -49600,22 +49600,22 @@ var require_crypto5 = __commonJS({
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.NodeCrypto = void 0;
-    var crypto2 = __require("crypto");
+    var crypto3 = __require("crypto");
     var NodeCrypto = class {
       async sha256DigestBase64(str) {
-        return crypto2.createHash("sha256").update(str).digest("base64");
+        return crypto3.createHash("sha256").update(str).digest("base64");
       }
       randomBytesBase64(count) {
-        return crypto2.randomBytes(count).toString("base64");
+        return crypto3.randomBytes(count).toString("base64");
       }
       async verify(pubkey, data, signature) {
-        const verifier = crypto2.createVerify("RSA-SHA256");
+        const verifier = crypto3.createVerify("RSA-SHA256");
         verifier.update(data);
         verifier.end();
         return verifier.verify(pubkey, signature, "base64");
       }
       async sign(privateKey, data) {
-        const signer = crypto2.createSign("RSA-SHA256");
+        const signer = crypto3.createSign("RSA-SHA256");
         signer.update(data);
         signer.end();
         return signer.sign(privateKey, "base64");
@@ -49633,7 +49633,7 @@ var require_crypto5 = __commonJS({
        *   string in hexadecimal encoding.
        */
       async sha256DigestHex(str) {
-        return crypto2.createHash("sha256").update(str).digest("hex");
+        return crypto3.createHash("sha256").update(str).digest("hex");
       }
       /**
        * Computes the HMAC hash of a message using the provided crypto key and the
@@ -49645,7 +49645,7 @@ var require_crypto5 = __commonJS({
        */
       async signWithHmacSha256(key, msg) {
         const cryptoKey = typeof key === "string" ? key : toBuffer(key);
-        return toArrayBuffer(crypto2.createHmac("sha256", cryptoKey).update(msg).digest());
+        return toArrayBuffer(crypto3.createHmac("sha256", cryptoKey).update(msg).digest());
       }
     };
     exports.NodeCrypto = NodeCrypto;
@@ -50376,10 +50376,10 @@ var require_oauth2client2 = __commonJS({
        * https://github.com/googleapis/google-auth-library-nodejs/blob/main/samples/oauth2-codeVerifier.js
        */
       async generateCodeVerifierAsync() {
-        const crypto2 = (0, crypto_1.createCrypto)();
-        const randomString = crypto2.randomBytesBase64(96);
+        const crypto3 = (0, crypto_1.createCrypto)();
+        const randomString = crypto3.randomBytesBase64(96);
         const codeVerifier = randomString.replace(/\+/g, "~").replace(/=/g, "_").replace(/\//g, "-");
-        const unencodedCodeChallenge = await crypto2.sha256DigestBase64(codeVerifier);
+        const unencodedCodeChallenge = await crypto3.sha256DigestBase64(codeVerifier);
         const codeChallenge = unencodedCodeChallenge.split("=")[0].replace(/\+/g, "-").replace(/\//g, "_");
         return { codeVerifier, codeChallenge };
       }
@@ -50834,7 +50834,7 @@ var require_oauth2client2 = __commonJS({
        * @return Returns a promise resolving to LoginTicket on verification.
        */
       async verifySignedJwtWithCertsAsync(jwt, certs, requiredAudience, issuers, maxExpiry) {
-        const crypto2 = (0, crypto_1.createCrypto)();
+        const crypto3 = (0, crypto_1.createCrypto)();
         if (!maxExpiry) {
           maxExpiry = _OAuth2Client.DEFAULT_MAX_TOKEN_LIFETIME_SECS_;
         }
@@ -50847,7 +50847,7 @@ var require_oauth2client2 = __commonJS({
         let envelope;
         let payload;
         try {
-          envelope = JSON.parse(crypto2.decodeBase64StringUtf8(segments[0]));
+          envelope = JSON.parse(crypto3.decodeBase64StringUtf8(segments[0]));
         } catch (err) {
           if (err instanceof Error) {
             err.message = `Can't parse token envelope: ${segments[0]}': ${err.message}`;
@@ -50858,7 +50858,7 @@ var require_oauth2client2 = __commonJS({
           throw new Error("Can't parse token envelope: " + segments[0]);
         }
         try {
-          payload = JSON.parse(crypto2.decodeBase64StringUtf8(segments[1]));
+          payload = JSON.parse(crypto3.decodeBase64StringUtf8(segments[1]));
         } catch (err) {
           if (err instanceof Error) {
             err.message = `Can't parse token payload '${segments[0]}`;
@@ -50875,7 +50875,7 @@ var require_oauth2client2 = __commonJS({
         if (envelope.alg === "ES256") {
           signature = formatEcdsa.joseToDer(signature, "ES256").toString("base64");
         }
-        const verified = await crypto2.verify(cert2, signed, signature);
+        const verified = await crypto3.verify(cert2, signed, signature);
         if (!verified) {
           throw new Error("Invalid token signature: " + jwt);
         }
@@ -53545,14 +53545,14 @@ var require_awsrequestsigner2 = __commonJS({
       }
     };
     exports.AwsRequestSigner = AwsRequestSigner;
-    async function sign(crypto2, key, msg) {
-      return await crypto2.signWithHmacSha256(key, msg);
+    async function sign(crypto3, key, msg) {
+      return await crypto3.signWithHmacSha256(key, msg);
     }
-    async function getSigningKey(crypto2, key, dateStamp, region, serviceName) {
-      const kDate = await sign(crypto2, `AWS4${key}`, dateStamp);
-      const kRegion = await sign(crypto2, kDate, region);
-      const kService = await sign(crypto2, kRegion, serviceName);
-      const kSigning = await sign(crypto2, kService, "aws4_request");
+    async function getSigningKey(crypto3, key, dateStamp, region, serviceName) {
+      const kDate = await sign(crypto3, `AWS4${key}`, dateStamp);
+      const kRegion = await sign(crypto3, kDate, region);
+      const kService = await sign(crypto3, kRegion, serviceName);
+      const kSigning = await sign(crypto3, kService, "aws4_request");
       return kSigning;
     }
     async function generateAuthenticationHeaderMap(options) {
@@ -54522,7 +54522,7 @@ var require_gdchclient2 = __commonJS({
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.GdchClient = exports.GDCH_SERVICE_ACCOUNT_TYPE = void 0;
-    var crypto2 = __require("crypto");
+    var crypto3 = __require("crypto");
     var fs4 = __require("fs");
     var https2 = __require("https");
     var oauth2client_1 = require_oauth2client2();
@@ -54713,7 +54713,7 @@ var require_gdchclient2 = __commonJS({
         const encodedHeader = this.base64UrlEncode(JSON.stringify(header));
         const encodedPayload = this.base64UrlEncode(JSON.stringify(payload));
         const signingInput = `${encodedHeader}.${encodedPayload}`;
-        const signature = crypto2.sign("sha256", Buffer.from(signingInput), {
+        const signature = crypto3.sign("sha256", Buffer.from(signingInput), {
           key: this.privateKey,
           dsaEncoding: "ieee-p1363"
         });
@@ -55646,24 +55646,24 @@ var require_googleauth2 = __commonJS({
           const signed = await client.sign(data);
           return signed.signedBlob;
         }
-        const crypto2 = (0, crypto_1.createCrypto)();
+        const crypto3 = (0, crypto_1.createCrypto)();
         if (client instanceof jwtclient_1.JWT && client.key) {
-          const sign = await crypto2.sign(client.key, data);
+          const sign = await crypto3.sign(client.key, data);
           return sign;
         }
         const creds = await this.getCredentials();
         if (!creds.client_email) {
           throw new Error("Cannot sign data without `client_email`.");
         }
-        return this.signBlob(crypto2, creds.client_email, data, endpoint);
+        return this.signBlob(crypto3, creds.client_email, data, endpoint);
       }
-      async signBlob(crypto2, emailOrUniqueId, data, endpoint) {
+      async signBlob(crypto3, emailOrUniqueId, data, endpoint) {
         const url = new URL(endpoint + `${emailOrUniqueId}:signBlob`);
         const res = await this.request({
           method: "POST",
           url: url.href,
           data: {
-            payload: crypto2.encodeBase64StringUtf8(data)
+            payload: crypto3.encodeBase64StringUtf8(data)
           },
           retry: true,
           retryConfig: {
@@ -64926,8 +64926,8 @@ var require_crypto_signer = __commonJS({
        * @inheritDoc
        */
       sign(buffer) {
-        const crypto2 = __require("node:crypto");
-        const sign = crypto2.createSign("RSA-SHA256");
+        const crypto3 = __require("node:crypto");
+        const sign = crypto3.createSign("RSA-SHA256");
         sign.update(buffer);
         return Promise.resolve(sign.sign(this.credential.privateKey));
       }
@@ -75873,6 +75873,7 @@ var require_auth2 = __commonJS({
 
 // server.ts
 var import_express = __toESM(require_express2(), 1);
+import crypto2 from "node:crypto";
 import fs3 from "fs";
 import path2 from "path";
 import { fileURLToPath } from "url";
@@ -100808,7 +100809,7 @@ var UserRecord = import_auth.default.UserRecord;
 var getAuth = import_auth.default.getAuth;
 
 // src/utils/adobeTrackerParser.ts
-function parseAdobeTrackerQuery(rawInput, mode = "auto") {
+function parseAdobeTrackerQuery(rawInput, mode = "auto", opts = {}) {
   const input = rawInput.trim();
   if (!input) return null;
   const creatorPrefix = input.match(/^creator\s*:\s*(\d{4,15})$/i);
@@ -100852,6 +100853,13 @@ function parseAdobeTrackerQuery(rawInput, mode = "auto") {
       kind: "url",
       url: input,
       displayLabel: input.replace(/^https?:\/\/(?:www\.)?/i, "").slice(0, 48)
+    };
+  }
+  if (mode === "auto" && opts.preferCreator && /^2[0-2]\d{7}$/.test(input)) {
+    return {
+      kind: "creator",
+      creatorId: input,
+      displayLabel: `creator:${input}`
     };
   }
   if (mode === "asset" || mode === "auto" && /^\d{6,14}$/.test(input)) {
@@ -100900,39 +100908,85 @@ function toKeywordsArray(raw) {
   }
   return [];
 }
+function extractNestedRecord(val) {
+  return val && typeof val === "object" && !Array.isArray(val) ? val : null;
+}
+function extractCreatorIdFromUrl(rawUrl) {
+  const s2 = String(rawUrl ?? "").trim();
+  if (!s2) return "";
+  const m2 = s2.match(/contributor\/(\d{4,15})/i);
+  return m2 ? m2[1] : "";
+}
+function extractAssetIdFromUrl(rawUrl) {
+  const s2 = String(rawUrl ?? "").trim();
+  if (!s2) return "";
+  const m2 = s2.match(/\/(?:images|video|vectors|illustrations|templates)\/(?:[^/]+\/)?(\d{6,14})(?:[/?#]|$)/i);
+  return m2 ? m2[1] : "";
+}
+function parseOptionalBoolean(val) {
+  if (typeof val === "boolean") return val;
+  if (typeof val === "number") {
+    if (val === 1) return true;
+    if (val === 0) return false;
+  }
+  if (typeof val === "string") {
+    const lower2 = val.trim().toLowerCase();
+    if (lower2 === "true" || lower2 === "yes" || lower2 === "1") return true;
+    if (lower2 === "false" || lower2 === "no" || lower2 === "0") return false;
+  }
+  return null;
+}
 function normalizeApifyAdobeAsset(raw, fallbackCreatorId = "") {
-  const idRaw = raw.id ?? raw.assetId ?? raw.asset_id ?? raw.mediaId ?? raw.media_id ?? "";
-  const id = String(idRaw).trim();
-  const title = String(raw.title ?? raw.name ?? raw.description ?? (id ? `Adobe Asset #${id}` : "Untitled Asset")).trim();
-  const thumbnailUrl = String(
-    raw.thumbnailUrl ?? raw.thumbnail_url ?? raw.thumbnail_500_url ?? raw.thumbnail_1000_url ?? raw.thumbnail ?? raw.previewUrl ?? raw.preview_url ?? raw.imageUrl ?? ""
-  ).trim();
   const detailsUrlRaw = String(
     raw.detailsUrl ?? raw.details_url ?? raw.url ?? raw.link ?? raw.assetUrl ?? ""
   ).trim();
+  const idRaw = raw.id ?? raw.assetId ?? raw.asset_id ?? raw.mediaId ?? raw.media_id ?? extractAssetIdFromUrl(detailsUrlRaw);
+  const id = String(idRaw ?? "").trim();
+  const title = String(
+    raw.title ?? raw.name ?? raw.description ?? (id ? `Adobe Asset #${id}` : "")
+  ).trim();
+  const thumbnailUrl = String(
+    raw.thumbnailUrl ?? raw.thumbnail_url ?? raw.thumbnail_1000_url ?? raw.thumbnail_500_url ?? raw.thumbnail_240_url ?? raw.thumbnail ?? raw.previewUrl ?? raw.preview_url ?? raw.imageUrl ?? raw.image_url ?? ""
+  ).trim();
   const detailsUrl = detailsUrlRaw || (id ? `https://stock.adobe.com/images/id/${encodeURIComponent(id)}` : "https://stock.adobe.com");
+  const statsObj = extractNestedRecord(raw.stats ?? raw.metrics);
   const downloads = toFiniteNumberOrNull(
-    raw.downloads ?? raw.nbDownloads ?? raw.nb_downloads ?? raw.downloadCount ?? raw.download_count
+    raw.downloads ?? raw.nbDownloads ?? raw.nb_downloads ?? raw.downloadCount ?? raw.download_count ?? raw.totalDownloads ?? raw.total_downloads ?? statsObj?.downloads
   );
   const views = toFiniteNumberOrNull(
-    raw.views ?? raw.nbViews ?? raw.nb_views ?? raw.viewCount ?? raw.view_count
+    raw.views ?? raw.nbViews ?? raw.nb_views ?? raw.viewCount ?? raw.view_count ?? raw.totalViews ?? raw.total_views ?? statsObj?.views
   );
-  const creatorId = String(
-    raw.creatorId ?? raw.creator_id ?? raw.authorId ?? fallbackCreatorId ?? ""
+  const creatorObj = extractNestedRecord(raw.creator ?? raw.author ?? raw.contributor);
+  const explicitCreatorId = String(
+    raw.creatorId || raw.creator_id || raw.authorId || raw.author_id || creatorObj?.id || extractCreatorIdFromUrl(raw.creator_url || raw.creatorUrl || raw.authorUrl || raw.author_url) || ""
   ).trim();
-  const creatorName = String(
-    raw.creatorName ?? raw.creator_name ?? raw.authorName ?? raw.author ?? raw.contributor ?? ""
-  ).trim();
+  const creatorId = explicitCreatorId || fallbackCreatorId.trim();
+  const creatorNameRaw = raw.creatorName || raw.creator_name || raw.authorName || raw.author_name || creatorObj?.name || (typeof raw.author === "string" ? raw.author : "") || (typeof raw.contributor === "string" ? raw.contributor : "") || "";
+  const creatorName = String(creatorNameRaw).trim();
   const contentTypeRaw = String(
     raw.contentType ?? raw.content_type ?? raw.mediaType ?? raw.media_type ?? raw.assetType ?? raw.type ?? "Image"
   ).trim();
+  const isAiCandidates = [
+    raw.is_ai_generated,
+    raw.isAiGenerated,
+    raw.ai_generated,
+    raw.is_ai,
+    raw.isGenerativeAI,
+    raw.isGenerativeAi,
+    raw.is_gentech,
+    raw.isAI,
+    raw.aiGenerated,
+    raw.generativeAI
+  ];
   let isAi = null;
-  if (typeof raw.isGenerativeAI === "boolean") isAi = raw.isGenerativeAI;
-  else if (typeof raw.isGenerativeAi === "boolean") isAi = raw.isGenerativeAi;
-  else if (typeof raw.is_gentech === "boolean") isAi = raw.is_gentech;
-  else if (typeof raw.isAI === "boolean") isAi = raw.isAI;
-  else if (typeof raw.aiGenerated === "boolean") isAi = raw.aiGenerated;
-  const rawDateCandidate = raw.createdAt ?? raw.creation_date ?? raw.creationDate ?? raw.uploadDate ?? raw.upload_date ?? raw.publishedAt ?? raw.publishDate ?? raw.date_created ?? raw.date ?? "";
+  for (const candidate of isAiCandidates) {
+    const parsedBool = parseOptionalBoolean(candidate);
+    if (parsedBool !== null) {
+      isAi = parsedBool;
+      break;
+    }
+  }
+  const rawDateCandidate = raw.createdAt ?? raw.created_at ?? raw.creation_date ?? raw.creationDate ?? raw.uploadDate ?? raw.upload_date ?? raw.publishedAt ?? raw.published_at ?? raw.publishDate ?? raw.releaseDate ?? raw.date_created ?? raw.date ?? "";
   let creationDate = "";
   if (typeof rawDateCandidate === "number" && Number.isFinite(rawDateCandidate) && rawDateCandidate > 0) {
     const ms = rawDateCandidate < 1e12 ? rawDateCandidate * 1e3 : rawDateCandidate;
@@ -101041,11 +101095,90 @@ function buildApifyActorInput(opts) {
   if (parsed.kind === "creator" && parsed.creatorId) {
     input.creatorIds = [parsed.creatorId];
   } else if ((parsed.kind === "asset" || parsed.kind === "url") && parsed.url) {
-    input.startUrls = [{ url: parsed.url }];
+    input.startUrls = [parsed.url];
   } else if (parsed.keyword) {
     input.searchQueries = [parsed.keyword];
   }
   return input;
+}
+function matchesContentTypeFilter(assetTypeRaw, filter) {
+  if (filter === "all") return true;
+  const t2 = assetTypeRaw.toLowerCase();
+  if (!t2 || t2 === "image" || t2 === "all") return true;
+  if (filter === "photo") return /photo|image/.test(t2) && !/vector|illustration|video|template/.test(t2);
+  if (filter === "vector") return /vector|eps|svg/.test(t2);
+  if (filter === "illustration") return /illustrat|drawing|art/.test(t2);
+  if (filter === "video") return /video|footage|clip|motion/.test(t2);
+  if (filter === "template") return /template|psd|mockup/.test(t2);
+  return true;
+}
+function filterAndValidateLiveAssets(rawItems, opts) {
+  const maxItems = opts.parsed.kind === "asset" ? 1 : Math.max(1, Math.min(100, Math.floor(opts.limit || 20)));
+  const rawRecords = rawItems.filter(
+    (item) => Boolean(item && typeof item === "object" && !Array.isArray(item))
+  );
+  const rawCount = rawRecords.length;
+  const seenIds = /* @__PURE__ */ new Set();
+  const deduped = [];
+  let creatorMismatchCount = 0;
+  let filteredOutCount = 0;
+  for (const record of rawRecords) {
+    if (record.error && !record.id && !record.assetId && !record.asset_id) {
+      filteredOutCount += 1;
+      continue;
+    }
+    const normalized = normalizeApifyAdobeAsset(record, "");
+    if (!normalized.id && !normalized.thumbnailUrl) {
+      filteredOutCount += 1;
+      continue;
+    }
+    const dedupeKey = normalized.id || normalized.thumbnailUrl;
+    if (seenIds.has(dedupeKey)) {
+      filteredOutCount += 1;
+      continue;
+    }
+    seenIds.add(dedupeKey);
+    if (opts.parsed.kind === "creator" && opts.parsed.creatorId) {
+      if (normalized.creatorId && normalized.creatorId !== opts.parsed.creatorId) {
+        creatorMismatchCount += 1;
+        filteredOutCount += 1;
+        continue;
+      }
+      if (!normalized.creatorId) {
+        normalized.creatorId = opts.parsed.creatorId;
+      }
+    }
+    if (opts.parsed.kind === "asset" && opts.parsed.assetId && normalized.id) {
+      if (normalized.id !== opts.parsed.assetId) {
+        filteredOutCount += 1;
+        continue;
+      }
+    }
+    if (!matchesContentTypeFilter(normalized.contentType, opts.contentType)) {
+      filteredOutCount += 1;
+      continue;
+    }
+    if (opts.aiFilter === "only" && normalized.isAi === false) {
+      filteredOutCount += 1;
+      continue;
+    }
+    if (opts.aiFilter === "exclude" && normalized.isAi === true) {
+      filteredOutCount += 1;
+      continue;
+    }
+    deduped.push(normalized);
+  }
+  const sorted = sortLiveAdobeAssets(deduped, opts.sortBy);
+  const assets = sorted.slice(0, maxItems);
+  const downloadsMissingCount = assets.filter((a) => a.downloads === null).length;
+  return {
+    assets,
+    rawCount,
+    dedupedCount: deduped.length,
+    creatorMismatchCount,
+    filteredOutCount,
+    downloadsMissingCount
+  };
 }
 
 // src/utils/motionEngine.ts
@@ -101395,6 +101528,10 @@ function sanitizeMotionScene(raw, fallbackStyle = "smooth") {
     ...promptMatchScore !== void 0 ? { promptMatchScore } : {},
     ...matchedElements && matchedElements.length > 0 ? { matchedElements } : {},
     seed,
+    layoutVariant: Math.abs(Math.floor(Number(obj.layoutVariant ?? seed % 8))) % 8,
+    cameraRollDeg: clamp(Number(obj.cameraRollDeg ?? 0), -16, 16),
+    secondaryHueShiftDeg: clamp(Number(obj.secondaryHueShiftDeg ?? 0), -45, 45),
+    depthLayers: Math.round(clamp(Number(obj.depthLayers ?? 3), 2, 4)),
     polygonSides: Math.round(clamp(Number(obj.polygonSides ?? 6), 3, 12)),
     directionAngleDeg: clamp(Number(obj.directionAngleDeg ?? 102), -180, 180),
     style,
@@ -102981,14 +103118,14 @@ function parseJsonSafe(rawText) {
   return JSON.parse(cleaned);
 }
 function extractGeminiErrorDetails(err) {
-  const message = err instanceof Error ? err.message : String(err);
-  const e = err && typeof err === "object" ? err : null;
-  const rawStatus = typeof e?.status === "number" ? e.status : typeof e?.statusCode === "number" ? e.statusCode : null;
-  const statusMatch = !rawStatus ? message.match(/\b(400|401|403|404|429|500|502|503|504)\b/) : null;
+  const message2 = err instanceof Error ? err.message : String(err);
+  const e2 = err && typeof err === "object" ? err : null;
+  const rawStatus = typeof e2?.status === "number" ? e2.status : typeof e2?.statusCode === "number" ? e2.statusCode : null;
+  const statusMatch = !rawStatus ? message2.match(/\b(400|401|403|404|429|500|502|503|504)\b/) : null;
   const statusCode = rawStatus ?? (statusMatch ? Number(statusMatch[1]) : null);
-  const body = typeof e?.body === "string" ? e.body : "";
-  const combined = `${message} ${body}`.trim();
-  return { statusCode, message, body, combined };
+  const body = typeof e2?.body === "string" ? e2.body : "";
+  const combined = `${message2} ${body}`.trim();
+  return { statusCode, message: message2, body, combined };
 }
 function isDailyQuotaMessage(msg) {
   return /requests per day|per day on free tier|retry in \d+h|daily quota/i.test(msg);
@@ -103626,7 +103763,14 @@ app.post("/api/ai/motion-scene", requireAuth, async (req, res) => {
     const requestedCopySpace = body.copySpaceSide === "left" || body.copySpaceSide === "right" || body.copySpaceSide === "center" || body.copySpaceSide === "none" ? body.copySpaceSide : null;
     const avoidArchetypes = Array.isArray(body.avoidArchetypes) ? body.avoidArchetypes.filter((a) => typeof a === "string").slice(0, 6) : [];
     const recentTitles = Array.isArray(body.recentTitles) ? body.recentTitles.filter((t2) => typeof t2 === "string").slice(0, 6) : [];
-    const creativeSeed = Math.abs(Math.floor(Number(body.nonce) || Math.floor(Math.random() * 89999) + 1e3)) || 4242;
+    const userSaltRaw = `${req.authUser?.uid || "anon"}:${Date.now()}:${crypto2.randomBytes(4).toString("hex")}`;
+    let userHash = 2166136261;
+    for (let i2 = 0; i2 < userSaltRaw.length; i2++) {
+      userHash ^= userSaltRaw.charCodeAt(i2);
+      userHash = Math.imul(userHash, 16777619);
+    }
+    const clientNonce = Math.abs(Math.floor(Number(body.nonce) || 0));
+    const creativeSeed = Math.abs(userHash ^ Math.imul(clientNonce || 1337, 2654435761)) % 899e3 + 1e3;
     const prompt = String(body.prompt || "").trim().slice(0, 600);
     const notes = String(body.notes || "").trim().slice(0, 300);
     const variationHint = String(body.variationHint || "").trim().slice(0, 120);
@@ -103653,8 +103797,8 @@ app.post("/api/ai/motion-scene", requireAuth, async (req, res) => {
       heroSubjectPreference ? `REQUIRED heroSubject (user chose it): "${heroSubjectPreference}".` : "",
       requestedCopySpace ? `REQUIRED copySpaceSide (user chose it): "${requestedCopySpace}". Place focalX around 71 if left, 29 if right, 50 otherwise.` : 'Set copySpaceSide to "left", "right", "center", or "none" depending on prompt instructions (default "none").',
       recentTitles.length > 0 ? `ANTI-SIMILAR RULE: Do NOT reuse similar titles, palettes, or angles from: ${recentTitles.join(" | ")}.` : "",
-      `Creative uniqueness seed: ${creativeSeed}. Vary backgroundAngleDeg, polygonSides (3-12), directionAngleDeg, focalX (20-80), focalY (30-70), and focalScale (0.7-1.35).`,
-      "COLOR FIDELITY RULE: Extract the EXACT colors named in the prompt (e.g., if user asks for emerald green & gold, red & black, pastel pink, navy & cyan, white minimalist \u2014 palette MUST faithfully reflect those exact colors!).",
+      `Creative uniqueness seed: ${creativeSeed}. Vary layoutVariant (integer 0-7 for completely distinct framing/geometry), cameraRollDeg (-12 to 12), secondaryHueShiftDeg (-40 to 40), depthLayers (2-4), backgroundAngleDeg (0-359), polygonSides (3-12), directionAngleDeg (-180 to 180), focalX (20-80), focalY (28-72), and focalScale (0.7-1.35). Output a rich 4-color #RRGGBB cinema palette (deep shadow, rich midtone, vibrant secondary, luminous highlight) \u2014 NEVER reuse default/stock hex triplets across different prompts.`,
+      "COLOR FIDELITY RULE: Extract the EXACT colors named in the prompt (e.g., if user asks for emerald green & gold, red & black, pastel pink, navy & cyan, white minimalist \u2014 palette MUST faithfully reflect those exact colors, with subtle unique cinematic shade nuance!).",
       'MATCH REPORT: Return "promptMatchScore" (integer 75..98 honestly estimating visual alignment with the prompt) and "matchedElements" (array of 3-5 short tags listing what the scene literally matches, e.g. ["Golden Palette","Crescent Moon","Hanging Lantern","Left Copy Space"]).',
       mode === "image" ? visualMatch === "exact" ? 'EXACT MATCH mode: The user reference photo is rendered behind your overlays with gentle camera Ken Burns drift. Extract its dominant hex palette and output ONLY subtle complementary ambient overlays (particles, lightRays). Set heroSubject to "none".' : "CREATIVE REMIX mode: Closely analyze the reference image subject & colors and pick the MOST visually faithful archetype, heroSubject, and matching palette." : `TEXT TO MOTION mode: Design a stunning 4K commercial motion loop faithfully depicting: "${prompt}".`,
       "Archetype guide: landscape (mountains/sunset/valley/desert), tunnel (zooming 3D polygon portal), rain (falling rain/matrix/meteors), mandala (rotating sacred lotus geometry), dna (3D double helix/medical), ocean (underwater caustics/bubbles), aurora (northern lights curtains + stars), matrix_grid (3D synthwave grid + network), fireworks (celebratory night bursts), leaves_petals (tumbling petals/autumn leaves), geometric (floating 3D glass shards/triangles), liquid_silk (luxury gold silk waves/bokeh).",
@@ -103696,6 +103840,10 @@ app.post("/api/ai/motion-scene", requireAuth, async (req, res) => {
               promptMatchScore: { type: "integer" },
               matchedElements: { type: "array", items: { type: "string" } },
               seed: { type: "integer" },
+              layoutVariant: { type: "integer" },
+              cameraRollDeg: { type: "number" },
+              secondaryHueShiftDeg: { type: "number" },
+              depthLayers: { type: "integer" },
               polygonSides: { type: "integer" },
               directionAngleDeg: { type: "number" },
               style: { type: "string" },
@@ -104291,18 +104439,18 @@ app.post("/api/adobe-tracker/search", requireAuth, async (req, res) => {
   const body = req.body || {};
   const rawQuery = typeof body.query === "string" ? body.query.trim() : "";
   const mode = body.mode === "creator" || body.mode === "asset" || body.mode === "url" || body.mode === "keyword" ? body.mode : "auto";
-  const parsed = parseAdobeTrackerQuery(rawQuery, mode);
+  const limitNum = Math.max(1, Math.min(100, Math.floor(Number(body.limit) || 20)));
+  const parsed = parseAdobeTrackerQuery(rawQuery, mode, { preferCreator: limitNum > 1 });
   if (!parsed) {
     res.status(400).json({
       code: "INVALID_QUERY",
-      message: "\u09B8\u09A0\u09BF\u0995 Contributor ID (\u09AF\u09C7\u09AE\u09A8 creator:213371976), Asset ID, Adobe URL \u09AC\u09BE Keyword \u09A6\u09BF\u09A8\u0964"
+      message: "\u09B8\u09A0\u09BF\u0995 Contributor ID (\u09AF\u09C7\u09AE\u09A8 213371976 \u09AC\u09BE creator:213371976), Asset ID, Adobe URL \u09AC\u09BE Keyword \u09A6\u09BF\u09A8\u0964"
     });
     return;
   }
   const sortBy = body.sortBy === "most_recent" || body.sortBy === "popularity" || body.sortBy === "relevance" ? body.sortBy : "most_downloaded";
   const contentType = body.contentType === "photo" || body.contentType === "vector" || body.contentType === "illustration" || body.contentType === "video" || body.contentType === "template" ? body.contentType : "all";
   const aiFilter = body.aiFilter === "exclude" || body.aiFilter === "only" ? body.aiFilter : "all";
-  const limitNum = Math.max(1, Math.min(100, Math.floor(Number(body.limit) || 20)));
   const actorId = sanitizeActorId(body.actorId);
   const actorInput = buildApifyActorInput({
     actorId,
@@ -104355,8 +104503,21 @@ app.post("/api/adobe-tracker/search", requireAuth, async (req, res) => {
     }
     const rawItems = await apifyRes.json();
     const list = Array.isArray(rawItems) ? rawItems : [];
-    const normalized = list.filter((item) => Boolean(item && typeof item === "object")).map((item) => normalizeApifyAdobeAsset(item, parsed.creatorId || "")).filter((asset) => Boolean(asset.id || asset.title));
-    const sorted = sortLiveAdobeAssets(normalized, sortBy);
+    const validated = filterAndValidateLiveAssets(list, {
+      parsed,
+      sortBy,
+      contentType,
+      aiFilter,
+      limit: limitNum
+    });
+    if (parsed.kind === "creator" && parsed.creatorId && validated.rawCount > 0 && validated.creatorMismatchCount > 0 && validated.assets.length === 0) {
+      res.status(502).json({
+        code: "CREATOR_MISMATCH",
+        message: `\u09A8\u09BF\u09B0\u09CD\u09AC\u09BE\u099A\u09BF\u09A4 Apify Actor (${actorId}) Creator ID ${parsed.creatorId}-\u098F\u09B0 \u09AA\u09B0\u09BF\u09AC\u09B0\u09CD\u09A4\u09C7 \u0985\u09A8\u09CD\u09AF Creator-\u098F\u09B0 \u0987\u09AE\u09C7\u099C \u09AA\u09BE\u09A0\u09BF\u09DF\u09C7\u099B\u09C7\u0964 Apify API \u09B8\u09C7\u099F\u09BF\u0982\u09B8 \u09A5\u09C7\u0995\u09C7 \u0985\u09A8\u09CD\u09AF Actor (\u09AF\u09C7\u09AE\u09A8 clearpath~adobe-stock-scraper) \u09AC\u09BE\u099B\u09C1\u09A8 \u0985\u09A5\u09AC\u09BE \u09B8\u09B0\u09BE\u09B8\u09B0\u09BF Adobe contributor URL \u09A6\u09BF\u09A8\u0964`
+      });
+      return;
+    }
+    const sorted = validated.assets;
     let totalDownloads = 0;
     let downloadsAvailableCount = 0;
     let totalViews = 0;
@@ -104387,6 +104548,14 @@ app.post("/api/adobe-tracker/search", requireAuth, async (req, res) => {
         topDownloads,
         aiCount,
         humanCount
+      },
+      meta: {
+        requestedLimit: parsed.kind === "asset" ? 1 : limitNum,
+        rawCount: validated.rawCount,
+        dedupedCount: validated.dedupedCount,
+        creatorMismatchCount: validated.creatorMismatchCount,
+        filteredOutCount: validated.filteredOutCount,
+        downloadsMissingCount: validated.downloadsMissingCount
       }
     });
   } catch (err) {

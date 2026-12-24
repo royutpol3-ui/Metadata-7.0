@@ -233,6 +233,10 @@ export interface MotionScene {
   promptMatchScore?: number; // 0..100 reported by AI director
   matchedElements?: string[];
   seed: number; // deterministic geometry variation seed
+  layoutVariant?: number; // 0..7 distinct compositional variant per archetype
+  cameraRollDeg?: number; // -16..16 subtle cinema horizon tilt
+  secondaryHueShiftDeg?: number; // -45..45 secondary accent harmony shift
+  depthLayers?: number; // 2..4 foreground/mid/background depth complexity
   polygonSides?: number; // for tunnel / geometric / mandala (3..12)
   directionAngleDeg?: number; // for rain / leaves / silk flow
   style: MotionStyle;
@@ -551,10 +555,67 @@ function normalizeStyle(raw: unknown): MotionStyle {
   return 'smooth';
 }
 
-let cachedGrainCanvas: HTMLCanvasElement | null = null;
-function getGrainTileCanvas(): HTMLCanvasElement | null {
+function hexToHsl(hex: string): { h: number; s: number; l: number } {
+  const clean = hex.replace('#', '');
+  const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean.padEnd(6, '0').slice(0, 6);
+  const r = (parseInt(full.slice(0, 2), 16) || 0) / 255;
+  const g = (parseInt(full.slice(2, 4), 16) || 0) / 255;
+  const b = (parseInt(full.slice(4, 6), 16) || 0) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  let h = 0;
+  let s = 0;
+  if (max !== min) {
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    switch (max) {
+      case r:
+        h = (g - b) / d + (g < b ? 6 : 0);
+        break;
+      case g:
+        h = (b - r) / d + 2;
+        break;
+      default:
+        h = (r - g) / d + 4;
+        break;
+    }
+    h *= 60;
+  }
+  return { h, s, l };
+}
+
+function hslToHex(h: number, s: number, l: number): string {
+  const hue = ((h % 360) + 360) % 360;
+  const sat = clamp(s, 0, 1);
+  const lig = clamp(l, 0, 1);
+  const c = (1 - Math.abs(2 * lig - 1)) * sat;
+  const x = c * (1 - Math.abs(((hue / 60) % 2) - 1));
+  const m = lig - c / 2;
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  if (hue < 60) [r, g, b] = [c, x, 0];
+  else if (hue < 120) [r, g, b] = [x, c, 0];
+  else if (hue < 180) [r, g, b] = [0, c, x];
+  else if (hue < 240) [r, g, b] = [0, x, c];
+  else if (hue < 300) [r, g, b] = [x, 0, c];
+  else [r, g, b] = [c, 0, x];
+  const toHex = (v: number) => Math.round((v + m) * 255).toString(16).padStart(2, '0');
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+}
+
+function shiftHexColor(hex: string, dh: number, ds = 0, dl = 0): string {
+  const hsl = hexToHsl(hex);
+  return hslToHex(hsl.h + dh, hsl.s + ds, hsl.l + dl);
+}
+
+const cachedGrainTiles = new Map<number, HTMLCanvasElement>();
+function getGrainTileCanvas(seed = 90210): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
-  if (cachedGrainCanvas) return cachedGrainCanvas;
+  const bucket = Math.abs(Math.floor(seed)) % 8;
+  const existing = cachedGrainTiles.get(bucket);
+  if (existing) return existing;
   const size = 256;
   const c = document.createElement('canvas');
   c.width = size;
@@ -562,7 +623,7 @@ function getGrainTileCanvas(): HTMLCanvasElement | null {
   const g = c.getContext('2d');
   if (!g) return null;
   const img = g.createImageData(size, size);
-  const rand = seededRand(90210);
+  const rand = seededRand(90210 + bucket * 7919);
   for (let i = 0; i < img.data.length; i += 4) {
     const v = Math.floor(rand() * 255);
     img.data[i] = v;
@@ -571,7 +632,7 @@ function getGrainTileCanvas(): HTMLCanvasElement | null {
     img.data[i + 3] = 255;
   }
   g.putImageData(img, 0, 0);
-  cachedGrainCanvas = c;
+  cachedGrainTiles.set(bucket, c);
   return c;
 }
 
@@ -819,6 +880,10 @@ export function sanitizeMotionScene(raw: unknown, fallbackStyle: MotionStyle = '
     ...(promptMatchScore !== undefined ? { promptMatchScore } : {}),
     ...(matchedElements && matchedElements.length > 0 ? { matchedElements } : {}),
     seed,
+    layoutVariant: Math.abs(Math.floor(Number(obj.layoutVariant ?? (seed % 8)))) % 8,
+    cameraRollDeg: clamp(Number(obj.cameraRollDeg ?? 0), -16, 16),
+    secondaryHueShiftDeg: clamp(Number(obj.secondaryHueShiftDeg ?? 0), -45, 45),
+    depthLayers: Math.round(clamp(Number(obj.depthLayers ?? 3), 2, 4)),
     polygonSides: Math.round(clamp(Number(obj.polygonSides ?? 6), 3, 12)),
     directionAngleDeg: clamp(Number(obj.directionAngleDeg ?? 102), -180, 180),
     style,
@@ -1001,18 +1066,25 @@ function renderTunnelArchetype(
   scale: number,
   glowBoost: number
 ): void {
-  const sides = clamp(scene.polygonSides ?? (4 + (scene.seed % 5)), 3, 10);
-  const cx = width * (0.5 + Math.sin(phase) * 0.045);
-  const cy = height * (0.5 + Math.cos(phase) * 0.035);
-  const maxR = Math.hypot(width, height) * 0.72;
-  const count = 20;
+  const variant = Math.abs(scene.layoutVariant ?? scene.seed) % 8;
+  const sides = clamp(scene.polygonSides ?? (4 + (scene.seed % 6)), 3, 10);
+  const focalXFrac = variant % 3 === 0 ? 0.5 : clamp((scene.focalX ?? 50) / 100, 0.25, 0.75);
+  const focalYFrac = variant % 4 === 0 ? 0.5 : clamp((scene.focalY ?? 50) / 100, 0.28, 0.72);
+  const cx = width * (focalXFrac + Math.sin(phase) * 0.045);
+  const cy = height * (focalYFrac + Math.cos(phase) * 0.035);
+  const maxR = Math.hypot(width, height) * 0.78;
+  const count = 16 + (scene.seed % 14); // 16..29 rings
   const primary = scene.palette[scene.palette.length - 1] || '#22d3ee';
   const secondary = scene.palette[Math.floor(scene.palette.length / 2)] || '#a855f7';
+  const tertiary = scene.palette[1] || secondary;
+  const spinDir = scene.seed % 2 === 0 ? 1 : -1;
+  const twistAmount = 0.35 + ((scene.seed % 140) / 100);
+  const portalMode = variant % 4; // 0: polygon, 1: dashed cyber arcs, 2: twisted rounded aperture, 3: double-ring star vortex
 
-  // Radial tunnel depth glow
-  const core = ctx.createRadialGradient(cx, cy, 4 * scale, cx, cy, maxR * 0.65);
-  core.addColorStop(0, hexToRgba(primary, clamp(0.55 * glowBoost, 0, 0.9)));
-  core.addColorStop(0.28, hexToRgba(secondary, clamp(0.22 * glowBoost, 0, 0.6)));
+  const core = ctx.createRadialGradient(cx, cy, 4 * scale, cx, cy, maxR * 0.72);
+  core.addColorStop(0, hexToRgba(primary, clamp(0.6 * glowBoost, 0, 0.92)));
+  core.addColorStop(0.24, hexToRgba(secondary, clamp(0.28 * glowBoost, 0, 0.65)));
+  core.addColorStop(0.55, hexToRgba(tertiary, clamp(0.1 * glowBoost, 0, 0.35)));
   core.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = core;
   ctx.fillRect(0, 0, width, height);
@@ -1021,24 +1093,53 @@ function renderTunnelArchetype(
   ctx.globalCompositeOperation = 'screen';
   for (let i = 0; i < count; i++) {
     const p = (i + t) / count;
-    const depth = Math.pow(p, 2.35);
+    const depth = Math.pow(p, 2.25);
     const radius = Math.max(8 * scale, depth * maxR);
-    const rot = phase * 0.5 + p * 0.95 * (scene.seed % 2 === 0 ? 1 : -1);
-    const alpha = clamp(Math.sin(p * Math.PI) * 0.9 * glowBoost, 0, 1);
-    const color = i % 2 === 0 ? primary : secondary;
+    const rot = phase * 0.5 * spinDir + p * twistAmount * spinDir;
+    const alpha = clamp(Math.sin(p * Math.PI) * 0.92 * glowBoost, 0, 1);
+    const color = i % 3 === 0 ? primary : i % 3 === 1 ? secondary : tertiary;
     ctx.strokeStyle = hexToRgba(color, alpha);
-    ctx.lineWidth = Math.max(1.5, (2 + depth * 12) * scale);
+    ctx.lineWidth = Math.max(1.4, (2 + depth * 13) * scale);
     ctx.shadowColor = color;
-    ctx.shadowBlur = (8 + depth * 22) * scale * glowBoost;
-    drawPolygonPath(ctx, cx, cy, radius, sides, rot);
-    ctx.stroke();
+    ctx.shadowBlur = (8 + depth * 26) * scale * glowBoost;
+
+    if (portalMode === 1) {
+      const segs = 2 + (sides % 4);
+      const arcSpan = (TWO_PI / segs) * 0.66;
+      for (let s = 0; s < segs; s++) {
+        const a0 = rot + (s * TWO_PI) / segs;
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius, a0, a0 + arcSpan);
+        ctx.stroke();
+      }
+    } else if (portalMode === 2) {
+      const squish = 0.68 + ((scene.seed % 26) / 100);
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(rot);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, radius, radius * squish, 0, 0, TWO_PI);
+      ctx.stroke();
+      ctx.restore();
+    } else if (portalMode === 3) {
+      drawPolygonPath(ctx, cx, cy, radius, sides, rot);
+      ctx.stroke();
+      ctx.lineWidth = Math.max(1, (1 + depth * 5) * scale);
+      drawPolygonPath(ctx, cx, cy, radius * 0.82, sides, -rot + Math.PI / sides);
+      ctx.stroke();
+    } else {
+      drawPolygonPath(ctx, cx, cy, radius, sides, rot);
+      ctx.stroke();
+    }
   }
-  // Corner perspective rails
+
+  // Perspective speed rails
   ctx.shadowBlur = 0;
   ctx.lineWidth = Math.max(1, 2 * scale);
-  ctx.strokeStyle = hexToRgba(primary, clamp(0.28 * glowBoost, 0, 0.6));
-  for (let k = 0; k < sides; k++) {
-    const a = phase * 0.5 + (k * TWO_PI) / sides;
+  ctx.strokeStyle = hexToRgba(primary, clamp(0.28 * glowBoost, 0, 0.62));
+  const railCount = portalMode === 1 ? sides * 2 : sides;
+  for (let k = 0; k < railCount; k++) {
+    const a = phase * 0.5 * spinDir + (k * TWO_PI) / railCount;
     ctx.beginPath();
     ctx.moveTo(cx + Math.cos(a) * 10 * scale, cy + Math.sin(a) * 10 * scale);
     ctx.lineTo(cx + Math.cos(a) * maxR * 1.15, cy + Math.sin(a) * maxR * 1.15);
@@ -1057,13 +1158,25 @@ function renderRainArchetype(
   glowBoost: number
 ): void {
   const rand = seededRand(scene.seed + 701);
-  const angleDeg = clamp(scene.directionAngleDeg ?? (82 + (scene.seed % 24)), 68, 112);
+  const variant = Math.abs(scene.layoutVariant ?? scene.seed) % 8;
+  const rainMode = variant % 3; // 0: glass rain + puddles, 1: bioluminescent digital cascade, 2: diagonal meteor shower
+  const angleBase =
+    rainMode === 1 ? 90 : rainMode === 2 ? (scene.seed % 2 === 0 ? 128 : 52) : 82 + (scene.seed % 22);
+  const angleDeg = clamp(
+    scene.directionAngleDeg && Math.abs(scene.directionAngleDeg) > 15
+      ? rainMode === 2
+        ? 42 + (Math.abs(scene.directionAngleDeg) % 30) + (scene.seed % 2 === 0 ? 66 : 0)
+        : 72 + (Math.abs(scene.directionAngleDeg) % 36)
+      : angleBase,
+    38,
+    142
+  );
   const rad = (angleDeg * Math.PI) / 180;
   const dx = Math.cos(rad);
   const dy = Math.sin(rad);
   const primary = scene.palette[scene.palette.length - 1] || '#38bdf8';
   const secondary = scene.palette[Math.floor(scene.palette.length / 2)] || '#22c55e';
-  const streakCount = 135;
+  const streakCount = rainMode === 2 ? 75 + (scene.seed % 40) : 110 + (scene.seed % 70);
 
   ctx.save();
   ctx.globalCompositeOperation = 'screen';
@@ -1071,18 +1184,22 @@ function renderRainArchetype(
   for (let i = 0; i < streakCount; i++) {
     const x0 = rand();
     const y0 = rand();
-    const speedCycles = 1 + Math.floor(rand() * 2); // integer for exact seamless loop
-    const len = (55 + rand() * 190) * scale;
-    const thick = (1.2 + rand() * 3.4) * scale;
-    const alpha = clamp((0.18 + rand() * 0.62) * glowBoost, 0, 0.95);
+    const depth = rand(); // parallax depth 0..1
+    const speedCycles = depth > 0.55 ? 2 : 1;
+    const len = ((rainMode === 2 ? 120 : 50) + rand() * (rainMode === 2 ? 260 : 185)) * scale * (0.55 + depth * 0.65);
+    const thick = (1 + rand() * (rainMode === 1 ? 4.2 : 3.2)) * scale * (0.5 + depth * 0.7);
+    const alpha = clamp((0.14 + rand() * 0.62) * (0.45 + depth * 0.55) * glowBoost, 0, 0.96);
     const col = i % 3 === 0 ? secondary : primary;
 
     const py = ((y0 + t * speedCycles) % 1) * (height + len * 2) - len;
-    const px = ((x0 + t * speedCycles * (dx / Math.max(0.25, dy)) * (height / width)) % 1 + 1) % 1 * (width + 160 * scale) - 80 * scale;
+    const px =
+      ((((x0 + t * speedCycles * (dx / Math.max(0.25, dy)) * (height / width)) % 1) + 1) % 1) *
+        (width + 200 * scale) -
+      100 * scale;
 
     const grad = ctx.createLinearGradient(px - dx * len, py - dy * len, px, py);
     grad.addColorStop(0, 'rgba(0,0,0,0)');
-    grad.addColorStop(0.75, hexToRgba(col, alpha * 0.65));
+    grad.addColorStop(0.7, hexToRgba(col, alpha * 0.65));
     grad.addColorStop(1, hexToRgba('#ffffff', alpha));
     ctx.strokeStyle = grad;
     ctx.lineWidth = thick;
@@ -1090,21 +1207,39 @@ function renderRainArchetype(
     ctx.moveTo(px - dx * len, py - dy * len);
     ctx.lineTo(px, py);
     ctx.stroke();
+
+    if (rainMode === 1 && depth > 0.45) {
+      ctx.fillStyle = hexToRgba('#ffffff', alpha * 0.9);
+      ctx.beginPath();
+      ctx.arc(px, py, thick * 1.15, 0, TWO_PI);
+      ctx.fill();
+    } else if (rainMode === 2 && i % 4 === 0) {
+      const head = ctx.createRadialGradient(px, py, 0, px, py, thick * 5.5);
+      head.addColorStop(0, hexToRgba('#ffffff', alpha));
+      head.addColorStop(0.4, hexToRgba(col, alpha * 0.45));
+      head.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = head;
+      ctx.beginPath();
+      ctx.arc(px, py, thick * 5.5, 0, TWO_PI);
+      ctx.fill();
+    }
   }
 
-  // Soft ground ripple ellipses at bottom
-  const ripples = 14;
-  for (let r = 0; r < ripples; r++) {
-    const rx = rand() * width;
-    const ry = height * (0.78 + rand() * 0.19);
-    const rp = (t + rand()) % 1;
-    const radX = (14 + rp * 82) * scale;
-    const radY = radX * 0.24;
-    ctx.strokeStyle = hexToRgba(primary, clamp((1 - rp) * 0.4 * glowBoost, 0, 0.8));
-    ctx.lineWidth = Math.max(1, 1.8 * scale);
-    ctx.beginPath();
-    ctx.ellipse(rx, ry, radX, radY, 0, 0, TWO_PI);
-    ctx.stroke();
+  if (rainMode === 0) {
+    const ripples = 10 + (scene.seed % 14);
+    const horizonStart = 0.68 + ((scene.seed % 16) / 100);
+    for (let r = 0; r < ripples; r++) {
+      const rx = rand() * width;
+      const ry = height * (horizonStart + rand() * (0.98 - horizonStart));
+      const rp = (t + rand()) % 1;
+      const radX = (14 + rp * 92) * scale;
+      const radY = radX * 0.24;
+      ctx.strokeStyle = hexToRgba(primary, clamp((1 - rp) * 0.42 * glowBoost, 0, 0.8));
+      ctx.lineWidth = Math.max(1, 1.8 * scale);
+      ctx.beginPath();
+      ctx.ellipse(rx, ry, radX, radY, 0, 0, TWO_PI);
+      ctx.stroke();
+    }
   }
   ctx.restore();
 }
@@ -1118,54 +1253,77 @@ function renderMandalaArchetype(
   scale: number,
   glowBoost: number
 ): void {
-  const cx = width * 0.5;
-  const cy = height * 0.5;
-  const minDim = Math.min(width, height);
-  const petals = clamp(scene.polygonSides ?? 8, 6, 12);
+  const variant = Math.abs(scene.layoutVariant ?? scene.seed) % 8;
+  const cx = width * (variant % 3 === 0 ? 0.5 : clamp((scene.focalX ?? 50) / 100, 0.26, 0.74));
+  const cy = height * (variant % 4 === 0 ? 0.5 : clamp((scene.focalY ?? 50) / 100, 0.34, 0.66));
+  const minDim = Math.min(width, height) * clamp(scene.focalScale ?? 1, 0.75, 1.35);
+  const petals = clamp(scene.polygonSides ?? (6 + (scene.seed % 7)), 5, 14);
   const primary = scene.palette[scene.palette.length - 1] || '#fbbf24';
   const secondary = scene.palette[Math.floor(scene.palette.length / 2)] || '#f97316';
+  const tertiary = scene.palette[1] || secondary;
+  const styleMode = variant % 4; // 0: lotus, 1: scalloped arc, 2: diamond filigree, 3: star rosette
+  const ringCount = 3 + (scene.seed % 4); // 3..6 rings
 
   ctx.save();
   ctx.translate(cx, cy);
   ctx.globalCompositeOperation = 'screen';
 
-  // Soft radial sacred glow
-  const g = ctx.createRadialGradient(0, 0, 0, 0, 0, minDim * 0.55);
-  g.addColorStop(0, hexToRgba(primary, clamp(0.45 * glowBoost, 0, 0.9)));
-  g.addColorStop(0.5, hexToRgba(secondary, clamp(0.16 * glowBoost, 0, 0.5)));
+  const g = ctx.createRadialGradient(0, 0, 0, 0, 0, minDim * 0.62);
+  g.addColorStop(0, hexToRgba(primary, clamp(0.48 * glowBoost, 0, 0.92)));
+  g.addColorStop(0.42, hexToRgba(secondary, clamp(0.2 * glowBoost, 0, 0.55)));
+  g.addColorStop(0.75, hexToRgba(tertiary, clamp(0.08 * glowBoost, 0, 0.32)));
   g.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = g;
   ctx.beginPath();
-  ctx.arc(0, 0, minDim * 0.55, 0, TWO_PI);
+  ctx.arc(0, 0, minDim * 0.62, 0, TWO_PI);
   ctx.fill();
 
-  const layers = [
-    { r: 0.14, p: petals, dir: 1, col: primary, w: 3 },
-    { r: 0.24, p: petals * 2, dir: -1, col: secondary, w: 2.2 },
-    { r: 0.34, p: petals, dir: 1, col: primary, w: 2.8 },
-    { r: 0.44, p: petals * 2, dir: -1, col: secondary, w: 2 },
-  ];
+  for (let l = 0; l < ringCount; l++) {
+    const frac = (l + 1) / ringCount;
+    const baseR = minDim * (0.1 + frac * 0.42) * (0.95 + 0.06 * Math.sin(phase * 2 + l * 0.8));
+    const pCount = l % 2 === 0 ? petals : Math.min(24, petals * 2);
+    const dir = l % 2 === 0 ? 1 : -1;
+    const col = l % 3 === 0 ? primary : l % 3 === 1 ? secondary : tertiary;
 
-  for (const ly of layers) {
-    const baseR = minDim * ly.r * (0.96 + 0.06 * Math.sin(phase * 2));
     ctx.save();
-    ctx.rotate((phase * ly.dir) / 2);
-    ctx.strokeStyle = hexToRgba(ly.col, clamp(0.72 * glowBoost, 0, 0.95));
-    ctx.fillStyle = hexToRgba(ly.col, clamp(0.08 * glowBoost, 0, 0.25));
-    ctx.lineWidth = Math.max(1.2, ly.w * scale);
-    ctx.shadowColor = ly.col;
+    ctx.rotate((phase * dir) / (l % 2 === 0 ? 2 : 1));
+    ctx.strokeStyle = hexToRgba(col, clamp(0.74 * glowBoost, 0, 0.96));
+    ctx.fillStyle = hexToRgba(col, clamp(0.09 * glowBoost, 0, 0.25));
+    ctx.lineWidth = Math.max(1.2, (3.2 - frac * 1.1) * scale);
+    ctx.shadowColor = col;
     ctx.shadowBlur = 14 * scale * glowBoost;
 
-    for (let i = 0; i < ly.p; i++) {
+    for (let i = 0; i < pCount; i++) {
       ctx.save();
-      ctx.rotate((i * TWO_PI) / ly.p);
+      ctx.rotate((i * TWO_PI) / pCount);
       ctx.beginPath();
-      ctx.moveTo(0, -baseR * 0.45);
-      ctx.quadraticCurveTo(baseR * 0.34, -baseR * 0.85, 0, -baseR * 1.15);
-      ctx.quadraticCurveTo(-baseR * 0.34, -baseR * 0.85, 0, -baseR * 0.45);
+      if (styleMode === 1) {
+        ctx.arc(0, -baseR * 0.78, baseR * 0.3, Math.PI * 0.15, Math.PI * 0.85, true);
+        ctx.lineTo(0, -baseR * 0.42);
+      } else if (styleMode === 2) {
+        ctx.moveTo(0, -baseR * 0.42);
+        ctx.lineTo(baseR * 0.24, -baseR * 0.78);
+        ctx.lineTo(0, -baseR * 1.16);
+        ctx.lineTo(-baseR * 0.24, -baseR * 0.78);
+      } else if (styleMode === 3) {
+        ctx.moveTo(0, -baseR * 0.4);
+        ctx.quadraticCurveTo(baseR * 0.18, -baseR * 0.95, 0, -baseR * 1.24);
+        ctx.quadraticCurveTo(-baseR * 0.18, -baseR * 0.95, 0, -baseR * 0.4);
+      } else {
+        ctx.moveTo(0, -baseR * 0.44);
+        ctx.quadraticCurveTo(baseR * 0.35, -baseR * 0.84, 0, -baseR * 1.15);
+        ctx.quadraticCurveTo(-baseR * 0.35, -baseR * 0.84, 0, -baseR * 0.44);
+      }
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
+
+      // Filigree bead tip
+      ctx.fillStyle = hexToRgba('#fffbeb', clamp(0.7 * glowBoost, 0, 0.95));
+      ctx.beginPath();
+      ctx.arc(0, -baseR * 1.21, Math.max(1.2, 2.4 * scale), 0, TWO_PI);
+      ctx.fill();
+      ctx.fillStyle = hexToRgba(col, clamp(0.09 * glowBoost, 0, 0.25));
       ctx.restore();
     }
     ctx.beginPath();
@@ -1174,8 +1332,7 @@ function renderMandalaArchetype(
     ctx.restore();
   }
 
-  // Center jewel
-  ctx.fillStyle = hexToRgba('#fffbeb', clamp(0.85 * glowBoost, 0, 1));
+  ctx.fillStyle = hexToRgba('#fffbeb', clamp(0.88 * glowBoost, 0, 1));
   ctx.beginPath();
   ctx.arc(0, 0, minDim * 0.028 * (1 + 0.16 * Math.sin(phase * 2)), 0, TWO_PI);
   ctx.fill();
@@ -1191,53 +1348,85 @@ function renderDnaArchetype(
   scale: number,
   glowBoost: number
 ): void {
+  const variant = Math.abs(scene.layoutVariant ?? scene.seed) % 8;
   const primary = scene.palette[scene.palette.length - 1] || '#22d3ee';
   const secondary = scene.palette[Math.floor(scene.palette.length / 2)] || '#38bdf8';
-  const rungs = 34;
-  const amp = height * 0.24;
-  const tilt = -0.26 + Math.sin(phase) * 0.05;
+  const tertiary = scene.palette[1] || secondary;
+  const rungs = 24 + (scene.seed % 22); // 24..45
+  const turns = 1.6 + ((scene.seed % 16) / 10);
+  const amp = Math.min(width, height) * (0.2 + ((scene.seed % 10) / 100));
+  const tiltAngles = [-0.28, 0.34, 0, -0.72, 0.78, Math.PI / 2, -0.14, 0.56];
+  const tilt = tiltAngles[variant] + Math.sin(phase) * 0.045;
+  const spanLen = variant === 5 ? height * 1.16 : Math.hypot(width, height) * 0.88;
+  const cx = width * (variant % 2 === 0 ? 0.5 : clamp((scene.focalX ?? 50) / 100, 0.3, 0.7));
+  const cy = height * (variant % 3 === 0 ? 0.5 : clamp((scene.focalY ?? 50) / 100, 0.35, 0.65));
 
   ctx.save();
-  ctx.translate(width * 0.5, height * 0.5);
+  ctx.translate(cx, cy);
   ctx.rotate(tilt);
   ctx.globalCompositeOperation = 'screen';
 
+  // Smooth curving glowing backbone ribbons
+  for (let strand = 0; strand < 2; strand++) {
+    ctx.strokeStyle = hexToRgba(strand === 0 ? primary : secondary, clamp(0.42 * glowBoost, 0, 0.8));
+    ctx.lineWidth = Math.max(2, 4.5 * scale);
+    ctx.shadowColor = strand === 0 ? primary : secondary;
+    ctx.shadowBlur = 16 * scale * glowBoost;
+    ctx.beginPath();
+    const steps = 96;
+    for (let s = 0; s <= steps; s++) {
+      const u = s / steps;
+      const x = (u - 0.5) * spanLen;
+      const ang = u * TWO_PI * turns - phase * 2 + (strand === 1 ? Math.PI : 0);
+      const y = Math.sin(ang) * amp;
+      if (s === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+
   for (let i = 0; i < rungs; i++) {
     const u = i / (rungs - 1);
-    const x = (u - 0.5) * width * 1.08;
-    const ang = u * TWO_PI * 2.2 - phase * 2;
+    const x = (u - 0.5) * spanLen;
+    const ang = u * TWO_PI * turns - phase * 2;
     const y1 = Math.sin(ang) * amp;
     const y2 = Math.sin(ang + Math.PI) * amp;
     const z1 = Math.cos(ang);
     const z2 = -z1;
 
-    // Connecting base-pair rung
-    ctx.strokeStyle = hexToRgba('#e0f2fe', clamp(0.28 * glowBoost, 0, 0.7));
-    ctx.lineWidth = Math.max(1.5, 2.8 * scale);
+    // Gradient base-pair bridge
+    const bridge = ctx.createLinearGradient(x, y1, x, y2);
+    bridge.addColorStop(0, hexToRgba(primary, clamp(0.35 * glowBoost, 0, 0.75)));
+    bridge.addColorStop(0.5, hexToRgba(tertiary, clamp(0.18 * glowBoost, 0, 0.5)));
+    bridge.addColorStop(1, hexToRgba(secondary, clamp(0.35 * glowBoost, 0, 0.75)));
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = bridge;
+    ctx.lineWidth = Math.max(1.5, 3 * scale);
     ctx.beginPath();
     ctx.moveTo(x, y1);
     ctx.lineTo(x, y2);
     ctx.stroke();
 
-    // Strand A node
-    const r1 = (7 + (z1 + 1) * 7.5) * scale;
-    const a1 = clamp((0.35 + (z1 + 1) * 0.34) * glowBoost, 0, 1);
-    ctx.fillStyle = hexToRgba(primary, a1);
-    ctx.shadowColor = primary;
-    ctx.shadowBlur = 18 * scale * glowBoost;
-    ctx.beginPath();
-    ctx.arc(x, y1, r1, 0, TWO_PI);
-    ctx.fill();
-
-    // Strand B node
-    const r2 = (7 + (z2 + 1) * 7.5) * scale;
-    const a2 = clamp((0.35 + (z2 + 1) * 0.34) * glowBoost, 0, 1);
-    ctx.fillStyle = hexToRgba(secondary, a2);
-    ctx.shadowColor = secondary;
-    ctx.shadowBlur = 18 * scale * glowBoost;
-    ctx.beginPath();
-    ctx.arc(x, y2, r2, 0, TWO_PI);
-    ctx.fill();
+    // 3D shaded glossy sphere nodes
+    const drawNode = (ny: number, nz: number, col: string) => {
+      const r = (6.5 + (nz + 1) * 8) * scale;
+      const a = clamp((0.36 + (nz + 1) * 0.34) * glowBoost, 0, 1);
+      const ng = ctx.createRadialGradient(x - r * 0.3, ny - r * 0.3, r * 0.08, x, ny, r);
+      ng.addColorStop(0, hexToRgba('#ffffff', a));
+      ng.addColorStop(0.38, hexToRgba(col, a));
+      ng.addColorStop(1, hexToRgba(col, a * 0.18));
+      ctx.fillStyle = ng;
+      ctx.beginPath();
+      ctx.arc(x, ny, r, 0, TWO_PI);
+      ctx.fill();
+    };
+    if (z1 < z2) {
+      drawNode(y1, z1, primary);
+      drawNode(y2, z2, secondary);
+    } else {
+      drawNode(y2, z2, secondary);
+      drawNode(y1, z1, primary);
+    }
   }
   ctx.restore();
 }
@@ -1252,59 +1441,75 @@ function renderOceanArchetype(
   scale: number,
   glowBoost: number
 ): void {
+  const variant = Math.abs(scene.layoutVariant ?? scene.seed) % 8;
   const accent = scene.palette[scene.palette.length - 1] || '#67e8f9';
+  const mid = scene.palette[Math.floor(scene.palette.length / 2)] || '#0284c7';
   const rand = seededRand(scene.seed + 503);
+  const shaftOriginOffset = variant % 3 === 0 ? 0.5 : variant % 3 === 1 ? 0.18 : 0.82;
+  const shaftCount = 7 + (scene.seed % 9);
 
-  // Shimmering diagonal sunlit underwater caustic shafts
   ctx.save();
   ctx.globalCompositeOperation = 'screen';
-  for (let i = 0; i < 10; i++) {
-    const xTop = width * (0.05 + i * 0.1 + Math.sin(phase + i * 0.9) * 0.04);
-    const sway = Math.sin(phase + i * 1.4) * 140 * scale;
-    const w = (70 + (i % 3) * 55) * scale;
-    const rg = ctx.createLinearGradient(xTop, 0, xTop + sway, height * 0.95);
-    rg.addColorStop(0, hexToRgba('#e0f2fe', clamp(0.28 * glowBoost, 0, 0.7)));
-    rg.addColorStop(0.55, hexToRgba(accent, clamp(0.11 * glowBoost, 0, 0.45)));
+  for (let i = 0; i < shaftCount; i++) {
+    const spread = shaftCount === 1 ? 0 : i / (shaftCount - 1) - 0.5;
+    const xTop = width * (shaftOriginOffset + spread * 0.88 + Math.sin(phase + i * 0.9) * 0.04);
+    const fanDir = (xTop - width * shaftOriginOffset) * 0.42;
+    const sway = Math.sin(phase + i * 1.4) * 140 * scale + fanDir;
+    const w = (65 + (i % 4) * 48) * scale;
+    const rg = ctx.createLinearGradient(xTop, 0, xTop + sway, height * 0.96);
+    rg.addColorStop(0, hexToRgba('#f0f9ff', clamp(0.32 * glowBoost, 0, 0.72)));
+    rg.addColorStop(0.45, hexToRgba(accent, clamp(0.14 * glowBoost, 0, 0.45)));
     rg.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = rg;
     ctx.beginPath();
     ctx.moveTo(xTop - w * 0.5, 0);
     ctx.lineTo(xTop + w * 0.5, 0);
-    ctx.lineTo(xTop + sway + w * 1.45, height);
-    ctx.lineTo(xTop + sway - w * 1.45, height);
+    ctx.lineTo(xTop + sway + w * 1.55, height);
+    ctx.lineTo(xTop + sway - w * 1.55, height);
     ctx.closePath();
     ctx.fill();
   }
 
-  // Animated caustic surface wave rings
-  for (let w = 0; w < 14; w++) {
+  // Dual-layer animated caustic shimmer
+  const ringCount = 12 + (scene.seed % 14);
+  for (let w = 0; w < ringCount; w++) {
     const cx = rand() * width;
-    const cy = height * (0.08 + rand() * 0.32);
-    const rx = (90 + rand() * 210) * scale * (0.9 + 0.14 * Math.sin(phase + w));
-    ctx.strokeStyle = hexToRgba('#bae6fd', clamp(0.14 * glowBoost, 0, 0.45));
-    ctx.lineWidth = Math.max(1.2, 2.6 * scale);
+    const cy = height * (0.06 + rand() * 0.42);
+    const rx = (70 + rand() * 230) * scale * (0.88 + 0.16 * Math.sin(phase + w));
+    ctx.strokeStyle = hexToRgba(w % 2 === 0 ? accent : '#e0f2fe', clamp(0.16 * glowBoost, 0, 0.48));
+    ctx.lineWidth = Math.max(1.2, (1.8 + rand() * 2.2) * scale);
     ctx.beginPath();
-    ctx.ellipse(cx + Math.sin(phase + w) * 35 * scale, cy, rx, rx * 0.2, 0, 0, TWO_PI);
+    ctx.ellipse(cx + Math.sin(phase + w) * 35 * scale, cy, rx, rx * 0.22, (rand() - 0.5) * 0.14, 0, TWO_PI);
     ctx.stroke();
   }
 
-  // Rising luminous water bubbles
-  for (let b = 0; b < 58; b++) {
+  // Glass-like rising bubbles with rim sheen
+  const bubbleCount = 38 + (scene.seed % 42);
+  for (let b = 0; b < bubbleCount; b++) {
     const x0 = rand();
     const y0 = rand();
-    const r = (4 + rand() * 22) * scale;
+    const r = (4 + rand() * 26) * scale;
     const py = (((y0 - t * (1 + (b % 2))) % 1) + 1) % 1;
-    const px = x0 + Math.sin(phase * 2 + b) * 0.018;
+    const px = x0 + Math.sin(phase * 2 + b) * 0.02;
     const bx = px * width;
     const by = py * height;
-    ctx.strokeStyle = hexToRgba('#e0f2fe', clamp(0.42 * glowBoost, 0, 0.85));
-    ctx.lineWidth = Math.max(1, 1.8 * scale);
+
+    const bg = ctx.createRadialGradient(bx - r * 0.28, by - r * 0.28, r * 0.05, bx, by, r);
+    bg.addColorStop(0, hexToRgba('#ffffff', 0.24));
+    bg.addColorStop(0.7, hexToRgba(mid, 0.08));
+    bg.addColorStop(1, hexToRgba(accent, clamp(0.45 * glowBoost, 0, 0.85)));
+    ctx.fillStyle = bg;
     ctx.beginPath();
     ctx.arc(bx, by, r, 0, TWO_PI);
+    ctx.fill();
+
+    ctx.strokeStyle = hexToRgba('#e0f2fe', clamp(0.46 * glowBoost, 0, 0.85));
+    ctx.lineWidth = Math.max(1, 1.6 * scale);
     ctx.stroke();
-    ctx.fillStyle = hexToRgba('#ffffff', 0.45);
+
+    ctx.fillStyle = hexToRgba('#ffffff', 0.65);
     ctx.beginPath();
-    ctx.arc(bx - r * 0.3, by - r * 0.3, r * 0.22, 0, TWO_PI);
+    ctx.arc(bx - r * 0.32, by - r * 0.32, r * 0.2, 0, TWO_PI);
     ctx.fill();
   }
   ctx.restore();
@@ -1319,31 +1524,69 @@ function renderAuroraArchetype(
   scale: number,
   glowBoost: number
 ): void {
+  const variant = Math.abs(scene.layoutVariant ?? scene.seed) % 8;
   const c1 = scene.palette[scene.palette.length - 1] || '#34d399';
   const c2 = scene.palette[Math.floor(scene.palette.length / 2)] || '#38bdf8';
-  const curtains = 42;
+  const c3 = scene.palette[1] || c2;
+  const bands = 2 + (variant % 3); // 2..4 curved ribbon curtains
 
   ctx.save();
   ctx.globalCompositeOperation = 'screen';
-  for (let i = 0; i < curtains; i++) {
-    const u = i / (curtains - 1);
-    const x = u * width * 1.1 - width * 0.05;
-    const sway = Math.sin(u * TWO_PI * 1.6 + phase) * height * 0.09 + Math.cos(u * TWO_PI * 3.1 - phase) * height * 0.03;
-    const topY = height * 0.08 + sway;
-    const botY = height * (0.58 + 0.14 * Math.sin(u * TWO_PI * 2 + phase));
-    const col = i % 3 === 0 ? c2 : c1;
-    const w = (width / curtains) * 2.4;
+  for (let b = 0; b < bands; b++) {
+    const baseY = height * (0.18 + b * 0.14 + ((scene.seed % 12) / 100));
+    const amp = height * (0.06 + ((scene.seed + b * 17) % 10) / 100);
+    const freq = 1.1 + ((scene.seed + b * 13) % 14) / 10;
+    const bandH = height * (0.28 + (b % 2) * 0.14);
+    const colA = b % 2 === 0 ? c1 : c2;
+    const colB = b % 3 === 0 ? c2 : c3;
+    const steps = 48;
 
-    const ag = ctx.createLinearGradient(x, topY, x, botY);
-    ag.addColorStop(0, 'rgba(0,0,0,0)');
-    ag.addColorStop(0.28, hexToRgba(col, clamp(0.22 * glowBoost, 0, 0.6)));
-    ag.addColorStop(0.7, hexToRgba(c2, clamp(0.16 * glowBoost, 0, 0.5)));
-    ag.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = ag;
-    ctx.fillRect(x - w * 0.5, topY, w, botY - topY);
+    const topPts: Array<{ x: number; y: number }> = [];
+    for (let s = 0; s <= steps; s++) {
+      const u = s / steps;
+      const x = u * width * 1.1 - width * 0.05;
+      const y =
+        baseY +
+        Math.sin(u * TWO_PI * freq + phase + b * 1.4) * amp +
+        Math.cos(u * TWO_PI * (freq * 1.7) - phase) * amp * 0.38;
+      topPts.push({ x, y });
+    }
+
+    // Soft glowing vertical curtain rays along the curved ribbon
+    for (let s = 0; s < steps; s++) {
+      const pt = topPts[s];
+      const u = s / steps;
+      const localH = bandH * (0.65 + 0.35 * Math.sin(u * Math.PI * 2 + phase + b));
+      const ag = ctx.createLinearGradient(pt.x, pt.y - localH * 0.15, pt.x, pt.y + localH);
+      ag.addColorStop(0, 'rgba(0,0,0,0)');
+      ag.addColorStop(0.22, hexToRgba(colA, clamp(0.24 * glowBoost, 0, 0.56)));
+      ag.addColorStop(0.58, hexToRgba(colB, clamp(0.16 * glowBoost, 0, 0.44)));
+      ag.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = ag;
+      ctx.beginPath();
+      ctx.moveTo(pt.x - (width / steps) * 1.35, pt.y - localH * 0.12);
+      ctx.lineTo(pt.x + (width / steps) * 1.35, pt.y - localH * 0.12);
+      ctx.lineTo(pt.x + (width / steps) * 1.65, pt.y + localH);
+      ctx.lineTo(pt.x - (width / steps) * 1.65, pt.y + localH);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Luminous lower shimmer edge
+    ctx.strokeStyle = hexToRgba(colA, clamp(0.38 * glowBoost, 0, 0.72));
+    ctx.lineWidth = Math.max(2, 5 * scale);
+    ctx.shadowColor = colA;
+    ctx.shadowBlur = 22 * scale * glowBoost;
+    ctx.beginPath();
+    topPts.forEach((p, idx) => {
+      const yy = p.y + bandH * 0.18;
+      if (idx === 0) ctx.moveTo(p.x, yy);
+      else ctx.lineTo(p.x, yy);
+    });
+    ctx.stroke();
+    ctx.shadowBlur = 0;
   }
   ctx.restore();
-  void scale;
 }
 
 function renderFireworksArchetype(
@@ -1356,31 +1599,42 @@ function renderFireworksArchetype(
   glowBoost: number
 ): void {
   const rand = seededRand(scene.seed + 881);
-  const bursts = 6;
+  const bursts = 4 + (scene.seed % 6); // 4..9 bursts
   ctx.save();
   ctx.globalCompositeOperation = 'screen';
   ctx.lineCap = 'round';
 
   for (let b = 0; b < bursts; b++) {
-    const bx = width * (0.14 + rand() * 0.72);
-    const by = height * (0.16 + rand() * 0.44);
-    const bp = (t + b / bursts) % 1;
+    const bx = width * (0.12 + rand() * 0.76);
+    const by = height * (0.14 + rand() * 0.52);
+    const bp = (t + b / bursts + rand() * 0.12) % 1;
     const color = scene.palette[(b + 1) % scene.palette.length] || '#fde047';
-    const maxR = (140 + rand() * 220) * scale;
-    const rays = 28;
-    const fade = Math.max(0, 1 - Math.pow(bp, 1.35));
-    const rOuter = Math.pow(bp, 0.62) * maxR;
-    const rInner = Math.max(0, rOuter - (55 + rand() * 45) * scale * fade);
-    const gravity = bp * bp * 95 * scale;
+    const altColor = scene.palette[(b + 2) % scene.palette.length] || '#f472b6';
+    const maxR = (110 + rand() * 260) * scale;
+    const burstStyle = (b + scene.seed) % 3; // 0: chrysanthemum, 1: weeping willow, 2: double ring
+    const rays = burstStyle === 1 ? 22 + (scene.seed % 14) : 24 + (scene.seed % 20);
+    const fade = Math.max(0, 1 - Math.pow(bp, 1.32));
+    const rOuter = Math.pow(bp, 0.6) * maxR;
+    const rInner = Math.max(0, rOuter - (burstStyle === 1 ? 95 : 55 + rand() * 48) * scale * fade);
+    const gravity = bp * bp * (burstStyle === 1 ? 155 : 85) * scale;
+
+    // Soft bloom glow behind burst
+    const bloom = ctx.createRadialGradient(bx, by, 0, bx, by, rOuter * 0.9);
+    bloom.addColorStop(0, hexToRgba(color, clamp(fade * 0.24 * glowBoost, 0, 0.45)));
+    bloom.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = bloom;
+    ctx.beginPath();
+    ctx.arc(bx, by, rOuter * 0.9, 0, TWO_PI);
+    ctx.fill();
 
     for (let k = 0; k < rays; k++) {
-      const a = (k * TWO_PI) / rays + (b * 0.25);
+      const a = (k * TWO_PI) / rays + b * 0.27;
       const sx1 = bx + Math.cos(a) * rInner;
       const sy1 = by + Math.sin(a) * rInner + gravity * 0.4;
       const sx2 = bx + Math.cos(a) * rOuter;
       const sy2 = by + Math.sin(a) * rOuter + gravity;
 
-      ctx.strokeStyle = hexToRgba(color, clamp(fade * 0.92 * glowBoost, 0, 1));
+      ctx.strokeStyle = hexToRgba(k % 3 === 0 ? altColor : color, clamp(fade * 0.92 * glowBoost, 0, 1));
       ctx.lineWidth = Math.max(1.2, 3.2 * scale * fade);
       ctx.beginPath();
       ctx.moveTo(sx1, sy1);
@@ -1389,8 +1643,18 @@ function renderFireworksArchetype(
 
       ctx.fillStyle = hexToRgba('#fffbeb', clamp(fade * glowBoost, 0, 1));
       ctx.beginPath();
-      ctx.arc(sx2, sy2, Math.max(1.2, 4 * scale * fade), 0, TWO_PI);
+      ctx.arc(sx2, sy2, Math.max(1.2, 4.2 * scale * fade), 0, TWO_PI);
       ctx.fill();
+
+      if (burstStyle === 2) {
+        const inner2 = rOuter * 0.56;
+        const ix = bx + Math.cos(a + Math.PI / rays) * inner2;
+        const iy = by + Math.sin(a + Math.PI / rays) * inner2 + gravity * 0.5;
+        ctx.fillStyle = hexToRgba(altColor, clamp(fade * 0.85 * glowBoost, 0, 1));
+        ctx.beginPath();
+        ctx.arc(ix, iy, Math.max(1, 3 * scale * fade), 0, TWO_PI);
+        ctx.fill();
+      }
     }
   }
   ctx.restore();
@@ -1407,37 +1671,67 @@ function renderLeavesPetalsArchetype(
   glowBoost: number
 ): void {
   const rand = seededRand(scene.seed + 313);
-  const count = 48;
+  const variant = Math.abs(scene.layoutVariant ?? scene.seed) % 8;
+  const shapeMode = variant % 4; // 0: pointed leaf, 1: sakura petal, 2: floating feather, 3: rounded rose petal
+  const count = 32 + (scene.seed % 34); // 32..65
+  const windBias = ((scene.directionAngleDeg ?? 0) / 180) * 0.65;
+
   for (let i = 0; i < count; i++) {
     const x0 = rand();
     const y0 = rand();
+    const depth = 0.4 + rand() * 0.85;
     const speedY = 1 + (i % 2);
-    const driftX = (i % 3) - 1;
-    const py = ((y0 + t * speedY) % 1) * (height + 120 * scale) - 60 * scale;
-    const px = (((x0 + t * driftX * 0.2 + Math.sin(phase + i) * 0.04) % 1) + 1) % 1 * (width + 80 * scale) - 40 * scale;
-    const sz = (14 + rand() * 34) * scale;
+    const driftX = ((i % 3) - 1) * 0.16 + windBias;
+    const py = ((y0 + t * speedY) % 1) * (height + 140 * scale) - 70 * scale;
+    const px =
+      ((((x0 + t * driftX + Math.sin(phase + i) * 0.045) % 1) + 1) % 1) * (width + 100 * scale) -
+      50 * scale;
+    const sz = (12 + rand() * 34) * scale * depth;
     const rot = phase * (i % 2 === 0 ? 1 : -1) + rand() * TWO_PI;
     const flip = Math.cos(phase * 2 + i * 0.8);
-    const col = scene.palette[(i % (scene.palette.length - 1)) + 1] || scene.palette[0];
+    const col = scene.palette[(i % Math.max(1, scene.palette.length - 1)) + 1] || scene.palette[0];
+    const alpha = clamp((0.36 + depth * 0.52) * glowBoost, 0, 0.96);
 
     ctx.save();
     ctx.translate(px, py);
     ctx.rotate(rot);
-    ctx.scale(1, Math.max(0.22, Math.abs(flip)));
-    ctx.fillStyle = hexToRgba(col, clamp((0.55 + rand() * 0.4) * glowBoost, 0, 0.96));
+    ctx.scale(1, Math.max(0.24, Math.abs(flip)));
+
+    const lg = ctx.createLinearGradient(0, -sz, 0, sz);
+    lg.addColorStop(0, hexToRgba('#ffffff', alpha * 0.72));
+    lg.addColorStop(0.32, hexToRgba(col, alpha));
+    lg.addColorStop(1, hexToRgba(scene.palette[0] || col, alpha * 0.88));
+    ctx.fillStyle = lg;
+
     ctx.beginPath();
-    ctx.moveTo(0, -sz);
-    ctx.bezierCurveTo(sz * 0.85, -sz * 0.4, sz * 0.72, sz * 0.65, 0, sz);
-    ctx.bezierCurveTo(-sz * 0.72, sz * 0.65, -sz * 0.85, -sz * 0.4, 0, -sz);
+    if (shapeMode === 1) {
+      // Sakura notched petal
+      ctx.moveTo(0, sz);
+      ctx.bezierCurveTo(sz * 0.9, sz * 0.25, sz * 0.75, -sz * 0.9, sz * 0.18, -sz);
+      ctx.lineTo(0, -sz * 0.76);
+      ctx.lineTo(-sz * 0.18, -sz);
+      ctx.bezierCurveTo(-sz * 0.75, -sz * 0.9, -sz * 0.9, sz * 0.25, 0, sz);
+    } else if (shapeMode === 2) {
+      // Slender floating feather/seed
+      ctx.moveTo(0, -sz * 1.15);
+      ctx.bezierCurveTo(sz * 0.42, -sz * 0.3, sz * 0.36, sz * 0.75, 0, sz * 1.15);
+      ctx.bezierCurveTo(-sz * 0.36, sz * 0.75, -sz * 0.42, -sz * 0.3, 0, -sz * 1.15);
+    } else if (shapeMode === 3) {
+      // Soft rounded rose petal
+      ctx.arc(0, -sz * 0.2, sz * 0.78, 0, TWO_PI);
+    } else {
+      ctx.moveTo(0, -sz);
+      ctx.bezierCurveTo(sz * 0.85, -sz * 0.4, sz * 0.72, sz * 0.65, 0, sz);
+      ctx.bezierCurveTo(-sz * 0.72, sz * 0.65, -sz * 0.85, -sz * 0.4, 0, -sz);
+    }
     ctx.closePath();
     ctx.fill();
 
-    // Central highlight vein
-    ctx.strokeStyle = hexToRgba('#ffffff', 0.32);
+    ctx.strokeStyle = hexToRgba('#ffffff', 0.32 * depth);
     ctx.lineWidth = Math.max(1, 1.3 * scale);
     ctx.beginPath();
-    ctx.moveTo(0, -sz * 0.75);
-    ctx.lineTo(0, sz * 0.75);
+    ctx.moveTo(0, -sz * 0.72);
+    ctx.lineTo(0, sz * 0.72);
     ctx.stroke();
     ctx.restore();
   }
@@ -1453,22 +1747,61 @@ function renderGeometricArchetype(
   glowBoost: number
 ): void {
   const rand = seededRand(scene.seed + 619);
-  const sides = clamp(scene.polygonSides ?? 3 + (scene.seed % 4), 3, 6);
-  const count = 26;
+  const variant = Math.abs(scene.layoutVariant ?? scene.seed) % 8;
+  const sides = clamp(scene.polygonSides ?? (3 + (scene.seed % 5)), 3, 7);
+  const count = 18 + (scene.seed % 20); // 18..37 shards
+  const clusterMode = variant % 3; // 0: scattered, 1: diagonal flow, 2: orbiting focal ring
+  const focalX = clamp((scene.focalX ?? 50) / 100, 0.25, 0.75) * width;
+  const focalY = clamp((scene.focalY ?? 50) / 100, 0.28, 0.72) * height;
+
   ctx.save();
   for (let i = 0; i < count; i++) {
-    const cx = rand() * width + Math.sin(phase + i) * 48 * scale;
-    const cy = rand() * height + Math.cos(phase + i * 1.1) * 38 * scale;
-    const r = (45 + rand() * 145) * scale;
+    let cx: number;
+    let cy: number;
+    if (clusterMode === 1) {
+      const u = i / Math.max(1, count - 1);
+      cx = u * width + (rand() - 0.5) * width * 0.28 + Math.sin(phase + i) * 42 * scale;
+      cy = (1 - u) * height + (rand() - 0.5) * height * 0.34 + Math.cos(phase + i) * 36 * scale;
+    } else if (clusterMode === 2) {
+      const a = (i * TWO_PI) / count + phase * (i % 2 === 0 ? 0.5 : -0.5);
+      const dist = Math.min(width, height) * (0.14 + rand() * 0.38);
+      cx = focalX + Math.cos(a) * dist;
+      cy = focalY + Math.sin(a) * dist * 0.76;
+    } else {
+      cx = rand() * width + Math.sin(phase + i) * 52 * scale;
+      cy = rand() * height + Math.cos(phase + i * 1.1) * 40 * scale;
+    }
+
+    const r = (36 + rand() * 145) * scale;
     const rot = phase * (i % 2 === 0 ? 1 : -1) * (i % 3 === 0 ? 0.5 : 1) + rand() * TWO_PI;
     const col = scene.palette[i % scene.palette.length];
-    const alpha = clamp((0.12 + rand() * 0.24) * glowBoost, 0, 0.6);
+    const litCol = scene.palette[scene.palette.length - 1] || '#ffffff';
+    const alpha = clamp((0.16 + rand() * 0.28) * glowBoost, 0, 0.65);
 
-    ctx.fillStyle = hexToRgba(col, alpha);
-    ctx.strokeStyle = hexToRgba('#ffffff', clamp(0.28 * glowBoost, 0, 0.75));
-    ctx.lineWidth = Math.max(1, 2.2 * scale);
+    // 3D faceted crystal shading
+    const fg = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
+    fg.addColorStop(0, hexToRgba('#ffffff', alpha * 0.65));
+    fg.addColorStop(0.35, hexToRgba(col, alpha));
+    fg.addColorStop(1, hexToRgba(scene.palette[0] || col, alpha * 0.9));
+
+    ctx.fillStyle = fg;
     drawPolygonPath(ctx, cx, cy, r, sides, rot);
     ctx.fill();
+
+    // Inner facet bevel
+    ctx.fillStyle = hexToRgba(litCol, alpha * 0.35);
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    const a0 = rot;
+    const a1 = rot + TWO_PI / sides;
+    ctx.lineTo(cx + Math.cos(a0) * r, cy + Math.sin(a0) * r);
+    ctx.lineTo(cx + Math.cos(a1) * r, cy + Math.sin(a1) * r);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = hexToRgba('#ffffff', clamp(0.32 * glowBoost, 0, 0.78));
+    ctx.lineWidth = Math.max(1, 2 * scale);
+    drawPolygonPath(ctx, cx, cy, r, sides, rot);
     ctx.stroke();
   }
   ctx.restore();
@@ -1966,6 +2299,17 @@ export function renderMotionFrame(
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, width, height);
 
+    // Subtle cinema horizon roll & breathing scale for unique spatial framing
+    const rollDeg = clamp(scene.cameraRollDeg ?? 0, -14, 14);
+    if (Math.abs(rollDeg) > 0.25 && scene.archetype !== 'landscape' && scene.archetype !== 'matrix_grid') {
+      const rollRad = ((rollDeg * 0.45 + Math.sin(phase) * 0.9) * Math.PI) / 180;
+      const safeScale = 1 + Math.abs(Math.sin(rollRad)) * 0.72 + Math.max(0, scene.cameraZoom * 0.35);
+      ctx.translate(width * 0.5, height * 0.5);
+      ctx.rotate(rollRad);
+      ctx.scale(safeScale, safeScale);
+      ctx.translate(-width * 0.5, -height * 0.5);
+    }
+
     if (scene.meshBlobs.length > 0 && scene.archetype !== 'tunnel' && scene.archetype !== 'mandala') {
       ctx.save();
       ctx.globalCompositeOperation = 'screen';
@@ -2419,18 +2763,18 @@ export function renderMotionFrame(
     ctx.restore();
   }
 
-  // Anti-banding 4K Cinema Film Grain
+  // Anti-banding 4K Cinema Film Grain (varied per scene.seed so exports never share static grain)
   const effectiveGrain = clamp(scene.filmGrain * grainBoost, 0, 0.22);
   if (effectiveGrain > 0.004) {
-    const tile = getGrainTileCanvas();
+    const tile = getGrainTileCanvas(scene.seed);
     if (tile) {
       const pattern = ctx.createPattern(tile, 'repeat');
       if (pattern) {
         ctx.save();
         ctx.globalAlpha = effectiveGrain;
         ctx.globalCompositeOperation = 'overlay';
-        const shiftX = Math.floor(Math.sin(phase * 7) * 97);
-        const shiftY = Math.floor(Math.cos(phase * 5) * 89);
+        const shiftX = Math.floor(Math.sin(phase * 7 + (scene.seed % 19)) * 107);
+        const shiftY = Math.floor(Math.cos(phase * 5 + (scene.seed % 23)) * 97);
         ctx.translate(shiftX, shiftY);
         ctx.fillStyle = pattern;
         ctx.fillRect(-shiftX, -shiftY, width, height);
@@ -2576,31 +2920,65 @@ const LOCAL_PALETTE_KEYWORDS: Array<{ re: RegExp; colors: [string, string, strin
   { re: /\b(blue|navy|midnight|cosmos|galaxy|space|night|cyber)\b/i, colors: ['#020617', '#1d4ed8', '#38bdf8'] },
   { re: /\b(white|silver|minimal|minimalist|pearl|marble|clean|cream)\b/i, colors: ['#1e293b', '#64748b', '#f8fafc'] },
   { re: /\b(black|obsidian|monochrome|noir|dark|shadow)\b/i, colors: ['#020617', '#334155', '#e2e8f0'] },
+  { re: /\b(copper|bronze|terracotta|rust|cinnamon|coffee|espresso)\b/i, colors: ['#180b06', '#9a3412', '#fdba74'] },
+  { re: /\b(yellow|sun|solar|bright|lemon|citrine)\b/i, colors: ['#171303', '#ca8a04', '#fef08a'] },
+  { re: /\b(coral|peach|salmon|tropical|flamingo)\b/i, colors: ['#200b0c', '#e11d48', '#fdba74'] },
 ];
 
-const LOCAL_FALLBACK_PALETTES: Array<[string, string, string]> = [
-  ['#020617', '#1d4ed8', '#38bdf8'],
-  ['#0f051d', '#7c3aed', '#f472b6'],
-  ['#021c1e', '#0d9488', '#fde68a'],
-  ['#180904', '#c2410c', '#fef08a'],
-  ['#041322', '#0369a1', '#67e8f9'],
-  ['#17071e', '#a21caf', '#fb923c'],
-];
-
-function extractPaletteFromPromptText(prompt: string, seed: number): string[] {
-  const matched: string[] = [];
-  for (const entry of LOCAL_PALETTE_KEYWORDS) {
-    if (entry.re.test(prompt)) {
-      if (matched.length === 0) {
-        matched.push(entry.colors[0], entry.colors[1], entry.colors[2]);
-      } else {
-        matched[2] = entry.colors[2];
-        break;
-      }
-    }
+export function mixUserEntropySeed(prompt: string, entropySalt = '', nonce?: number): number {
+  const combined = `${prompt.trim().toLowerCase()}|${entropySalt}|${nonce ?? ''}`;
+  let h = 2166136261;
+  for (let i = 0; i < combined.length; i++) {
+    h ^= combined.charCodeAt(i);
+    h = Math.imul(h, 16777619);
   }
-  if (matched.length === 3) return matched;
-  return [...LOCAL_FALLBACK_PALETTES[Math.abs(seed) % LOCAL_FALLBACK_PALETTES.length]];
+  if (typeof nonce === 'number' && Number.isFinite(nonce)) {
+    h ^= Math.floor(nonce);
+    h = Math.imul(h ^ (h >>> 15), 2246822507);
+    h = Math.imul(h ^ (h >>> 13), 3266489909);
+    h ^= h >>> 16;
+  }
+  return (Math.abs(h) % 900_000) + 1000;
+}
+
+function deriveUniquePaletteFromPrompt(prompt: string, seed: number): string[] {
+  const rand = seededRand(seed + 4129);
+  const hits = LOCAL_PALETTE_KEYWORDS.filter((entry) => entry.re.test(prompt));
+
+  if (hits.length > 0) {
+    const base = hits[0].colors;
+    const secondary = hits.length > 1 ? hits[1].colors : null;
+    const hueJitter = (rand() - 0.5) * 42;
+    const accentShift = (rand() - 0.5) * 68;
+    const satShift = (rand() - 0.5) * 0.18;
+    const lumShift = (rand() - 0.5) * 0.08;
+
+    const c0 = shiftHexColor(base[0], hueJitter * 0.5, satShift * 0.5, lumShift * 0.4);
+    const c1 = shiftHexColor(base[1], hueJitter, satShift, lumShift);
+    const c2 = secondary
+      ? shiftHexColor(secondary[1], accentShift * 0.65, satShift * 0.6, 0.04)
+      : shiftHexColor(base[1], 44 + accentShift, Math.max(-0.08, satShift), 0.14);
+    const c3 = secondary
+      ? shiftHexColor(secondary[2], accentShift * 0.55, 0.04, 0)
+      : shiftHexColor(base[2], hueJitter * 0.75 + accentShift * 0.45, satShift * 0.4, lumShift * 0.5);
+    return [c0, c1, c2, c3];
+  }
+
+  const baseHue = Math.floor(rand() * 360);
+  const scheme = seed % 4;
+  const secondHue =
+    scheme === 0 ? baseHue + 148 : scheme === 1 ? baseHue + 120 : scheme === 2 ? baseHue + 44 : baseHue + 180;
+  const accentHue =
+    scheme === 0 ? baseHue + 212 : scheme === 1 ? baseHue + 240 : scheme === 2 ? baseHue + 195 : baseHue + 34;
+  const deepSat = 0.55 + rand() * 0.32;
+  const midSat = 0.62 + rand() * 0.3;
+  const hiSat = 0.72 + rand() * 0.24;
+  return [
+    hslToHex(baseHue, deepSat, 0.05 + rand() * 0.07),
+    hslToHex(baseHue + (rand() - 0.5) * 20, midSat, 0.22 + rand() * 0.16),
+    hslToHex(secondHue, midSat, 0.42 + rand() * 0.16),
+    hslToHex(accentHue, hiSat, 0.68 + rand() * 0.18),
+  ];
 }
 
 export function buildLocalMotionSceneFromPrompt(params: {
@@ -2611,10 +2989,17 @@ export function buildLocalMotionSceneFromPrompt(params: {
   copySpaceSide?: CopySpaceSide | 'auto';
   avoidArchetypes?: MotionArchetype[];
   nonce?: number;
+  entropySalt?: string;
   customPalette?: string[];
 }): MotionScene {
   const cleanPrompt = params.prompt.trim();
-  const seed = Math.abs(Math.floor(params.nonce ?? hashPromptSeed(cleanPrompt))) || 4242;
+  const seed = mixUserEntropySeed(cleanPrompt, params.entropySalt || '', params.nonce);
+  const rand = seededRand(seed + 137);
+
+  const explicitArchetypeWords =
+    /mandala|dna|tunnel|firework|rain|matrix|petal|leaf|leaves|autumn|cherry|ocean|underwater|aurora|grid|mountain|valley|crystal|prism|ramadan|eid|helix|vortex|portal|sakura|synthwave/.test(
+      cleanPrompt.toLowerCase()
+    );
 
   let archetype: MotionArchetype =
     params.archetypePreference && params.archetypePreference !== 'auto'
@@ -2624,13 +3009,20 @@ export function buildLocalMotionSceneFromPrompt(params: {
   if (
     (!params.archetypePreference || params.archetypePreference === 'auto') &&
     params.avoidArchetypes?.includes(archetype) &&
-    !/mandala|dna|tunnel|firework|rain|matrix|petal|leaf|ocean|aurora|grid|mountain|crystal|prism|ramadan|eid/.test(
-      cleanPrompt.toLowerCase()
-    )
+    !explicitArchetypeWords
   ) {
     const candidates = ALL_MOTION_ARCHETYPES.filter((a) => !params.avoidArchetypes?.includes(a));
     if (candidates.length > 0) {
-      archetype = candidates[seed % candidates.length];
+      archetype = candidates[Math.floor(rand() * candidates.length) % candidates.length];
+    }
+  } else if (
+    (!params.archetypePreference || params.archetypePreference === 'auto') &&
+    !explicitArchetypeWords &&
+    rand() > 0.64
+  ) {
+    const candidates = ALL_MOTION_ARCHETYPES.filter((a) => !params.avoidArchetypes?.includes(a));
+    if (candidates.length > 0) {
+      archetype = candidates[Math.floor(rand() * candidates.length) % candidates.length];
     }
   }
 
@@ -2646,8 +3038,19 @@ export function buildLocalMotionSceneFromPrompt(params: {
 
   const palette =
     params.customPalette && params.customPalette.length >= 2
-      ? params.customPalette.slice(0, 3)
-      : extractPaletteFromPromptText(cleanPrompt, seed);
+      ? params.customPalette.slice(0, 4).map((hex, idx) =>
+          shiftHexColor(hex, (rand() - 0.5) * (idx === 0 ? 18 : 34), (rand() - 0.5) * 0.1, 0)
+        )
+      : deriveUniquePaletteFromPrompt(cleanPrompt, seed);
+
+  const layoutVariant = Math.floor(rand() * 8) % 8;
+  const cameraRollDeg = (rand() - 0.5) * 14;
+  const secondaryHueShiftDeg = (rand() - 0.5) * 56;
+  const depthLayers = 2 + (Math.floor(rand() * 3) % 3);
+  const accent = palette[palette.length - 1] || '#38bdf8';
+  const mid = palette[Math.floor(palette.length / 2)] || '#1e40af';
+  const midAlt = palette[1] || mid;
+
   const words = cleanPrompt
     .replace(/[^\p{L}\p{N}\s-]/gu, ' ')
     .split(/\s+/)
@@ -2662,29 +3065,333 @@ export function buildLocalMotionSceneFromPrompt(params: {
   const matchedElements: string[] = [ARCHETYPE_LABELS[archetype]];
   if (heroSubject !== 'none') matchedElements.push(HERO_SUBJECT_LABELS[heroSubject]);
   if (copySpaceSide !== 'none') matchedElements.push(COPY_SPACE_LABELS[copySpaceSide]);
-  matchedElements.push('Color Matched', 'Seamless 4K Loop');
+  matchedElements.push('Unique Seed', 'Seamless 4K Loop');
+
+  const blobCount = 2 + Math.floor(rand() * 4);
+  const meshBlobs: MotionMeshBlob[] = Array.from({ length: blobCount }, (_, idx) => ({
+    color: palette[(idx + 1) % palette.length],
+    x: 10 + rand() * 80,
+    y: 12 + rand() * 76,
+    radiusPercent: 22 + rand() * 38,
+    opacity: 0.2 + rand() * 0.34,
+    orbitX: 5 + rand() * 16,
+    orbitY: 4 + rand() * 14,
+    phase: rand(),
+    cycles: rand() > 0.65 ? 2 : 1,
+  }));
+
+  const particleKinds: MotionParticleSystem['kind'][] =
+    archetype === 'fireworks'
+      ? ['sparkle', 'ember']
+      : archetype === 'ocean'
+        ? ['bokeh', 'dust']
+        : archetype === 'leaves_petals'
+          ? ['dust', 'bokeh']
+          : archetype === 'aurora'
+            ? ['snow', 'sparkle', 'dust']
+            : archetype === 'liquid_silk'
+              ? ['bokeh', 'sparkle', 'dust']
+              : ['dust', 'bokeh', 'sparkle', 'ember'];
+  const pKind = particleKinds[Math.floor(rand() * particleKinds.length)];
+  const particles: MotionParticleSystem[] = [
+    {
+      kind: pKind,
+      color: rand() > 0.45 ? accent : mid,
+      count: 22 + Math.floor(rand() * 60),
+      minSize: pKind === 'bokeh' ? 5 + rand() * 10 : 1.5 + rand() * 2.5,
+      maxSize: pKind === 'bokeh' ? 24 + rand() * 52 : 5 + rand() * 10,
+      opacity: 0.25 + rand() * 0.45,
+      driftX: Math.round((rand() - 0.5) * 4) || 1,
+      driftY: pKind === 'snow' ? 1 : rand() > 0.4 ? -1 : 1,
+      seed: seed + 307 + Math.floor(rand() * 997),
+    },
+  ];
+  if (depthLayers >= 3) {
+    particles.push({
+      kind: pKind === 'dust' ? 'sparkle' : 'dust',
+      color: palette[palette.length - 1],
+      count: 14 + Math.floor(rand() * 34),
+      minSize: 1.5 + rand() * 2,
+      maxSize: 4 + rand() * 6,
+      opacity: 0.2 + rand() * 0.35,
+      driftX: -particles[0].driftX,
+      driftY: particles[0].driftY,
+      seed: seed + 911 + Math.floor(rand() * 997),
+    });
+  }
+
+  const waves: MotionWaveLayer[] = [];
+  const ribbons: MotionRibbonLayer[] = [];
+  const mountains: MotionMountainLayer[] = [];
+  const clouds: MotionCloudLayer[] = [];
+  const rings: MotionRingLayer[] = [];
+  let orb: MotionOrb | null = null;
+  let stars: MotionStarfield | null = null;
+  let lightRays: MotionLightRay | null = null;
+  let grid: MotionGrid | null = null;
+  let constellation: MotionConstellation | null = null;
+  let speedBurst: MotionSpeedBurst | null = null;
+
+  if (archetype === 'landscape') {
+    const mLayers = 2 + Math.floor(rand() * 3);
+    for (let i = 0; i < mLayers; i++) {
+      mountains.push({
+        color: i === mLayers - 1 ? palette[0] : palette[Math.min(i + 1, palette.length - 1)],
+        yPercent: 56 + i * (28 / Math.max(1, mLayers)) + (rand() - 0.5) * 6,
+        heightPercent: 12 + (mLayers - i) * 5 + rand() * 7,
+        peaks: 3 + Math.floor(rand() * 7),
+        seed: seed + 41 + i * 97,
+        driftX: 0.5 + i * 0.9 + rand() * 0.6,
+        trees: i === mLayers - 1 && rand() > 0.35,
+      });
+    }
+    orb = {
+      color: shiftHexColor(accent, (rand() - 0.5) * 20, 0, 0.14),
+      glowColor: accent,
+      x: 18 + rand() * 64,
+      y: 22 + rand() * 28,
+      radiusPercent: 7 + rand() * 11,
+      pulseAmount: 0.04 + rand() * 0.09,
+      driftX: (rand() - 0.5) * 3,
+      driftY: (rand() - 0.5) * 2,
+      opacity: 0.8 + rand() * 0.18,
+    };
+    clouds.push({
+      color: accent,
+      yPercent: 20 + rand() * 30,
+      count: 3 + Math.floor(rand() * 7),
+      scale: 0.75 + rand() * 1.15,
+      opacity: 0.1 + rand() * 0.22,
+      driftCycles: rand() > 0.5 ? 1 : -1,
+      seed: seed + 173,
+    });
+    if (rand() > 0.25) {
+      lightRays = {
+        color: accent,
+        opacity: 0.14 + rand() * 0.22,
+        count: 4 + Math.floor(rand() * 9),
+        originX: orb.x,
+        originY: Math.max(-5, orb.y - 12),
+        spreadDeg: 45 + rand() * 85,
+        angleDeg: 55 + rand() * 70,
+        swayDeg: 3 + rand() * 12,
+        widthRatio: 0.04 + rand() * 0.09,
+      };
+    }
+  } else if (archetype === 'matrix_grid') {
+    grid = {
+      color: accent,
+      opacity: 0.32 + rand() * 0.3,
+      horizonY: 42 + rand() * 28,
+      perspective: true,
+      spacing: 38 + rand() * 64,
+    };
+    constellation = {
+      color: shiftHexColor(accent, 20, 0, 0.2),
+      lineColor: mid,
+      count: 16 + Math.floor(rand() * 30),
+      connectDistPercent: 12 + rand() * 14,
+      opacity: 0.28 + rand() * 0.42,
+      seed: seed + 521,
+    };
+    if (rand() > 0.45) {
+      ribbons.push({
+        colorA: mid,
+        colorB: accent,
+        opacity: 0.35 + rand() * 0.35,
+        yPercent: 28 + rand() * 24,
+        amplitude: 5 + rand() * 12,
+        thickness: 2 + rand() * 5,
+        frequency: 1 + rand() * 2.5,
+        phase: rand(),
+        glow: true,
+      });
+    }
+    if (rand() > 0.5) {
+      rings.push({
+        color: accent,
+        x: 24 + rand() * 52,
+        y: grid.horizonY - 6 + rand() * 10,
+        count: 2 + Math.floor(rand() * 5),
+        baseRadiusPercent: 8 + rand() * 12,
+        spacingPercent: 4 + rand() * 6,
+        thickness: 1.5 + rand() * 3,
+        opacity: 0.22 + rand() * 0.32,
+        arcDegrees: 140 + rand() * 210,
+        pulseAmount: 0.03 + rand() * 0.08,
+        rotationCycles: rand() > 0.5 ? 1 : -1,
+      });
+    }
+  } else if (archetype === 'liquid_silk') {
+    const waveCount = 2 + Math.floor(rand() * 4);
+    for (let i = 0; i < waveCount; i++) {
+      waves.push({
+        color: palette[(i + 1) % palette.length],
+        opacity: 0.26 + rand() * 0.42,
+        yPercent: 24 + i * (58 / waveCount) + (rand() - 0.5) * 10,
+        amplitude: 4 + rand() * 13,
+        frequency: 0.8 + rand() * 2.6,
+        phase: rand(),
+        cycles: rand() > 0.72 ? 2 : 1,
+        fillToBottom: i >= Math.floor(waveCount / 2) || rand() > 0.35,
+        strokeWidth: 2 + rand() * 6,
+      });
+    }
+    const ribbonCount = 2 + Math.floor(rand() * 3);
+    for (let i = 0; i < ribbonCount; i++) {
+      ribbons.push({
+        colorA: midAlt,
+        colorB: accent,
+        opacity: 0.38 + rand() * 0.44,
+        yPercent: 18 + rand() * 64,
+        amplitude: 6 + rand() * 18,
+        thickness: 2.5 + rand() * 10,
+        frequency: 0.9 + rand() * 2.2,
+        phase: rand(),
+        glow: true,
+      });
+    }
+    if (rand() > 0.35) {
+      lightRays = {
+        color: accent,
+        opacity: 0.12 + rand() * 0.2,
+        count: 4 + Math.floor(rand() * 7),
+        originX: rand() > 0.5 ? -5 + rand() * 35 : 70 + rand() * 35,
+        originY: -12 + rand() * 25,
+        spreadDeg: 40 + rand() * 80,
+        angleDeg: 35 + rand() * 110,
+        swayDeg: 4 + rand() * 12,
+        widthRatio: 0.04 + rand() * 0.09,
+      };
+    }
+  } else if (archetype === 'aurora') {
+    stars = {
+      color: shiftHexColor(accent, 0, -0.35, 0.2),
+      count: 65 + Math.floor(rand() * 110),
+      opacity: 0.65 + rand() * 0.3,
+      flareCount: 3 + Math.floor(rand() * 12),
+      seed: seed + 61,
+    };
+    if (rand() > 0.4) {
+      mountains.push({
+        color: palette[0],
+        yPercent: 78 + rand() * 12,
+        heightPercent: 10 + rand() * 14,
+        peaks: 3 + Math.floor(rand() * 6),
+        seed: seed + 257,
+        driftX: 0.8 + rand() * 1.1,
+        trees: rand() > 0.45,
+      });
+    }
+  } else if (archetype === 'fireworks') {
+    stars = {
+      color: shiftHexColor(accent, 15, -0.25, 0.18),
+      count: 40 + Math.floor(rand() * 75),
+      opacity: 0.45 + rand() * 0.4,
+      flareCount: 2 + Math.floor(rand() * 7),
+      seed: seed + 83,
+    };
+  } else if (archetype === 'tunnel' && rand() > 0.55) {
+    speedBurst = {
+      color: accent,
+      count: 18 + Math.floor(rand() * 34),
+      centerX: 32 + rand() * 36,
+      centerY: 32 + rand() * 36,
+      opacity: 0.22 + rand() * 0.36,
+      thickness: 1.5 + rand() * 3.5,
+      seed: seed + 443,
+    };
+  } else if (archetype === 'geometric' && rand() > 0.4) {
+    rings.push({
+      color: accent,
+      x: 22 + rand() * 56,
+      y: 22 + rand() * 56,
+      count: 2 + Math.floor(rand() * 5),
+      baseRadiusPercent: 10 + rand() * 18,
+      spacingPercent: 4 + rand() * 8,
+      thickness: 1.4 + rand() * 3.2,
+      opacity: 0.18 + rand() * 0.34,
+      arcDegrees: 110 + rand() * 230,
+      pulseAmount: 0.03 + rand() * 0.09,
+      rotationCycles: rand() > 0.5 ? 1 : -1,
+    });
+  } else if (archetype === 'leaves_petals' && rand() > 0.4) {
+    lightRays = {
+      color: accent,
+      opacity: 0.1 + rand() * 0.18,
+      count: 4 + Math.floor(rand() * 6),
+      originX: rand() > 0.5 ? 10 + rand() * 25 : 65 + rand() * 25,
+      originY: -10,
+      spreadDeg: 45 + rand() * 70,
+      angleDeg: 55 + rand() * 70,
+      swayDeg: 4 + rand() * 10,
+      widthRatio: 0.04 + rand() * 0.08,
+    };
+  } else if (archetype === 'ocean' && rand() > 0.45) {
+    waves.push({
+      color: mid,
+      opacity: 0.2 + rand() * 0.28,
+      yPercent: 78 + rand() * 14,
+      amplitude: 2.5 + rand() * 6,
+      frequency: 1.2 + rand() * 2.2,
+      phase: rand(),
+      cycles: 1,
+      fillToBottom: true,
+    });
+  } else if (archetype === 'dna' && rand() > 0.4) {
+    constellation = {
+      color: accent,
+      lineColor: mid,
+      count: 14 + Math.floor(rand() * 20),
+      connectDistPercent: 12 + rand() * 12,
+      opacity: 0.2 + rand() * 0.28,
+      seed: seed + 733,
+    };
+  }
+
+  const focalXBase = 24 + rand() * 52;
+  const focalYBase = 28 + rand() * 44;
 
   const rawScene = sanitizeMotionScene(
     {
       title,
-      description: `Seamless 4K looping motion scene generated directly from your prompt: ${cleanPrompt.slice(0, 120)}.`,
+      description: `Seamless 4K looping motion scene generated uniquely for: ${cleanPrompt.slice(0, 120)}.`,
       archetype,
       heroSubject,
       copySpaceSide,
-      focalX: computeFocalXForCopySpace(copySpaceSide, 44 + (seed % 13)),
-      focalY: 46 + (seed % 9),
-      focalScale: 0.92 + ((seed % 25) / 100),
-      promptMatchScore: 86 + (seed % 9),
+      focalX: computeFocalXForCopySpace(copySpaceSide, focalXBase),
+      focalY: focalYBase,
+      focalScale: 0.72 + rand() * 0.62,
+      promptMatchScore: 86 + (seed % 11),
       matchedElements: matchedElements.slice(0, 5),
       seed,
-      polygonSides: 4 + (seed % 5),
-      directionAngleDeg: seed % 360,
-      backgroundAngleDeg: (seed * 7) % 360,
+      layoutVariant,
+      cameraRollDeg,
+      secondaryHueShiftDeg,
+      depthLayers,
+      polygonSides: 3 + (Math.floor(rand() * 9) % 9),
+      directionAngleDeg: Math.floor(rand() * 360) - 180,
+      backgroundAngleDeg: Math.floor(rand() * 360),
       style: params.motionStyle,
       palette,
-      vignetteOpacity: 0.34,
-      filmGrain: 0.055,
-      cameraZoom: 0.04,
+      vignetteOpacity: 0.24 + rand() * 0.24,
+      filmGrain: 0.048 + rand() * 0.035,
+      cameraZoom: 0.025 + rand() * 0.055,
+      cameraPanX: (rand() - 0.5) * 0.05,
+      cameraPanY: (rand() - 0.5) * 0.04,
+      orb,
+      stars,
+      lightRays,
+      grid,
+      constellation,
+      speedBurst,
+      meshBlobs,
+      clouds,
+      rings,
+      mountains,
+      waves,
+      ribbons,
+      particles,
     },
     params.motionStyle
   );
