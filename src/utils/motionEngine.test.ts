@@ -112,11 +112,11 @@ test('copy-space detection shifts focal X away from buyer text zone', () => {
   assert.equal(scene.focalX, 71);
 });
 
-test('buildLocalMotionSceneFromPrompt produces distinct seeds, palettes, and layouts across different users', async () => {
+test('buildLocalMotionSceneFromPrompt diversifies generic prompts across users', async () => {
   const { buildLocalMotionSceneFromPrompt } = await import('./motionEngine');
   const scenes = Array.from({ length: 12 }, (_, idx) =>
     buildLocalMotionSceneFromPrompt({
-      prompt: 'golden luxury ambient background',
+      prompt: 'modern ambient abstract backdrop',
       motionStyle: 'smooth',
       entropySalt: `user-${idx}-session`,
       nonce: 10000 + idx * 7919,
@@ -140,3 +140,107 @@ test('buildLocalMotionSceneFromPrompt produces distinct seeds, palettes, and lay
     assert.ok(s.particles.length >= 1);
   }
 });
+
+test('explicit prompts preserve faithful archetypes while remaining visually unique per user', async () => {
+  const { buildLocalMotionSceneFromPrompt, hasExplicitPromptArchetype } = await import('./motionEngine');
+  const cases: Array<[string, string]> = [
+    ['golden luxury silk wave background', 'liquid_silk'],
+    ['neon hexagon portal tunnel', 'tunnel'],
+    ['emerald ramadan mandala lotus', 'mandala'],
+    ['medical glowing dna helix', 'dna'],
+    ['deep underwater ocean caustics', 'ocean'],
+    ['northern lights aurora night sky', 'aurora'],
+    ['festival fireworks celebration night', 'fireworks'],
+    ['autumn leaves and sakura petals falling', 'leaves_petals'],
+    ['golden hour misty mountain valley sunset', 'landscape'],
+    ['cyberpunk neon synthwave grid network', 'matrix_grid'],
+    ['minimal glass prism crystal geometric', 'geometric'],
+    ['falling matrix digital rain storm', 'rain'],
+  ];
+
+  for (const [prompt, expectedArch] of cases) {
+    assert.equal(hasExplicitPromptArchetype(prompt), true, `Expected cue for: ${prompt}`);
+    const runs = Array.from({ length: 10 }, (_, idx) =>
+      buildLocalMotionSceneFromPrompt({
+        prompt,
+        motionStyle: 'auto',
+        entropySalt: `creator-${idx}`,
+        nonce: 2000 + idx * 3571,
+        avoidArchetypes: [expectedArch as never],
+      })
+    );
+    assert.ok(
+      runs.every((s) => s.archetype === expectedArch),
+      `Expected all runs for "${prompt}" to stay ${expectedArch}`
+    );
+    assert.equal(new Set(runs.map((s) => s.seed)).size, 10);
+    assert.equal(new Set(runs.map((s) => s.palette.join(','))).size, 10);
+    assert.ok(new Set(runs.map((s) => s.layoutVariant)).size >= 4);
+    assert.ok(runs.every((s) => (s.promptMatchScore ?? 0) >= 90));
+  }
+});
+
+test('reference imageCue guides faithful Remix structure and Exact Match cinema light rays', async () => {
+  const { buildLocalMotionSceneFromPrompt } = await import('./motionEngine');
+  const remix = buildLocalMotionSceneFromPrompt({
+    prompt: 'ambient background',
+    motionStyle: 'smooth',
+    entropySalt: 'remix-user-1',
+    nonce: 5511,
+    customPalette: ['#071929', '#0e7490', '#67e8f9'],
+    imageCue: {
+      focalX: 74,
+      focalY: 36,
+      orientationFlow: 'horizontal',
+      brightnessMood: 'moody dark',
+      suggestedArchetype: 'ocean',
+      suggestedCopySpace: 'left',
+      motionEnergy: 'calm',
+    },
+  });
+  assert.equal(remix.archetype, 'ocean');
+  assert.equal(remix.copySpaceSide, 'left');
+  assert.equal(remix.palette.length, 4);
+  assert.ok((remix.matchedElements ?? []).includes('Image Structure Match'));
+
+  const exact = buildLocalMotionSceneFromPrompt({
+    prompt: 'reference photo',
+    motionStyle: 'smooth',
+    entropySalt: 'exact-user-1',
+    nonce: 8821,
+    customPalette: ['#1c0b04', '#d97706', '#fde68a'],
+    isExactImageMatch: true,
+    imageCue: {
+      focalX: 48,
+      focalY: 38,
+      orientationFlow: 'radial',
+      suggestedArchetype: 'mandala',
+    },
+  });
+  assert.equal(exact.heroSubject, 'none');
+  assert.ok(exact.lightRays !== null);
+});
+
+test('getToggleableSceneLayers returns accurate separable layer keys per archetype and mode', async () => {
+  const { getToggleableSceneLayers } = await import('./motionEngine');
+  const valley = STARTER_MOTION_SCENES.find((p) => p.scene.archetype === 'landscape')!.scene;
+  const valleyKeys = getToggleableSceneLayers(valley).map((l) => l.key);
+  assert.ok(valleyKeys.includes('background'));
+  assert.ok(valleyKeys.includes('mountains'));
+  assert.ok(valleyKeys.includes('particles'));
+  assert.ok(valleyKeys.includes('grain_vignette'));
+  assert.ok(!valleyKeys.includes('hero_artwork'));
+
+  const tunnel = STARTER_MOTION_SCENES.find((p) => p.scene.archetype === 'tunnel')!.scene;
+  const tunnelKeys = getToggleableSceneLayers(tunnel).map((l) => l.key);
+  assert.ok(tunnelKeys.includes('background'));
+  assert.ok(tunnelKeys.includes('hero_artwork'));
+  assert.ok(tunnelKeys.includes('grain_vignette'));
+
+  const exactKeys = getToggleableSceneLayers(valley, true).map((l) => l.key);
+  assert.equal(exactKeys[0], 'background');
+  assert.ok(!exactKeys.includes('mountains'));
+  assert.ok(exactKeys.includes('grain_vignette'));
+});
+
+

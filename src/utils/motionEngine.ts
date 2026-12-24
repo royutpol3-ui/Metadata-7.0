@@ -262,11 +262,44 @@ export interface MotionScene {
   particles: MotionParticleSystem[];
 }
 
+export type MotionLayerKey =
+  | 'background'
+  | 'stars'
+  | 'hero_artwork'
+  | 'orb'
+  | 'clouds'
+  | 'grid'
+  | 'constellation'
+  | 'light_rays'
+  | 'rings'
+  | 'speed_burst'
+  | 'mountains'
+  | 'waves'
+  | 'ribbons'
+  | 'particles'
+  | 'hero_subject'
+  | 'copy_space'
+  | 'grain_vignette';
+
+export interface MotionLayerItem {
+  key: MotionLayerKey;
+  label: string;
+  count?: number;
+}
+
 export interface MotionRenderOverrides {
   glowBoost?: number;
   grainBoost?: number;
   vignetteOverride?: number | null;
   zoomBoost?: number;
+  hiddenLayers?: MotionLayerKey[];
+  reversePlayback?: boolean;
+  flipX?: boolean;
+  flipY?: boolean;
+  hueShiftDeg?: number;
+  saturationBoost?: number;
+  brightnessBoost?: number;
+  contrastBoost?: number;
 }
 
 export interface MotionDraft {
@@ -374,6 +407,15 @@ export function hashPromptSeed(text: string): number {
   return (Math.abs(h) % 90000) + 1000;
 }
 
+const EXPLICIT_ARCHETYPE_CUE_RE =
+  /\b(mandala|lotus|sacred|kaleido|ornament|ramadan|eid|islamic|arabesque|zen|chakra|dna|helix|gene|medical|bio|science|molecule|atom|virus|health|protein|pharma|tunnel|vortex|portal|wormhole|hyperspace|corridor|hexagon|warp|firework|celebrat|new year|diwali|spark fountain|festival|confetti|party|rain|matrix|code|storm|meteor|shower|drizzle|waterfall|petal|leaf|leaves|autumn|cherry|blossom|sakura|flower|rose|feather|botanical|spring|ocean|water|underwater|sea|bubble|caustic|aqua|coral|pool|marine|beach|aurora|northern light|polar|night sky|galaxy|nebula|cosmos|space|star|milky way|midnight|snow|winter|ice|frost|grid|synthwave|retrowave|vaporwave|cyber|neon|blockchain|network|circuit|ai|data|tech|hud|digital|mountain|valley|forest|pine|sunset|sunrise|golden hour|desert|dune|hill|nature|landscape|horizon|cloud|triangle|prism|crystal|shard|polygon|geometric|cube|glass|diamond|low poly|minimal|minimalist|silk|gold|golden|luxury|champagne|liquid|satin|ribbon|velvet|wave|marble|wedding|elegance|fire|flame|ember|smoke|fog|mist|glow|bokeh|light|heart|globe|earth|clock|music|sound|audio)\b/i;
+
+export function hasExplicitPromptArchetype(text: string): boolean {
+  const clean = text.trim();
+  if (!clean) return false;
+  return EXPLICIT_ARCHETYPE_CUE_RE.test(clean);
+}
+
 export function detectArchetypeFromText(text: string, seed = 0): MotionArchetype {
   const p = text.toLowerCase();
   if (/mandala|lotus|sacred|kaleido|ornament|ramadan|eid|islamic|arabesque|pattern|zen|chakra|floral ring/.test(p)) {
@@ -385,31 +427,31 @@ export function detectArchetypeFromText(text: string, seed = 0): MotionArchetype
   if (/tunnel|vortex|portal|wormhole|hyperspace|corridor|zoom|hexagon|infinite|warp/.test(p)) {
     return 'tunnel';
   }
-  if (/firework|burst|celebrat|new year|diwali|spark fountain|festival|confetti|party/.test(p)) {
+  if (/firework|burst|celebrat|new year|diwali|spark fountain|festival|confetti|party|\bfire\b|\bflame\b|ember/.test(p)) {
     return 'fireworks';
   }
-  if (/rain|matrix|code|storm|meteor|shower|drop|drizzle|falling line|stream|waterfall/.test(p)) {
+  if (/rain|matrix|code|storm|meteor|shower|drop|drizzle|falling line|stream|waterfall|snow|frost/.test(p)) {
     return 'rain';
   }
-  if (/petal|leaf|leaves|autumn|cherry|blossom|sakura|flower|feather|botanical|spring|fall/.test(p)) {
+  if (/petal|leaf|leaves|autumn|cherry|blossom|sakura|flower|rose|feather|botanical|spring|\bfall\b/.test(p)) {
     return 'leaves_petals';
   }
-  if (/ocean|water|underwater|sea|bubble|caustic|aqua|coral|pool|deep blue|ripple|marine/.test(p)) {
+  if (/ocean|water|underwater|sea|bubble|caustic|aqua|coral|pool|deep blue|ripple|marine|beach/.test(p)) {
     return 'ocean';
   }
-  if (/aurora|northern light|polar|night sky|galaxy|nebula|cosmos|space|star|milky way|midnight/.test(p)) {
+  if (/aurora|northern light|polar|night sky|galaxy|nebula|cosmos|space|star|milky way|midnight|\bnight\b|ice/.test(p)) {
     return 'aurora';
   }
-  if (/grid|synthwave|retrowave|vaporwave|cyber|blockchain|network|circuit|ai |data|tech|hud|digital/.test(p)) {
+  if (/grid|synthwave|retrowave|vaporwave|cyber|blockchain|network|circuit|\bai\b|data|tech|hud|digital/.test(p)) {
     return 'matrix_grid';
   }
-  if (/mountain|valley|forest|pine|sunset|sunrise|golden hour|desert|dune|hill|nature|landscape|horizon/.test(p)) {
+  if (/mountain|valley|forest|pine|sunset|sunrise|golden hour|desert|dune|hill|nature|landscape|horizon|cloud|mist|fog/.test(p)) {
     return 'landscape';
   }
   if (/triangle|prism|crystal|shard|polygon|geometric|cube|glass|diamond|low poly|abstract shape|minimalist/.test(p)) {
     return 'geometric';
   }
-  if (/silk|gold|luxury|champagne|liquid|satin|ribbon|velvet|cream|wedding|elegance/.test(p)) {
+  if (/silk|gold|golden|luxury|champagne|liquid|satin|ribbon|velvet|cream|wedding|elegance|wave|marble|smoke|bokeh/.test(p)) {
     return 'liquid_silk';
   }
   return ALL_MOTION_ARCHETYPES[Math.abs(seed) % ALL_MOTION_ARCHETYPES.length];
@@ -488,6 +530,119 @@ function normalizeArchetype(raw: unknown, fallbackText: string, seed: number): M
     if (ALL_MOTION_ARCHETYPES.includes(cleaned)) return cleaned;
   }
   return detectArchetypeFromText(fallbackText, seed);
+}
+
+export function getToggleableSceneLayers(
+  scene: MotionScene,
+  hasExactRefImage = false
+): MotionLayerItem[] {
+  const out: MotionLayerItem[] = [];
+
+  if (hasExactRefImage) {
+    out.push({ key: 'background', label: 'Reference Photo' });
+    if (scene.lightRays) {
+      out.push({ key: 'light_rays', label: 'Light Rays', count: scene.lightRays.count });
+    }
+    if (scene.waves.length > 0 && ['liquid_silk', 'landscape', 'ocean'].includes(scene.archetype)) {
+      out.push({ key: 'waves', label: 'Overlay Waves', count: scene.waves.length });
+    }
+    if (scene.particles.length > 0) {
+      const total = scene.particles.reduce((sum, p) => sum + p.count, 0);
+      out.push({ key: 'particles', label: 'Atmosphere', count: total });
+    }
+    out.push({ key: 'grain_vignette', label: 'Grain & Vignette' });
+    return out;
+  }
+
+  out.push({
+    key: 'background',
+    label: scene.archetype === 'landscape' ? 'Sky & Glow' : 'Background',
+  });
+
+  if (scene.stars) {
+    out.push({ key: 'stars', label: 'Stars', count: scene.stars.count });
+  }
+
+  const hasDedicatedHeroArtwork = ![
+    'landscape',
+    'matrix_grid',
+    'liquid_silk',
+  ].includes(scene.archetype);
+  if (hasDedicatedHeroArtwork) {
+    out.push({
+      key: 'hero_artwork',
+      label: ARCHETYPE_LABELS[scene.archetype] || 'Hero Artwork',
+    });
+  }
+
+  if (scene.orb && !['tunnel', 'rain', 'dna', 'fireworks', 'ocean'].includes(scene.archetype)) {
+    out.push({
+      key: 'orb',
+      label: scene.archetype === 'landscape' ? 'Sun / Orb' : 'Glowing Orb',
+    });
+  }
+
+  if (scene.clouds.length > 0 && ['landscape', 'aurora', 'liquid_silk'].includes(scene.archetype)) {
+    out.push({ key: 'clouds', label: 'Clouds & Mist', count: scene.clouds.length });
+  }
+
+  if (scene.grid && (scene.archetype === 'matrix_grid' || scene.grid.opacity > 0.3)) {
+    out.push({ key: 'grid', label: 'Perspective Grid' });
+  }
+
+  if (scene.constellation && (scene.archetype === 'matrix_grid' || scene.archetype === 'dna')) {
+    out.push({ key: 'constellation', label: 'Network Nodes', count: scene.constellation.count });
+  }
+
+  if (scene.lightRays && ['landscape', 'liquid_silk', 'leaves_petals'].includes(scene.archetype)) {
+    out.push({ key: 'light_rays', label: 'Light Rays', count: scene.lightRays.count });
+  }
+
+  if (scene.rings.length > 0 && ['matrix_grid', 'geometric', 'mandala'].includes(scene.archetype)) {
+    out.push({ key: 'rings', label: 'Halo Rings', count: scene.rings.length });
+  }
+
+  if (scene.speedBurst && scene.archetype !== 'mandala' && scene.archetype !== 'rain') {
+    out.push({ key: 'speed_burst', label: 'Speed Burst', count: scene.speedBurst.count });
+  }
+
+  if (scene.mountains.length > 0 && ['landscape', 'aurora'].includes(scene.archetype)) {
+    out.push({
+      key: 'mountains',
+      label: scene.archetype === 'landscape' ? 'Ridges & Trees' : 'Horizon Peaks',
+      count: scene.mountains.length,
+    });
+  }
+
+  if (scene.waves.length > 0 && ['liquid_silk', 'landscape', 'ocean'].includes(scene.archetype)) {
+    out.push({ key: 'waves', label: 'Silk Waves', count: scene.waves.length });
+  }
+
+  if (scene.ribbons.length > 0 && ['liquid_silk', 'matrix_grid'].includes(scene.archetype)) {
+    out.push({ key: 'ribbons', label: 'Light Ribbons', count: scene.ribbons.length });
+  }
+
+  if (scene.particles.length > 0) {
+    const total = scene.particles.reduce((sum, p) => sum + p.count, 0);
+    out.push({ key: 'particles', label: 'Atmosphere', count: total });
+  }
+
+  if (scene.heroSubject && scene.heroSubject !== 'none') {
+    out.push({
+      key: 'hero_subject',
+      label: HERO_SUBJECT_LABELS[scene.heroSubject] || 'Hero Subject',
+    });
+  }
+
+  if (scene.copySpaceSide && scene.copySpaceSide !== 'none') {
+    out.push({
+      key: 'copy_space',
+      label: 'Copy Space',
+    });
+  }
+
+  out.push({ key: 'grain_vignette', label: 'Grain & Vignette' });
+  return out;
 }
 
 export function countActiveSceneLayers(scene: MotionScene): Array<{ label: string; count?: number }> {
@@ -2232,6 +2387,22 @@ function renderHeroSubject(
 
 // ======================= MASTER FRAME RENDERER =======================
 
+let filterScratchCanvas: HTMLCanvasElement | null = null;
+
+function buildCanvasFilterString(overrides?: MotionRenderOverrides): string {
+  if (!overrides) return '';
+  const hue = Math.round(clamp(overrides.hueShiftDeg ?? 0, -180, 180));
+  const sat = clamp(overrides.saturationBoost ?? 1, 0, 2);
+  const bri = clamp(overrides.brightnessBoost ?? 1, 0.5, 1.5);
+  const con = clamp(overrides.contrastBoost ?? 1, 0.5, 1.6);
+  const parts: string[] = [];
+  if (hue !== 0) parts.push(`hue-rotate(${hue}deg)`);
+  if (Math.abs(sat - 1) > 0.01) parts.push(`saturate(${sat.toFixed(2)})`);
+  if (Math.abs(bri - 1) > 0.01) parts.push(`brightness(${bri.toFixed(2)})`);
+  if (Math.abs(con - 1) > 0.01) parts.push(`contrast(${con.toFixed(2)})`);
+  return parts.join(' ');
+}
+
 export function renderMotionFrame(
   ctx: CanvasRenderingContext2D,
   scene: MotionScene,
@@ -2242,7 +2413,37 @@ export function renderMotionFrame(
   visualMatch: MotionVisualMatch = 'remix',
   overrides?: MotionRenderOverrides
 ): void {
-  const t = ((tInput % 1) + 1) % 1;
+  const filterStr = buildCanvasFilterString(overrides);
+  if (filterStr && typeof document !== 'undefined') {
+    if (!filterScratchCanvas) {
+      filterScratchCanvas = document.createElement('canvas');
+    }
+    if (filterScratchCanvas.width !== width || filterScratchCanvas.height !== height) {
+      filterScratchCanvas.width = width;
+      filterScratchCanvas.height = height;
+    }
+    const scratchCtx = filterScratchCanvas.getContext('2d');
+    if (scratchCtx) {
+      const strippedOverrides: MotionRenderOverrides = {
+        ...overrides,
+        hueShiftDeg: 0,
+        saturationBoost: 1,
+        brightnessBoost: 1,
+        contrastBoost: 1,
+      };
+      renderMotionFrame(scratchCtx, scene, width, height, tInput, referenceImage, visualMatch, strippedOverrides);
+      ctx.save();
+      ctx.clearRect(0, 0, width, height);
+      ctx.filter = filterStr;
+      ctx.drawImage(filterScratchCanvas, 0, 0, width, height);
+      ctx.filter = 'none';
+      ctx.restore();
+      return;
+    }
+  }
+
+  const rawT = ((tInput % 1) + 1) % 1;
+  const t = overrides?.reversePlayback ? ((1 - rawT) % 1 + 1) % 1 : rawT;
   const phase = t * TWO_PI;
   const scale = height / 1080;
   const glowBoost = clamp(overrides?.glowBoost ?? 1, 0.35, 2.0);
@@ -2252,54 +2453,120 @@ export function renderMotionFrame(
     overrides?.vignetteOverride !== undefined && overrides.vignetteOverride !== null
       ? clamp(overrides.vignetteOverride, 0, 0.9)
       : scene.vignetteOpacity;
+  const hiddenSet = overrides?.hiddenLayers?.length ? new Set<MotionLayerKey>(overrides.hiddenLayers) : null;
+  const isVisible = (key: MotionLayerKey) => !hiddenSet || !hiddenSet.has(key);
 
   ctx.save();
   ctx.clearRect(0, 0, width, height);
 
-  // 1. Background gradient (or Exact-Match user image)
-  if (referenceImage && visualMatch === 'exact') {
-    const zoom = 1.05 + Math.sin(phase) * scene.cameraZoom * zoomBoost;
-    const panX = Math.cos(phase) * scene.cameraPanX * width * zoomBoost;
-    const panY = Math.sin(phase) * scene.cameraPanY * height * zoomBoost;
+  if (overrides?.flipX || overrides?.flipY) {
+    ctx.translate(overrides.flipX ? width : 0, overrides.flipY ? height : 0);
+    ctx.scale(overrides.flipX ? -1 : 1, overrides.flipY ? -1 : 1);
+  }
 
-    const imgRatio = referenceImage.naturalWidth / Math.max(1, referenceImage.naturalHeight);
-    const canvasRatio = width / Math.max(1, height);
-    let drawW = width;
-    let drawH = height;
-    if (imgRatio > canvasRatio) {
-      drawH = height * zoom;
-      drawW = drawH * imgRatio;
+  // 1. Background gradient (or Cinema Exact-Match animated reference image)
+  if (isVisible('background')) {
+    if (referenceImage && visualMatch === 'exact') {
+      const zoom = 1.07 + Math.sin(phase) * (scene.cameraZoom * 1.15) * zoomBoost;
+      const microTilt = Math.sin(phase) * 0.011 * zoomBoost;
+      const panX = Math.cos(phase) * scene.cameraPanX * width * 1.15 * zoomBoost;
+      const panY = Math.sin(phase) * scene.cameraPanY * height * 1.1 * zoomBoost;
+
+      const imgRatio = referenceImage.naturalWidth / Math.max(1, referenceImage.naturalHeight);
+      const canvasRatio = width / Math.max(1, height);
+      let drawW = width;
+      let drawH = height;
+      if (imgRatio > canvasRatio) {
+        drawH = height * zoom * 1.03;
+        drawW = drawH * imgRatio;
+      } else {
+        drawW = width * zoom * 1.03;
+        drawH = drawW / imgRatio;
+      }
+      ctx.save();
+      ctx.translate(width * 0.5 + panX, height * 0.5 + panY);
+      ctx.rotate(microTilt);
+      ctx.drawImage(referenceImage, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
+      ctx.restore();
+
+      const accentHex = scene.palette[scene.palette.length - 1] || '#fde68a';
+      const midHex = scene.palette[Math.min(1, scene.palette.length - 1)] || '#38bdf8';
+      const darkHex = scene.palette[0] || '#020617';
+
+      // Breathing atmospheric depth haze matched to image palette
+      const tint = ctx.createRadialGradient(
+        width * ((scene.focalX ?? 50) / 100 + 0.1 * Math.cos(phase)),
+        height * ((scene.focalY ?? 46) / 100 + 0.08 * Math.sin(phase)),
+        width * 0.04,
+        width * 0.5,
+        height * 0.5,
+        width * 0.78
+      );
+      tint.addColorStop(0, hexToRgba(accentHex, clamp(0.11 * glowBoost, 0, 0.28)));
+      tint.addColorStop(0.55, hexToRgba(midHex, 0.04));
+      tint.addColorStop(1, hexToRgba(darkHex, 0.2));
+      ctx.fillStyle = tint;
+      ctx.fillRect(0, 0, width, height);
+
+      // Volumetric diagonal cinema light-leak sweep (never static!)
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      const sweepPos = -0.35 + ((t * 1.0) % 1) * 1.7;
+      const sweepPulse = Math.sin(t * Math.PI);
+      const sx = width * sweepPos;
+      const sweepGrad = ctx.createLinearGradient(sx - width * 0.22, 0, sx + width * 0.22, height);
+      sweepGrad.addColorStop(0, 'rgba(0,0,0,0)');
+      sweepGrad.addColorStop(0.45, hexToRgba(accentHex, clamp(0.11 * sweepPulse * glowBoost, 0, 0.24)));
+      sweepGrad.addColorStop(0.55, hexToRgba(midHex, clamp(0.08 * sweepPulse * glowBoost, 0, 0.18)));
+      sweepGrad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = sweepGrad;
+      ctx.fillRect(0, 0, width, height);
+      ctx.restore();
     } else {
-      drawW = width * zoom;
-      drawH = drawW / imgRatio;
+      const rad = ((scene.backgroundAngleDeg + Math.sin(phase) * 7) * Math.PI) / 180;
+      const dx = Math.cos(rad) * width * 0.65;
+      const dy = Math.sin(rad) * height * 0.65;
+      const grad = ctx.createLinearGradient(width * 0.5 - dx, height * 0.5 - dy, width * 0.5 + dx, height * 0.5 + dy);
+      const colors = scene.palette.length >= 2 ? scene.palette : ['#0b1220', '#0099e5'];
+      colors.forEach((c, i) => {
+        grad.addColorStop(i / Math.max(1, colors.length - 1), c);
+      });
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, width, height);
+
+      // Subtle cinema horizon roll & breathing scale for unique spatial framing
+      const rollDeg = clamp(scene.cameraRollDeg ?? 0, -14, 14);
+      if (Math.abs(rollDeg) > 0.25 && scene.archetype !== 'landscape' && scene.archetype !== 'matrix_grid') {
+        const rollRad = ((rollDeg * 0.45 + Math.sin(phase) * 0.9) * Math.PI) / 180;
+        const safeScale = 1 + Math.abs(Math.sin(rollRad)) * 0.72 + Math.max(0, scene.cameraZoom * 0.35);
+        ctx.translate(width * 0.5, height * 0.5);
+        ctx.rotate(rollRad);
+        ctx.scale(safeScale, safeScale);
+        ctx.translate(-width * 0.5, -height * 0.5);
+      }
+
+      if (scene.meshBlobs.length > 0 && scene.archetype !== 'tunnel' && scene.archetype !== 'mandala') {
+        ctx.save();
+        ctx.globalCompositeOperation = 'screen';
+        for (const b of scene.meshBlobs) {
+          const bp = phase * b.cycles + b.phase * TWO_PI;
+          const bx = ((b.x + Math.sin(bp) * b.orbitX) / 100) * width;
+          const by = ((b.y + Math.cos(bp) * b.orbitY) / 100) * height;
+          const br = (b.radiusPercent / 100) * Math.max(width, height) * (0.94 + 0.08 * Math.sin(bp));
+          const mg = ctx.createRadialGradient(bx, by, 0, bx, by, br);
+          mg.addColorStop(0, hexToRgba(b.color, clamp(b.opacity * glowBoost, 0, 0.9)));
+          mg.addColorStop(0.5, hexToRgba(b.color, clamp(b.opacity * 0.32 * glowBoost, 0, 0.6)));
+          mg.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = mg;
+          ctx.beginPath();
+          ctx.arc(bx, by, br, 0, TWO_PI);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
     }
-    ctx.drawImage(referenceImage, (width - drawW) * 0.5 + panX, (height - drawH) * 0.5 + panY, drawW, drawH);
-
-    const tint = ctx.createRadialGradient(
-      width * (0.5 + 0.08 * Math.cos(phase)),
-      height * (0.45 + 0.06 * Math.sin(phase)),
-      width * 0.05,
-      width * 0.5,
-      height * 0.5,
-      width * 0.72
-    );
-    tint.addColorStop(0, hexToRgba(scene.palette[scene.palette.length - 1], 0.07 * glowBoost));
-    tint.addColorStop(1, hexToRgba(scene.palette[0], 0.16));
-    ctx.fillStyle = tint;
-    ctx.fillRect(0, 0, width, height);
-  } else {
-    const rad = ((scene.backgroundAngleDeg + Math.sin(phase) * 7) * Math.PI) / 180;
-    const dx = Math.cos(rad) * width * 0.65;
-    const dy = Math.sin(rad) * height * 0.65;
-    const grad = ctx.createLinearGradient(width * 0.5 - dx, height * 0.5 - dy, width * 0.5 + dx, height * 0.5 + dy);
-    const colors = scene.palette.length >= 2 ? scene.palette : ['#0b1220', '#0099e5'];
-    colors.forEach((c, i) => {
-      grad.addColorStop(i / Math.max(1, colors.length - 1), c);
-    });
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, width, height);
-
-    // Subtle cinema horizon roll & breathing scale for unique spatial framing
+  } else if (!referenceImage || visualMatch !== 'exact') {
+    // Keep camera roll framing consistent even if background layer is hidden for compositing
     const rollDeg = clamp(scene.cameraRollDeg ?? 0, -14, 14);
     if (Math.abs(rollDeg) > 0.25 && scene.archetype !== 'landscape' && scene.archetype !== 'matrix_grid') {
       const rollRad = ((rollDeg * 0.45 + Math.sin(phase) * 0.9) * Math.PI) / 180;
@@ -2309,30 +2576,10 @@ export function renderMotionFrame(
       ctx.scale(safeScale, safeScale);
       ctx.translate(-width * 0.5, -height * 0.5);
     }
-
-    if (scene.meshBlobs.length > 0 && scene.archetype !== 'tunnel' && scene.archetype !== 'mandala') {
-      ctx.save();
-      ctx.globalCompositeOperation = 'screen';
-      for (const b of scene.meshBlobs) {
-        const bp = phase * b.cycles + b.phase * TWO_PI;
-        const bx = ((b.x + Math.sin(bp) * b.orbitX) / 100) * width;
-        const by = ((b.y + Math.cos(bp) * b.orbitY) / 100) * height;
-        const br = (b.radiusPercent / 100) * Math.max(width, height) * (0.94 + 0.08 * Math.sin(bp));
-        const mg = ctx.createRadialGradient(bx, by, 0, bx, by, br);
-        mg.addColorStop(0, hexToRgba(b.color, clamp(b.opacity * glowBoost, 0, 0.9)));
-        mg.addColorStop(0.5, hexToRgba(b.color, clamp(b.opacity * 0.32 * glowBoost, 0, 0.6)));
-        mg.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = mg;
-        ctx.beginPath();
-        ctx.arc(bx, by, br, 0, TWO_PI);
-        ctx.fill();
-      }
-      ctx.restore();
-    }
   }
 
   // 2. Stars (for aurora, fireworks, night scenes)
-  if (scene.stars) {
+  if (scene.stars && isVisible('stars')) {
     const sf = scene.stars;
     const rand = seededRand(sf.seed);
     ctx.save();
@@ -2364,7 +2611,7 @@ export function renderMotionFrame(
   }
 
   // 3. Dedicated Hero Archetype Layer (unmistakably distinct visuals!)
-  if (!referenceImage || visualMatch !== 'exact') {
+  if (isVisible('hero_artwork') && (!referenceImage || visualMatch !== 'exact')) {
     if (scene.archetype === 'tunnel') {
       renderTunnelArchetype(ctx, scene, width, height, t, phase, scale, glowBoost);
     } else if (scene.archetype === 'rain') {
@@ -2387,7 +2634,7 @@ export function renderMotionFrame(
   }
 
   // 4. Optional Supporting Layers (used by landscape, matrix_grid, liquid_silk, and exact-match overlays)
-  if (scene.orb && (!referenceImage || visualMatch !== 'exact') && !['tunnel', 'rain', 'dna', 'fireworks', 'ocean'].includes(scene.archetype)) {
+  if (isVisible('orb') && scene.orb && (!referenceImage || visualMatch !== 'exact') && !['tunnel', 'rain', 'dna', 'fireworks', 'ocean'].includes(scene.archetype)) {
     const o = scene.orb;
     const ox = (o.x / 100) * width + Math.sin(phase) * o.driftX * 0.01 * width;
     const oy = (o.y / 100) * height + Math.cos(phase) * o.driftY * 0.01 * height;
@@ -2406,7 +2653,7 @@ export function renderMotionFrame(
     ctx.fill();
   }
 
-  if (scene.clouds.length > 0 && (!referenceImage || visualMatch !== 'exact') && ['landscape', 'aurora', 'liquid_silk'].includes(scene.archetype)) {
+  if (isVisible('clouds') && scene.clouds.length > 0 && (!referenceImage || visualMatch !== 'exact') && ['landscape', 'aurora', 'liquid_silk'].includes(scene.archetype)) {
     ctx.save();
     for (const c of scene.clouds) {
       const rand = seededRand(c.seed);
@@ -2433,22 +2680,48 @@ export function renderMotionFrame(
     ctx.restore();
   }
 
-  if (scene.grid && (scene.archetype === 'matrix_grid' || scene.grid.opacity > 0.3)) {
+  if (isVisible('grid') && scene.grid && (scene.archetype === 'matrix_grid' || scene.grid.opacity > 0.3)) {
     const g = scene.grid;
     const horizon = (g.horizonY / 100) * height;
+    const accentHex = scene.palette[scene.palette.length - 1] || g.color;
     ctx.save();
-    ctx.strokeStyle = hexToRgba(g.color, clamp(g.opacity * glowBoost, 0, 0.9));
+    // Soft glowing horizon bloom
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    const hBloom = ctx.createRadialGradient(
+      width * 0.5,
+      horizon,
+      height * 0.01,
+      width * 0.5,
+      horizon,
+      width * 0.48
+    );
+    hBloom.addColorStop(0, hexToRgba(accentHex, clamp(0.32 * glowBoost, 0, 0.72)));
+    hBloom.addColorStop(0.38, hexToRgba(g.color, clamp(0.14 * glowBoost, 0, 0.4)));
+    hBloom.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = hBloom;
+    ctx.fillRect(0, Math.max(0, horizon - height * 0.28), width, height * 0.56);
+    ctx.restore();
+
+    ctx.strokeStyle = hexToRgba(g.color, clamp(g.opacity * glowBoost, 0, 0.92));
     ctx.lineWidth = Math.max(1, 1.6 * scale);
-    const vpX = width * (0.5 + Math.sin(phase) * 0.025);
+    const vpX = width * (0.5 + Math.sin(phase) * 0.028);
     for (let i = -18; i <= 18; i++) {
       ctx.beginPath();
       ctx.moveTo(vpX, horizon);
       ctx.lineTo(vpX + i * g.spacing * 2.2 * scale, height);
       ctx.stroke();
     }
-    for (let r = 0; r < 15; r++) {
-      const p = (r + t) / 15;
+    const pulseP = (t * 2) % 1;
+    for (let r = 0; r < 16; r++) {
+      const p = (r + t) / 16;
       const y = horizon + Math.pow(p, 2.15) * (height - horizon);
+      const nearPulse = Math.max(0, 1 - Math.abs(p - pulseP) * 7.5);
+      ctx.strokeStyle = hexToRgba(
+        nearPulse > 0.15 ? '#ffffff' : g.color,
+        clamp((g.opacity * (0.55 + p * 0.45) + nearPulse * 0.48) * glowBoost, 0, 0.96)
+      );
+      ctx.lineWidth = Math.max(1, (1.2 + nearPulse * 2.2) * scale);
       ctx.beginPath();
       ctx.moveTo(0, y);
       ctx.lineTo(width, y);
@@ -2457,7 +2730,7 @@ export function renderMotionFrame(
     ctx.restore();
   }
 
-  if (scene.constellation && (scene.archetype === 'matrix_grid' || scene.archetype === 'dna')) {
+  if (isVisible('constellation') && scene.constellation && (scene.archetype === 'matrix_grid' || scene.archetype === 'dna')) {
     const cn = scene.constellation;
     const rand = seededRand(cn.seed);
     const pts: Array<{ x: number; y: number }> = [];
@@ -2492,7 +2765,7 @@ export function renderMotionFrame(
     ctx.restore();
   }
 
-  if (scene.lightRays && (['landscape', 'liquid_silk', 'leaves_petals'].includes(scene.archetype) || (referenceImage && visualMatch === 'exact'))) {
+  if (isVisible('light_rays') && scene.lightRays && (['landscape', 'liquid_silk', 'leaves_petals'].includes(scene.archetype) || (referenceImage && visualMatch === 'exact'))) {
     const lr = scene.lightRays;
     const ox = (lr.originX / 100) * width;
     const oy = (lr.originY / 100) * height;
@@ -2520,7 +2793,7 @@ export function renderMotionFrame(
     ctx.restore();
   }
 
-  if (scene.rings.length > 0 && ['matrix_grid', 'geometric', 'mandala'].includes(scene.archetype)) {
+  if (isVisible('rings') && scene.rings.length > 0 && ['matrix_grid', 'geometric', 'mandala'].includes(scene.archetype)) {
     ctx.save();
     ctx.globalCompositeOperation = 'screen';
     for (const rg of scene.rings) {
@@ -2544,7 +2817,7 @@ export function renderMotionFrame(
     ctx.restore();
   }
 
-  if (scene.speedBurst && scene.archetype !== 'mandala' && scene.archetype !== 'rain') {
+  if (isVisible('speed_burst') && scene.speedBurst && scene.archetype !== 'mandala' && scene.archetype !== 'rain') {
     const sb = scene.speedBurst;
     const rand = seededRand(sb.seed);
     const cx = (sb.centerX / 100) * width;
@@ -2570,19 +2843,19 @@ export function renderMotionFrame(
     ctx.restore();
   }
 
-  if ((!referenceImage || visualMatch !== 'exact') && ['landscape', 'aurora'].includes(scene.archetype)) {
-    for (const m of scene.mountains) {
+  if (isVisible('mountains') && (!referenceImage || visualMatch !== 'exact') && ['landscape', 'aurora'].includes(scene.archetype)) {
+    const rimAccent = scene.palette[scene.palette.length - 1] || '#fde68a';
+    for (let mIdx = 0; mIdx < scene.mountains.length; mIdx++) {
+      const m = scene.mountains[mIdx];
       const rand = seededRand(m.seed);
       const baseY = (m.yPercent / 100) * height;
       const h = (m.heightPercent / 100) * height;
       const swayX = Math.sin(phase) * m.driftX * 0.01 * width;
       ctx.save();
-      ctx.fillStyle = m.color;
-      ctx.beginPath();
-      ctx.moveTo(-width * 0.15 + swayX, height);
       const segs = m.peaks * 6;
       const spanW = width * 1.3;
       const offsets: number[] = [];
+      const ridgePts: Array<{ x: number; y: number }> = [];
       for (let i = 0; i <= segs; i++) offsets.push(rand());
       for (let i = 0; i <= segs; i++) {
         const u = i / segs;
@@ -2591,12 +2864,40 @@ export function renderMotionFrame(
           Math.abs(Math.sin(u * Math.PI * m.peaks + m.seed)) * 0.72 +
           Math.sin(u * Math.PI * m.peaks * 2.1 + m.seed * 0.4) * 0.16 +
           offsets[i] * 0.12;
-        ctx.lineTo(x, baseY - ridge * h);
+        ridgePts.push({ x, y: baseY - ridge * h });
       }
+
+      // Aerial-perspective mist haze between mountain layers
+      const mistGrad = ctx.createLinearGradient(0, baseY - h * 1.35, 0, baseY + h * 0.55);
+      mistGrad.addColorStop(0, 'rgba(0,0,0,0)');
+      mistGrad.addColorStop(0.6, hexToRgba(rimAccent, clamp((0.12 - mIdx * 0.02) * glowBoost, 0.03, 0.2)));
+      mistGrad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = mistGrad;
+      ctx.fillRect(0, Math.max(0, baseY - h * 1.35), width, h * 1.9);
+
+      const mFill = ctx.createLinearGradient(0, baseY - h, 0, height);
+      mFill.addColorStop(0, m.color);
+      mFill.addColorStop(1, scene.palette[0] || m.color);
+      ctx.fillStyle = mFill;
+      ctx.beginPath();
+      ctx.moveTo(-width * 0.15 + swayX, height);
+      for (const pt of ridgePts) ctx.lineTo(pt.x, pt.y);
       ctx.lineTo(width * 1.2 + swayX, height);
       ctx.closePath();
       ctx.fill();
+
+      // Subtle glowing rim light along mountain ridge crest
+      ctx.strokeStyle = hexToRgba(rimAccent, clamp((0.26 - mIdx * 0.04) * glowBoost, 0.08, 0.42));
+      ctx.lineWidth = Math.max(1, (2.1 - mIdx * 0.3) * scale);
+      ctx.beginPath();
+      ridgePts.forEach((pt, i) => {
+        if (i === 0) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x, pt.y);
+      });
+      ctx.stroke();
+
       if (m.trees) {
+        ctx.fillStyle = scene.palette[0] || m.color;
         for (let i = 0; i < 28; i++) {
           const u = i / 28 + (rand() - 0.5) * 0.02;
           const tx = -width * 0.1 + swayX + u * (width * 1.2);
@@ -2618,28 +2919,56 @@ export function renderMotionFrame(
     }
   }
 
-  if (scene.waves.length > 0 && ['liquid_silk', 'landscape', 'ocean'].includes(scene.archetype)) {
+  if (isVisible('waves') && scene.waves.length > 0 && ['liquid_silk', 'landscape', 'ocean'].includes(scene.archetype)) {
+    const sheenColor = scene.palette[scene.palette.length - 1] || '#ffffff';
     for (const w of scene.waves) {
       const baseY = (w.yPercent / 100) * height;
       const amp = (w.amplitude / 100) * height;
-      const step = Math.max(8, Math.round(width / 96));
-      ctx.save();
-      ctx.beginPath();
+      const step = Math.max(8, Math.round(width / 104));
+      const pts: Array<{ x: number; y: number }> = [];
       for (let x = 0; x <= width + step; x += step) {
         const nx = x / width;
         const y =
           baseY +
           Math.sin(nx * TWO_PI * w.frequency + phase * w.cycles + w.phase * TWO_PI) * amp +
           Math.cos(nx * TWO_PI * (w.frequency * 0.5) - phase * w.cycles) * amp * 0.35;
-        if (x === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
+        pts.push({ x, y });
       }
+      ctx.save();
+      ctx.beginPath();
+      pts.forEach((pt, i) => {
+        if (i === 0) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x, pt.y);
+      });
       if (w.fillToBottom) {
         ctx.lineTo(width, height);
         ctx.lineTo(0, height);
         ctx.closePath();
-        ctx.fillStyle = hexToRgba(w.color, w.opacity * (referenceImage && visualMatch === 'exact' ? 0.32 : 1));
+        const wg = ctx.createLinearGradient(0, baseY - amp, 0, Math.min(height, baseY + height * 0.42));
+        const op = w.opacity * (referenceImage && visualMatch === 'exact' ? 0.32 : 1);
+        wg.addColorStop(0, hexToRgba(w.color, clamp(op, 0, 0.95)));
+        wg.addColorStop(1, hexToRgba(scene.palette[0] || w.color, clamp(op * 0.72, 0, 0.92)));
+        ctx.fillStyle = wg;
         ctx.fill();
+        // Glossy silk crest specular highlight
+        if (scene.archetype === 'liquid_silk') {
+          ctx.save();
+          ctx.globalCompositeOperation = 'screen';
+          ctx.beginPath();
+          pts.forEach((pt, i) => {
+            if (i === 0) ctx.moveTo(pt.x, pt.y);
+            else ctx.lineTo(pt.x, pt.y);
+          });
+          const hg = ctx.createLinearGradient(0, 0, width, 0);
+          hg.addColorStop(0, 'rgba(255,255,255,0)');
+          hg.addColorStop(0.35, hexToRgba(sheenColor, clamp(0.45 * glowBoost, 0, 0.78)));
+          hg.addColorStop(0.55, hexToRgba('#ffffff', clamp(0.32 * glowBoost, 0, 0.6)));
+          hg.addColorStop(1, 'rgba(255,255,255,0)');
+          ctx.strokeStyle = hg;
+          ctx.lineWidth = Math.max(1.2, 2.8 * scale);
+          ctx.stroke();
+          ctx.restore();
+        }
       } else {
         ctx.strokeStyle = hexToRgba(w.color, clamp(w.opacity * glowBoost, 0, 1));
         ctx.lineWidth = Math.max(1, (w.strokeWidth ?? 3) * scale);
@@ -2649,40 +2978,57 @@ export function renderMotionFrame(
     }
   }
 
-  if (scene.ribbons.length > 0 && ['liquid_silk', 'matrix_grid'].includes(scene.archetype)) {
+  if (isVisible('ribbons') && scene.ribbons.length > 0 && ['liquid_silk', 'matrix_grid'].includes(scene.archetype)) {
     for (const r of scene.ribbons) {
       const baseY = (r.yPercent / 100) * height;
       const amp = (r.amplitude / 100) * height;
-      const step = Math.max(8, Math.round(width / 96));
+      const step = Math.max(8, Math.round(width / 104));
       const rg = ctx.createLinearGradient(0, baseY - amp, width, baseY + amp);
       rg.addColorStop(0, hexToRgba(r.colorA, clamp(r.opacity * glowBoost, 0, 1)));
       rg.addColorStop(0.5, hexToRgba(r.colorB, clamp(r.opacity * glowBoost, 0, 1)));
       rg.addColorStop(1, hexToRgba(r.colorA, clamp(r.opacity * glowBoost, 0, 1)));
-      ctx.save();
-      if (r.glow) {
-        ctx.globalCompositeOperation = 'screen';
-        ctx.shadowColor = r.colorB;
-        ctx.shadowBlur = 26 * scale * glowBoost;
-      }
-      ctx.strokeStyle = rg;
-      ctx.lineWidth = Math.max(1.5, r.thickness * scale);
-      ctx.lineCap = 'round';
-      ctx.beginPath();
+      const pts: Array<{ x: number; y: number }> = [];
       for (let x = 0; x <= width + step; x += step) {
         const nx = x / width;
         const y =
           baseY +
           Math.sin(nx * TWO_PI * r.frequency - phase + r.phase * TWO_PI) * amp +
           Math.sin(nx * TWO_PI * r.frequency * 2 + phase) * amp * 0.25;
-        if (x === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
+        pts.push({ x, y });
       }
+      ctx.save();
+      if (r.glow) {
+        ctx.globalCompositeOperation = 'screen';
+        ctx.shadowColor = r.colorB;
+        ctx.shadowBlur = 28 * scale * glowBoost;
+      }
+      ctx.strokeStyle = rg;
+      ctx.lineWidth = Math.max(1.5, r.thickness * scale);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      pts.forEach((pt, i) => {
+        if (i === 0) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x, pt.y);
+      });
       ctx.stroke();
+
+      // Thin crisp core specular filament for 3D silk sheen
+      if (r.thickness >= 2.2) {
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = hexToRgba('#ffffff', clamp(r.opacity * 0.36 * glowBoost, 0, 0.55));
+        ctx.lineWidth = Math.max(0.8, r.thickness * 0.26 * scale);
+        ctx.beginPath();
+        pts.forEach((pt, i) => {
+          if (i === 0) ctx.moveTo(pt.x, pt.y - r.thickness * 0.14 * scale);
+          else ctx.lineTo(pt.x, pt.y - r.thickness * 0.14 * scale);
+        });
+        ctx.stroke();
+      }
       ctx.restore();
     }
   }
 
-  for (const ps of scene.particles) {
+  if (isVisible('particles')) for (const ps of scene.particles) {
     const rand = seededRand(ps.seed);
     ctx.save();
     if (ps.kind === 'bokeh' || ps.kind === 'sparkle' || ps.kind === 'ember') {
@@ -2731,12 +3077,12 @@ export function renderMotionFrame(
   }
 
   // 5. Optional Safe Hero Focal Subject (boosts prompt alignment dramatically)
-  if (scene.heroSubject && scene.heroSubject !== 'none' && (!referenceImage || visualMatch !== 'exact')) {
+  if (isVisible('hero_subject') && scene.heroSubject && scene.heroSubject !== 'none' && (!referenceImage || visualMatch !== 'exact')) {
     renderHeroSubject(ctx, scene, width, height, t, phase, scale, glowBoost);
   }
 
   // 6. Clean Copy-Space Soft Dimming (when buyer needs text space on Left / Right / Center)
-  if (scene.copySpaceSide && scene.copySpaceSide !== 'none' && (!referenceImage || visualMatch !== 'exact')) {
+  if (isVisible('copy_space') && scene.copySpaceSide && scene.copySpaceSide !== 'none' && (!referenceImage || visualMatch !== 'exact')) {
     const bgHex = scene.palette[0] || '#020617';
     ctx.save();
     if (scene.copySpaceSide === 'left') {
@@ -2764,38 +3110,40 @@ export function renderMotionFrame(
   }
 
   // Anti-banding 4K Cinema Film Grain (varied per scene.seed so exports never share static grain)
-  const effectiveGrain = clamp(scene.filmGrain * grainBoost, 0, 0.22);
-  if (effectiveGrain > 0.004) {
-    const tile = getGrainTileCanvas(scene.seed);
-    if (tile) {
-      const pattern = ctx.createPattern(tile, 'repeat');
-      if (pattern) {
-        ctx.save();
-        ctx.globalAlpha = effectiveGrain;
-        ctx.globalCompositeOperation = 'overlay';
-        const shiftX = Math.floor(Math.sin(phase * 7 + (scene.seed % 19)) * 107);
-        const shiftY = Math.floor(Math.cos(phase * 5 + (scene.seed % 23)) * 97);
-        ctx.translate(shiftX, shiftY);
-        ctx.fillStyle = pattern;
-        ctx.fillRect(-shiftX, -shiftY, width, height);
-        ctx.restore();
+  if (isVisible('grain_vignette')) {
+    const effectiveGrain = clamp(scene.filmGrain * grainBoost, 0, 0.22);
+    if (effectiveGrain > 0.004) {
+      const tile = getGrainTileCanvas(scene.seed);
+      if (tile) {
+        const pattern = ctx.createPattern(tile, 'repeat');
+        if (pattern) {
+          ctx.save();
+          ctx.globalAlpha = effectiveGrain;
+          ctx.globalCompositeOperation = 'overlay';
+          const shiftX = Math.floor(Math.sin(phase * 7 + (scene.seed % 19)) * 107);
+          const shiftY = Math.floor(Math.cos(phase * 5 + (scene.seed % 23)) * 97);
+          ctx.translate(shiftX, shiftY);
+          ctx.fillStyle = pattern;
+          ctx.fillRect(-shiftX, -shiftY, width, height);
+          ctx.restore();
+        }
       }
     }
-  }
 
-  if (vigOpacity > 0.01) {
-    const vig = ctx.createRadialGradient(
-      width * 0.5,
-      height * 0.5,
-      Math.min(width, height) * 0.28,
-      width * 0.5,
-      height * 0.5,
-      Math.hypot(width, height) * 0.55
-    );
-    vig.addColorStop(0, 'rgba(0,0,0,0)');
-    vig.addColorStop(1, `rgba(2, 6, 16, ${vigOpacity.toFixed(3)})`);
-    ctx.fillStyle = vig;
-    ctx.fillRect(0, 0, width, height);
+    if (vigOpacity > 0.01) {
+      const vig = ctx.createRadialGradient(
+        width * 0.5,
+        height * 0.5,
+        Math.min(width, height) * 0.28,
+        width * 0.5,
+        height * 0.5,
+        Math.hypot(width, height) * 0.55
+      );
+      vig.addColorStop(0, 'rgba(0,0,0,0)');
+      vig.addColorStop(1, `rgba(2, 6, 16, ${vigOpacity.toFixed(3)})`);
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, width, height);
+    }
   }
 
   ctx.restore();
@@ -2981,6 +3329,20 @@ function deriveUniquePaletteFromPrompt(prompt: string, seed: number): string[] {
   ];
 }
 
+export interface MotionImageCue {
+  focalX?: number;
+  focalY?: number;
+  orientationFlow?: 'horizontal' | 'vertical' | 'radial' | 'diagonal';
+  horizonRatio?: number;
+  brightnessMood?: string;
+  saturationMood?: string;
+  colorTemp?: string;
+  edgeDensity?: 'low' | 'medium' | 'high';
+  suggestedArchetype?: MotionArchetype;
+  suggestedCopySpace?: CopySpaceSide;
+  motionEnergy?: 'calm' | 'balanced' | 'dynamic';
+}
+
 export function buildLocalMotionSceneFromPrompt(params: {
   prompt: string;
   motionStyle: MotionStyle;
@@ -2991,34 +3353,42 @@ export function buildLocalMotionSceneFromPrompt(params: {
   nonce?: number;
   entropySalt?: string;
   customPalette?: string[];
+  imageCue?: MotionImageCue;
+  isExactImageMatch?: boolean;
 }): MotionScene {
   const cleanPrompt = params.prompt.trim();
   const seed = mixUserEntropySeed(cleanPrompt, params.entropySalt || '', params.nonce);
   const rand = seededRand(seed + 137);
+  const cue = params.imageCue;
 
-  const explicitArchetypeWords =
-    /mandala|dna|tunnel|firework|rain|matrix|petal|leaf|leaves|autumn|cherry|ocean|underwater|aurora|grid|mountain|valley|crystal|prism|ramadan|eid|helix|vortex|portal|sakura|synthwave/.test(
-      cleanPrompt.toLowerCase()
-    );
+  const hasExplicitPrompt = hasExplicitPromptArchetype(cleanPrompt);
+  const lockedByPreference = Boolean(params.archetypePreference && params.archetypePreference !== 'auto');
 
-  let archetype: MotionArchetype =
-    params.archetypePreference && params.archetypePreference !== 'auto'
-      ? params.archetypePreference
-      : detectArchetypeFromText(cleanPrompt, seed);
+  let archetype: MotionArchetype = lockedByPreference
+    ? (params.archetypePreference as MotionArchetype)
+    : hasExplicitPrompt
+      ? detectArchetypeFromText(cleanPrompt, seed)
+      : cue?.suggestedArchetype
+        ? cue.suggestedArchetype
+        : detectArchetypeFromText(cleanPrompt, seed);
 
+  // Preserve ~90% prompt fidelity & reference image structural match:
+  // ONLY rotate archetype when the prompt is genuinely generic and has no image structure cue.
   if (
-    (!params.archetypePreference || params.archetypePreference === 'auto') &&
-    params.avoidArchetypes?.includes(archetype) &&
-    !explicitArchetypeWords
+    !lockedByPreference &&
+    !hasExplicitPrompt &&
+    !cue?.suggestedArchetype &&
+    params.avoidArchetypes?.includes(archetype)
   ) {
     const candidates = ALL_MOTION_ARCHETYPES.filter((a) => !params.avoidArchetypes?.includes(a));
     if (candidates.length > 0) {
       archetype = candidates[Math.floor(rand() * candidates.length) % candidates.length];
     }
   } else if (
-    (!params.archetypePreference || params.archetypePreference === 'auto') &&
-    !explicitArchetypeWords &&
-    rand() > 0.64
+    !lockedByPreference &&
+    !hasExplicitPrompt &&
+    !cue?.suggestedArchetype &&
+    rand() > 0.58
   ) {
     const candidates = ALL_MOTION_ARCHETYPES.filter((a) => !params.avoidArchetypes?.includes(a));
     if (candidates.length > 0) {
@@ -3027,26 +3397,51 @@ export function buildLocalMotionSceneFromPrompt(params: {
   }
 
   const heroSubject: MotionHeroSubject =
-    params.heroSubjectPreference && params.heroSubjectPreference !== 'auto'
-      ? params.heroSubjectPreference
-      : detectHeroSubjectFromText(cleanPrompt);
+    params.isExactImageMatch
+      ? 'none'
+      : params.heroSubjectPreference && params.heroSubjectPreference !== 'auto'
+        ? params.heroSubjectPreference
+        : detectHeroSubjectFromText(cleanPrompt);
 
+  const detectedCopySpace = detectCopySpaceFromText(cleanPrompt);
   const copySpaceSide: CopySpaceSide =
     params.copySpaceSide && params.copySpaceSide !== 'auto'
       ? params.copySpaceSide
-      : detectCopySpaceFromText(cleanPrompt);
+      : detectedCopySpace !== 'none'
+        ? detectedCopySpace
+        : cue?.suggestedCopySpace && cue.suggestedCopySpace !== 'none'
+          ? cue.suggestedCopySpace
+          : 'none';
 
   const palette =
     params.customPalette && params.customPalette.length >= 2
       ? params.customPalette.slice(0, 4).map((hex, idx) =>
-          shiftHexColor(hex, (rand() - 0.5) * (idx === 0 ? 18 : 34), (rand() - 0.5) * 0.1, 0)
+          shiftHexColor(
+            hex,
+            (rand() - 0.5) * (idx === 0 ? 12 : 24),
+            (rand() - 0.5) * 0.08,
+            idx === params.customPalette!.length - 1 ? 0.05 : 0
+          )
         )
       : deriveUniquePaletteFromPrompt(cleanPrompt, seed);
 
+  // Ensure rich 4-stop palette even if reference image had only 2–3 dominant colors
+  while (palette.length < 4) {
+    palette.push(
+      shiftHexColor(
+        palette[palette.length - 1] || '#38bdf8',
+        26 * palette.length,
+        0.06,
+        palette.length === 3 ? 0.14 : -0.06
+      )
+    );
+  }
+
   const layoutVariant = Math.floor(rand() * 8) % 8;
-  const cameraRollDeg = (rand() - 0.5) * 14;
-  const secondaryHueShiftDeg = (rand() - 0.5) * 56;
-  const depthLayers = 2 + (Math.floor(rand() * 3) % 3);
+  const rollMagnitude = cue?.motionEnergy === 'calm' ? 6 : cue?.motionEnergy === 'dynamic' ? 14 : 11;
+  const cameraRollDeg = (rand() - 0.5) * rollMagnitude;
+  const secondaryHueShiftDeg = (rand() - 0.5) * (cue ? 36 : 56);
+  const depthLayers = cue?.edgeDensity === 'high' ? 4 : cue?.edgeDensity === 'low' ? 2 : 2 + (Math.floor(rand() * 3) % 3);
   const accent = palette[palette.length - 1] || '#38bdf8';
   const mid = palette[Math.floor(palette.length / 2)] || '#1e40af';
   const midAlt = palette[1] || mid;
@@ -3349,20 +3744,54 @@ export function buildLocalMotionSceneFromPrompt(params: {
     };
   }
 
-  const focalXBase = 24 + rand() * 52;
-  const focalYBase = 28 + rand() * 44;
+  // Guarantee cinematic light rays & depth bokeh for Exact Match reference photos
+  if (params.isExactImageMatch && !lightRays) {
+    lightRays = {
+      color: accent,
+      opacity: 0.14 + rand() * 0.12,
+      count: 4 + Math.floor(rand() * 4),
+      originX: cue?.focalX ?? 20 + rand() * 60,
+      originY: Math.max(-8, (cue?.focalY ?? 15) - 24),
+      spreadDeg: 52 + rand() * 42,
+      angleDeg: 62 + rand() * 54,
+      swayDeg: 6 + rand() * 8,
+      widthRatio: 0.05 + rand() * 0.06,
+    };
+  }
+
+  const focalXBase =
+    typeof cue?.focalX === 'number' && Number.isFinite(cue.focalX)
+      ? clamp(cue.focalX + (rand() - 0.5) * 12, 16, 84)
+      : 24 + rand() * 52;
+  const focalYBase =
+    typeof cue?.focalY === 'number' && Number.isFinite(cue.focalY)
+      ? clamp(cue.focalY + (rand() - 0.5) * 10, 18, 82)
+      : 28 + rand() * 44;
+
+  const fidelityScore =
+    lockedByPreference || hasExplicitPrompt
+      ? 91 + (seed % 7)
+      : cue?.suggestedArchetype
+        ? 88 + (seed % 8)
+        : 84 + (seed % 9);
+
+  if (cue?.suggestedArchetype) {
+    matchedElements.splice(1, 0, 'Image Structure Match');
+  }
 
   const rawScene = sanitizeMotionScene(
     {
       title,
-      description: `Seamless 4K looping motion scene generated uniquely for: ${cleanPrompt.slice(0, 120)}.`,
+      description: cue
+        ? `Stock-safe unique 4K motion remix inspired by reference image structure (${cue.orientationFlow || 'balanced'}) and palette.`
+        : `Seamless 4K looping motion scene generated uniquely for: ${cleanPrompt.slice(0, 120)}.`,
       archetype,
       heroSubject,
       copySpaceSide,
       focalX: computeFocalXForCopySpace(copySpaceSide, focalXBase),
       focalY: focalYBase,
-      focalScale: 0.72 + rand() * 0.62,
-      promptMatchScore: 86 + (seed % 11),
+      focalScale: 0.78 + rand() * 0.54,
+      promptMatchScore: fidelityScore,
       matchedElements: matchedElements.slice(0, 5),
       seed,
       layoutVariant,
@@ -3371,14 +3800,24 @@ export function buildLocalMotionSceneFromPrompt(params: {
       depthLayers,
       polygonSides: 3 + (Math.floor(rand() * 9) % 9),
       directionAngleDeg: Math.floor(rand() * 360) - 180,
-      backgroundAngleDeg: Math.floor(rand() * 360),
+      backgroundAngleDeg:
+        cue?.orientationFlow === 'horizontal'
+          ? (rand() > 0.5 ? 90 : 270) + Math.floor((rand() - 0.5) * 32)
+          : cue?.orientationFlow === 'vertical'
+            ? (rand() > 0.5 ? 0 : 180) + Math.floor((rand() - 0.5) * 32)
+            : Math.floor(rand() * 360),
       style: params.motionStyle,
       palette,
-      vignetteOpacity: 0.24 + rand() * 0.24,
-      filmGrain: 0.048 + rand() * 0.035,
-      cameraZoom: 0.025 + rand() * 0.055,
-      cameraPanX: (rand() - 0.5) * 0.05,
-      cameraPanY: (rand() - 0.5) * 0.04,
+      vignetteOpacity:
+        cue?.brightnessMood === 'bright airy'
+          ? 0.14 + rand() * 0.14
+          : cue?.brightnessMood === 'moody dark'
+            ? 0.34 + rand() * 0.2
+            : 0.22 + rand() * 0.22,
+      filmGrain: 0.048 + rand() * 0.032,
+      cameraZoom: cue?.motionEnergy === 'calm' ? 0.02 + rand() * 0.025 : 0.03 + rand() * 0.05,
+      cameraPanX: (rand() - 0.5) * 0.055,
+      cameraPanY: (rand() - 0.5) * 0.042,
       orb,
       stars,
       lightRays,

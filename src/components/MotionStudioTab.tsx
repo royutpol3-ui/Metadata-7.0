@@ -3,11 +3,16 @@ import {
   ChevronDown,
   ChevronUp,
   Download,
+  Eye,
+  EyeOff,
   Film,
+  FlipHorizontal2,
+  FlipVertical2,
   Image as ImageIcon,
   KeyRound,
   Layers,
   Loader2,
+  Palette,
   Pause,
   Play,
   RefreshCw,
@@ -15,6 +20,8 @@ import {
   Save,
   ShieldCheck,
   Shuffle,
+  SkipBack,
+  SkipForward,
   SlidersHorizontal,
   Sparkles,
   Square,
@@ -48,10 +55,14 @@ import {
   type CopySpaceSide,
   countActiveSceneLayers,
   estimateExportSizeMb,
+  getToggleableSceneLayers,
   HERO_SUBJECT_LABELS,
+  hasExplicitPromptArchetype,
   type MotionArchetype,
   type MotionDraft,
   type MotionHeroSubject,
+  type MotionImageCue,
+  type MotionLayerKey,
   type MotionMode,
   type MotionQualityPreset,
   type MotionRenderOverrides,
@@ -163,7 +174,7 @@ export function MotionStudioTab({
 }: MotionStudioTabProps) {
   const [batchMode, setBatchMode] = useState<'single' | 'bulk'>('single');
   const [mode, setMode] = useState<MotionMode>('text');
-  const [visualMatch, setVisualMatch] = useState<MotionVisualMatch>('exact');
+  const [visualMatch, setVisualMatch] = useState<MotionVisualMatch>('remix');
   const [motionStyle, setMotionStyle] = useState<MotionStyle>('auto');
   const [archetypePreference, setArchetypePreference] = useState<MotionArchetype | 'auto'>('auto');
   const [heroSubjectPreference, setHeroSubjectPreference] = useState<MotionHeroSubject | 'auto'>('auto');
@@ -181,8 +192,17 @@ export function MotionStudioTab({
   const [durationSec, setDurationSec] = useState(8);
   const [fps, setFps] = useState<30 | 60>(30);
 
-  // Live visual tuning overrides
+  // Live visual tuning & bottom video editor dock state
   const [showTuning, setShowTuning] = useState(false);
+  const [editorTab, setEditorTab] = useState<'layers' | 'motion' | 'color'>('layers');
+  const [hiddenLayers, setHiddenLayers] = useState<MotionLayerKey[]>([]);
+  const [reversePlayback, setReversePlayback] = useState(false);
+  const [flipX, setFlipX] = useState(false);
+  const [flipY, setFlipY] = useState(false);
+  const [hueShiftDeg, setHueShiftDeg] = useState(0);
+  const [saturationBoost, setSaturationBoost] = useState(1.0);
+  const [brightnessBoost, setBrightnessBoost] = useState(1.0);
+  const [contrastBoost, setContrastBoost] = useState(1.0);
   const [glowBoost, setGlowBoost] = useState(1.0);
   const [grainBoost, setGrainBoost] = useState(1.0);
   const [vignetteOverride, setVignetteOverride] = useState<number | null>(null);
@@ -242,9 +262,49 @@ export function MotionStudioTab({
       grainBoost,
       vignetteOverride,
       zoomBoost,
+      hiddenLayers,
+      reversePlayback,
+      flipX,
+      flipY,
+      hueShiftDeg,
+      saturationBoost,
+      brightnessBoost,
+      contrastBoost,
     }),
-    [glowBoost, grainBoost, vignetteOverride, zoomBoost]
+    [
+      glowBoost,
+      grainBoost,
+      vignetteOverride,
+      zoomBoost,
+      hiddenLayers,
+      reversePlayback,
+      flipX,
+      flipY,
+      hueShiftDeg,
+      saturationBoost,
+      brightnessBoost,
+      contrastBoost,
+    ]
   );
+
+  const toggleableLayers = useMemo(
+    () =>
+      activeScene
+        ? getToggleableSceneLayers(activeScene, Boolean(activeRefImage && activeVisualMatch === 'exact'))
+        : [],
+    [activeScene, activeRefImage, activeVisualMatch]
+  );
+
+  const visibleLayerCount = useMemo(
+    () => toggleableLayers.filter((l) => !hiddenLayers.includes(l.key)).length,
+    [toggleableLayers, hiddenLayers]
+  );
+
+  const handleToggleLayer = useCallback((key: MotionLayerKey) => {
+    setHiddenLayers((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+    );
+  }, []);
 
   const activeLayers = useMemo(
     () => (activeScene ? countActiveSceneLayers(activeScene) : []),
@@ -421,6 +481,15 @@ export function MotionStudioTab({
     setGrainBoost(1.0);
     setVignetteOverride(null);
     setZoomBoost(1.0);
+    setHiddenLayers([]);
+    setReversePlayback(false);
+    setFlipX(false);
+    setFlipY(false);
+    setHueShiftDeg(0);
+    setSaturationBoost(1.0);
+    setBrightnessBoost(1.0);
+    setContrastBoost(1.0);
+    setSpeed(1);
   };
 
   const handleClearReferenceImage = useCallback(
@@ -509,17 +578,71 @@ export function MotionStudioTab({
       ).slice(0, 8);
       const recentTitles = drafts.slice(0, 6).map((d) => d.title);
 
+      let cachedImageVisual: { palette: string[]; cue: MotionImageCue } | null = null;
+      const getRefImageVisual = async (): Promise<{ palette: string[]; cue: MotionImageCue } | null> => {
+        if (mode !== 'image' || !refFileInfo?.dataUrl) return null;
+        if (cachedImageVisual) return cachedImageVisual;
+        const refBlob = await (await fetch(refFileInfo.dataUrl)).blob();
+        const visual = await analyzeImageVisuals(refBlob);
+        cachedImageVisual = {
+          palette: visual.dominantHexes,
+          cue: {
+            focalX: visual.focalX,
+            focalY: visual.focalY,
+            orientationFlow: visual.orientationFlow,
+            horizonRatio: visual.horizonRatio,
+            brightnessMood: visual.brightnessMood,
+            saturationMood: visual.saturationMood,
+            colorTemp: visual.colorTemp,
+            edgeDensity: visual.edgeDensity,
+            suggestedArchetype: visual.suggestedArchetype as MotionArchetype | undefined,
+            suggestedCopySpace: visual.suggestedCopySpace,
+            motionEnergy: visual.motionEnergy,
+          },
+        };
+        return cachedImageVisual;
+      };
+
+      const buildFallbackScene = async (
+        promptText: string,
+        nonceVal: number,
+        avoidList: MotionArchetype[]
+      ): Promise<MotionScene> => {
+        const refVisual = await getRefImageVisual();
+        return buildLocalMotionSceneFromPrompt({
+          prompt:
+            promptText ||
+            refFileInfo?.name?.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ') ||
+            'ambient luxury motion background',
+          motionStyle,
+          archetypePreference,
+          heroSubjectPreference:
+            mode === 'image' && visualMatch === 'exact' ? 'none' : heroSubjectPreference,
+          copySpaceSide: copySpacePreference,
+          avoidArchetypes: avoidList,
+          nonce: nonceVal,
+          entropySalt,
+          customPalette: refVisual?.palette,
+          imageCue: refVisual?.cue,
+          isExactImageMatch: mode === 'image' && visualMatch === 'exact',
+        });
+      };
+
       const pickMostUniqueScene = (
         candidate: MotionScene,
         useRefImg: HTMLImageElement | null,
-        vm: MotionVisualMatch
+        vm: MotionVisualMatch,
+        sourcePrompt: string
       ): MotionScene => {
         if (vm === 'exact' || fingerprints.length === 0) return candidate;
         const baseHash = computeSceneDHash(candidate, useRefImg, vm, renderOverrides);
         let bestScene = candidate;
         let bestSim = assessStockUniqueness(candidate, baseHash, fingerprints, null).similarityPercent;
         if (bestSim <= 38) return candidate;
-        const allowRotate = archetypePreference === 'auto';
+        const allowRotate =
+          archetypePreference === 'auto' &&
+          !hasExplicitPromptArchetype(sourcePrompt) &&
+          !(mode === 'image' && cachedImageVisual?.cue.suggestedArchetype);
         for (let attempt = 0; attempt < 4 && bestSim > 38; attempt++) {
           const trial = diversifyMotionScene(bestScene, createCryptoNonce() + attempt * 997, {
             rotateArchetype: allowRotate && attempt >= 1,
@@ -568,27 +691,7 @@ export function MotionStudioTab({
               aiErr.code === 'SERVER_KEY_MISSING' ||
               aiErr.status === 404)
           ) {
-            let customPalette: string[] | undefined;
-            if (mode === 'image' && refFileInfo?.dataUrl) {
-              const refBlob = await (await fetch(refFileInfo.dataUrl)).blob();
-              const visual = await analyzeImageVisuals(refBlob);
-              customPalette = visual.dominantHexes;
-            }
-            scene = buildLocalMotionSceneFromPrompt({
-              prompt:
-                prompt.trim() ||
-                refFileInfo?.name?.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ') ||
-                'ambient luxury motion background',
-              motionStyle,
-              archetypePreference,
-              heroSubjectPreference:
-                mode === 'image' && visualMatch === 'exact' ? 'none' : heroSubjectPreference,
-              copySpaceSide: copySpacePreference,
-              avoidArchetypes,
-              nonce,
-              entropySalt,
-              customPalette,
-            });
+            scene = await buildFallbackScene(prompt.trim(), nonce, avoidArchetypes);
             usedLocalFallback = true;
           } else {
             throw aiErr;
@@ -596,7 +699,7 @@ export function MotionStudioTab({
         }
         const useRefImg = mode === 'image' && visualMatch === 'exact' ? refHtmlImage : null;
         const effectiveVm: MotionVisualMatch = mode === 'image' ? visualMatch : 'remix';
-        scene = pickMostUniqueScene(scene, useRefImg, effectiveVm);
+        scene = pickMostUniqueScene(scene, useRefImg, effectiveVm, prompt.trim());
         setActiveScene(scene);
         setActiveVisualMatch(effectiveVm);
         setActiveRefImage(useRefImg);
@@ -650,27 +753,7 @@ export function MotionStudioTab({
           setGeneratingLabel(`বাল্ক জেনারেশন চলছে (${i + 1}/${tasks.length})...`);
           let scene: MotionScene;
           if (usedLocalFallback) {
-            let customPalette: string[] | undefined;
-            if (mode === 'image' && refFileInfo?.dataUrl) {
-              const refBlob = await (await fetch(refFileInfo.dataUrl)).blob();
-              const visual = await analyzeImageVisuals(refBlob);
-              customPalette = visual.dominantHexes;
-            }
-            scene = buildLocalMotionSceneFromPrompt({
-              prompt:
-                tasks[i].prompt ||
-                refFileInfo?.name?.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ') ||
-                'ambient luxury motion background',
-              motionStyle,
-              archetypePreference,
-              heroSubjectPreference:
-                mode === 'image' && visualMatch === 'exact' ? 'none' : heroSubjectPreference,
-              copySpaceSide: copySpacePreference,
-              avoidArchetypes: batchAvoid.slice(-8),
-              nonce,
-              entropySalt,
-              customPalette,
-            });
+            scene = await buildFallbackScene(tasks[i].prompt, nonce, batchAvoid.slice(-8));
           } else {
             try {
               const result = await generateMotionScene({
@@ -700,34 +783,14 @@ export function MotionStudioTab({
                   aiErr.status === 404)
               ) {
                 usedLocalFallback = true;
-                let customPalette: string[] | undefined;
-                if (mode === 'image' && refFileInfo?.dataUrl) {
-                  const refBlob = await (await fetch(refFileInfo.dataUrl)).blob();
-                  const visual = await analyzeImageVisuals(refBlob);
-                  customPalette = visual.dominantHexes;
-                }
-                scene = buildLocalMotionSceneFromPrompt({
-                  prompt:
-                    tasks[i].prompt ||
-                    refFileInfo?.name?.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ') ||
-                    'ambient luxury motion background',
-                  motionStyle,
-                  archetypePreference,
-                  heroSubjectPreference:
-                    mode === 'image' && visualMatch === 'exact' ? 'none' : heroSubjectPreference,
-                  copySpaceSide: copySpacePreference,
-                  avoidArchetypes: batchAvoid.slice(-8),
-                  nonce,
-                  entropySalt,
-                  customPalette,
-                });
+                scene = await buildFallbackScene(tasks[i].prompt, nonce, batchAvoid.slice(-8));
               } else {
                 throw aiErr;
               }
             }
           }
           const effectiveVm: MotionVisualMatch = mode === 'image' ? visualMatch : 'remix';
-          scene = pickMostUniqueScene(scene, useRefImg, effectiveVm);
+          scene = pickMostUniqueScene(scene, useRefImg, effectiveVm, tasks[i].prompt);
           batchAvoid.push(scene.archetype);
           batchTitles.push(scene.title);
           const draft = pushDraft(scene, {
@@ -1176,29 +1239,36 @@ export function MotionStudioTab({
                 )}
 
                 {/* Visual Match */}
-                <div className="flex items-center justify-between gap-2 pt-1">
-                  <span className="text-[11px] font-semibold text-ink-muted">Visual Match</span>
-                  <div className="inline-flex rounded-md bg-surface-subtle border border-line p-0.5">
-                    {(
-                      [
-                        { id: 'exact', label: 'Exact Match' },
-                        { id: 'remix', label: 'Creative Remix' },
-                      ] as const
-                    ).map((vm) => (
-                      <button
-                        key={vm.id}
-                        type="button"
-                        onClick={() => setVisualMatch(vm.id)}
-                        className={`px-2 py-1 rounded text-[10px] font-bold cursor-pointer ${
-                          visualMatch === vm.id
-                            ? 'bg-accent text-accent-ink'
-                            : 'text-ink-muted hover:text-ink'
-                        }`}
-                      >
-                        {vm.label}
-                      </button>
-                    ))}
+                <div className="space-y-1.5 pt-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-ink-muted">Visual Match</span>
+                    <div className="inline-flex rounded-md bg-surface-subtle border border-line p-0.5">
+                      {(
+                        [
+                          { id: 'remix', label: 'Creative Remix' },
+                          { id: 'exact', label: 'Exact Match' },
+                        ] as const
+                      ).map((vm) => (
+                        <button
+                          key={vm.id}
+                          type="button"
+                          onClick={() => setVisualMatch(vm.id)}
+                          className={`px-2 py-1 rounded text-[10px] font-bold cursor-pointer ${
+                            visualMatch === vm.id
+                              ? 'bg-accent text-accent-ink'
+                              : 'text-ink-muted hover:text-ink'
+                          }`}
+                        >
+                          {vm.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
+                  <p className="text-[10px] leading-snug text-ink-muted">
+                    {visualMatch === 'remix'
+                      ? 'স্টক অ্যাপ্রুভালের জন্য সেরা: ইমেজের কালার, ফোকাল ও মুড ধরে একদম নতুন ইউনিক 4K ভিডিও তৈরি করে—Similar রিজেকশন আসে না।'
+                      : 'মূল ইমেজের ওপর সিনেমাটিক লাইট-লিক, বোকেহ ও প্যারালাক্স মোশন যোগ করে (সতর্কতা: একই ছবি বারবার দিলে স্টক সাইটে Similar আসতে পারে)।'}
+                  </p>
                 </div>
 
                 {batchMode === 'bulk' && (
@@ -1576,21 +1646,70 @@ export function MotionStudioTab({
 
               {/* Player Controls */}
               <div className="p-3.5 border-t border-line space-y-3">
-                <div className="flex items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setIsPlaying((p) => !p)}
-                    className="w-8 h-8 rounded-lg bg-accent hover:bg-accent-hover text-accent-ink flex items-center justify-center cursor-pointer shrink-0"
-                    title={isPlaying ? 'Pause' : 'Play'}
-                  >
-                    {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-                  </button>
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          phaseRef.current = 0;
+                          setProgress(0);
+                        }}
+                        className="w-7 h-7 rounded-lg bg-surface-subtle hover:bg-surface-hover border border-line text-ink-muted hover:text-ink flex items-center justify-center cursor-pointer shrink-0"
+                        title="শুরুতে যান"
+                        aria-label="Jump to start"
+                      >
+                        <SkipBack className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsPlaying((p) => !p)}
+                        className="w-8 h-8 rounded-full bg-accent hover:bg-accent-hover text-accent-ink flex items-center justify-center cursor-pointer shrink-0"
+                        title={isPlaying ? 'Pause' : 'Play'}
+                        aria-label={isPlaying ? 'Pause video preview' : 'Play video preview'}
+                      >
+                        {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          phaseRef.current = 0.995;
+                          setProgress(0.995);
+                        }}
+                        className="w-7 h-7 rounded-lg bg-surface-subtle hover:bg-surface-hover border border-line text-ink-muted hover:text-ink flex items-center justify-center cursor-pointer shrink-0"
+                        title="শেষে যান"
+                        aria-label="Jump to end"
+                      >
+                        <SkipForward className="w-3.5 h-3.5" />
+                      </button>
+                      <span className="ml-1 text-[11px] font-mono tabular-nums text-ink-muted shrink-0">
+                        {(progress * durationSec).toFixed(2)}s / {durationSec}.00s
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="px-2 py-1 rounded-md bg-emerald-500/12 border border-emerald-500/35 text-[10px] font-mono font-bold text-emerald-700 dark:text-emerald-300">
+                        {RESOLUTION_MAP[resolution].width}×{RESOLUTION_MAP[resolution].height} · {fps} FPS
+                      </span>
+                      <button
+                        type="button"
+                        disabled={exporting}
+                        onClick={() => void handleExportStill()}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-surface-subtle hover:bg-surface-hover border border-line text-[11px] font-semibold text-ink cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        Still PNG
+                      </button>
+                    </div>
+                  </div>
+
                   <input
                     type="range"
                     min={0}
                     max={1}
                     step={0.005}
                     value={progress}
+                    aria-label="Video timeline scrubber"
                     onMouseDown={() => {
                       scrubbingRef.current = true;
                     }}
@@ -1608,24 +1727,314 @@ export function MotionStudioTab({
                       phaseRef.current = val;
                       setProgress(val);
                     }}
-                    className="flex-1 accent-accent cursor-pointer"
+                    className="w-full accent-accent cursor-pointer"
                   />
-                  <span className="text-[11px] font-mono tabular-nums text-ink-muted shrink-0">
-                    {(progress * durationSec).toFixed(1)}s / {durationSec}s
-                  </span>
-                  <select
-                    value={speed}
-                    onChange={(e) => setSpeed(Number(e.target.value))}
-                    className="rounded-md border border-line bg-surface-subtle px-1.5 py-1 text-[11px] font-mono text-ink"
-                  >
-                    <option value={0.5}>0.5×</option>
-                    <option value={1}>1×</option>
-                    <option value={1.5}>1.5×</option>
-                    <option value={2}>2×</option>
-                  </select>
                 </div>
 
-                {/* Title + Palette + Active Layer Chips */}
+                {/* Bottom Video Editor Dock (Layers, Motion, Color & Texture) */}
+                <div className="rounded-xl border border-line bg-surface-subtle/85 p-2.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    {/* Editor Tab Switcher */}
+                    <div className="inline-flex items-center rounded-lg bg-surface border border-line p-0.5 gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setEditorTab('layers')}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-bold cursor-pointer transition-colors ${
+                          editorTab === 'layers'
+                            ? 'bg-accent text-accent-ink'
+                            : 'text-ink-muted hover:text-ink'
+                        }`}
+                      >
+                        <Layers className="w-3.5 h-3.5" />
+                        Layers ({visibleLayerCount}/{toggleableLayers.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditorTab('motion')}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-bold cursor-pointer transition-colors ${
+                          editorTab === 'motion'
+                            ? 'bg-accent text-accent-ink'
+                            : 'text-ink-muted hover:text-ink'
+                        }`}
+                      >
+                        <SlidersHorizontal className="w-3.5 h-3.5" />
+                        Motion
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditorTab('color')}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-bold cursor-pointer transition-colors ${
+                          editorTab === 'color'
+                            ? 'bg-accent text-accent-ink'
+                            : 'text-ink-muted hover:text-ink'
+                        }`}
+                      >
+                        <Palette className="w-3.5 h-3.5" />
+                        Color &amp; Texture
+                      </button>
+                    </div>
+
+                    {/* Quick Speed, Reverse, Flip & Reset Bar */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <div className="inline-flex items-center rounded-lg bg-surface border border-line p-0.5 gap-0.5">
+                        {[0.25, 0.5, 0.75, 1, 2, 3].map((spd) => (
+                          <button
+                            key={spd}
+                            type="button"
+                            onClick={() => setSpeed(spd)}
+                            className={`px-1.5 py-1 rounded text-[10px] font-mono font-bold cursor-pointer transition-colors ${
+                              speed === spd
+                                ? 'bg-accent text-accent-ink'
+                                : 'text-ink-muted hover:text-ink'
+                            }`}
+                          >
+                            {spd}×
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setReversePlayback((r) => !r)}
+                        className={`px-2 py-1 rounded-md border text-[10px] font-bold cursor-pointer transition-colors ${
+                          reversePlayback
+                            ? 'bg-accent border-accent text-accent-ink'
+                            : 'bg-surface border-line text-ink-muted hover:text-ink'
+                        }`}
+                        title="উল্টো দিকে চালান ও এক্সপোর্ট করুন"
+                      >
+                        Reverse
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFlipX((v) => !v)}
+                        aria-label="Flip Horizontal"
+                        title="বাম-ডান উল্টান (Flip Horizontal)"
+                        className={`p-1.5 rounded-md border cursor-pointer transition-colors ${
+                          flipX
+                            ? 'bg-accent border-accent text-accent-ink'
+                            : 'bg-surface border-line text-ink-muted hover:text-ink'
+                        }`}
+                      >
+                        <FlipHorizontal2 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFlipY((v) => !v)}
+                        aria-label="Flip Vertical"
+                        title="উপর-নিচ উল্টান (Flip Vertical)"
+                        className={`p-1.5 rounded-md border cursor-pointer transition-colors ${
+                          flipY
+                            ? 'bg-accent border-accent text-accent-ink'
+                            : 'bg-surface border-line text-ink-muted hover:text-ink'
+                        }`}
+                      >
+                        <FlipVertical2 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={resetTuning}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-surface hover:bg-surface-hover border border-line text-[10px] font-bold text-ink-muted hover:text-ink cursor-pointer"
+                        title="সব লেয়ার, মোশন ও কালার রিসেট করুন"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        Reset
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Active Editor Tab Content */}
+                  {editorTab === 'layers' && (
+                    <div className="space-y-1.5 pt-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {toggleableLayers.map((layer) => {
+                          const isHidden = hiddenLayers.includes(layer.key);
+                          return (
+                            <button
+                              key={layer.key}
+                              type="button"
+                              aria-pressed={!isHidden}
+                              onClick={() => handleToggleLayer(layer.key)}
+                              title={isHidden ? `${layer.label} দেখান` : `${layer.label} লুকান`}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${
+                                isHidden
+                                  ? 'bg-surface border-line text-ink-muted line-through opacity-70 hover:opacity-100'
+                                  : 'bg-accent border-accent text-accent-ink hover:bg-accent-hover'
+                              }`}
+                            >
+                              {isHidden ? (
+                                <EyeOff className="w-3.5 h-3.5 shrink-0" />
+                              ) : (
+                                <Eye className="w-3.5 h-3.5 shrink-0" />
+                              )}
+                              <span>{layer.label}</span>
+                            </button>
+                          );
+                        })}
+                        {hiddenLayers.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setHiddenLayers([])}
+                            className="px-2 py-1.5 rounded-lg border border-accent/35 bg-accent-soft text-[10px] font-bold text-accent-text hover:underline cursor-pointer"
+                          >
+                            সব দেখান
+                          </button>
+                        )}
+                      </div>
+                      <p className="text-[10px] text-ink-muted">
+                        যেকোনো লেয়ারে ক্লিক করে রাখুন বা লুকান — প্রিভিউ, Still PNG ও 4K MP4 এক্সপোর্ট সব জায়গায় সরাসরি কাজ করবে।
+                      </p>
+                    </div>
+                  )}
+
+                  {editorTab === 'motion' && (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1 text-[10px]">
+                      <label className="space-y-1">
+                        <div className="flex justify-between text-ink-muted">
+                          <span>Camera Zoom / Drift</span>
+                          <span className="font-mono text-ink">{zoomBoost.toFixed(1)}×</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.2}
+                          max={2}
+                          step={0.1}
+                          value={zoomBoost}
+                          onChange={(e) => setZoomBoost(Number(e.target.value))}
+                          className="w-full accent-accent"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <div className="flex justify-between text-ink-muted">
+                          <span>Glow / Bloom</span>
+                          <span className="font-mono text-ink">{glowBoost.toFixed(2)}×</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.5}
+                          max={1.8}
+                          step={0.05}
+                          value={glowBoost}
+                          onChange={(e) => setGlowBoost(Number(e.target.value))}
+                          className="w-full accent-accent"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <div className="flex justify-between text-ink-muted">
+                          <span>Playback Speed</span>
+                          <span className="font-mono text-ink">{speed}× {reversePlayback ? '(Rev)' : ''}</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.25}
+                          max={3}
+                          step={0.25}
+                          value={speed}
+                          onChange={(e) => setSpeed(Number(e.target.value))}
+                          className="w-full accent-accent"
+                        />
+                      </label>
+                    </div>
+                  )}
+
+                  {editorTab === 'color' && (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-1 text-[10px]">
+                      <label className="space-y-1">
+                        <div className="flex justify-between text-ink-muted">
+                          <span>Hue Shift</span>
+                          <span className="font-mono text-ink">{hueShiftDeg > 0 ? `+${hueShiftDeg}°` : `${hueShiftDeg}°`}</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={-180}
+                          max={180}
+                          step={2}
+                          value={hueShiftDeg}
+                          onChange={(e) => setHueShiftDeg(Number(e.target.value))}
+                          className="w-full accent-accent"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <div className="flex justify-between text-ink-muted">
+                          <span>Saturation</span>
+                          <span className="font-mono text-ink">{Math.round(saturationBoost * 100)}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={2}
+                          step={0.05}
+                          value={saturationBoost}
+                          onChange={(e) => setSaturationBoost(Number(e.target.value))}
+                          className="w-full accent-accent"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <div className="flex justify-between text-ink-muted">
+                          <span>Brightness</span>
+                          <span className="font-mono text-ink">{Math.round(brightnessBoost * 100)}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.6}
+                          max={1.4}
+                          step={0.02}
+                          value={brightnessBoost}
+                          onChange={(e) => setBrightnessBoost(Number(e.target.value))}
+                          className="w-full accent-accent"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <div className="flex justify-between text-ink-muted">
+                          <span>Contrast</span>
+                          <span className="font-mono text-ink">{Math.round(contrastBoost * 100)}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.6}
+                          max={1.5}
+                          step={0.02}
+                          value={contrastBoost}
+                          onChange={(e) => setContrastBoost(Number(e.target.value))}
+                          className="w-full accent-accent"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <div className="flex justify-between text-ink-muted">
+                          <span>4K Grain</span>
+                          <span className="font-mono text-ink">{grainBoost.toFixed(1)}×</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={2.4}
+                          step={0.1}
+                          value={grainBoost}
+                          onChange={(e) => setGrainBoost(Number(e.target.value))}
+                          className="w-full accent-accent"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <div className="flex justify-between text-ink-muted">
+                          <span>Vignette</span>
+                          <span className="font-mono text-ink">
+                            {Math.round((vignetteOverride ?? activeScene.vignetteOpacity) * 100)}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={0.8}
+                          step={0.02}
+                          value={vignetteOverride ?? activeScene.vignetteOpacity}
+                          onChange={(e) => setVignetteOverride(Number(e.target.value))}
+                          className="w-full accent-accent"
+                        />
+                      </label>
+                    </div>
+                  )}
+                </div>
+
+                {/* Title + Palette + Action Buttons */}
                 <div className="space-y-2 pt-2 border-t border-line">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div className="min-w-0">

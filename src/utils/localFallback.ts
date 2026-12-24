@@ -13,6 +13,20 @@ import type {
   TrendWindowDays,
 } from './trendingNiches.ts';
 
+export type LocalMotionArchetype =
+  | 'tunnel'
+  | 'rain'
+  | 'mandala'
+  | 'dna'
+  | 'ocean'
+  | 'aurora'
+  | 'fireworks'
+  | 'leaves_petals'
+  | 'landscape'
+  | 'matrix_grid'
+  | 'liquid_silk'
+  | 'geometric';
+
 export interface LocalVisualAnalysis {
   width: number;
   height: number;
@@ -24,6 +38,167 @@ export interface LocalVisualAnalysis {
   saturationMood: 'vibrant colorful' | 'rich saturated' | 'muted minimalist';
   colorTemp: 'warm golden' | 'cool crisp' | 'neutral balanced';
   contrastLevel: 'high contrast' | 'soft tonal';
+  focalX?: number;
+  focalY?: number;
+  edgeDensity?: 'low' | 'medium' | 'high';
+  orientationFlow?: 'horizontal' | 'vertical' | 'radial' | 'diagonal';
+  horizonRatio?: number;
+  suggestedArchetype?: LocalMotionArchetype;
+  suggestedCopySpace?: 'none' | 'left' | 'right' | 'center';
+  motionEnergy?: 'calm' | 'balanced' | 'dynamic';
+}
+
+export interface ImageMotionStatsInput {
+  avgLum: number;
+  stdLum: number;
+  avgSat: number;
+  avgWarm: number;
+  topLum: number;
+  bottomLum: number;
+  centerLum: number;
+  edgeLum: number;
+  gradH: number;
+  gradV: number;
+  gradDiag: number;
+  edgeRatio: number;
+  leftBusy: number;
+  rightBusy: number;
+  focalX: number;
+  focalY: number;
+  greenShare: number;
+  blueShare: number;
+  redWarmShare: number;
+  dominantNames?: string[];
+}
+
+export function inferMotionFromImageStats(stats: ImageMotionStatsInput): {
+  focalX: number;
+  focalY: number;
+  edgeDensity: 'low' | 'medium' | 'high';
+  orientationFlow: 'horizontal' | 'vertical' | 'radial' | 'diagonal';
+  horizonRatio: number;
+  suggestedArchetype: LocalMotionArchetype;
+  suggestedCopySpace: 'none' | 'left' | 'right' | 'center';
+  motionEnergy: 'calm' | 'balanced' | 'dynamic';
+} {
+  const clampN = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+  const focalX = Math.round(clampN(stats.focalX, 16, 84));
+  const focalY = Math.round(clampN(stats.focalY, 18, 82));
+
+  const edgeDensity: 'low' | 'medium' | 'high' =
+    stats.edgeRatio > 0.24 ? 'high' : stats.edgeRatio > 0.11 ? 'medium' : 'low';
+
+  const radialScore = Math.abs(stats.centerLum - stats.edgeLum) / 255;
+  const distFromCenter = Math.hypot((focalX - 50) / 50, (focalY - 50) / 50);
+  const totalGrad = Math.max(1e-4, stats.gradH + stats.gradV + stats.gradDiag);
+  const hFrac = stats.gradH / totalGrad;
+  const vFrac = stats.gradV / totalGrad;
+  const dFrac = stats.gradDiag / totalGrad;
+
+  let orientationFlow: 'horizontal' | 'vertical' | 'radial' | 'diagonal';
+  if (radialScore > 0.16 && distFromCenter < 0.42) {
+    orientationFlow = 'radial';
+  } else if (dFrac > Math.max(hFrac, vFrac) * 0.96 && dFrac > 0.31) {
+    orientationFlow = 'diagonal';
+  } else if (vFrac > hFrac * 1.18) {
+    // Strong horizontal edges mean vertical luminance gradient (horizons, mountains, waves)
+    orientationFlow = 'horizontal';
+  } else if (hFrac > vFrac * 1.18) {
+    // Strong vertical edges mean horizontal luminance gradient (rain, aurora curtains, bars)
+    orientationFlow = 'vertical';
+  } else {
+    orientationFlow = stats.stdLum > 58 ? 'radial' : 'horizontal';
+  }
+
+  const horizonDiff = (stats.topLum - stats.bottomLum) / 255;
+  const horizonRatio = Number(
+    clampN(0.5 + (horizonDiff > 0.1 ? 0.08 : horizonDiff < -0.1 ? -0.06 : 0) + (focalY - 50) * 0.002, 0.28, 0.76).toFixed(2)
+  );
+
+  let suggestedCopySpace: 'none' | 'left' | 'right' | 'center' = 'none';
+  if (stats.leftBusy < stats.rightBusy * 0.62 && stats.leftBusy < 0.16) {
+    suggestedCopySpace = 'left';
+  } else if (stats.rightBusy < stats.leftBusy * 0.62 && stats.rightBusy < 0.16) {
+    suggestedCopySpace = 'right';
+  }
+
+  const motionEnergy: 'calm' | 'balanced' | 'dynamic' =
+    stats.stdLum > 68 && stats.avgSat > 0.36 && edgeDensity === 'high'
+      ? 'dynamic'
+      : stats.stdLum < 42 && edgeDensity === 'low'
+        ? 'calm'
+        : 'balanced';
+
+  const isDark = stats.avgLum < 96;
+  const isBright = stats.avgLum > 162;
+  const isWarm = stats.avgWarm > 16 || stats.redWarmShare > 0.36;
+  const isCool = stats.avgWarm < -12 || stats.blueShare > 0.34;
+  const isGreen = stats.greenShare > 0.3 && !isCool;
+  const hasHighContrast = stats.stdLum > 62;
+
+  let suggestedArchetype: LocalMotionArchetype = 'liquid_silk';
+
+  if (orientationFlow === 'radial') {
+    if (isDark && hasHighContrast && stats.avgSat > 0.38) {
+      suggestedArchetype = stats.centerLum > stats.edgeLum + 26 ? 'tunnel' : 'fireworks';
+    } else if (isWarm && stats.avgLum >= 70) {
+      suggestedArchetype = 'mandala';
+    } else if (edgeDensity === 'high' && stats.stdLum > 54) {
+      suggestedArchetype = 'geometric';
+    } else {
+      suggestedArchetype = isDark ? 'tunnel' : 'mandala';
+    }
+  } else if (orientationFlow === 'vertical') {
+    if (isDark && isCool && stats.topLum > stats.bottomLum) {
+      suggestedArchetype = 'aurora';
+    } else if (isDark && hasHighContrast) {
+      suggestedArchetype = 'rain';
+    } else if (isCool && !isDark) {
+      suggestedArchetype = 'ocean';
+    } else if (isGreen && !isDark) {
+      suggestedArchetype = 'leaves_petals';
+    } else {
+      suggestedArchetype = 'rain';
+    }
+  } else if (orientationFlow === 'diagonal') {
+    if (isDark && isCool && edgeDensity !== 'low') {
+      suggestedArchetype = 'dna';
+    } else if (hasHighContrast && edgeDensity === 'high') {
+      suggestedArchetype = 'geometric';
+    } else if (isGreen || (isWarm && isBright)) {
+      suggestedArchetype = 'leaves_petals';
+    } else {
+      suggestedArchetype = 'liquid_silk';
+    }
+  } else {
+    // horizontal flow
+    if (horizonDiff > 0.14 && (isWarm || isGreen || stats.avgLum > 85)) {
+      suggestedArchetype = 'landscape';
+    } else if (isDark && isCool && edgeDensity === 'high') {
+      suggestedArchetype = 'matrix_grid';
+    } else if (isCool && stats.blueShare > 0.28) {
+      suggestedArchetype = isDark && stats.topLum < stats.bottomLum ? 'ocean' : 'aurora';
+    } else if (isGreen && stats.avgSat > 0.22) {
+      suggestedArchetype = isBright ? 'leaves_petals' : 'landscape';
+    } else if (isWarm && edgeDensity === 'low') {
+      suggestedArchetype = 'liquid_silk';
+    } else if (isDark && hasHighContrast) {
+      suggestedArchetype = 'matrix_grid';
+    } else {
+      suggestedArchetype = 'liquid_silk';
+    }
+  }
+
+  return {
+    focalX,
+    focalY,
+    edgeDensity,
+    orientationFlow,
+    horizonRatio,
+    suggestedArchetype,
+    suggestedCopySpace,
+    motionEnergy,
+  };
 }
 
 const NAMED_COLORS: Array<{ name: string; hex: string; r: number; g: number; b: number }> = [
@@ -106,6 +281,14 @@ export function defaultVisualAnalysis(): LocalVisualAnalysis {
     saturationMood: 'muted minimalist',
     colorTemp: 'neutral balanced',
     contrastLevel: 'soft tonal',
+    focalX: 50,
+    focalY: 50,
+    edgeDensity: 'medium',
+    orientationFlow: 'horizontal',
+    horizonRatio: 0.5,
+    suggestedArchetype: 'liquid_silk',
+    suggestedCopySpace: 'none',
+    motionEnergy: 'balanced',
   };
 }
 
@@ -145,41 +328,141 @@ export async function analyzeImageVisuals(blob?: Blob | null): Promise<LocalVisu
     const { data } = ctx.getImageData(0, 0, sampleSize, sampleSize);
 
     const bucketMap = new Map<string, { count: number; rSum: number; gSum: number; bSum: number }>();
+    const lumGrid = new Float32Array(sampleSize * sampleSize);
+    const satGrid = new Float32Array(sampleSize * sampleSize);
+    const alphaGrid = new Uint8Array(sampleSize * sampleSize);
+
     let lumSum = 0;
     let lumSqSum = 0;
     let satSum = 0;
     let warmSum = 0;
+    let topLumSum = 0;
+    let topCount = 0;
+    let bottomLumSum = 0;
+    let bottomCount = 0;
+    let centerLumSum = 0;
+    let centerCount = 0;
+    let edgeLumSum = 0;
+    let edgeCount = 0;
+    let greenCount = 0;
+    let blueCount = 0;
+    let redWarmCount = 0;
     let pxCount = 0;
 
-    for (let i = 0; i < data.length; i += 4) {
-      const a = data[i + 3];
-      if (a < 40) continue;
-      const r = data[i];
-      const g = data[i + 1];
-      const b = data[i + 2];
-      pxCount++;
+    for (let y = 0; y < sampleSize; y++) {
+      for (let x = 0; x < sampleSize; x++) {
+        const idx = y * sampleSize + x;
+        const i = idx * 4;
+        const a = data[i + 3];
+        if (a < 40) continue;
+        alphaGrid[idx] = 1;
+        const r = data[i];
+        const g = data[i + 1];
+        const b = data[i + 2];
+        pxCount++;
 
-      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-      lumSum += lum;
-      lumSqSum += lum * lum;
-      const maxC = Math.max(r, g, b);
-      const minC = Math.min(r, g, b);
-      satSum += maxC === 0 ? 0 : (maxC - minC) / maxC;
-      warmSum += r - b;
+        const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+        lumGrid[idx] = lum;
+        lumSum += lum;
+        lumSqSum += lum * lum;
+        const maxC = Math.max(r, g, b);
+        const minC = Math.min(r, g, b);
+        const sat = maxC === 0 ? 0 : (maxC - minC) / maxC;
+        satGrid[idx] = sat;
+        satSum += sat;
+        warmSum += r - b;
 
-      const key = `${r >> 5}-${g >> 5}-${b >> 5}`;
-      const existing = bucketMap.get(key);
-      if (existing) {
-        existing.count++;
-        existing.rSum += r;
-        existing.gSum += g;
-        existing.bSum += b;
-      } else {
-        bucketMap.set(key, { count: 1, rSum: r, gSum: g, bSum: b });
+        if (g > r * 1.12 && g > b * 1.08 && g > 48) greenCount++;
+        if (b > r * 1.14 && b > 52) blueCount++;
+        if (r > b * 1.25 && r > 72) redWarmCount++;
+
+        if (y < sampleSize * 0.42) {
+          topLumSum += lum;
+          topCount++;
+        } else if (y > sampleSize * 0.58) {
+          bottomLumSum += lum;
+          bottomCount++;
+        }
+
+        const nx = (x + 0.5) / sampleSize - 0.5;
+        const ny = (y + 0.5) / sampleSize - 0.5;
+        const rad = Math.hypot(nx, ny);
+        if (rad < 0.24) {
+          centerLumSum += lum;
+          centerCount++;
+        } else if (rad > 0.4) {
+          edgeLumSum += lum;
+          edgeCount++;
+        }
+
+        const key = `${r >> 5}-${g >> 5}-${b >> 5}`;
+        const existing = bucketMap.get(key);
+        if (existing) {
+          existing.count++;
+          existing.rSum += r;
+          existing.gSum += g;
+          existing.bSum += b;
+        } else {
+          bucketMap.set(key, { count: 1, rSum: r, gSum: g, bSum: b });
+        }
       }
     }
 
     if (pxCount === 0) return defaultVisualAnalysis();
+
+    const avgLum = lumSum / pxCount;
+    const variance = Math.max(0, lumSqSum / pxCount - avgLum * avgLum);
+    const stdLum = Math.sqrt(variance);
+    const avgSat = satSum / pxCount;
+    const avgWarm = warmSum / pxCount;
+
+    // Structural gradient & saliency centroid pass
+    let gradH = 0;
+    let gradV = 0;
+    let gradDiag = 0;
+    let strongEdges = 0;
+    let edgeSamples = 0;
+    let leftBusySum = 0;
+    let leftSamples = 0;
+    let rightBusySum = 0;
+    let rightSamples = 0;
+    let salWeightSum = 0;
+    let salXSum = 0;
+    let salYSum = 0;
+
+    for (let y = 1; y < sampleSize - 1; y++) {
+      for (let x = 1; x < sampleSize - 1; x++) {
+        const idx = y * sampleSize + x;
+        if (!alphaGrid[idx]) continue;
+        const gx = Math.abs(lumGrid[idx + 1] - lumGrid[idx - 1]);
+        const gy = Math.abs(lumGrid[idx + sampleSize] - lumGrid[idx - sampleSize]);
+        const gd1 = Math.abs(lumGrid[idx + sampleSize + 1] - lumGrid[idx - sampleSize - 1]);
+        const gd2 = Math.abs(lumGrid[idx + sampleSize - 1] - lumGrid[idx - sampleSize + 1]);
+        const gd = (gd1 + gd2) * 0.5;
+        const mag = Math.hypot(gx, gy);
+
+        gradH += gx;
+        gradV += gy;
+        gradDiag += gd;
+        edgeSamples++;
+        if (mag > 32) strongEdges++;
+
+        const busy = mag / 255;
+        if (x < sampleSize * 0.36) {
+          leftBusySum += busy;
+          leftSamples++;
+        } else if (x > sampleSize * 0.64) {
+          rightBusySum += busy;
+          rightSamples++;
+        }
+
+        const lumDev = Math.abs(lumGrid[idx] - avgLum) / 128;
+        const weight = 0.08 + busy * 2.2 + satGrid[idx] * 0.9 + lumDev * 0.7;
+        salWeightSum += weight;
+        salXSum += ((x + 0.5) / sampleSize) * 100 * weight;
+        salYSum += ((y + 0.5) / sampleSize) * 100 * weight;
+      }
+    }
 
     const sortedBuckets = Array.from(bucketMap.values()).sort((a, b) => b.count - a.count);
     const dominantHexes: string[] = [];
@@ -193,14 +476,31 @@ export async function analyzeImageVisuals(blob?: Blob | null): Promise<LocalVisu
         colorNames.push(name);
         dominantHexes.push(rgbToHex(r, g, b));
       }
-      if (colorNames.length >= 3) break;
+      if (colorNames.length >= 4) break;
     }
 
-    const avgLum = lumSum / pxCount;
-    const variance = Math.max(0, lumSqSum / pxCount - avgLum * avgLum);
-    const stdLum = Math.sqrt(variance);
-    const avgSat = satSum / pxCount;
-    const avgWarm = warmSum / pxCount;
+    const inferred = inferMotionFromImageStats({
+      avgLum,
+      stdLum,
+      avgSat,
+      avgWarm,
+      topLum: topCount ? topLumSum / topCount : avgLum,
+      bottomLum: bottomCount ? bottomLumSum / bottomCount : avgLum,
+      centerLum: centerCount ? centerLumSum / centerCount : avgLum,
+      edgeLum: edgeCount ? edgeLumSum / edgeCount : avgLum,
+      gradH,
+      gradV,
+      gradDiag,
+      edgeRatio: edgeSamples ? strongEdges / edgeSamples : 0.12,
+      leftBusy: leftSamples ? leftBusySum / leftSamples : 0.15,
+      rightBusy: rightSamples ? rightBusySum / rightSamples : 0.15,
+      focalX: salWeightSum > 0 ? salXSum / salWeightSum : 50,
+      focalY: salWeightSum > 0 ? salYSum / salWeightSum : 50,
+      greenShare: greenCount / pxCount,
+      blueShare: blueCount / pxCount,
+      redWarmShare: redWarmCount / pxCount,
+      dominantNames: colorNames,
+    });
 
     return {
       width,
@@ -214,6 +514,7 @@ export async function analyzeImageVisuals(blob?: Blob | null): Promise<LocalVisu
         avgSat > 0.45 ? 'vibrant colorful' : avgSat > 0.22 ? 'rich saturated' : 'muted minimalist',
       colorTemp: avgWarm > 16 ? 'warm golden' : avgWarm < -14 ? 'cool crisp' : 'neutral balanced',
       contrastLevel: stdLum > 62 ? 'high contrast' : 'soft tonal',
+      ...inferred,
     };
   } catch {
     return defaultVisualAnalysis();

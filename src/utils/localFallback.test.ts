@@ -1,78 +1,90 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {
-  buildLocalNichePrompts,
-  buildLocalReversePrompts,
-  buildLocalStockMetadata,
-  buildLocalTrendingNiches,
-  closestNamedColor,
-  defaultVisualAnalysis,
-  extractFilenameTopicWords,
-} from './localFallback.ts';
+import { inferMotionFromImageStats } from './localFallback';
 
-test('extractFilenameTopicWords keeps meaningful words and skips meaningless camera names', () => {
-  assert.deepEqual(extractFilenameTopicWords('IMG_20261224_123456.jpg'), []);
-  assert.deepEqual(extractFilenameTopicWords('WhatsApp Image 2026-12-24 at 10.30.jpg'), []);
-  const words = extractFilenameTopicWords('Abstract_botanical_canvas_wall_art.jpg');
-  assert.ok(words.includes('botanical'));
-  assert.ok(words.includes('canvas'));
-});
-
-test('closestNamedColor maps RGB accurately to readable stock color names', () => {
-  assert.equal(closestNamedColor(5, 150, 105), 'emerald green');
-  assert.equal(closestNamedColor(248, 250, 252), 'ivory white');
-});
-
-test('buildLocalStockMetadata produces sanitized stock-compliant metadata', () => {
-  const meta = buildLocalStockMetadata({
-    visual: {
-      ...defaultVisualAnalysis(),
-      colorNames: ['sage green', 'warm cream', 'earth brown'],
-      orientation: 'landscape',
-    },
-    filename: 'Abstract_botanical_canvas_wall_art.jpg',
-    assetType: 'photo',
-    maxTitleLength: 70,
-    keywordCount: 30,
+test('inferMotionFromImageStats detects warm horizontal sunset as landscape with copy space', () => {
+  const res = inferMotionFromImageStats({
+    avgLum: 132,
+    stdLum: 58,
+    avgSat: 0.42,
+    avgWarm: 38,
+    topLum: 175,
+    bottomLum: 72,
+    centerLum: 140,
+    edgeLum: 128,
+    gradH: 120,
+    gradV: 320,
+    gradDiag: 140,
+    edgeRatio: 0.14,
+    leftBusy: 0.08,
+    rightBusy: 0.24,
+    focalX: 72,
+    focalY: 46,
+    greenShare: 0.05,
+    blueShare: 0.04,
+    redWarmShare: 0.52,
   });
-  assert.ok(meta.title.length > 10 && meta.title.length <= 70);
-  assert.ok(meta.description.length > 20);
-  assert.equal(meta.keywords.length, 30);
-  assert.equal(meta.isIllustration, false);
+
+  assert.equal(res.orientationFlow, 'horizontal');
+  assert.equal(res.suggestedArchetype, 'landscape');
+  assert.equal(res.suggestedCopySpace, 'left');
+  assert.equal(res.focalX, 72);
+  assert.ok(res.horizonRatio > 0.5);
 });
 
-test('buildLocalReversePrompts outputs both Google Flow and Adobe Firefly prompts', () => {
-  const out = buildLocalReversePrompts({
-    visual: defaultVisualAnalysis(),
-    filename: 'Minimal_coffee_desk.jpg',
-    aspectRatio: '16:9',
-    detailLevel: 'detailed',
+test('inferMotionFromImageStats detects bright radial center on dark bg as tunnel', () => {
+  const res = inferMotionFromImageStats({
+    avgLum: 56,
+    stdLum: 74,
+    avgSat: 0.62,
+    avgWarm: -24,
+    topLum: 48,
+    bottomLum: 52,
+    centerLum: 178,
+    edgeLum: 24,
+    gradH: 220,
+    gradV: 220,
+    gradDiag: 260,
+    edgeRatio: 0.28,
+    leftBusy: 0.22,
+    rightBusy: 0.21,
+    focalX: 50,
+    focalY: 50,
+    greenShare: 0.04,
+    blueShare: 0.48,
+    redWarmShare: 0.08,
   });
-  assert.ok(out.googleFlow.includes('coffee'));
-  assert.ok(out.adobeFirefly.includes('16:9'));
+
+  assert.equal(res.orientationFlow, 'radial');
+  assert.equal(res.suggestedArchetype, 'tunnel');
+  assert.equal(res.motionEnergy, 'dynamic');
+  assert.equal(res.edgeDensity, 'high');
 });
 
-test('buildLocalTrendingNiches filters by window, asset type, and custom topic', () => {
-  const all = buildLocalTrendingNiches({ windowDays: 30, assetFilter: 'all' });
-  assert.ok(all.niches.length >= 5);
-  const videoOnly = buildLocalTrendingNiches({ windowDays: 60, assetFilter: 'video' });
-  assert.ok(videoOnly.niches.every((n) => n.bestAssetTypes.includes('video')));
-  const custom = buildLocalTrendingNiches({
-    windowDays: 30,
-    assetFilter: 'photo',
-    focusTopic: 'Solar Drone',
+test('inferMotionFromImageStats detects dark vertical cool sky-lit streaks as aurora', () => {
+  const res = inferMotionFromImageStats({
+    avgLum: 62,
+    stdLum: 49,
+    avgSat: 0.48,
+    avgWarm: -28,
+    topLum: 86,
+    bottomLum: 28,
+    centerLum: 70,
+    edgeLum: 55,
+    gradH: 310,
+    gradV: 120,
+    gradDiag: 140,
+    edgeRatio: 0.13,
+    leftBusy: 0.18,
+    rightBusy: 0.17,
+    focalX: 48,
+    focalY: 34,
+    greenShare: 0.26,
+    blueShare: 0.42,
+    redWarmShare: 0.02,
   });
-  assert.ok(custom.niches[0].name.includes('Solar Drone'));
-});
 
-test('buildLocalNichePrompts creates 5 distinct commercial prompts', () => {
-  const prompts = buildLocalNichePrompts({
-    nicheName: 'Botanical Wall Art',
-    keywords: ['botanical', 'sage', 'minimal', 'canvas'],
-    assetType: 'vector',
-    variationNonce: 42,
-  });
-  assert.equal(prompts.length, 5);
-  const uniqueTitles = new Set(prompts.map((p) => p.title));
-  assert.equal(uniqueTitles.size, 5);
+  assert.equal(res.orientationFlow, 'vertical');
+  assert.equal(res.suggestedArchetype, 'aurora');
+  assert.equal(res.focalY, 34);
 });

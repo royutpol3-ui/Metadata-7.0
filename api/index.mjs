@@ -101228,31 +101228,31 @@ function detectArchetypeFromText(text, seed = 0) {
   if (/tunnel|vortex|portal|wormhole|hyperspace|corridor|zoom|hexagon|infinite|warp/.test(p)) {
     return "tunnel";
   }
-  if (/firework|burst|celebrat|new year|diwali|spark fountain|festival|confetti|party/.test(p)) {
+  if (/firework|burst|celebrat|new year|diwali|spark fountain|festival|confetti|party|\bfire\b|\bflame\b|ember/.test(p)) {
     return "fireworks";
   }
-  if (/rain|matrix|code|storm|meteor|shower|drop|drizzle|falling line|stream|waterfall/.test(p)) {
+  if (/rain|matrix|code|storm|meteor|shower|drop|drizzle|falling line|stream|waterfall|snow|frost/.test(p)) {
     return "rain";
   }
-  if (/petal|leaf|leaves|autumn|cherry|blossom|sakura|flower|feather|botanical|spring|fall/.test(p)) {
+  if (/petal|leaf|leaves|autumn|cherry|blossom|sakura|flower|rose|feather|botanical|spring|\bfall\b/.test(p)) {
     return "leaves_petals";
   }
-  if (/ocean|water|underwater|sea|bubble|caustic|aqua|coral|pool|deep blue|ripple|marine/.test(p)) {
+  if (/ocean|water|underwater|sea|bubble|caustic|aqua|coral|pool|deep blue|ripple|marine|beach/.test(p)) {
     return "ocean";
   }
-  if (/aurora|northern light|polar|night sky|galaxy|nebula|cosmos|space|star|milky way|midnight/.test(p)) {
+  if (/aurora|northern light|polar|night sky|galaxy|nebula|cosmos|space|star|milky way|midnight|\bnight\b|ice/.test(p)) {
     return "aurora";
   }
-  if (/grid|synthwave|retrowave|vaporwave|cyber|blockchain|network|circuit|ai |data|tech|hud|digital/.test(p)) {
+  if (/grid|synthwave|retrowave|vaporwave|cyber|blockchain|network|circuit|\bai\b|data|tech|hud|digital/.test(p)) {
     return "matrix_grid";
   }
-  if (/mountain|valley|forest|pine|sunset|sunrise|golden hour|desert|dune|hill|nature|landscape|horizon/.test(p)) {
+  if (/mountain|valley|forest|pine|sunset|sunrise|golden hour|desert|dune|hill|nature|landscape|horizon|cloud|mist|fog/.test(p)) {
     return "landscape";
   }
   if (/triangle|prism|crystal|shard|polygon|geometric|cube|glass|diamond|low poly|abstract shape|minimalist/.test(p)) {
     return "geometric";
   }
-  if (/silk|gold|luxury|champagne|liquid|satin|ribbon|velvet|cream|wedding|elegance/.test(p)) {
+  if (/silk|gold|golden|luxury|champagne|liquid|satin|ribbon|velvet|cream|wedding|elegance|wave|marble|smoke|bokeh/.test(p)) {
     return "liquid_silk";
   }
   return ALL_MOTION_ARCHETYPES[Math.abs(seed) % ALL_MOTION_ARCHETYPES.length];
