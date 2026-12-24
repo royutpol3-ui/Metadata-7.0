@@ -1,4 +1,11 @@
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  type User,
+} from 'firebase/auth';
 import JSZip from 'jszip';
 import {
   AlertCircle,
@@ -234,8 +241,28 @@ export default function App() {
     });
   }, []);
 
-  // Auth listener & profile hydration
+  // Auth listener, redirect fallback result & profile hydration
   useEffect(() => {
+    void getRedirectResult(auth)
+      .then((res) => {
+        if (res?.user) {
+          showToast('সফলভাবে লগইন হয়েছে! প্রতিদিন ১০টি AI কাজ ও মাসে ৫টি ভিডিও ফ্রি।', 'success');
+        }
+      })
+      .catch((err) => {
+        const code =
+          typeof err === 'object' && err !== null && 'code' in err
+            ? String((err as { code?: unknown }).code ?? '')
+            : '';
+        if (code === 'auth/unauthorized-domain') {
+          setAuthError(
+            `এই ডোমেইনটি (${window.location.hostname}) Firebase Auth Authorized Domains-এ যুক্ত নেই। Firebase Console থেকে ডোমেইনটি অনুমোদন করুন।`
+          );
+        } else if (code && code !== 'auth/popup-closed-by-user') {
+          setAuthError('লগইন সম্পন্ন হয়নি। অনুগ্রহ করে আবার চেষ্টা করুন।');
+        }
+      });
+
     const unsub = onAuthStateChanged(auth, async (user) => {
       setAuthUser(user);
       if (user) {
@@ -285,7 +312,25 @@ export default function App() {
           : '';
       if (code === 'auth/popup-closed-by-user' || msg.includes('popup-closed')) {
         setAuthError('লগইন উইন্ডো বন্ধ করা হয়েছে। আবার চেষ্টা করুন।');
-      } else if (code === 'auth/popup-blocked' || msg.includes('popup-blocked')) {
+      } else if (
+        code === 'auth/popup-blocked' ||
+        msg.includes('popup-blocked') ||
+        code === 'auth/operation-not-supported-in-this-environment'
+      ) {
+        let isTopWindow = true;
+        try {
+          isTopWindow = window.self === window.top;
+        } catch {
+          isTopWindow = false;
+        }
+        if (isTopWindow) {
+          try {
+            await signInWithRedirect(auth, googleProvider);
+            return;
+          } catch {
+            // Fall through to helpful Bengali message if redirect is also blocked
+          }
+        }
         setAuthError(
           'ব্রাউজার লগইন পপ-আপ ব্লক করেছে। পপ-আপ Allow করুন অথবা Messenger/WhatsApp বাদ দিয়ে সরাসরি Chrome ব্রাউজারে লিংকটি খুলুন।'
         );
