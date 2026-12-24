@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "tsx server.ts",
     "build": "vite build",
-    "build:api": "esbuild server.ts --bundle --platform=node --target=node20 --format=esm --packages=external --outfile=api/index.mjs",
+    "build:api": "esbuild server.ts --bundle --platform=node --target=node20 --format=esm --external:vite --external:@vitejs/plugin-react --external:@tailwindcss/vite --external:vite-plugin-pwa --banner:js=\"import { createRequire as __createRequire } from 'module'; const require = __createRequire(import.meta.url);\" --outfile=api/index.mjs",
     "start": "node server.ts",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
