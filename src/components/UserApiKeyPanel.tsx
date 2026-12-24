@@ -10,10 +10,11 @@ interface UserApiKeyPanelProps {
   activeKey: string;
   onKeyChange: (nextKey: string) => void;
   onToast: (msg: string, tone?: 'success' | 'error' | 'info') => void;
+  defaultExpanded?: boolean;
 }
 
-export function UserApiKeyPanel({ activeKey, onKeyChange, onToast }: UserApiKeyPanelProps) {
-  const [expanded, setExpanded] = useState(false);
+export function UserApiKeyPanel({ activeKey, onKeyChange, onToast, defaultExpanded = false }: UserApiKeyPanelProps) {
+  const [expanded, setExpanded] = useState(defaultExpanded);
   const [draft, setDraft] = useState(activeKey);
   const [showKey, setShowKey] = useState(false);
   const [testing, setTesting] = useState(false);

@@ -1,4 +1,4 @@
-import { Crown, LogOut, Moon, RotateCcw, ShieldCheck, Sun } from 'lucide-react';
+import { Crown, KeyRound, LogOut, Moon, RotateCcw, ShieldCheck, Sun } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { ThemeMode } from '../hooks/useTheme';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -21,6 +21,8 @@ interface HeaderProps {
   onOpenAdminModal: () => void;
   onSignOut: () => void;
   onClearAll: () => void;
+  hasOwnApiKey: boolean;
+  onOpenApiKeyModal: () => void;
 }
 
 export function Header({
@@ -41,6 +43,8 @@ export function Header({
   onOpenAdminModal,
   onSignOut,
   onClearAll,
+  hasOwnApiKey,
+  onOpenApiKeyModal,
 }: HeaderProps) {
   const [confirmOpen, setConfirmOpen] = useState(false);
 
@@ -144,6 +148,21 @@ export function Header({
                 <span className="hidden md:inline">Dark</span>
               </>
             )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenApiKeyModal}
+            title={hasOwnApiKey ? 'নিজের API Key চালু আছে' : 'নিজের Gemini API Key দিন'}
+            aria-label="API Key settings"
+            className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              hasOwnApiKey
+                ? 'border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300 hover:bg-sky-500/20'
+                : 'border-line bg-surface hover:bg-surface-subtle text-ink'
+            }`}
+          >
+            <KeyRound className="w-3.5 h-3.5 text-accent-text" aria-hidden="true" />
+            <span className="hidden sm:inline">{hasOwnApiKey ? 'API Key ✓' : 'API Key'}</span>
           </button>
 
           {isAdmin && (
