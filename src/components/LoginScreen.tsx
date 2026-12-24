@@ -5,6 +5,7 @@ import {
   PRO_SIX_MONTH_PRICE_BDT,
   type PaymentSettings,
 } from '../services/accountService';
+import { resolveVideoPriceBdt } from '../utils/paymentPricing';
 import { DAILY_FREE_LIMIT, MONTHLY_FREE_VIDEO_LIMIT } from '../services/firebase';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -27,6 +28,7 @@ export function LoginScreen({
 }: LoginScreenProps) {
   const priceBdt = Number(paymentSettings.priceBdt) || 99;
   const durationDays = Number(paymentSettings.durationDays) || 30;
+  const videoPriceBdt = resolveVideoPriceBdt(paymentSettings);
 
   return (
     <div className="min-h-screen bg-canvas text-ink flex flex-col items-center justify-center p-4 sm:p-6 relative">
@@ -112,7 +114,9 @@ export function LoginScreen({
                 <strong className="text-ink font-semibold">প্রো মোড:</strong>{' '}
                 <span className="text-amber-700 dark:text-amber-400 font-semibold tabular-nums">{priceBdt}৳ / {durationDays} দিন</span>
                 {' · '}
-                <span className="text-indigo-700 dark:text-indigo-300 font-semibold tabular-nums">{PRO_SIX_MONTH_PRICE_BDT}৳ / ৬ মাস</span>{' '}
+                <span className="text-indigo-700 dark:text-indigo-300 font-semibold tabular-nums">{PRO_SIX_MONTH_PRICE_BDT}৳ / ৬ মাস</span>
+                {' · '}
+                <span className="text-violet-700 dark:text-violet-300 font-semibold tabular-nums">ভিডিও {videoPriceBdt}৳</span>{' '}
                 (বিকাশ / নগদ / রকেট)
               </span>
             </li>

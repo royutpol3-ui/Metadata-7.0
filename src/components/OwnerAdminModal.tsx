@@ -20,21 +20,34 @@ import {
   adminDeletePassKey,
   adminDisablePassKey,
   adminGrantUserPro,
+  adminGrantUserVideoPro,
   adminListPassKeys,
   adminListUsers,
   adminResetUserDailyQuota,
   adminRestoreUsedPassKey,
   adminRevokeUserPro,
+  adminRevokeUserVideoPro,
   adminUpdatePassKeyStatus,
   getRemainingProDays,
+  getRemainingVideoProDays,
   PassKeyRecord,
   PaymentSettings,
   PRO_ONE_MONTH_DAYS,
   PRO_SIX_MONTH_DAYS,
   PRO_SIX_MONTH_PRICE_BDT,
+  PRO_VIDEO_DEFAULT_DAYS,
+  PRO_VIDEO_DEFAULT_PRICE_BDT,
   savePaymentSettings,
   UserProfile,
 } from '../services/accountService';
+import {
+  clampDurationDays,
+  clampPriceBdt,
+  isLikelyVideoPassKey,
+  resolvePassKeyType,
+  resolveVideoDurationDays,
+  resolveVideoPriceBdt,
+} from '../utils/paymentPricing';
 import { copyTextToClipboard } from '../utils/csvExporter';
 
 interface OwnerAdminModalProps {
@@ -62,7 +75,7 @@ export function OwnerAdminModal({
   const [loading, setLoading] = useState(false);
 
   // New pass-key form
-  const [keyPlan, setKeyPlan] = useState<'1m' | '6m'>('1m');
+  const [keyPlan, setKeyPlan] = useState<'1m' | '6m' | 'video'>('1m');
   const [noteInput, setNoteInput] = useState('');
   const [customCode, setCustomCode] = useState('');
   const [keyFilter, setKeyFilter] = useState<'all' | 'active' | 'used' | 'revoked'>('all');
@@ -75,7 +88,14 @@ export function OwnerAdminModal({
   const [rocket, setRocket] = useState(paymentSettings.rocketNumber);
   const [priceBdt, setPriceBdt] = useState(String(paymentSettings.priceBdt));
   const [durationDays, setDurationDays] = useState(String(paymentSettings.durationDays));
+  const [videoPriceBdt, setVideoPriceBdt] = useState(
+    String(resolveVideoPriceBdt(paymentSettings))
+  );
+  const [videoDurationDays, setVideoDurationDays] = useState(
+    String(resolveVideoDurationDays(paymentSettings))
+  );
   const [contactNote, setContactNote] = useState(paymentSettings.contactNote);
+  const [whatsappNumber, setWhatsappNumber] = useState(paymentSettings.whatsappNumber ?? '');
   const [savingSettings, setSavingSettings] = useState(false);
 
   useEffect(() => {
@@ -84,7 +104,10 @@ export function OwnerAdminModal({
     setRocket(paymentSettings.rocketNumber);
     setPriceBdt(String(paymentSettings.priceBdt));
     setDurationDays(String(paymentSettings.durationDays));
+    setVideoPriceBdt(String(resolveVideoPriceBdt(paymentSettings)));
+    setVideoDurationDays(String(resolveVideoDurationDays(paymentSettings)));
     setContactNote(paymentSettings.contactNote);
+    setWhatsappNumber(paymentSettings.whatsappNumber ?? '');
   }, [paymentSettings]);
 
   const loadData = useCallback(async () => {
@@ -118,18 +141,35 @@ export function OwnerAdminModal({
 
   if (!open) return null;
 
-  const selectedKeyDays = keyPlan === '6m' ? PRO_SIX_MONTH_DAYS : Math.max(1, Number(durationDays) || PRO_ONE_MONTH_DAYS);
-  const selectedKeyPrice = keyPlan === '6m' ? PRO_SIX_MONTH_PRICE_BDT : Math.max(0, Number(priceBdt) || 99);
+  const regularPriceNum = clampPriceBdt(priceBdt, 99);
+  const regularDaysNum = clampDurationDays(durationDays, PRO_ONE_MONTH_DAYS);
+  const videoPriceNum = clampPriceBdt(videoPriceBdt, PRO_VIDEO_DEFAULT_PRICE_BDT);
+  const videoDaysNum = clampDurationDays(videoDurationDays, PRO_VIDEO_DEFAULT_DAYS);
+
+  const selectedKeyDays =
+    keyPlan === '6m'
+      ? PRO_SIX_MONTH_DAYS
+      : keyPlan === 'video'
+        ? videoDaysNum
+        : regularDaysNum;
+  const selectedKeyPrice =
+    keyPlan === '6m'
+      ? PRO_SIX_MONTH_PRICE_BDT
+      : keyPlan === 'video'
+        ? videoPriceNum
+        : regularPriceNum;
 
   const handleGenerateKey = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
+      const passType = keyPlan === 'video' ? 'video' : 'metadata';
       const created = await adminCreatePassKey(
         adminUid,
         noteInput,
         selectedKeyPrice,
         customCode.trim() || undefined,
-        selectedKeyDays
+        selectedKeyDays,
+        passType
       );
       setKeys((prev) => [created, ...prev]);
       setNoteInput('');
@@ -137,8 +177,9 @@ export function OwnerAdminModal({
       await copyTextToClipboard(created.code);
       setCopiedCode(created.code);
       window.setTimeout(() => setCopiedCode(null), 2000);
+      const planLabel = keyPlan === 'video' ? 'ভিডিও প্রো' : keyPlan === '6m' ? '৬ মাস প্রো' : 'মেটাডেটা প্রো';
       onToast(
-        `নতুন ${created.durationDays} দিনের (${created.priceBdt}৳) পাস-কি তৈরি ও কপি হয়েছে: ${created.code}`,
+        `নতুন ${planLabel} — ${created.durationDays} দিনের (${created.priceBdt}৳) পাস-কি তৈরি ও কপি হয়েছে: ${created.code}`,
         'success'
       );
     } catch (err) {
@@ -147,8 +188,14 @@ export function OwnerAdminModal({
   };
 
   const handleCopyMessage = async (k: PassKeyRecord) => {
+    const isVideoKey =
+      k.passType === 'video' ||
+      (!k.passType && isLikelyVideoPassKey(k.priceBdt, k.durationDays, regularPriceNum));
+    const planText = isVideoKey
+      ? 'শুধু ভিডিও প্রো (আনলিমিটেড 4K ভিডিও)'
+      : 'মেটাডেটা প্রো (মাসে ৫টি ভিডিও ফ্রি)';
     const durationText = k.durationDays >= 180 ? `৬ মাস (${k.durationDays} দিন)` : `${k.durationDays} দিন`;
-    const msg = `ধন্যবাদ! Roy Metadata Pro-এর ${durationText} প্রো মোড অ্যাক্টিভেশন পাস-কি (${k.priceBdt}৳):\n\nPass-Key: ${k.code}\n\nব্যবহারের নিয়ম:\n১) সাইটে আপনার Google/ইমেইল দিয়ে লগইন করুন।\n২) উপরে "প্রো মোড" বাটনে ক্লিক করুন।\n৩) এই পাস-কি বসিয়ে "আনলক করুন" চাপুন।\n\n(এই কি টি একবারই ব্যবহারযোগ্য এবং ${durationText} আনলিমিটেড চলবে। কোনো API Key লাগবে না।)`;
+    const msg = `ধন্যবাদ! Roy Metadata Pro-এর ${durationText} ${planText} অ্যাক্টিভেশন পাস-কি (${k.priceBdt}৳):\n\nPass-Key: ${k.code}\n\nব্যবহারের নিয়ম:\n১) সাইটে আপনার Google/ইমেইল দিয়ে লগইন করুন।\n২) উপরে "প্রো মোড" বাটনে ক্লিক করুন।\n৩) এই পাস-কি বসিয়ে "আনলক করুন" চাপুন।\n\n(এই কি টি একবারই ব্যবহারযোগ্য এবং ${durationText} চলবে।)`;
     const ok = await copyTextToClipboard(msg);
     if (ok) onToast('কাস্টমারকে পাঠানোর মেসেজ কপি হয়েছে!', 'success');
   };
@@ -236,13 +283,16 @@ export function OwnerAdminModal({
         bkashNumber: bkash.trim(),
         nagadNumber: nagad.trim(),
         rocketNumber: rocket.trim(),
-        priceBdt: Math.max(0, Math.round(Number(priceBdt) || 99)),
-        durationDays: Math.max(1, Math.round(Number(durationDays) || 30)),
+        priceBdt: clampPriceBdt(priceBdt, 99),
+        durationDays: clampDurationDays(durationDays, PRO_ONE_MONTH_DAYS),
+        videoPriceBdt: clampPriceBdt(videoPriceBdt, PRO_VIDEO_DEFAULT_PRICE_BDT),
+        videoDurationDays: clampDurationDays(videoDurationDays, PRO_VIDEO_DEFAULT_DAYS),
         contactNote: contactNote.trim(),
+        whatsappNumber: whatsappNumber.trim(),
       };
       await savePaymentSettings(next);
       onPaymentSettingsUpdated(next);
-      onToast('পেমেন্ট তথ্য সফলভাবে সেভ হয়েছে!', 'success');
+      onToast('পেমেন্ট তথ্য, ভিডিও রেট ও WhatsApp নম্বর সেভ হয়েছে!', 'success');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'সেভ করা যায়নি।', 'error');
     } finally {
@@ -272,7 +322,7 @@ export function OwnerAdminModal({
             <div>
               <h2 className="text-base font-bold text-ink">ওনার অ্যাডমিন প্যানেল</h2>
               <p className="text-[11px] text-ink-muted">
-                ৩০ দিন ও ৬ মাস (১৮০ দিন / {PRO_SIX_MONTH_PRICE_BDT}৳) পাস-কি, ইউজার ও পেমেন্ট সেটিংস
+                ৩০ দিন, ৬ মাস ({PRO_SIX_MONTH_PRICE_BDT}৳) ও ভিডিও প্রো ({videoPriceNum}৳) পাস-কি, ইউজার ও পেমেন্ট সেটিংস
               </p>
             </div>
           </div>
@@ -347,7 +397,7 @@ export function OwnerAdminModal({
                         : 'bg-surface border-line text-ink-secondary hover:text-ink'
                     }`}
                   >
-                    ১ মাস ({Number(durationDays) || PRO_ONE_MONTH_DAYS} দিন) — {Number(priceBdt) || 99}৳
+                    ১ মাস ({regularDaysNum} দিন) — {regularPriceNum}৳
                   </button>
                   <button
                     type="button"
@@ -359,6 +409,17 @@ export function OwnerAdminModal({
                     }`}
                   >
                     ৬ মাস ({PRO_SIX_MONTH_DAYS} দিন) — {PRO_SIX_MONTH_PRICE_BDT}৳
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setKeyPlan('video')}
+                    className={`px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
+                      keyPlan === 'video'
+                        ? 'bg-amber-500 text-[#1c1300] border-amber-500'
+                        : 'bg-surface border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10'
+                    }`}
+                  >
+                    ভিডিও প্রো ({videoDaysNum} দিন) — {videoPriceNum}৳
                   </button>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -445,6 +506,12 @@ export function OwnerAdminModal({
                           <span className="text-[11px] text-ink-muted">
                             {k.durationDays} দিন • {k.priceBdt}৳
                           </span>
+                          {(resolvePassKeyType(k) === 'video' ||
+                            (!k.passType && isLikelyVideoPassKey(k.priceBdt, k.durationDays, regularPriceNum))) && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/40">
+                              VIDEO PRO
+                            </span>
+                          )}
                         </div>
                         {k.note && (
                           <p className="text-[11px] text-ink-muted truncate">নোট: {k.note}</p>
@@ -547,7 +614,9 @@ export function OwnerAdminModal({
               ) : (
                 users.map((u) => {
                   const days = getRemainingProDays(u);
+                  const videoDays = getRemainingVideoProDays(u);
                   const isPro = u.plan === 'pro' && days > 0;
+                  const isVideoPro = u.videoPlan === 'pro' && videoDays > 0;
                   return (
                     <div
                       key={u.uid}
@@ -562,10 +631,19 @@ export function OwnerAdminModal({
                             className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
                               isPro
                                 ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/40'
-                                : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/40'
+                                : 'bg-surface border-line text-ink-muted'
                             }`}
                           >
-                            {isPro ? `PRO (${days} দিন)` : 'FREE'}
+                            {isPro ? `PRO (${days} দিন)` : 'META FREE'}
+                          </span>
+                          <span
+                            className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                              isVideoPro
+                                ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/40'
+                                : 'bg-surface border-line text-ink-muted'
+                            }`}
+                          >
+                            {isVideoPro ? `VIDEO PRO (${videoDays} দিন)` : 'VIDEO FREE'}
                           </span>
                         </div>
                         <p className="text-[11px] font-mono text-ink-muted truncate">{u.email}</p>
@@ -573,7 +651,8 @@ export function OwnerAdminModal({
                           আজকের কাজ: <span className="text-ink">{u.dailyUsageCount}/10</span> • ভিডিও (মাস):{' '}
                           <span className="text-ink">{u.monthlyVideoCount ?? 0}/5</span> • মোট:{' '}
                           <span className="text-ink">{u.totalJobsCompleted}</span>
-                          {u.lastPassKeyCode ? ` • শেষ কি: ${u.lastPassKeyCode}` : ''}
+                          {u.lastPassKeyCode ? ` • প্রো কি: ${u.lastPassKeyCode}` : ''}
+                          {u.lastVideoPassKeyCode ? ` • ভিডিও কি: ${u.lastVideoPassKeyCode}` : ''}
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5 shrink-0">
@@ -582,7 +661,7 @@ export function OwnerAdminModal({
                           onClick={async () => {
                             try {
                               await adminGrantUserPro(u.uid, 30);
-                              onToast(`${u.email}-কে ৩০ দিনের প্রো দেওয়া হয়েছে।`, 'success');
+                              onToast(`${u.email}-কে ৩০ দিনের মেটাডেটা প্রো দেওয়া হয়েছে।`, 'success');
                               void loadData();
                             } catch (err) {
                               onToast(
@@ -601,7 +680,7 @@ export function OwnerAdminModal({
                           onClick={async () => {
                             try {
                               await adminGrantUserPro(u.uid, PRO_SIX_MONTH_DAYS);
-                              onToast(`${u.email}-কে ৬ মাসের (১৮০ দিন) প্রো দেওয়া হয়েছে।`, 'success');
+                              onToast(`${u.email}-কে ৬ মাসের মেটাডেটা প্রো দেওয়া হয়েছে।`, 'success');
                               void loadData();
                             } catch (err) {
                               onToast(
@@ -614,6 +693,24 @@ export function OwnerAdminModal({
                         >
                           <Crown className="w-3 h-3" />
                           +৬ মাস প্রো
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await adminGrantUserVideoPro(u.uid, videoDaysNum);
+                              onToast(`${u.email}-কে ${videoDaysNum} দিনের ভিডিও প্রো দেওয়া হয়েছে।`, 'success');
+                              void loadData();
+                            } catch (err) {
+                              onToast(
+                                err instanceof Error ? err.message : 'ভিডিও প্রো চালু করা যায়নি।',
+                                'error'
+                              );
+                            }
+                          }}
+                          className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-800 dark:text-amber-300 hover:bg-amber-500 hover:text-[#1c1300] text-[11px] font-semibold cursor-pointer"
+                        >
+                          +ভিডিও প্রো
                         </button>
                         <button
                           type="button"
@@ -639,18 +736,38 @@ export function OwnerAdminModal({
                             onClick={async () => {
                               try {
                                 await adminRevokeUserPro(u.uid);
-                                onToast(`${u.email}-কে ফ্রি মোডে নেওয়া হয়েছে।`, 'info');
+                                onToast(`${u.email}-এর মেটাডেটা প্রো বন্ধ হয়েছে।`, 'info');
                                 void loadData();
                               } catch (err) {
                                 onToast(
-                                  err instanceof Error ? err.message : 'ফ্রি মোডে নেওয়া যায়নি।',
+                                  err instanceof Error ? err.message : 'বন্ধ করা যায়নি।',
                                   'error'
                                 );
                               }
                             }}
                             className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 border border-rose-500/40 text-rose-700 dark:text-rose-300 text-[11px] cursor-pointer"
                           >
-                            ফ্রি করুন
+                            প্রো বন্ধ
+                          </button>
+                        )}
+                        {isVideoPro && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await adminRevokeUserVideoPro(u.uid);
+                                onToast(`${u.email}-এর ভিডিও প্রো বন্ধ হয়েছে।`, 'info');
+                                void loadData();
+                              } catch (err) {
+                                onToast(
+                                  err instanceof Error ? err.message : 'ভিডিও বন্ধ করা যায়নি।',
+                                  'error'
+                                );
+                              }
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 border border-rose-500/40 text-rose-700 dark:text-rose-300 text-[11px] cursor-pointer"
+                          >
+                            ভিডিও বন্ধ
                           </button>
                         )}
                       </div>
@@ -702,17 +819,22 @@ export function OwnerAdminModal({
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="block text-xs font-semibold text-ink-muted mb-1">মূল্য (৳)</label>
+                    <label className="block text-xs font-semibold text-ink-muted mb-1">
+                      প্রো মূল্য (৳)
+                    </label>
                     <input
                       type="number"
                       min="0"
+                      max="100000"
                       value={priceBdt}
                       onChange={(e) => setPriceBdt(e.target.value)}
                       className="w-full rounded-lg border border-line bg-surface-subtle px-3 py-2 text-xs font-mono text-ink"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-ink-muted mb-1">মেয়াদ (দিন)</label>
+                    <label className="block text-xs font-semibold text-ink-muted mb-1">
+                      প্রো মেয়াদ (দিন)
+                    </label>
                     <input
                       type="number"
                       min="1"
@@ -724,9 +846,66 @@ export function OwnerAdminModal({
                   </div>
                 </div>
               </div>
+
+              {/* Separate Higher Rate Box for Video Generation (Super Pro) */}
+              <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 space-y-2.5">
+                <div>
+                  <p className="text-xs font-bold text-ink">
+                    ভিডিও প্রো / Super Pro রেট (আলাদা বেশি পেমেন্ট)
+                  </p>
+                  <p className="text-[11px] text-ink-muted mt-0.5">
+                    সাধারণ প্রো রেট ({regularPriceNum}৳) আগের মতই থাকবে। আনলিমিটেড 4K ভিডিও বানানোর জন্য এখানে আলাদা বেশি মূল্য সেট করুন।
+                  </p>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-amber-800 dark:text-amber-300 mb-1">
+                      ভিডিও প্ল্যান মূল্য (৳)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      max="100000"
+                      value={videoPriceBdt}
+                      onChange={(e) => setVideoPriceBdt(e.target.value)}
+                      placeholder={String(PRO_VIDEO_DEFAULT_PRICE_BDT)}
+                      className="w-full rounded-lg border border-amber-500/40 bg-surface px-3 py-2 text-xs font-mono text-ink"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-amber-800 dark:text-amber-300 mb-1">
+                      ভিডিও মেয়াদ (দিন)
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="365"
+                      value={videoDurationDays}
+                      onChange={(e) => setVideoDurationDays(e.target.value)}
+                      placeholder={String(PRO_VIDEO_DEFAULT_DAYS)}
+                      className="w-full rounded-lg border border-amber-500/40 bg-surface px-3 py-2 text-xs font-mono text-ink"
+                    />
+                  </div>
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-emerald-700 dark:text-emerald-300 mb-1">
+                  হোয়াটসঅ্যাপ হেল্প নম্বর (WhatsApp Help)
+                </label>
+                <input
+                  type="text"
+                  value={whatsappNumber}
+                  onChange={(e) => setWhatsappNumber(e.target.value)}
+                  placeholder="যেমন: 017XXXXXXXX অথবা +88017XXXXXXXX"
+                  className="w-full rounded-lg border border-emerald-500/40 bg-surface-subtle px-3 py-2 text-xs font-mono text-ink"
+                />
+                <p className="text-[10.5px] text-ink-muted mt-1">
+                  এখানে নম্বর দিলে ইউজাররা প্রো ইনফো-এর পাশে থাকা Help বাটন থেকে সরাসরি আপনার WhatsApp-এ মেসেজ দিতে পারবে।
+                </p>
+              </div>
               <div>
                 <label className="block text-xs font-semibold text-ink-muted mb-1">
-                  কাস্টমারদের জন্য নির্দেশনা / WhatsApp নম্বর
+                  কাস্টমারদের জন্য নির্দেশনা / পেমেন্ট নোট
                 </label>
                 <textarea
                   rows={3}

@@ -1,4 +1,4 @@
-import { Crown, KeyRound, LogOut, Moon, RotateCcw, ShieldCheck, Sun } from 'lucide-react';
+import { Crown, HelpCircle, KeyRound, LogOut, MessageCircle, Moon, RotateCcw, ShieldCheck, Sun } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { ThemeMode } from '../hooks/useTheme';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -9,12 +9,15 @@ interface HeaderProps {
   isAdmin: boolean;
   isProActive: boolean;
   remainingProDays: number;
+  isVideoProActive?: boolean;
+  remainingVideoProDays?: number;
   remainingFreeToday: number;
   dailyFreeLimit: number;
   remainingFreeVideos?: number;
   monthlyFreeVideoLimit?: number;
   aiConfigured: boolean | null;
   priceBdt: number;
+  whatsappUrl?: string | null;
   theme: ThemeMode;
   onToggleTheme: () => void;
   onOpenProModal: () => void;
@@ -31,12 +34,15 @@ export function Header({
   isAdmin,
   isProActive,
   remainingProDays,
+  isVideoProActive = false,
+  remainingVideoProDays = 0,
   remainingFreeToday,
   dailyFreeLimit,
   remainingFreeVideos,
   monthlyFreeVideoLimit,
   aiConfigured,
   priceBdt,
+  whatsappUrl = null,
   theme,
   onToggleTheme,
   onOpenProModal,
@@ -62,13 +68,20 @@ export function Header({
     setConfirmOpen(false);
   };
 
+  const hasVideoQuota = remainingFreeVideos !== undefined && monthlyFreeVideoLimit !== undefined;
   const planLabel = isAdmin
     ? 'Owner Unlimited'
-    : isProActive
-      ? `Pro · ${remainingProDays}d left`
-      : remainingFreeVideos !== undefined && monthlyFreeVideoLimit !== undefined
-        ? `Free ${remainingFreeToday}/${dailyFreeLimit} · Video ${remainingFreeVideos}/${monthlyFreeVideoLimit}`
-        : `Free ${remainingFreeToday}/${dailyFreeLimit}`;
+    : isProActive && isVideoProActive
+      ? `Pro ${remainingProDays}d · Video ${remainingVideoProDays}d`
+      : isProActive
+        ? hasVideoQuota
+          ? `Pro ${remainingProDays}d · Video ${remainingFreeVideos}/${monthlyFreeVideoLimit}`
+          : `Pro · ${remainingProDays}d left`
+        : isVideoProActive
+          ? `Free ${remainingFreeToday}/${dailyFreeLimit} · Video Pro ${remainingVideoProDays}d`
+          : hasVideoQuota
+            ? `Free ${remainingFreeToday}/${dailyFreeLimit} · Video ${remainingFreeVideos}/${monthlyFreeVideoLimit}`
+            : `Free ${remainingFreeToday}/${dailyFreeLimit}`;
 
   return (
     <>
@@ -180,7 +193,7 @@ export function Header({
             type="button"
             onClick={onOpenProModal}
             className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              isProActive && !isAdmin
+              (isProActive || isVideoProActive) && !isAdmin
                 ? 'border border-violet-500/35 dark:border-violet-400/40 bg-violet-50 dark:bg-violet-500/15 text-violet-700 dark:text-violet-300 hover:bg-violet-100 dark:hover:bg-violet-500/25'
                 : 'bg-amber-500 hover:bg-amber-600 text-slate-950'
             }`}
@@ -189,11 +202,40 @@ export function Header({
             <span>
               {isAdmin
                 ? 'Pro Info'
-                : isProActive
-                  ? `Pro (${remainingProDays}d)`
-                  : `প্রো মোড (${priceBdt}৳)`}
+                : isProActive && isVideoProActive
+                  ? `Pro + Video`
+                  : isProActive
+                    ? `Pro (${remainingProDays}d)`
+                    : isVideoProActive
+                      ? `Video (${remainingVideoProDays}d)`
+                      : `প্রো মোড (${priceBdt}৳)`}
             </span>
           </button>
+
+          {whatsappUrl ? (
+            <a
+              href={whatsappUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="হোয়াটসঅ্যাপে সাহায্য নিন (Help)"
+              aria-label="WhatsApp Help"
+              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Help</span>
+            </a>
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenProModal}
+              title="হেল্প ও সাপোর্ট তথ্য"
+              aria-label="Help"
+              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Help</span>
+            </button>
+          )}
 
           <button
             type="button"

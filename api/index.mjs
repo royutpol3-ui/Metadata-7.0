@@ -102664,6 +102664,7 @@ var FIRESTORE_BASE = `https://firestore.googleapis.com/v1/projects/${firebaseCon
 function parseFirestoreUser(doc) {
   const f3 = doc.fields ?? {};
   const proRaw = f3.proExpiresAt?.timestampValue;
+  const videoProRaw = f3.videoExpiresAt?.timestampValue;
   const resetRaw = f3.lastUsageResetAt?.timestampValue;
   const videoResetRaw = f3.lastVideoResetAt?.timestampValue;
   return {
@@ -102672,6 +102673,8 @@ function parseFirestoreUser(doc) {
     displayName: f3.displayName?.stringValue ?? "",
     plan: f3.plan?.stringValue === "pro" ? "pro" : "free",
     proExpiresAtMs: proRaw ? Date.parse(proRaw) : null,
+    videoPlan: f3.videoPlan?.stringValue === "pro" ? "pro" : "free",
+    videoExpiresAtMs: videoProRaw ? Date.parse(videoProRaw) : null,
     dailyUsageDate: f3.dailyUsageDate?.stringValue ?? "",
     dailyUsageCount: Number(f3.dailyUsageCount?.integerValue ?? "0"),
     lastUsageResetAtMs: resetRaw ? Date.parse(resetRaw) : 0,
@@ -102991,18 +102994,22 @@ async function enforceQuotaOrReject(req, res, userKey, quotaKind = "daily") {
   }
   const nowMs = Date.now();
   const cachedPro = activeProCache.get(decoded.uid);
-  if (cachedPro && cachedPro.expiresAtMs > nowMs && cachedPro.state.proExpiresAtMs !== null && cachedPro.state.proExpiresAtMs > nowMs) {
-    return {
-      allowed: true,
-      usingUserKey: false,
-      isAdmin: false,
-      isProActive: true,
-      shouldResetDay: false,
-      shouldResetMonth: false,
-      todayDhaka,
-      currentMonthDhaka,
-      userDoc: cachedPro.state
-    };
+  if (cachedPro && cachedPro.expiresAtMs > nowMs) {
+    const cachedMetadataActive = cachedPro.state.plan === "pro" && cachedPro.state.proExpiresAtMs !== null && cachedPro.state.proExpiresAtMs > nowMs;
+    const cachedVideoActive = cachedPro.state.videoPlan === "pro" && cachedPro.state.videoExpiresAtMs !== null && cachedPro.state.videoExpiresAtMs > nowMs;
+    if (quotaKind === "video" ? cachedVideoActive : cachedMetadataActive) {
+      return {
+        allowed: true,
+        usingUserKey: false,
+        isAdmin: false,
+        isProActive: true,
+        shouldResetDay: false,
+        shouldResetMonth: false,
+        todayDhaka,
+        currentMonthDhaka,
+        userDoc: cachedPro.state
+      };
+    }
   }
   const userDoc = await fetchUserProfileWithToken(decoded.uid, idToken);
   if (!userDoc) {
@@ -103022,12 +103029,18 @@ async function enforceQuotaOrReject(req, res, userKey, quotaKind = "daily") {
       userDoc: null
     };
   }
-  const proActive = userDoc.plan === "pro" && userDoc.proExpiresAtMs !== null && userDoc.proExpiresAtMs > nowMs;
-  if (proActive) {
+  const metadataProActive = userDoc.plan === "pro" && userDoc.proExpiresAtMs !== null && userDoc.proExpiresAtMs > nowMs;
+  const videoProActive = userDoc.videoPlan === "pro" && userDoc.videoExpiresAtMs !== null && userDoc.videoExpiresAtMs > nowMs;
+  if (metadataProActive || videoProActive) {
     activeProCache.set(decoded.uid, {
       expiresAtMs: nowMs + PRO_CACHE_TTL_MS,
       state: userDoc
     });
+  } else {
+    activeProCache.delete(decoded.uid);
+  }
+  const entitledForThisKind = quotaKind === "video" ? videoProActive : metadataProActive;
+  if (entitledForThisKind) {
     return {
       allowed: true,
       usingUserKey: false,
@@ -103040,7 +103053,6 @@ async function enforceQuotaOrReject(req, res, userKey, quotaKind = "daily") {
       userDoc
     };
   }
-  activeProCache.delete(decoded.uid);
   if (quotaKind === "video") {
     const isMissingMonth = !userDoc.monthlyVideoMonth;
     const isNewMonth = currentMonthDhaka > userDoc.monthlyVideoMonth;
@@ -103050,7 +103062,7 @@ async function enforceQuotaOrReject(req, res, userKey, quotaKind = "daily") {
       res.status(402).json({
         code: "QUOTA_EXCEEDED",
         quotaType: "video",
-        message: "\u098F\u0987 \u09AE\u09BE\u09B8\u09C7\u09B0 \u09EB\u099F\u09BF \u09AB\u09CD\u09B0\u09BF \u09AD\u09BF\u09A1\u09BF\u0993 \u09B6\u09C7\u09B7 \u09B9\u09DF\u09C7 \u0997\u09C7\u099B\u09C7! \u09A8\u09BF\u099C\u09C7\u09B0 Google API Key \u09AC\u09CD\u09AF\u09AC\u09B9\u09BE\u09B0 \u0995\u09B0\u09C1\u09A8 \u0985\u09A5\u09AC\u09BE \u09AA\u09CD\u09B0\u09CB \u09AA\u09BE\u09B8-\u0995\u09BF \u09A8\u09BF\u09A8\u0964",
+        message: metadataProActive ? "\u0986\u09AA\u09A8\u09BE\u09B0 \u09AE\u09C7\u099F\u09BE\u09A1\u09C7\u099F\u09BE \u09AA\u09CD\u09B0\u09CB \u099A\u09BE\u09B2\u09C1 \u0986\u099B\u09C7, \u09A4\u09AC\u09C7 \u098F\u0987 \u09AE\u09BE\u09B8\u09C7\u09B0 \u09EB\u099F\u09BF \u09AD\u09BF\u09A1\u09BF\u0993 \u09B2\u09BF\u09AE\u09BF\u099F \u09B6\u09C7\u09B7! \u0986\u09A8\u09B2\u09BF\u09AE\u09BF\u099F\u09C7\u09A1 \u09AD\u09BF\u09A1\u09BF\u0993\u09B0 \u099C\u09A8\u09CD\u09AF \u0986\u09B2\u09BE\u09A6\u09BE \u09AD\u09BF\u09A1\u09BF\u0993 \u09AA\u09CD\u09B0\u09CB \u09AA\u09BE\u09B8-\u0995\u09BF \u09A8\u09BF\u09A8\u0964" : "\u098F\u0987 \u09AE\u09BE\u09B8\u09C7\u09B0 \u09EB\u099F\u09BF \u09AB\u09CD\u09B0\u09BF \u09AD\u09BF\u09A1\u09BF\u0993 \u09B6\u09C7\u09B7 \u09B9\u09DF\u09C7 \u0997\u09C7\u099B\u09C7! \u0986\u09A8\u09B2\u09BF\u09AE\u09BF\u099F\u09C7\u09A1 \u09AD\u09BF\u09A1\u09BF\u0993 \u09AC\u09BE\u09A8\u09BE\u09A4\u09C7 \u0986\u09B2\u09BE\u09A6\u09BE \u09AD\u09BF\u09A1\u09BF\u0993 \u09AA\u09CD\u09B0\u09CB \u09AA\u09BE\u09B8-\u0995\u09BF \u09A8\u09BF\u09A8 \u0985\u09A5\u09AC\u09BE \u09B9\u09CB\u09DF\u09BE\u099F\u09B8\u0985\u09CD\u09AF\u09BE\u09AA\u09C7 \u09AF\u09CB\u0997\u09BE\u09AF\u09CB\u0997 \u0995\u09B0\u09C1\u09A8\u0964",
         usedThisMonth: effectiveVideoUsed,
         limit: MONTHLY_FREE_VIDEO_LIMIT
       });
@@ -103085,7 +103097,7 @@ async function enforceQuotaOrReject(req, res, userKey, quotaKind = "daily") {
     res.status(402).json({
       code: "QUOTA_EXCEEDED",
       quotaType: "daily",
-      message: "\u0986\u099C\u0995\u09C7\u09B0 \u09E7\u09E6\u099F\u09BF \u09AB\u09CD\u09B0\u09BF \u0995\u09BE\u099C \u09B6\u09C7\u09B7 \u09B9\u09DF\u09C7 \u0997\u09C7\u099B\u09C7! \u09A8\u09BF\u099C\u09C7\u09B0 Google API Key \u09AC\u09CD\u09AF\u09AC\u09B9\u09BE\u09B0 \u0995\u09B0\u09C1\u09A8 \u0985\u09A5\u09AC\u09BE \u09AA\u09CD\u09B0\u09CB \u09AA\u09BE\u09B8-\u0995\u09BF \u09A8\u09BF\u09A8\u0964",
+      message: videoProActive ? "\u0986\u09AA\u09A8\u09BE\u09B0 \u09AD\u09BF\u09A1\u09BF\u0993 \u09AA\u09CD\u09B0\u09CB \u099A\u09BE\u09B2\u09C1 \u0986\u099B\u09C7, \u09A4\u09AC\u09C7 \u0986\u099C\u0995\u09C7\u09B0 \u09E7\u09E6\u099F\u09BF \u09AB\u09CD\u09B0\u09BF \u09AE\u09C7\u099F\u09BE\u09A1\u09C7\u099F\u09BE \u0995\u09BE\u099C \u09B6\u09C7\u09B7! \u0986\u09A8\u09B2\u09BF\u09AE\u09BF\u099F\u09C7\u09A1 \u09AE\u09C7\u099F\u09BE\u09A1\u09C7\u099F\u09BE\u09B0 \u099C\u09A8\u09CD\u09AF \u0986\u09B2\u09BE\u09A6\u09BE \u09AA\u09CD\u09B0\u09CB (99\u09F3) \u09AA\u09BE\u09B8-\u0995\u09BF \u09A8\u09BF\u09A8\u0964" : "\u0986\u099C\u0995\u09C7\u09B0 \u09E7\u09E6\u099F\u09BF \u09AB\u09CD\u09B0\u09BF \u0995\u09BE\u099C \u09B6\u09C7\u09B7 \u09B9\u09DF\u09C7 \u0997\u09C7\u099B\u09C7! \u0986\u09A8\u09B2\u09BF\u09AE\u09BF\u099F\u09C7\u09A1 \u09AE\u09C7\u099F\u09BE\u09A1\u09C7\u099F\u09BE\u09B0 \u099C\u09A8\u09CD\u09AF \u09AA\u09CD\u09B0\u09CB \u09AA\u09BE\u09B8-\u0995\u09BF \u09A8\u09BF\u09A8 \u0985\u09A5\u09AC\u09BE \u09B9\u09CB\u09DF\u09BE\u099F\u09B8\u0985\u09CD\u09AF\u09BE\u09AA\u09C7 \u09AF\u09CB\u0997\u09BE\u09AF\u09CB\u0997 \u0995\u09B0\u09C1\u09A8\u0964",
       usedToday: effectiveUsed,
       limit: DAILY_FREE_LIMIT
     });
@@ -103169,8 +103181,14 @@ async function callGeminiWithRetry(fn, opts) {
   }
   throw lastError;
 }
+function normalizeImageMime(mime) {
+  const base = String(mime || "").toLowerCase().split(";")[0].trim();
+  if (base === "image/jpg") return "image/jpeg";
+  return base;
+}
 function isAllowedImageMime(mime) {
-  return mime === "image/jpeg" || mime === "image/png" || mime === "image/webp";
+  const normalized = normalizeImageMime(mime);
+  return normalized === "image/jpeg" || normalized === "image/png" || normalized === "image/webp";
 }
 function normalizeShutterstockCategoryForAsset(raw, assetType) {
   const value = String(raw || "").trim();
@@ -103774,7 +103792,16 @@ app.post("/api/ai/motion-scene", requireAuth, async (req, res) => {
     const prompt = String(body.prompt || "").trim().slice(0, 600);
     const notes = String(body.notes || "").trim().slice(0, 300);
     const variationHint = String(body.variationHint || "").trim().slice(0, 120);
-    const hasImage = typeof body.imageBase64 === "string" && body.imageBase64.length > 100 && body.imageBase64.length < 1e7 && typeof body.mimeType === "string" && isAllowedImageMime(body.mimeType);
+    let cleanImageBase64 = typeof body.imageBase64 === "string" ? body.imageBase64.trim() : "";
+    let cleanMimeType = normalizeImageMime(body.mimeType);
+    const dataUrlMatch = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/s.exec(cleanImageBase64);
+    if (dataUrlMatch) {
+      if (!isAllowedImageMime(cleanMimeType)) {
+        cleanMimeType = normalizeImageMime(dataUrlMatch[1]);
+      }
+      cleanImageBase64 = dataUrlMatch[2].trim();
+    }
+    const hasImage = cleanImageBase64.length > 50 && cleanImageBase64.length < 14e6 && isAllowedImageMime(cleanMimeType);
     if (mode === "image" && !hasImage) {
       res.status(400).json({
         code: "INVALID_IMAGE",
@@ -103810,8 +103837,8 @@ app.post("/api/ai/motion-scene", requireAuth, async (req, res) => {
     const inputContent = hasImage ? [
       {
         type: "image",
-        mime_type: body.mimeType,
-        data: body.imageBase64
+        mime_type: cleanMimeType,
+        data: cleanImageBase64
       },
       { type: "text", text: instructionLines.join("\n") }
     ] : instructionLines.join("\n");

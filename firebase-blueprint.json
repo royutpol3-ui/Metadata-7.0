@@ -32,7 +32,17 @@
         "proExpiresAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Firestore Timestamp when 30-day Pro expires, or null for free users."
+          "description": "Firestore Timestamp when Metadata Pro expires, or null."
+        },
+        "videoPlan": {
+          "type": "string",
+          "enum": ["free", "pro"],
+          "description": "Independent Video Pro subscription tier."
+        },
+        "videoExpiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Firestore Timestamp when Video Pro expires, or null."
         },
         "dailyUsageDate": {
           "type": "string",
@@ -73,7 +83,12 @@
         "lastPassKeyCode": {
           "type": "string",
           "maxLength": 32,
-          "description": "Most recently redeemed pass-key code, or null."
+          "description": "Most recently redeemed metadata pass-key code, or null."
+        },
+        "lastVideoPassKeyCode": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Most recently redeemed video pass-key code, or null."
         },
         "createdAt": {
           "type": "string",
@@ -123,6 +138,11 @@
           "type": "string",
           "enum": ["active", "used", "revoked"],
           "description": "Lifecycle status of the key."
+        },
+        "passType": {
+          "type": "string",
+          "enum": ["metadata", "video"],
+          "description": "Independent entitlement unlocked by this pass-key (defaults to metadata for legacy keys)."
         },
         "note": {
           "type": "string",
@@ -194,10 +214,24 @@
         "durationDays": {
           "type": "integer"
         },
+        "videoPriceBdt": {
+          "type": "integer",
+          "description": "Higher subscription price in BDT for Pro + unlimited 4K Video (Super Pro)."
+        },
+        "videoDurationDays": {
+          "type": "integer",
+          "description": "Access duration in days for the Video Pro (Super Pro) plan."
+        },
         "contactNote": {
           "type": "string",
           "minLength": 0,
           "maxLength": 300
+        },
+        "whatsappNumber": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40,
+          "description": "Owner WhatsApp number for direct customer support button."
         },
         "updatedAt": {
           "type": "string",

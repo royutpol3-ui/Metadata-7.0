@@ -1,0 +1,96 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import {
+  buildWhatsAppHelpUrl,
+  clampDurationDays,
+  clampPriceBdt,
+  extractWhatsAppFromNote,
+  isLikelyVideoPassKey,
+  normalizePaymentPricing,
+  normalizeWhatsAppDigits,
+  PRO_ONE_MONTH_DAYS,
+  PRO_SIX_MONTH_DAYS,
+  PRO_VIDEO_DEFAULT_DAYS,
+  PRO_VIDEO_DEFAULT_PRICE_BDT,
+  resolvePassKeyType,
+  resolveVideoDurationDays,
+  resolveVideoPriceBdt,
+} from './paymentPricing';
+
+const DEFAULTS = {
+  bkashNumber: '01XXXXXXXXX',
+  nagadNumber: '01XXXXXXXXX',
+  rocketNumber: '01XXXXXXXXX',
+  priceBdt: 99,
+  durationDays: PRO_ONE_MONTH_DAYS,
+  videoPriceBdt: PRO_VIDEO_DEFAULT_PRICE_BDT,
+  videoDurationDays: PRO_VIDEO_DEFAULT_DAYS,
+  contactNote: 'note',
+  whatsappNumber: '',
+};
+
+describe('paymentPricing helpers', () => {
+  it('keeps existing Pro defaults and populates missing Video Pro fields', () => {
+    const normalized = normalizePaymentPricing(
+      {
+        bkashNumber: ' 01700000000 ',
+        priceBdt: 99,
+        durationDays: 30,
+      },
+      DEFAULTS
+    );
+    assert.equal(normalized.bkashNumber, '01700000000');
+    assert.equal(normalized.priceBdt, 99);
+    assert.equal(normalized.durationDays, 30);
+    assert.equal(normalized.videoPriceBdt, PRO_VIDEO_DEFAULT_PRICE_BDT);
+    assert.equal(normalized.videoDurationDays, PRO_VIDEO_DEFAULT_DAYS);
+    assert.equal(normalized.whatsappNumber, '');
+  });
+
+  it('preserves owner-configured higher Video Pro price and duration', () => {
+    const normalized = normalizePaymentPricing(
+      {
+        priceBdt: 99,
+        durationDays: 30,
+        videoPriceBdt: 350,
+        videoDurationDays: 45,
+        whatsappNumber: '01712345678',
+      },
+      DEFAULTS
+    );
+    assert.equal(normalized.priceBdt, 99);
+    assert.equal(resolveVideoPriceBdt(normalized), 350);
+    assert.equal(resolveVideoDurationDays(normalized), 45);
+    assert.equal(normalized.whatsappNumber, '01712345678');
+  });
+
+  it('clamps invalid or out-of-range prices and durations safely', () => {
+    assert.equal(clampPriceBdt(-50, 99), 0);
+    assert.equal(clampPriceBdt(999999, 99), 100000);
+    assert.equal(clampPriceBdt('', 290), 290);
+    assert.equal(clampPriceBdt('abc', 290), 290);
+    assert.equal(clampDurationDays(0, 30), 1);
+    assert.equal(clampDurationDays(500, 30), 365);
+    assert.equal(clampDurationDays('', 30), 30);
+  });
+
+  it('distinguishes Video Pro pass-keys from regular 1m and 6m Pro pass-keys', () => {
+    assert.equal(isLikelyVideoPassKey(99, 30, 99), false);
+    assert.equal(isLikelyVideoPassKey(445, PRO_SIX_MONTH_DAYS, 99), false);
+    assert.equal(isLikelyVideoPassKey(290, 30, 99), true);
+    assert.equal(isLikelyVideoPassKey(350, 45, 99), true);
+    assert.equal(resolvePassKeyType({ passType: 'video' }), 'video');
+    assert.equal(resolvePassKeyType({ passType: 'metadata' }), 'metadata');
+    assert.equal(resolvePassKeyType({}), 'metadata');
+  });
+
+  it('normalizes BD WhatsApp numbers and builds safe wa.me links', () => {
+    assert.equal(normalizeWhatsAppDigits('01712-345678'), '8801712345678');
+    assert.equal(normalizeWhatsAppDigits('+880 1712 345678'), '8801712345678');
+    assert.equal(normalizeWhatsAppDigits('01XXXXXXXXX'), '');
+    assert.equal(extractWhatsAppFromNote('সাপোর্ট: 01711-223344'), '8801711223344');
+    const url = buildWhatsAppHelpUrl({ whatsappNumber: '01712345678' }, 'Test help');
+    assert.ok(url?.startsWith('https://wa.me/8801712345678?text='));
+    assert.equal(buildWhatsAppHelpUrl({ whatsappNumber: '', contactNote: 'no phone' }), null);
+  });
+});

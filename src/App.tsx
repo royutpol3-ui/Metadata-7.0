@@ -57,12 +57,16 @@ import {
   getRemainingFreeToday,
   getRemainingFreeVideosThisMonth,
   getRemainingProDays,
+  getRemainingVideoProDays,
   isAdminEmail,
   isProCurrentlyActive,
+  isVideoProCurrentlyActive,
   PaymentSettings,
+  recordLocalVideoUsage,
   redeemPassKeyForUser,
   UserProfile,
 } from './services/accountService';
+import { buildWhatsAppHelpUrl } from './utils/paymentPricing';
 import {
   checkAiServerStatus,
   generateAiMetadata,
@@ -166,7 +170,7 @@ export default function App() {
   );
   const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
   const [proModalOpen, setProModalOpen] = useState(false);
-  const [proInitialPlan, setProInitialPlan] = useState<'1m' | '6m'>('1m');
+  const [proInitialPlan, setProInitialPlan] = useState<'1m' | '6m' | 'video'>('1m');
   const [adminModalOpen, setAdminModalOpen] = useState(false);
   const [apiKeyModalOpen, setApiKeyModalOpen] = useState(false);
   const [showPricing, setShowPricing] = useState(false);
@@ -296,9 +300,15 @@ export default function App() {
 
   const isAdmin = isAdminEmail(authUser?.email, authUser?.emailVerified);
   const isProActive = isProCurrentlyActive(profile, isAdmin);
+  const isVideoProActive = isVideoProCurrentlyActive(profile, isAdmin);
   const remainingProDays = getRemainingProDays(profile);
+  const remainingVideoProDays = getRemainingVideoProDays(profile);
   const remainingFreeToday = getRemainingFreeToday(profile);
   const remainingFreeVideos = getRemainingFreeVideosThisMonth(profile);
+  const whatsappUrl = buildWhatsAppHelpUrl(
+    paymentSettings,
+    `হ্যালো! Roy Metadata Pro নিয়ে আমার একটু সাহায্য দরকার। ইমেইল: ${authUser?.email || ''}`
+  );
 
   const handleSignIn = useCallback(async () => {
     setSigningIn(true);
@@ -375,9 +385,33 @@ export default function App() {
     );
   }, []);
 
+  const handleConsumeLocalVideo = useCallback(async (): Promise<boolean> => {
+    if (!authUser || !profile) return false;
+    if (isAdmin || isVideoProActive) return true;
+    const remaining = getRemainingFreeVideosThisMonth(profile);
+    if (remaining <= 0) return false;
+    const updated = await recordLocalVideoUsage(authUser.uid, profile);
+    if (!updated) return false;
+    setProfile((prev) =>
+      prev
+        ? {
+            ...prev,
+            monthlyVideoMonth: updated.monthlyVideoMonth,
+            monthlyVideoCount:
+              updated.monthlyVideoCount === 1 && prev.monthlyVideoMonth !== updated.monthlyVideoMonth
+                ? 1
+                : (prev.monthlyVideoCount ?? 0) + 1,
+            totalJobsCompleted: prev.totalJobsCompleted + 1,
+          }
+        : prev
+    );
+    return true;
+  }, [authUser, profile, isAdmin, isVideoProActive]);
+
   const handleQuotaExceeded = useCallback(
-    (msg: string) => {
+    (msg: string, targetPlan: '1m' | 'video' = '1m') => {
       showToast(msg, 'error');
+      setProInitialPlan(targetPlan);
       setProModalOpen(true);
     },
     [showToast]
@@ -386,10 +420,12 @@ export default function App() {
   const handleRedeemPassKey = useCallback(
     async (code: string) => {
       if (!authUser) return;
-      const { profile: updated, daysAdded } = await redeemPassKeyForUser(authUser, code);
+      const { profile: updated, daysAdded, passType } = await redeemPassKeyForUser(authUser, code);
       setProfile(updated);
       showToast(
-        `পাস-কি সফল! আপনার ${daysAdded} দিনের প্রো মোড আনলিমিটেড চালু হয়েছে।`,
+        passType === 'video'
+          ? `পাস-কি সফল! আপনার ${daysAdded} দিনের ভিডিও প্রো (আনলিমিটেড 4K ভিডিও) চালু হয়েছে।`
+          : `পাস-কি সফল! আপনার ${daysAdded} দিনের মেটাডেটা প্রো চালু হয়েছে (ভিডিও মাসে ৫টি ফ্রি)।`,
         'success'
       );
     },
@@ -1561,8 +1597,8 @@ export default function App() {
         isAuthenticated
         onStartFree={() => setShowPricing(false)}
         onBackToWorkspace={() => setShowPricing(false)}
-        onSelectPaidPlan={(_plan, cycle) => {
-          setProInitialPlan(cycle === '6m' ? '6m' : '1m');
+        onSelectPaidPlan={(plan, cycle) => {
+          setProInitialPlan(plan === 'super_pro' ? 'video' : cycle === '6m' ? '6m' : '1m');
           setShowPricing(false);
           setProModalOpen(true);
         }}
@@ -1583,12 +1619,15 @@ export default function App() {
         isAdmin={isAdmin}
         isProActive={isProActive}
         remainingProDays={remainingProDays}
+        isVideoProActive={isVideoProActive}
+        remainingVideoProDays={remainingVideoProDays}
         remainingFreeToday={remainingFreeToday}
         dailyFreeLimit={DAILY_FREE_LIMIT}
         remainingFreeVideos={remainingFreeVideos}
         monthlyFreeVideoLimit={MONTHLY_FREE_VIDEO_LIMIT}
         aiConfigured={aiConfigured}
         priceBdt={paymentSettings.priceBdt}
+        whatsappUrl={whatsappUrl}
         theme={theme}
         onToggleTheme={toggleTheme}
         onOpenProModal={() => {
@@ -2113,9 +2152,10 @@ export default function App() {
             userApiKey={userApiKey}
             remainingFreeVideos={remainingFreeVideos}
             monthlyFreeVideoLimit={MONTHLY_FREE_VIDEO_LIMIT}
-            isUnlimited={isAdmin || isProActive || userApiKey.trim().length >= 20}
+            isUnlimited={isAdmin || isVideoProActive || userApiKey.trim().length >= 20}
             onQuotaUpdate={handleQuotaUpdate}
-            onQuotaExceeded={handleQuotaExceeded}
+            onConsumeLocalVideo={handleConsumeLocalVideo}
+            onQuotaExceeded={(msg) => handleQuotaExceeded(msg, 'video')}
             onToast={(m, t) => showToast(m, t ?? 'success')}
           />
         </main>

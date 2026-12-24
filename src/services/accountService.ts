@@ -4,6 +4,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  increment,
   limit,
   orderBy,
   query,
@@ -23,6 +24,27 @@ import {
   MONTHLY_FREE_VIDEO_LIMIT,
   OperationType,
 } from './firebase';
+import {
+  clampDurationDays,
+  clampPriceBdt,
+  normalizePaymentPricing,
+  PassKeyPlanType,
+  PRO_ONE_MONTH_DAYS,
+  PRO_SIX_MONTH_DAYS,
+  PRO_SIX_MONTH_PRICE_BDT,
+  PRO_VIDEO_DEFAULT_DAYS,
+  PRO_VIDEO_DEFAULT_PRICE_BDT,
+  resolvePassKeyType,
+} from '../utils/paymentPricing';
+
+export {
+  PRO_ONE_MONTH_DAYS,
+  PRO_SIX_MONTH_DAYS,
+  PRO_SIX_MONTH_PRICE_BDT,
+  PRO_VIDEO_DEFAULT_DAYS,
+  PRO_VIDEO_DEFAULT_PRICE_BDT,
+};
+export type { PassKeyPlanType };
 
 export interface UserProfile {
   uid: string;
@@ -30,6 +52,9 @@ export interface UserProfile {
   displayName: string;
   plan: 'free' | 'pro';
   proExpiresAt: Timestamp | null;
+  videoPlan?: 'free' | 'pro';
+  videoExpiresAt?: Timestamp | null;
+  lastVideoPassKeyCode?: string | null;
   dailyUsageDate: string;
   dailyUsageCount: number;
   lastUsageResetAt: Timestamp | null;
@@ -47,6 +72,7 @@ export interface PassKeyRecord {
   durationDays: number;
   priceBdt: number;
   status: 'active' | 'used' | 'revoked';
+  passType?: PassKeyPlanType;
   note: string;
   createdByUid: string;
   createdAt: Timestamp | null;
@@ -61,13 +87,12 @@ export interface PaymentSettings {
   rocketNumber: string;
   priceBdt: number;
   durationDays: number;
+  videoPriceBdt?: number;
+  videoDurationDays?: number;
   contactNote: string;
+  whatsappNumber?: string;
   updatedAt?: Timestamp | null;
 }
-
-export const PRO_ONE_MONTH_DAYS = 30;
-export const PRO_SIX_MONTH_DAYS = 180;
-export const PRO_SIX_MONTH_PRICE_BDT = 445;
 
 export const DEFAULT_PAYMENT_SETTINGS: PaymentSettings = {
   bkashNumber: '01XXXXXXXXX',
@@ -75,7 +100,10 @@ export const DEFAULT_PAYMENT_SETTINGS: PaymentSettings = {
   rocketNumber: '01XXXXXXXXX',
   priceBdt: 99,
   durationDays: PRO_ONE_MONTH_DAYS,
-  contactNote: 'পেমেন্টের পর TrxID সহ অ্যাডমিনকে মেসেজ দিন এবং ১ মাস বা ৬ মাসের পাস-কি সংগ্রহ করুন।',
+  videoPriceBdt: PRO_VIDEO_DEFAULT_PRICE_BDT,
+  videoDurationDays: PRO_VIDEO_DEFAULT_DAYS,
+  contactNote: 'পেমেন্টের পর TrxID সহ অ্যাডমিনকে মেসেজ দিন এবং প্রো / ভিডিও প্রো পাস-কি সংগ্রহ করুন।',
+  whatsappNumber: '',
 };
 
 export function getTodayDhaka(): string {
@@ -112,6 +140,19 @@ export function getRemainingProDays(profile: UserProfile | null): number {
   return Math.ceil(diff / (24 * 60 * 60 * 1000));
 }
 
+export function isVideoProCurrentlyActive(profile: UserProfile | null, isAdmin: boolean): boolean {
+  if (isAdmin) return true;
+  if (!profile || profile.videoPlan !== 'pro' || !profile.videoExpiresAt) return false;
+  return profile.videoExpiresAt.toMillis() > Date.now();
+}
+
+export function getRemainingVideoProDays(profile: UserProfile | null): number {
+  if (!profile?.videoExpiresAt) return 0;
+  const diff = profile.videoExpiresAt.toMillis() - Date.now();
+  if (diff <= 0) return 0;
+  return Math.ceil(diff / (24 * 60 * 60 * 1000));
+}
+
 export function getEffectiveUsedToday(profile: UserProfile | null): number {
   if (!profile) return 0;
   const today = getTodayDhaka();
@@ -144,6 +185,58 @@ export function getRemainingFreeVideosThisMonth(profile: UserProfile | null): nu
   return Math.max(0, MONTHLY_FREE_VIDEO_LIMIT - getEffectiveUsedVideosThisMonth(profile));
 }
 
+export async function recordLocalVideoUsage(
+  uid: string,
+  profile: UserProfile
+): Promise<{
+  monthlyVideoMonth: string;
+  monthlyVideoCount: number;
+  totalJobsCompleted: number;
+} | null> {
+  const currentMonth = getCurrentMonthDhaka();
+  const isMissingMonth = !profile.monthlyVideoMonth;
+  const isNewMonth = Boolean(profile.monthlyVideoMonth && currentMonth > profile.monthlyVideoMonth);
+  const resetMs = profile.lastVideoResetAt?.toMillis() ?? 0;
+  const shouldReset =
+    isMissingMonth ||
+    (isNewMonth && (resetMs === 0 || Date.now() >= resetMs + 27 * 24 * 60 * 60 * 1000));
+  const effectiveUsed = shouldReset ? 0 : (profile.monthlyVideoCount ?? 0);
+  if (effectiveUsed >= MONTHLY_FREE_VIDEO_LIMIT) {
+    return null;
+  }
+
+  const userRef = doc(db, 'users', uid);
+  try {
+    if (shouldReset) {
+      await updateDoc(userRef, {
+        monthlyVideoMonth: currentMonth,
+        monthlyVideoCount: 1,
+        lastVideoResetAt: serverTimestamp(),
+        totalJobsCompleted: increment(1),
+        updatedAt: serverTimestamp(),
+      });
+      return {
+        monthlyVideoMonth: currentMonth,
+        monthlyVideoCount: 1,
+        totalJobsCompleted: profile.totalJobsCompleted + 1,
+      };
+    }
+    await updateDoc(userRef, {
+      monthlyVideoMonth: profile.monthlyVideoMonth!,
+      monthlyVideoCount: increment(1),
+      totalJobsCompleted: increment(1),
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      monthlyVideoMonth: profile.monthlyVideoMonth!,
+      monthlyVideoCount: effectiveUsed + 1,
+      totalJobsCompleted: profile.totalJobsCompleted + 1,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function ensureUserProfile(user: User): Promise<UserProfile> {
   const path = `users/${user.uid}`;
   const ref = doc(db, 'users', user.uid);
@@ -164,6 +257,9 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
     displayName: (user.displayName || user.email?.split('@')[0] || 'Contributor').slice(0, 120),
     plan: 'free' as const,
     proExpiresAt: null,
+    videoPlan: 'free' as const,
+    videoExpiresAt: null,
+    lastVideoPassKeyCode: null,
     dailyUsageDate: today,
     dailyUsageCount: 0,
     lastUsageResetAt: serverTimestamp(),
@@ -208,7 +304,7 @@ export async function fetchPaymentSettings(): Promise<PaymentSettings> {
   try {
     const snap = await getDoc(doc(db, 'settings', 'payment'));
     if (!snap.exists()) return DEFAULT_PAYMENT_SETTINGS;
-    return snap.data() as PaymentSettings;
+    return normalizePaymentPricing(snap.data() as Partial<PaymentSettings>, DEFAULT_PAYMENT_SETTINGS);
   } catch {
     return DEFAULT_PAYMENT_SETTINGS;
   }
@@ -221,9 +317,12 @@ export async function savePaymentSettings(settings: Omit<PaymentSettings, 'updat
       bkashNumber: settings.bkashNumber.trim().slice(0, 40),
       nagadNumber: settings.nagadNumber.trim().slice(0, 40),
       rocketNumber: settings.rocketNumber.trim().slice(0, 40),
-      priceBdt: Math.max(0, Math.min(100000, Math.round(Number(settings.priceBdt) || 99))),
-      durationDays: Math.max(1, Math.min(365, Math.round(Number(settings.durationDays) || 30))),
+      priceBdt: clampPriceBdt(settings.priceBdt, 99),
+      durationDays: clampDurationDays(settings.durationDays, PRO_ONE_MONTH_DAYS),
+      videoPriceBdt: clampPriceBdt(settings.videoPriceBdt, PRO_VIDEO_DEFAULT_PRICE_BDT),
+      videoDurationDays: clampDurationDays(settings.videoDurationDays, PRO_VIDEO_DEFAULT_DAYS),
       contactNote: settings.contactNote.trim().slice(0, 300),
+      whatsappNumber: (settings.whatsappNumber ?? '').trim().slice(0, 40),
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
@@ -249,7 +348,7 @@ export function generateRandomPassKey(): string {
 export async function redeemPassKeyForUser(
   user: User,
   rawCode: string
-): Promise<{ profile: UserProfile; daysAdded: number }> {
+): Promise<{ profile: UserProfile; daysAdded: number; passType: PassKeyPlanType }> {
   const code = normalizePassKeyCode(rawCode);
   if (code.length < 6 || code.length > 32) {
     throw new Error('সঠিক পাস-কি লিখুন (উদাহরণ: ROY-XXXX-XXXX)।');
@@ -277,7 +376,7 @@ export async function redeemPassKeyForUser(
     throw new Error('এই পাস-কি টি বাতিল করা হয়েছে। অ্যাডমিনের সাথে যোগাযোগ করুন।');
   }
 
-  // Strictly match pass-key durationDays (e.g. 30 or 180 days; matches Firestore rules ±2d guard)
+  const passType = resolvePassKeyType(keyData);
   const durationDays = Math.max(
     1,
     Math.min(365, Math.round(Number(keyData.durationDays) || PRO_ONE_MONTH_DAYS))
@@ -291,12 +390,21 @@ export async function redeemPassKeyForUser(
     usedByEmail: (user.email || '').toLowerCase(),
     usedAt: serverTimestamp(),
   });
-  batch.update(userRef, {
-    plan: 'pro',
-    proExpiresAt: expiresAt,
-    lastPassKeyCode: code,
-    updatedAt: serverTimestamp(),
-  });
+  if (passType === 'video') {
+    batch.update(userRef, {
+      videoPlan: 'pro',
+      videoExpiresAt: expiresAt,
+      lastVideoPassKeyCode: code,
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    batch.update(userRef, {
+      plan: 'pro',
+      proExpiresAt: expiresAt,
+      lastPassKeyCode: code,
+      updatedAt: serverTimestamp(),
+    });
+  }
 
   try {
     await batch.commit();
@@ -304,11 +412,12 @@ export async function redeemPassKeyForUser(
     handleFirestoreError(err, OperationType.UPDATE, `passKeys/${code}`);
   }
 
+  await invalidateServerProCache(user.uid);
   const updated = await fetchUserProfile(user.uid);
   if (!updated) {
-    throw new Error('প্রো স্ট্যাটাস আপডেট হয়েছে, কিন্তু প্রোফাইল লোড করতে সমস্যা হয়েছে।');
+    throw new Error('স্ট্যাটাস আপডেট হয়েছে, কিন্তু প্রোফাইল লোড করতে সমস্যা হয়েছে।');
   }
-  return { profile: updated, daysAdded: durationDays };
+  return { profile: updated, daysAdded: durationDays, passType };
 }
 
 // =========================================================================
@@ -320,7 +429,8 @@ export async function adminCreatePassKey(
   note: string,
   priceBdt = 99,
   customCode?: string,
-  durationDays = PRO_ONE_MONTH_DAYS
+  durationDays = PRO_ONE_MONTH_DAYS,
+  passType: PassKeyPlanType = 'metadata'
 ): Promise<PassKeyRecord> {
   const code = customCode ? normalizePassKeyCode(customCode) : generateRandomPassKey();
   if (code.length < 6 || code.length > 32) {
@@ -340,6 +450,7 @@ export async function adminCreatePassKey(
       durationDays: safeDuration,
       priceBdt: Math.max(0, Math.min(100000, Math.round(priceBdt))),
       status: 'active' as const,
+      passType,
       note: note.trim().slice(0, 200),
       createdByUid: adminUid,
       createdAt: serverTimestamp(),
@@ -412,6 +523,7 @@ export async function adminDisablePassKey(
     return { downgradedUser: false, targetEmail: null, activeNewerKey: false };
   }
 
+  const passType = resolvePassKeyType(passKey);
   const userRef = doc(db, 'users', passKey.usedByUid);
   let userExists = false;
   let userEmail: string | null = passKey.usedByEmail;
@@ -423,8 +535,11 @@ export async function adminDisablePassKey(
       userExists = true;
       const data = userSnap.data() as UserProfile;
       userEmail = data.email || passKey.usedByEmail;
-      // Preserve Pro if the user already upgraded using a newer pass-key
-      isUsingThisKey = !data.lastPassKeyCode || data.lastPassKeyCode === passKey.code;
+      if (passType === 'video') {
+        isUsingThisKey = !data.lastVideoPassKeyCode || data.lastVideoPassKeyCode === passKey.code;
+      } else {
+        isUsingThisKey = !data.lastPassKeyCode || data.lastPassKeyCode === passKey.code;
+      }
     }
   } catch (err) {
     handleFirestoreError(err, OperationType.GET, `users/${passKey.usedByUid}`);
@@ -434,11 +549,19 @@ export async function adminDisablePassKey(
   batch.update(keyRef, { status: 'revoked' });
   const shouldDowngrade = userExists && isUsingThisKey;
   if (shouldDowngrade) {
-    batch.update(userRef, {
-      plan: 'free',
-      proExpiresAt: null,
-      updatedAt: serverTimestamp(),
-    });
+    if (passType === 'video') {
+      batch.update(userRef, {
+        videoPlan: 'free',
+        videoExpiresAt: null,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.update(userRef, {
+        plan: 'free',
+        proExpiresAt: null,
+        updatedAt: serverTimestamp(),
+      });
+    }
   }
 
   try {
@@ -470,6 +593,7 @@ export async function adminRestoreUsedPassKey(
     return;
   }
 
+  const passType = resolvePassKeyType(passKey);
   const userRef = doc(db, 'users', passKey.usedByUid);
   let userExists = false;
   try {
@@ -483,11 +607,19 @@ export async function adminRestoreUsedPassKey(
   batch.update(keyRef, { status: 'used' });
   if (userExists) {
     const expiresAt = Timestamp.fromMillis(Date.now() + days * 24 * 60 * 60 * 1000);
-    batch.update(userRef, {
-      plan: 'pro',
-      proExpiresAt: expiresAt,
-      updatedAt: serverTimestamp(),
-    });
+    if (passType === 'video') {
+      batch.update(userRef, {
+        videoPlan: 'pro',
+        videoExpiresAt: expiresAt,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.update(userRef, {
+        plan: 'pro',
+        proExpiresAt: expiresAt,
+        updatedAt: serverTimestamp(),
+      });
+    }
   }
 
   try {
@@ -542,6 +674,35 @@ export async function adminRevokeUserPro(uid: string): Promise<void> {
     await updateDoc(doc(db, 'users', uid), {
       plan: 'free',
       proExpiresAt: null,
+      updatedAt: serverTimestamp(),
+    });
+    await invalidateServerProCache(uid);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function adminGrantUserVideoPro(uid: string, days = PRO_VIDEO_DEFAULT_DAYS): Promise<void> {
+  const path = `users/${uid}`;
+  const expiresAt = Timestamp.fromMillis(Date.now() + days * 24 * 60 * 60 * 1000);
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      videoPlan: 'pro',
+      videoExpiresAt: expiresAt,
+      updatedAt: serverTimestamp(),
+    });
+    await invalidateServerProCache(uid);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function adminRevokeUserVideoPro(uid: string): Promise<void> {
+  const path = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      videoPlan: 'free',
+      videoExpiresAt: null,
       updatedAt: serverTimestamp(),
     });
     await invalidateServerProCache(uid);

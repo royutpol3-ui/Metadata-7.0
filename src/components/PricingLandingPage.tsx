@@ -2,6 +2,7 @@ import {
   ArrowRight,
   Check,
   HelpCircle,
+  MessageCircle,
   Moon,
   Sun,
   X,
@@ -13,6 +14,11 @@ import {
   PRO_SIX_MONTH_PRICE_BDT,
   type PaymentSettings,
 } from '../services/accountService';
+import {
+  buildWhatsAppHelpUrl,
+  resolveVideoDurationDays,
+  resolveVideoPriceBdt,
+} from '../utils/paymentPricing';
 import { DAILY_FREE_LIMIT, MONTHLY_FREE_VIDEO_LIMIT } from '../services/firebase';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -155,6 +161,8 @@ export function PricingLandingPage({
   }, [helpOpen]);
 
   const baseProBdt = Math.max(10, Number(paymentSettings.priceBdt) || 99);
+  const baseVideoProBdt = Math.max(10, resolveVideoPriceBdt(paymentSettings));
+  const videoProDays = resolveVideoDurationDays(paymentSettings);
   const proPrice = formatPlanPrice(
     baseProBdt,
     1,
@@ -162,7 +170,12 @@ export function PricingLandingPage({
     region,
     cycle === '6m' && region === 'BD' ? PRO_SIX_MONTH_PRICE_BDT : undefined
   );
-  const superProPrice = formatPlanPrice(290, 3, cycle, region);
+  const superProPrice = formatPlanPrice(
+    baseVideoProBdt,
+    Math.max(1, Number((baseVideoProBdt / 100).toFixed(1))),
+    cycle,
+    region
+  );
 
   const handleToggleRegion = () => {
     setRegion((prev) => (prev === 'BD' ? 'GLOBAL' : 'BD'));
@@ -268,13 +281,13 @@ export function PricingLandingPage({
             <h1 className="mt-2.5 font-display font-bold tracking-tight text-ink leading-[1.06] text-[clamp(2.1rem,4.2vw,3.4rem)] text-balance">
               One plan for metadata.{' '}
               <span className="italic font-semibold text-violet-600 dark:text-violet-400">
-                Super Pro
+                Video Pro
               </span>{' '}
-              for everything.
+              for 4K motion.
             </h1>
             <p className="mt-3 text-[14.5px] sm:text-[15.5px] text-ink-muted max-w-xl mx-auto leading-relaxed">
               Free gives you {DAILY_FREE_LIMIT} daily AI tasks and {MONTHLY_FREE_VIDEO_LIMIT} monthly 4K videos.
-              Pro unlocks unlimited metadata. Super Pro adds unlimited 4K motion video generation.
+              Pro and Video Pro are separate subscriptions — buy only what you need, or both with separate payments.
             </p>
 
             {/* Sign-in Error Feedback */}
@@ -423,25 +436,27 @@ export function PricingLandingPage({
             <article className="rounded-3xl p-5 sm:p-6 flex flex-col justify-between bg-gradient-to-br from-indigo-600 via-violet-600 to-sky-600 text-white shadow-sm">
               <div>
                 <p className="text-[11px] font-semibold tracking-[0.12em] uppercase text-amber-200">
-                  Metadata + Motion Studio
+                  Motion Studio Only
                 </p>
-                <h2 className="mt-2 text-xl font-bold text-white">Super Pro</h2>
+                <h2 className="mt-2 text-xl font-bold text-white">Video Pro Only</h2>
                 <div className="mt-1.5 flex items-baseline gap-1.5 tabular-nums">
                   <span className="text-4xl font-bold tracking-tight text-white">
                     {superProPrice.amount}
                   </span>
-                  <span className="text-xs font-medium text-white/85">{superProPrice.unit}</span>
+                  <span className="text-xs font-medium text-white/85">
+                    {cycle === '1m' ? `/ ${videoProDays} Days` : superProPrice.unit}
+                  </span>
                 </div>
                 <p className="mt-1 text-xs text-white/85 min-h-[16px]">
-                  {superProPrice.note ?? 'সব টুল ও 4K ভিডিও এক প্ল্যানে'}
+                  {superProPrice.note ?? 'আলাদা ভিডিও সাবস্ক্রিপশন (মেটাডেটার জন্য আলাদা পেমেন্ট)'}
                 </p>
 
                 <ul className="mt-4 space-y-2 text-[13px] leading-snug text-white/95">
                   {[
-                    'আনলিমিটেড AI মেটাডেটা ও কিওয়ার্ড',
                     'আনলিমিটেড 4K Motion Studio ভিডিও',
-                    'Embed Metadata & Offline SEO',
-                    'Adobe Live Tracker ও ইমেজ ডাউনলোড',
+                    'ইমেজ ও প্রম্পট থেকে সিমলেস লুপ MP4',
+                    'নিচে লেয়ার এডিটর ও স্টক-সেফ ইউনিকনেস',
+                    `মেটাডেটা দৈনিক ${DAILY_FREE_LIMIT}টি ফ্রি (প্রো নিলে আলাদা)`,
                     'কোনো API Key ঝামেলা নেই',
                   ].map((line) => (
                     <li key={line} className="flex items-start gap-2.5">
@@ -458,7 +473,7 @@ export function PricingLandingPage({
                 disabled={signingIn}
                 className="mt-5 w-full h-11 rounded-xl bg-white hover:bg-indigo-50 text-indigo-700 text-sm font-bold transition-colors cursor-pointer disabled:opacity-60"
               >
-                Buy Super Pro
+                Buy Video Pro
               </button>
             </article>
           </div>
@@ -576,6 +591,18 @@ export function PricingLandingPage({
               <p className="text-[11.5px] text-ink-muted leading-relaxed">
                 {paymentSettings.contactNote}
               </p>
+            )}
+
+            {buildWhatsAppHelpUrl(paymentSettings) && (
+              <a
+                href={buildWhatsAppHelpUrl(paymentSettings)!}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full h-10 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+              >
+                <MessageCircle className="w-4 h-4" aria-hidden="true" />
+                সরাসরি WhatsApp-এ মেসেজ দিন
+              </a>
             )}
 
             <button

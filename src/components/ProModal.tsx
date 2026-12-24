@@ -1,16 +1,23 @@
 import { useEffect, useState } from 'react';
-import { Check, Copy, Crown, KeyRound, ShieldCheck, X } from 'lucide-react';
+import { Check, Copy, Crown, KeyRound, MessageCircle, ShieldCheck, X } from 'lucide-react';
 import {
   getEffectiveUsedToday,
   getEffectiveUsedVideosThisMonth,
   getRemainingProDays,
+  getRemainingVideoProDays,
   isProCurrentlyActive,
+  isVideoProCurrentlyActive,
   PaymentSettings,
   PRO_SIX_MONTH_DAYS,
   PRO_SIX_MONTH_PRICE_BDT,
   UserProfile,
 } from '../services/accountService';
 import { DAILY_FREE_LIMIT, MONTHLY_FREE_VIDEO_LIMIT } from '../services/firebase';
+import {
+  buildWhatsAppHelpUrl,
+  resolveVideoDurationDays,
+  resolveVideoPriceBdt,
+} from '../utils/paymentPricing';
 import { copyTextToClipboard } from '../utils/csvExporter';
 
 interface ProModalProps {
@@ -19,7 +26,7 @@ interface ProModalProps {
   profile: UserProfile | null;
   isAdmin: boolean;
   paymentSettings: PaymentSettings;
-  initialPlan?: '1m' | '6m';
+  initialPlan?: '1m' | '6m' | 'video';
   onRedeemKey: (code: string) => Promise<void>;
   onOpenAdmin?: () => void;
   onOpenPricing?: () => void;
@@ -38,7 +45,7 @@ export function ProModal({
   onOpenPricing,
   onCopyFeedback,
 }: ProModalProps) {
-  const [selectedPlan, setSelectedPlan] = useState<'1m' | '6m'>(initialPlan);
+  const [selectedPlan, setSelectedPlan] = useState<'1m' | '6m' | 'video'>(initialPlan);
   const [passKey, setPassKey] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -63,15 +70,38 @@ export function ProModal({
 
   const oneMonthPrice = Number(paymentSettings.priceBdt) || 99;
   const oneMonthDays = Number(paymentSettings.durationDays) || 30;
+  const videoPrice = resolveVideoPriceBdt(paymentSettings);
+  const videoDays = resolveVideoDurationDays(paymentSettings);
   const sixMonthSavings = Math.max(0, oneMonthPrice * 6 - PRO_SIX_MONTH_PRICE_BDT);
-  const activePlanPrice = selectedPlan === '6m' ? PRO_SIX_MONTH_PRICE_BDT : oneMonthPrice;
-  const activePlanDays = selectedPlan === '6m' ? PRO_SIX_MONTH_DAYS : oneMonthDays;
-  const activePlanLabel = selectedPlan === '6m' ? '৬ মাস' : '১ মাস';
+  const activePlanPrice =
+    selectedPlan === '6m'
+      ? PRO_SIX_MONTH_PRICE_BDT
+      : selectedPlan === 'video'
+        ? videoPrice
+        : oneMonthPrice;
+  const activePlanDays =
+    selectedPlan === '6m'
+      ? PRO_SIX_MONTH_DAYS
+      : selectedPlan === 'video'
+        ? videoDays
+        : oneMonthDays;
+  const activePlanLabel =
+    selectedPlan === '6m'
+      ? '৬ মাস প্রো'
+      : selectedPlan === 'video'
+        ? 'ভিডিও প্রো (4K সহ)'
+        : '১ মাস প্রো';
 
   const proActive = isProCurrentlyActive(profile, isAdmin);
+  const videoProActive = isVideoProCurrentlyActive(profile, isAdmin);
   const remainingDays = getRemainingProDays(profile);
+  const remainingVideoDays = getRemainingVideoProDays(profile);
   const usedToday = getEffectiveUsedToday(profile);
   const usedVideosThisMonth = getEffectiveUsedVideosThisMonth(profile);
+  const whatsappUrl = buildWhatsAppHelpUrl(
+    paymentSettings,
+    `হ্যালো! Roy Metadata Pro (${activePlanLabel} — ${activePlanPrice}৳) নিয়ে সাহায্য দরকার। ইমেইল: ${profile?.email || ''}`
+  );
 
   const handleCopy = async (label: string, value: string) => {
     if (!value) return;
@@ -88,7 +118,7 @@ export function ProModal({
     setError(null);
     const cleaned = passKey.trim().toUpperCase();
     if (!cleaned) {
-      setError('অনুগ্রহ করে আপনার ১ মাস বা ৬ মাসের পাস-কি লিখুন।');
+      setError('অনুগ্রহ করে আপনার প্রো বা ভিডিও প্রো পাস-কি লিখুন।');
       return;
     }
     setSubmitting(true);
@@ -121,10 +151,12 @@ export function ProModal({
             </div>
             <div>
               <h2 id="pro-modal-title" className="text-base font-bold text-ink">
-                প্রো মোড অ্যাক্টিভেশন ({activePlanPrice}৳ / {activePlanDays} দিন)
+                {selectedPlan === 'video' ? 'ভিডিও প্রো' : 'প্রো মোড'} অ্যাক্টিভেশন ({activePlanPrice}৳ / {activePlanDays} দিন)
               </h2>
               <p className="text-[11px] text-ink-muted">
-                আনলিমিটেড AI মেটাডেটা + প্রম্পট + কোনো API ঝামেলা নেই
+                {selectedPlan === 'video'
+                  ? 'আনলিমিটেড মেটাডেটা + আনলিমিটেড 4K Motion Studio ভিডিও'
+                  : 'আনলিমিটেড AI মেটাডেটা + প্রম্পট + কোনো API ঝামেলা নেই'}
               </p>
             </div>
           </div>
@@ -138,8 +170,24 @@ export function ProModal({
           </button>
         </div>
 
-        {/* Account Status */}
+        {/* Account Status + Direct WhatsApp Help right beside Pro Info */}
         <div className="rounded-xl border border-line bg-surface-subtle p-3.5 space-y-2 text-xs">
+          <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-line/70">
+            <span className="font-bold text-ink">আপনার প্রো ইনফো</span>
+            {whatsappUrl ? (
+              <a
+                href={whatsappUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold whitespace-nowrap transition-colors"
+              >
+                <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                WhatsApp হেল্প
+              </a>
+            ) : (
+              <span className="text-[10.5px] text-ink-muted">সাপোর্ট নম্বর সেট হয়নি</span>
+            )}
+          </div>
           <div className="flex justify-between gap-2">
             <span className="text-ink-muted">ইমেইল:</span>
             <span className="font-mono text-ink truncate max-w-[220px]">
@@ -147,7 +195,7 @@ export function ProModal({
             </span>
           </div>
           <div className="flex justify-between gap-2">
-            <span className="text-ink-muted">বর্তমান প্ল্যান:</span>
+            <span className="text-ink-muted">মেটাডেটা প্রো (99৳):</span>
             <span
               className={`font-bold ${
                 isAdmin
@@ -158,29 +206,43 @@ export function ProModal({
               }`}
             >
               {isAdmin
-                ? 'অ্যাডমিন / ওনার (আনলিমিটেড)'
+                ? 'অ্যাডমিন (আনলিমিটেড)'
                 : proActive
-                  ? `প্রো মোড (${remainingDays} দিন বাকি)`
-                  : `ফ্রি (দিনে ${DAILY_FREE_LIMIT}টি কাজ · মাসে ${MONTHLY_FREE_VIDEO_LIMIT}টি ভিডিও)`}
+                  ? `চালু (${remainingDays} দিন বাকি)`
+                  : `ফ্রি (${usedToday}/${DAILY_FREE_LIMIT} আজকে)`}
             </span>
           </div>
           <div className="flex justify-between gap-2">
-            <span className="text-ink-muted">আজকের AI কাজ:</span>
-            <span className="font-mono font-semibold text-ink tabular-nums">
-              {proActive ? 'Unlimited' : `${usedToday} / ${DAILY_FREE_LIMIT}`}
-            </span>
-          </div>
-          <div className="flex justify-between gap-2">
-            <span className="text-ink-muted">এই মাসের ভিডিও:</span>
-            <span className="font-mono font-semibold text-ink tabular-nums">
-              {proActive ? 'Unlimited' : `${usedVideosThisMonth} / ${MONTHLY_FREE_VIDEO_LIMIT}`}
+            <span className="text-ink-muted">ভিডিও প্রো (4K):</span>
+            <span
+              className={`font-bold ${
+                isAdmin
+                  ? 'text-accent-text'
+                  : videoProActive
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-amber-600 dark:text-amber-400'
+              }`}
+            >
+              {isAdmin
+                ? 'অ্যাডমিন (আনলিমিটেড)'
+                : videoProActive
+                  ? `চালু (${remainingVideoDays} দিন বাকি)`
+                  : `ফ্রি (${usedVideosThisMonth}/${MONTHLY_FREE_VIDEO_LIMIT} এই মাসে)`}
             </span>
           </div>
           {!isAdmin && profile?.proExpiresAt && (
             <div className="flex justify-between gap-2">
-              <span className="text-ink-muted">মেয়াদ শেষ:</span>
+              <span className="text-ink-muted">মেটাডেটা মেয়াদ শেষ:</span>
               <span className="font-mono text-ink">
                 {profile.proExpiresAt.toDate().toLocaleDateString('bn-BD')}
+              </span>
+            </div>
+          )}
+          {!isAdmin && profile?.videoExpiresAt && (
+            <div className="flex justify-between gap-2">
+              <span className="text-ink-muted">ভিডিও মেয়াদ শেষ:</span>
+              <span className="font-mono text-ink">
+                {profile.videoExpiresAt.toDate().toLocaleDateString('bn-BD')}
               </span>
             </div>
           )}
@@ -203,7 +265,7 @@ export function ProModal({
             >
               <div className="text-[11px] font-semibold text-ink-muted">১ মাস ({oneMonthDays} দিন)</div>
               <div className="mt-1 text-lg font-bold text-ink tabular-nums">{oneMonthPrice}৳</div>
-              <div className="text-[10px] text-ink-muted mt-0.5">মাসিক পাস-কি</div>
+              <div className="text-[10px] text-ink-muted mt-0.5">মেটাডেটা · ভিডিও {MONTHLY_FREE_VIDEO_LIMIT}টি/মাস</div>
             </button>
             <button
               type="button"
@@ -228,10 +290,43 @@ export function ProModal({
                 {PRO_SIX_MONTH_PRICE_BDT}৳
               </div>
               <div className="text-[10px] text-ink-muted mt-0.5 tabular-nums">
-                ~{Math.round(PRO_SIX_MONTH_PRICE_BDT / 6)}৳ / মাস
+                মেটাডেটা · ভিডিও {MONTHLY_FREE_VIDEO_LIMIT}টি/মাস
               </div>
             </button>
           </div>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={selectedPlan === 'video'}
+            onClick={() => setSelectedPlan('video')}
+            className={`w-full rounded-xl border p-3 text-left transition-all cursor-pointer flex items-center justify-between gap-3 ${
+              selectedPlan === 'video'
+                ? 'border-amber-500 bg-amber-500/14 ring-1 ring-amber-500/50'
+                : 'border-amber-500/35 bg-amber-500/5 hover:border-amber-500/70'
+            }`}
+          >
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-bold text-amber-800 dark:text-amber-300">
+                  শুধু ভিডিও প্রো ({videoDays} দিন)
+                </span>
+              </div>
+              <div className="text-[10.5px] text-ink-muted mt-0.5">
+                শুধু আনলিমিটেড 4K ভিডিও। মেটাডেটা প্রো নিতে হলে আলাদা পেমেন্ট করতে হবে।
+              </div>
+            </div>
+            <div className="text-right shrink-0">
+              <div className="text-lg font-bold text-ink tabular-nums leading-none">
+                {videoPrice}৳
+              </div>
+              <div className="text-[10px] text-amber-700 dark:text-amber-300 font-semibold mt-0.5">
+                আলাদা প্যাক
+              </div>
+            </div>
+          </button>
+          <p className="text-[10.5px] text-ink-muted leading-relaxed">
+            * মেটাডেটা প্রো ({oneMonthPrice}৳) এবং ভিডিও প্রো ({videoPrice}৳) দুটি আলাদা সাবস্ক্রিপশন। শুধু {oneMonthPrice}৳ প্যাক নিলে মাসে {MONTHLY_FREE_VIDEO_LIMIT}টির বেশি ভিডিও হবে না; দুটিই আনলিমিটেড চাইলে আলাদা আলাদা পেমেন্ট করে ২টি পাস-কি নিতে হবে।
+          </p>
         </div>
 
         {/* Payment Methods */}
@@ -305,7 +400,7 @@ export function ProModal({
             <p className="text-[11px] text-rose-600 dark:text-rose-400 leading-relaxed">{error}</p>
           )}
           <p className="text-[10px] text-ink-muted">
-            প্রতিটি পাস-কি একবারই ব্যবহারযোগ্য। ১ মাস ({oneMonthDays} দিন) বা ৬ মাস ({PRO_SIX_MONTH_DAYS} দিন) — যে পাস-কি দেবেন, সেই মেয়াদেই আনলিমিটেড চালু হবে।
+            প্রতিটি পাস-কি একবারই ব্যবহারযোগ্য। ১ মাস ({oneMonthDays} দিন), ৬ মাস ({PRO_SIX_MONTH_DAYS} দিন) বা ভিডিও প্রো ({videoDays} দিন / {videoPrice}৳) — যে পাস-কি দেবেন, সেই মেয়াদেই চালু হবে।
           </p>
         </form>
 

@@ -90,6 +90,7 @@ interface MotionStudioTabProps {
   isUnlimited?: boolean;
   onQuotaUpdate: (quota: QuotaUpdate) => void;
   onQuotaExceeded: (message: string) => void;
+  onConsumeLocalVideo?: () => Promise<boolean>;
   onToast: (message: string, tone?: 'info' | 'success' | 'error') => void;
 }
 
@@ -139,6 +140,17 @@ function createCryptoNonce(): number {
   return Math.floor(Math.random() * 899_000_000) + 1000;
 }
 
+function normalizeClientImageMime(file: File): string {
+  const raw = (file.type || '').toLowerCase().split(';')[0].trim();
+  if (raw === 'image/jpg' || raw === 'image/jpeg') return 'image/jpeg';
+  if (raw === 'image/png') return 'image/png';
+  if (raw === 'image/webp') return 'image/webp';
+  const ext = file.name.toLowerCase().split('.').pop() || '';
+  if (ext === 'png') return 'image/png';
+  if (ext === 'webp') return 'image/webp';
+  return 'image/jpeg';
+}
+
 function fileToBase64(file: File): Promise<{ base64: string; mimeType: string; dataUrl: string }> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -146,11 +158,38 @@ function fileToBase64(file: File): Promise<{ base64: string; mimeType: string; d
       const dataUrl = String(reader.result || '');
       const comma = dataUrl.indexOf(',');
       const base64 = comma >= 0 ? dataUrl.slice(comma + 1) : '';
-      resolve({ base64, mimeType: file.type || 'image/jpeg', dataUrl });
+      resolve({ base64, mimeType: normalizeClientImageMime(file), dataUrl });
     };
     reader.onerror = () => reject(new Error('ইমেজ পড়া যায়নি।'));
     reader.readAsDataURL(file);
   });
+}
+
+function compressImageForMotionApi(
+  img: HTMLImageElement,
+  fallback: { base64: string; mimeType: string }
+): { base64: string; mimeType: string } {
+  try {
+    const maxDim = 1024;
+    const natW = img.naturalWidth || 1024;
+    const natH = img.naturalHeight || 1024;
+    const scale = Math.min(1, maxDim / Math.max(natW, natH));
+    const w = Math.max(64, Math.round(natW * scale));
+    const h = Math.max(64, Math.round(natH * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return fallback;
+    ctx.drawImage(img, 0, 0, w, h);
+    const compressedUrl = canvas.toDataURL('image/jpeg', 0.84);
+    const comma = compressedUrl.indexOf(',');
+    if (comma < 0) return fallback;
+    const base64 = compressedUrl.slice(comma + 1);
+    return base64.length > 50 ? { base64, mimeType: 'image/jpeg' } : fallback;
+  } catch {
+    return fallback;
+  }
 }
 
 function loadHtmlImage(src: string): Promise<HTMLImageElement> {
@@ -170,6 +209,7 @@ export function MotionStudioTab({
   isUnlimited = false,
   onQuotaUpdate,
   onQuotaExceeded,
+  onConsumeLocalVideo,
   onToast,
 }: MotionStudioTabProps) {
   const [batchMode, setBatchMode] = useState<'single' | 'bulk'>('single');
@@ -400,18 +440,26 @@ export function MotionStudioTab({
 
   const handleImageFile = useCallback(
     async (file: File) => {
-      if (!/^image\/(png|jpe?g|webp)$/i.test(file.type)) {
+      const extOk = /\.(png|jpe?g|webp)$/i.test(file.name || '');
+      const mimeOk = /^image\/(png|jpe?g|webp)$/i.test(file.type || '');
+      if (!mimeOk && !extOk) {
         onToast('শুধু PNG, JPG অথবা WebP ইমেজ আপলোড করুন।', 'error');
         return;
       }
-      if (file.size > 10 * 1024 * 1024) {
-        onToast('ইমেজটি ১০ MB-এর কম হতে হবে।', 'error');
+      if (file.size > 15 * 1024 * 1024) {
+        onToast('ইমেজটি ১৫ MB-এর কম হতে হবে।', 'error');
         return;
       }
       try {
-        const { base64, mimeType, dataUrl } = await fileToBase64(file);
-        const img = await loadHtmlImage(dataUrl);
-        setRefFileInfo({ name: file.name, mimeType, base64, dataUrl });
+        const raw = await fileToBase64(file);
+        const img = await loadHtmlImage(raw.dataUrl);
+        const apiImage = compressImageForMotionApi(img, raw);
+        setRefFileInfo({
+          name: file.name,
+          mimeType: apiImage.mimeType,
+          base64: apiImage.base64,
+          dataUrl: raw.dataUrl,
+        });
         setRefHtmlImage(img);
         setMode('image');
         setErrorMsg(null);
@@ -557,6 +605,12 @@ export function MotionStudioTab({
 
   const handleGenerate = async () => {
     setErrorMsg(null);
+    if (!isUnlimited && remainingFreeVideos !== undefined && remainingFreeVideos <= 0) {
+      const msg = `এই মাসের ${monthlyFreeVideoLimit}টি ভিডিও লিমিট শেষ হয়ে গেছে! আনলিমিটেড ভিডিও বানাতে আলাদা ভিডিও প্রো সাবস্ক্রিপশন নিন।`;
+      setErrorMsg(msg);
+      onQuotaExceeded(msg);
+      return;
+    }
     if (mode === 'image' && !refFileInfo) {
       setErrorMsg('প্রথমে একটি রেফারেন্স ইমেজ আপলোড বা Ctrl+V করে পেস্ট করুন।');
       return;
@@ -685,17 +739,26 @@ export function MotionStudioTab({
           scene = result.scene;
           if (result.quota) onQuotaUpdate(result.quota);
         } catch (aiErr) {
-          if (
-            aiErr instanceof MotionApiError &&
-            (aiErr.code === 'API_KEY_INVALID' ||
-              aiErr.code === 'SERVER_KEY_MISSING' ||
-              aiErr.status === 404)
-          ) {
-            scene = await buildFallbackScene(prompt.trim(), nonce, avoidArchetypes);
-            usedLocalFallback = true;
-          } else {
+          if (aiErr instanceof QuotaExceededError) {
             throw aiErr;
           }
+          if (
+            aiErr instanceof MotionApiError &&
+            aiErr.code === 'EMPTY_PROMPT'
+          ) {
+            throw aiErr;
+          }
+          // Seamlessly fall back to built-in 4K local motion engine (no scary API Key / INVALID_IMAGE error!)
+          if (!isUnlimited && onConsumeLocalVideo) {
+            const ok = await onConsumeLocalVideo();
+            if (!ok) {
+              throw new QuotaExceededError(
+                `এই মাসের ${monthlyFreeVideoLimit}টি ভিডিও লিমিট শেষ হয়ে গেছে! আনলিমিটেড ভিডিও বানাতে আলাদা ভিডিও প্রো সাবস্ক্রিপশন নিন।`
+              );
+            }
+          }
+          scene = await buildFallbackScene(prompt.trim(), nonce, avoidArchetypes);
+          usedLocalFallback = true;
         }
         const useRefImg = mode === 'image' && visualMatch === 'exact' ? refHtmlImage : null;
         const effectiveVm: MotionVisualMatch = mode === 'image' ? visualMatch : 'remix';
@@ -740,6 +803,12 @@ export function MotionStudioTab({
           setErrorMsg('অন্তত ১টি প্রম্পট লিখুন।');
           return;
         }
+        if (!isUnlimited && remainingFreeVideos !== undefined && tasks.length > remainingFreeVideos) {
+          const msg = `এই মাসে আর মাত্র ${remainingFreeVideos}টি ভিডিও বাকি আছে। একসাথে ${tasks.length}টি ভিডিও বানাতে আলাদা ভিডিও প্রো সাবস্ক্রিপশন নিন।`;
+          setErrorMsg(msg);
+          onQuotaExceeded(msg);
+          return;
+        }
 
         let lastScene: MotionScene | null = null;
         let lastDraftId: string | null = null;
@@ -753,6 +822,14 @@ export function MotionStudioTab({
           setGeneratingLabel(`বাল্ক জেনারেশন চলছে (${i + 1}/${tasks.length})...`);
           let scene: MotionScene;
           if (usedLocalFallback) {
+            if (!isUnlimited && onConsumeLocalVideo) {
+              const ok = await onConsumeLocalVideo();
+              if (!ok) {
+                throw new QuotaExceededError(
+                  `এই মাসের ${monthlyFreeVideoLimit}টি ভিডিও লিমিট শেষ হয়ে গেছে! আনলিমিটেড ভিডিও বানাতে আলাদা ভিডিও প্রো সাবস্ক্রিপশন নিন।`
+                );
+              }
+            }
             scene = await buildFallbackScene(tasks[i].prompt, nonce, batchAvoid.slice(-8));
           } else {
             try {
@@ -776,17 +853,22 @@ export function MotionStudioTab({
               scene = result.scene;
               if (result.quota) onQuotaUpdate(result.quota);
             } catch (aiErr) {
-              if (
-                aiErr instanceof MotionApiError &&
-                (aiErr.code === 'API_KEY_INVALID' ||
-                  aiErr.code === 'SERVER_KEY_MISSING' ||
-                  aiErr.status === 404)
-              ) {
-                usedLocalFallback = true;
-                scene = await buildFallbackScene(tasks[i].prompt, nonce, batchAvoid.slice(-8));
-              } else {
+              if (aiErr instanceof QuotaExceededError) {
                 throw aiErr;
               }
+              if (aiErr instanceof MotionApiError && aiErr.code === 'EMPTY_PROMPT') {
+                throw aiErr;
+              }
+              if (!isUnlimited && onConsumeLocalVideo) {
+                const ok = await onConsumeLocalVideo();
+                if (!ok) {
+                  throw new QuotaExceededError(
+                    `এই মাসের ${monthlyFreeVideoLimit}টি ভিডিও লিমিট শেষ হয়ে গেছে! আনলিমিটেড ভিডিও বানাতে আলাদা ভিডিও প্রো সাবস্ক্রিপশন নিন।`
+                  );
+                }
+              }
+              usedLocalFallback = true;
+              scene = await buildFallbackScene(tasks[i].prompt, nonce, batchAvoid.slice(-8));
             }
           }
           const effectiveVm: MotionVisualMatch = mode === 'image' ? visualMatch : 'remix';
@@ -1522,11 +1604,6 @@ export function MotionStudioTab({
             {errorMsg && (
               <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-800 dark:text-rose-200">
                 {errorMsg}
-                {!hasOwnGeminiKey && (
-                  <p className="mt-1.5 font-semibold">
-                    সমাধান: উপরের হেডারে থাকা <span className="underline">API Key</span> বাটনে ক্লিক করে নিজের ফ্রি Gemini API Key দিন।
-                  </p>
-                )}
               </div>
             )}
 

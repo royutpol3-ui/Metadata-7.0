@@ -49,6 +49,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'uid', 'email', 'displayName', 'plan', 'proExpiresAt',
+          'videoPlan', 'videoExpiresAt', 'lastVideoPassKeyCode',
           'dailyUsageDate', 'dailyUsageCount', 'lastUsageResetAt',
           'monthlyVideoMonth', 'monthlyVideoCount', 'lastVideoResetAt',
           'totalJobsCompleted', 'lastPassKeyCode', 'createdAt', 'updatedAt'
@@ -58,6 +59,11 @@ service cloud.firestore {
         && data.displayName is string && data.displayName.size() <= 120
         && (data.plan == 'free' || data.plan == 'pro')
         && (data.proExpiresAt == null || data.proExpiresAt is timestamp)
+        && (!('videoPlan' in data) || data.videoPlan == 'free' || data.videoPlan == 'pro')
+        && (!('videoExpiresAt' in data) || data.videoExpiresAt == null || data.videoExpiresAt is timestamp)
+        && (!('lastVideoPassKeyCode' in data)
+          || data.lastVideoPassKeyCode == null
+          || (data.lastVideoPassKeyCode is string && isValidPassKeyCode(data.lastVideoPassKeyCode)))
         && data.dailyUsageDate is string && data.dailyUsageDate.size() == 10
         && data.dailyUsageDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
         && data.dailyUsageCount is int && data.dailyUsageCount >= 0 && data.dailyUsageCount <= 10000
@@ -81,13 +87,14 @@ service cloud.firestore {
           'createdByUid', 'createdAt', 'usedByUid', 'usedByEmail', 'usedAt'
         ])
         && data.keys().hasOnly([
-          'code', 'durationDays', 'priceBdt', 'status', 'note',
+          'code', 'durationDays', 'priceBdt', 'status', 'passType', 'note',
           'createdByUid', 'createdAt', 'usedByUid', 'usedByEmail', 'usedAt'
         ])
         && isValidPassKeyCode(data.code)
         && data.durationDays is int && data.durationDays >= 1 && data.durationDays <= 365
         && data.priceBdt is int && data.priceBdt >= 0 && data.priceBdt <= 100000
         && (data.status == 'active' || data.status == 'used' || data.status == 'revoked')
+        && (!('passType' in data) || data.passType == 'metadata' || data.passType == 'video')
         && data.note is string && data.note.size() <= 200
         && isValidId(data.createdByUid)
         && data.createdAt is timestamp
@@ -103,14 +110,21 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'bkashNumber', 'nagadNumber', 'rocketNumber',
-          'priceBdt', 'durationDays', 'contactNote', 'updatedAt'
+          'priceBdt', 'durationDays', 'videoPriceBdt', 'videoDurationDays',
+          'contactNote', 'whatsappNumber', 'updatedAt'
         ])
         && data.bkashNumber is string && data.bkashNumber.size() <= 40
         && data.nagadNumber is string && data.nagadNumber.size() <= 40
         && data.rocketNumber is string && data.rocketNumber.size() <= 40
         && data.priceBdt is int && data.priceBdt >= 0 && data.priceBdt <= 100000
         && data.durationDays is int && data.durationDays >= 1 && data.durationDays <= 365
+        && (!('videoPriceBdt' in data)
+          || (data.videoPriceBdt is int && data.videoPriceBdt >= 0 && data.videoPriceBdt <= 100000))
+        && (!('videoDurationDays' in data)
+          || (data.videoDurationDays is int && data.videoDurationDays >= 1 && data.videoDurationDays <= 365))
         && data.contactNote is string && data.contactNote.size() <= 300
+        && (!('whatsappNumber' in data)
+          || (data.whatsappNumber is string && data.whatsappNumber.size() <= 40))
         && data.updatedAt is timestamp;
     }
 
@@ -168,6 +182,9 @@ service cloud.firestore {
         && incoming().email == request.auth.token.email.lower()
         && incoming().plan == 'free'
         && incoming().proExpiresAt == null
+        && (!('videoPlan' in incoming()) || incoming().videoPlan == 'free')
+        && (!('videoExpiresAt' in incoming()) || incoming().videoExpiresAt == null)
+        && (!('lastVideoPassKeyCode' in incoming()) || incoming().lastVideoPassKeyCode == null)
         && incoming().dailyUsageCount == 0
         && incoming().lastUsageResetAt == request.time
         && (!('monthlyVideoCount' in incoming()) || incoming().monthlyVideoCount == 0)
@@ -185,9 +202,10 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Tier 1: Admin can grant/extend/reset Pro or usage (daily + monthly video)
+          // Tier 1: Admin can grant/extend/reset Metadata Pro, Video Pro, or usage counters independently
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-            'plan', 'proExpiresAt', 'dailyUsageCount', 'dailyUsageDate',
+            'plan', 'proExpiresAt', 'videoPlan', 'videoExpiresAt',
+            'dailyUsageCount', 'dailyUsageDate',
             'lastUsageResetAt', 'monthlyVideoMonth', 'monthlyVideoCount',
             'lastVideoResetAt', 'displayName', 'updatedAt'
           ]))
@@ -235,14 +253,21 @@ service cloud.firestore {
                 && incoming().lastVideoResetAt == request.time
                 && incoming().monthlyVideoCount == 1)
             ))
-          // Action: Active Pro user records 1 completed AI job
+          // Action: Active Metadata Pro OR active Video Pro user records 1 completed AI job
           || (isOwner(userId)
-            && existing().plan == 'pro'
-            && existing().proExpiresAt != null
-            && existing().proExpiresAt > request.time
+            && (
+              (existing().plan == 'pro'
+                && existing().proExpiresAt != null
+                && existing().proExpiresAt > request.time)
+              || (('videoPlan' in existing())
+                && existing().videoPlan == 'pro'
+                && ('videoExpiresAt' in existing())
+                && existing().videoExpiresAt != null
+                && existing().videoExpiresAt > request.time)
+            )
             && incoming().diff(existing()).affectedKeys().hasOnly(['totalJobsCompleted', 'updatedAt'])
             && incoming().totalJobsCompleted == existing().totalJobsCompleted + 1)
-          // Action: Atomic pass-key redemption upgrades user to Pro for key's durationDays (e.g. 30 or 180 days)
+          // Action: Atomic Metadata pass-key redemption (never unlocks Video Pro)
           || (isOwner(userId)
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'plan', 'proExpiresAt', 'lastPassKeyCode', 'updatedAt'
@@ -252,12 +277,35 @@ service cloud.firestore {
             && incoming().lastPassKeyCode is string
             && isValidPassKeyCode(incoming().lastPassKeyCode)
             && get(/databases/$(database)/documents/passKeys/$(incoming().lastPassKeyCode)).data.status == 'active'
+            && (!('passType' in get(/databases/$(database)/documents/passKeys/$(incoming().lastPassKeyCode)).data)
+              || get(/databases/$(database)/documents/passKeys/$(incoming().lastPassKeyCode)).data.passType == 'metadata')
             && isValidProExpiryForKey(
               incoming().proExpiresAt,
               get(/databases/$(database)/documents/passKeys/$(incoming().lastPassKeyCode)).data.durationDays
             )
             && getAfter(/databases/$(database)/documents/passKeys/$(incoming().lastPassKeyCode)).data.status == 'used'
             && getAfter(/databases/$(database)/documents/passKeys/$(incoming().lastPassKeyCode)).data.usedByUid == userId)
+          // Action: Atomic Video pass-key redemption (never unlocks Metadata Pro)
+          || (isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'videoPlan', 'videoExpiresAt', 'lastVideoPassKeyCode', 'updatedAt'
+            ])
+            && ('videoPlan' in incoming())
+            && incoming().videoPlan == 'pro'
+            && ('videoExpiresAt' in incoming())
+            && incoming().videoExpiresAt is timestamp
+            && ('lastVideoPassKeyCode' in incoming())
+            && incoming().lastVideoPassKeyCode is string
+            && isValidPassKeyCode(incoming().lastVideoPassKeyCode)
+            && get(/databases/$(database)/documents/passKeys/$(incoming().lastVideoPassKeyCode)).data.status == 'active'
+            && ('passType' in get(/databases/$(database)/documents/passKeys/$(incoming().lastVideoPassKeyCode)).data)
+            && get(/databases/$(database)/documents/passKeys/$(incoming().lastVideoPassKeyCode)).data.passType == 'video'
+            && isValidProExpiryForKey(
+              incoming().videoExpiresAt,
+              get(/databases/$(database)/documents/passKeys/$(incoming().lastVideoPassKeyCode)).data.durationDays
+            )
+            && getAfter(/databases/$(database)/documents/passKeys/$(incoming().lastVideoPassKeyCode)).data.status == 'used'
+            && getAfter(/databases/$(database)/documents/passKeys/$(incoming().lastVideoPassKeyCode)).data.usedByUid == userId)
         );
 
       allow delete: if isValidId(userId) && isAdmin();
@@ -322,7 +370,7 @@ service cloud.firestore {
         && (
           // Admin can revoke or edit note on keys
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'note']))
-          // Customer atomically redeems an active pass-key once
+          // Customer atomically redeems an active pass-key once (matched to its passType)
           || (existing().status == 'active'
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'usedByUid', 'usedByEmail', 'usedAt'
@@ -332,8 +380,14 @@ service cloud.firestore {
             && request.auth.token.email is string
             && incoming().usedByEmail == request.auth.token.email.lower()
             && incoming().usedAt == request.time
-            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastPassKeyCode == code
-            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.plan == 'pro')
+            && (
+              ((!('passType' in existing()) || existing().passType == 'metadata')
+                && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastPassKeyCode == code
+                && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.plan == 'pro')
+              || (('passType' in existing()) && existing().passType == 'video'
+                && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastVideoPassKeyCode == code
+                && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.videoPlan == 'pro')
+            ))
         );
 
       allow delete: if isValidPassKeyCode(code) && isAdmin();

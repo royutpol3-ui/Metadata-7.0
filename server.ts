@@ -263,6 +263,8 @@ interface FirestoreUserState {
   displayName: string;
   plan: 'free' | 'pro';
   proExpiresAtMs: number | null;
+  videoPlan: 'free' | 'pro';
+  videoExpiresAtMs: number | null;
   dailyUsageDate: string;
   dailyUsageCount: number;
   lastUsageResetAtMs: number;
@@ -294,6 +296,7 @@ interface FirestoreCommitResponse {
 function parseFirestoreUser(doc: FirestoreDocResponse): FirestoreUserState {
   const f = doc.fields ?? {};
   const proRaw = f.proExpiresAt?.timestampValue;
+  const videoProRaw = f.videoExpiresAt?.timestampValue;
   const resetRaw = f.lastUsageResetAt?.timestampValue;
   const videoResetRaw = f.lastVideoResetAt?.timestampValue;
   return {
@@ -302,6 +305,8 @@ function parseFirestoreUser(doc: FirestoreDocResponse): FirestoreUserState {
     displayName: f.displayName?.stringValue ?? '',
     plan: f.plan?.stringValue === 'pro' ? 'pro' : 'free',
     proExpiresAtMs: proRaw ? Date.parse(proRaw) : null,
+    videoPlan: f.videoPlan?.stringValue === 'pro' ? 'pro' : 'free',
+    videoExpiresAtMs: videoProRaw ? Date.parse(videoProRaw) : null,
     dailyUsageDate: f.dailyUsageDate?.stringValue ?? '',
     dailyUsageCount: Number(f.dailyUsageCount?.integerValue ?? '0'),
     lastUsageResetAtMs: resetRaw ? Date.parse(resetRaw) : 0,
@@ -689,23 +694,28 @@ async function enforceQuotaOrReject(
 
   const nowMs = Date.now();
   const cachedPro = activeProCache.get(decoded.uid);
-  if (
-    cachedPro &&
-    cachedPro.expiresAtMs > nowMs &&
-    cachedPro.state.proExpiresAtMs !== null &&
-    cachedPro.state.proExpiresAtMs > nowMs
-  ) {
-    return {
-      allowed: true,
-      usingUserKey: false,
-      isAdmin: false,
-      isProActive: true,
-      shouldResetDay: false,
-      shouldResetMonth: false,
-      todayDhaka,
-      currentMonthDhaka,
-      userDoc: cachedPro.state,
-    };
+  if (cachedPro && cachedPro.expiresAtMs > nowMs) {
+    const cachedMetadataActive =
+      cachedPro.state.plan === 'pro' &&
+      cachedPro.state.proExpiresAtMs !== null &&
+      cachedPro.state.proExpiresAtMs > nowMs;
+    const cachedVideoActive =
+      cachedPro.state.videoPlan === 'pro' &&
+      cachedPro.state.videoExpiresAtMs !== null &&
+      cachedPro.state.videoExpiresAtMs > nowMs;
+    if (quotaKind === 'video' ? cachedVideoActive : cachedMetadataActive) {
+      return {
+        allowed: true,
+        usingUserKey: false,
+        isAdmin: false,
+        isProActive: true,
+        shouldResetDay: false,
+        shouldResetMonth: false,
+        todayDhaka,
+        currentMonthDhaka,
+        userDoc: cachedPro.state,
+      };
+    }
   }
 
   const userDoc = await fetchUserProfileWithToken(decoded.uid, idToken);
@@ -727,16 +737,26 @@ async function enforceQuotaOrReject(
     };
   }
 
-  const proActive =
+  const metadataProActive =
     userDoc.plan === 'pro' &&
     userDoc.proExpiresAtMs !== null &&
     userDoc.proExpiresAtMs > nowMs;
+  const videoProActive =
+    userDoc.videoPlan === 'pro' &&
+    userDoc.videoExpiresAtMs !== null &&
+    userDoc.videoExpiresAtMs > nowMs;
 
-  if (proActive) {
+  if (metadataProActive || videoProActive) {
     activeProCache.set(decoded.uid, {
       expiresAtMs: nowMs + PRO_CACHE_TTL_MS,
       state: userDoc,
     });
+  } else {
+    activeProCache.delete(decoded.uid);
+  }
+
+  const entitledForThisKind = quotaKind === 'video' ? videoProActive : metadataProActive;
+  if (entitledForThisKind) {
     return {
       allowed: true,
       usingUserKey: false,
@@ -749,8 +769,6 @@ async function enforceQuotaOrReject(
       userDoc,
     };
   }
-
-  activeProCache.delete(decoded.uid);
 
   if (quotaKind === 'video') {
     const isMissingMonth = !userDoc.monthlyVideoMonth;
@@ -766,8 +784,9 @@ async function enforceQuotaOrReject(
       res.status(402).json({
         code: 'QUOTA_EXCEEDED',
         quotaType: 'video',
-        message:
-          'এই মাসের ৫টি ফ্রি ভিডিও শেষ হয়ে গেছে! নিজের Google API Key ব্যবহার করুন অথবা প্রো পাস-কি নিন।',
+        message: metadataProActive
+          ? 'আপনার মেটাডেটা প্রো চালু আছে, তবে এই মাসের ৫টি ভিডিও লিমিট শেষ! আনলিমিটেড ভিডিওর জন্য আলাদা ভিডিও প্রো পাস-কি নিন।'
+          : 'এই মাসের ৫টি ফ্রি ভিডিও শেষ হয়ে গেছে! আনলিমিটেড ভিডিও বানাতে আলাদা ভিডিও প্রো পাস-কি নিন অথবা হোয়াটসঅ্যাপে যোগাযোগ করুন।',
         usedThisMonth: effectiveVideoUsed,
         limit: MONTHLY_FREE_VIDEO_LIMIT,
       });
@@ -805,8 +824,9 @@ async function enforceQuotaOrReject(
     res.status(402).json({
       code: 'QUOTA_EXCEEDED',
       quotaType: 'daily',
-      message:
-        'আজকের ১০টি ফ্রি কাজ শেষ হয়ে গেছে! নিজের Google API Key ব্যবহার করুন অথবা প্রো পাস-কি নিন।',
+      message: videoProActive
+        ? 'আপনার ভিডিও প্রো চালু আছে, তবে আজকের ১০টি ফ্রি মেটাডেটা কাজ শেষ! আনলিমিটেড মেটাডেটার জন্য আলাদা প্রো (99৳) পাস-কি নিন।'
+        : 'আজকের ১০টি ফ্রি কাজ শেষ হয়ে গেছে! আনলিমিটেড মেটাডেটার জন্য প্রো পাস-কি নিন অথবা হোয়াটসঅ্যাপে যোগাযোগ করুন।',
       usedToday: effectiveUsed,
       limit: DAILY_FREE_LIMIT,
     });
@@ -929,8 +949,15 @@ async function callGeminiWithRetry<T>(
   throw lastError;
 }
 
-function isAllowedImageMime(mime: string): boolean {
-  return mime === 'image/jpeg' || mime === 'image/png' || mime === 'image/webp';
+function normalizeImageMime(mime: unknown): string {
+  const base = String(mime || '').toLowerCase().split(';')[0].trim();
+  if (base === 'image/jpg') return 'image/jpeg';
+  return base;
+}
+
+function isAllowedImageMime(mime: unknown): boolean {
+  const normalized = normalizeImageMime(mime);
+  return normalized === 'image/jpeg' || normalized === 'image/png' || normalized === 'image/webp';
 }
 
 interface RawAiMeta {
@@ -1795,12 +1822,20 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
     const notes = String(body.notes || '').trim().slice(0, 300);
     const variationHint = String(body.variationHint || '').trim().slice(0, 120);
 
+    let cleanImageBase64 = typeof body.imageBase64 === 'string' ? body.imageBase64.trim() : '';
+    let cleanMimeType = normalizeImageMime(body.mimeType);
+    const dataUrlMatch = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/s.exec(cleanImageBase64);
+    if (dataUrlMatch) {
+      if (!isAllowedImageMime(cleanMimeType)) {
+        cleanMimeType = normalizeImageMime(dataUrlMatch[1]);
+      }
+      cleanImageBase64 = dataUrlMatch[2].trim();
+    }
+
     const hasImage =
-      typeof body.imageBase64 === 'string' &&
-      body.imageBase64.length > 100 &&
-      body.imageBase64.length < 10_000_000 &&
-      typeof body.mimeType === 'string' &&
-      isAllowedImageMime(body.mimeType);
+      cleanImageBase64.length > 50 &&
+      cleanImageBase64.length < 14_000_000 &&
+      isAllowedImageMime(cleanMimeType);
 
     if (mode === 'image' && !hasImage) {
       res.status(400).json({
@@ -1855,8 +1890,8 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
       ? [
           {
             type: 'image' as const,
-            mime_type: body.mimeType as string,
-            data: body.imageBase64 as string,
+            mime_type: cleanMimeType,
+            data: cleanImageBase64,
           },
           { type: 'text' as const, text: instructionLines.join('\n') },
         ]
