@@ -71,10 +71,10 @@ export function UpscaleTab() {
       <section className="surface-card rounded-2xl p-6 sm:p-8">
         <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-6">
           <div className="max-w-2xl space-y-2.5">
-            <p className="text-[11.5px] font-semibold tracking-[0.14em] uppercase text-teal-700 dark:text-teal-400">
+            <p className="text-[11.5px] font-semibold tracking-[0.14em] uppercase text-cyan-600 dark:text-cyan-300">
               Desktop AI Upscaler · Free &amp; Open Source
             </p>
-            <h1 className="font-display font-bold tracking-tight text-ink leading-[1.12] text-[clamp(1.65rem,3vw,2.3rem)]">
+            <h1 className="font-sans font-extrabold tracking-tight text-ink leading-[1.16] text-[clamp(1.65rem,3vw,2.3rem)]">
               কম্পিউটারে ইনস্টল করে ফ্রিতে AI আপস্কেল করুন
             </h1>
             <p className="text-sm text-ink-muted leading-relaxed">
@@ -83,12 +83,12 @@ export function UpscaleTab() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0 text-xs text-ink-secondary">
-            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-line bg-surface-subtle">
-              <Monitor className="w-3.5 h-3.5 text-accent-text" aria-hidden="true" />
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-line bg-surface-subtle">
+              <Monitor className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-300" aria-hidden="true" />
               Windows · macOS · Linux
             </span>
-            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-line bg-surface-subtle">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">
+              <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
               100% Free &amp; Offline
             </span>
           </div>
@@ -96,15 +96,15 @@ export function UpscaleTab() {
       </section>
 
       {/* Primary Recommended Desktop App: Upscayl */}
-      <section className="rounded-2xl border border-teal-500/30 bg-gradient-to-br from-teal-500/8 via-sky-500/5 to-surface p-6 sm:p-8 shadow-xs">
+      <section className="cosmic-dropzone rounded-2xl p-6 sm:p-8">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
           <div className="lg:col-span-7 space-y-4">
             <div className="flex items-center gap-3">
-              <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-teal-600 to-sky-600 text-white flex items-center justify-center shrink-0">
+              <div className="cosmic-icon-glow w-11 h-11 rounded-xl text-cyan-600 dark:text-cyan-200 flex items-center justify-center shrink-0">
                 <Sparkles className="w-5 h-5" aria-hidden="true" />
               </div>
               <div>
-                <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-sky-700 dark:text-sky-400">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-cyan-600 dark:text-cyan-300">
                   সবচেয়ে সহজ ও রেকমেন্ডেড
                 </p>
                 <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-ink">
@@ -142,7 +142,7 @@ export function UpscaleTab() {
               href="https://upscayl.org/"
               target="_blank"
               rel="noopener noreferrer"
-              className="w-full inline-flex items-center justify-center gap-2 h-12 px-5 rounded-xl bg-gradient-to-r from-teal-600 to-sky-600 hover:from-teal-700 hover:to-sky-700 text-white text-sm font-semibold transition-colors"
+              className="cosmic-cta w-full inline-flex items-center justify-center gap-2 h-12 px-5 rounded-xl text-white text-sm font-semibold transition-all"
             >
               <Download className="w-4 h-4" aria-hidden="true" />
               <span>Upscayl ডাউনলোড করুন (Official)</span>

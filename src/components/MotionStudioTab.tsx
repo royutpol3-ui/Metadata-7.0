@@ -1162,14 +1162,14 @@ export function MotionStudioTab({
   return (
     <div className="space-y-4">
       {/* Studio Top Bar */}
-      <div className="rounded-xl border border-line bg-surface px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div className="surface-card rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-accent flex items-center justify-center text-accent-ink font-black text-sm">
+          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-cyan-400 via-indigo-500 to-fuchsia-500 flex items-center justify-center text-white font-black text-sm shadow-[0_0_16px_rgba(99,102,241,0.45)]">
             M
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm font-extrabold tracking-tight text-ink">MotionGen</span>
-            <span className="px-1.5 py-0.5 rounded bg-accent text-accent-ink text-[10px] font-black">
+            <span className="px-1.5 py-0.5 rounded bg-gradient-to-r from-indigo-500 to-violet-500 text-white text-[10px] font-black shadow-[0_0_10px_rgba(139,92,246,0.4)]">
               PRO
             </span>
             <span
@@ -1186,7 +1186,7 @@ export function MotionStudioTab({
 
         <div className="flex flex-wrap items-center gap-2">
           <span
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold ${
               hasOwnGeminiKey
                 ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-300'
                 : 'bg-surface-subtle border-line text-ink-muted'
@@ -1199,9 +1199,9 @@ export function MotionStudioTab({
             type="button"
             disabled={drafts.length === 0 || exporting}
             onClick={() => void handleBulkExport()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-subtle hover:bg-surface-hover disabled:opacity-45 border border-line text-xs font-semibold text-ink cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface-subtle hover:bg-surface-hover disabled:opacity-45 border border-line hover:border-violet-400/50 text-xs font-semibold text-ink cursor-pointer transition-colors"
           >
-            <Layers className="w-3.5 h-3.5" />
+            <Layers className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-300" />
             Bulk Export ({Math.min(drafts.length, 5)})
           </button>
           <button
@@ -1209,7 +1209,7 @@ export function MotionStudioTab({
             disabled={!hasWorkspaceData || generating}
             onClick={() => handleResetWorkspace(false)}
             title="ইমেজ, প্রম্পট ও বর্তমান ভিডিও ক্লিয়ার করে নতুন কাজ শুরু করুন"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 disabled:opacity-40 border border-rose-500/35 text-xs font-semibold text-rose-700 dark:text-rose-300 cursor-pointer transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 disabled:opacity-40 border border-rose-500/35 text-xs font-semibold text-rose-700 dark:text-rose-300 cursor-pointer transition-colors"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             ক্লিয়ার / নতুন কাজ
@@ -1221,17 +1221,17 @@ export function MotionStudioTab({
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
         {/* LEFT PANEL: Controls */}
         <aside className="xl:col-span-3 space-y-3.5">
-          <div className="rounded-xl border border-line bg-surface p-4 space-y-3.5">
+          <div className="surface-card rounded-2xl p-4 space-y-3.5">
             {/* Single / Bulk Switch */}
-            <div className="grid grid-cols-2 rounded-lg bg-surface-subtle p-1 border border-line">
+            <div className="grid grid-cols-2 rounded-xl bg-canvas-deep/55 dark:bg-[#0d1226]/80 p-1 border border-line">
               {(['single', 'bulk'] as const).map((bm) => (
                 <button
                   key={bm}
                   type="button"
                   onClick={() => setBatchMode(bm)}
-                  className={`py-1.5 rounded-md text-xs font-bold transition-colors cursor-pointer ${
+                  className={`py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                     batchMode === bm
-                      ? 'bg-accent text-accent-ink'
+                      ? 'cosmic-pill-violet'
                       : 'text-ink-muted hover:text-ink'
                   }`}
                 >
@@ -1241,14 +1241,14 @@ export function MotionStudioTab({
             </div>
 
             {/* Image to Motion / Text to Motion */}
-            <div className="grid grid-cols-2 rounded-lg bg-surface-subtle p-1 border border-line gap-1">
+            <div className="grid grid-cols-2 rounded-xl bg-canvas-deep/55 dark:bg-[#0d1226]/80 p-1 border border-line gap-1">
               <button
                 type="button"
                 onClick={() => setMode('image')}
-                className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md text-[11px] font-bold cursor-pointer ${
+                className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-[11px] font-bold cursor-pointer transition-all ${
                   mode === 'image'
-                    ? 'bg-accent-soft text-accent-text border border-accent/60'
-                    : 'text-ink-muted hover:text-ink'
+                    ? 'bg-gradient-to-r from-cyan-500/18 to-violet-500/22 text-ink border border-cyan-400/45 shadow-[0_0_12px_rgba(56,189,248,0.16)]'
+                    : 'text-ink-muted hover:text-ink border border-transparent'
                 }`}
               >
                 <ImageIcon className="w-3.5 h-3.5" />
@@ -1257,10 +1257,10 @@ export function MotionStudioTab({
               <button
                 type="button"
                 onClick={() => setMode('text')}
-                className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md text-[11px] font-bold cursor-pointer ${
+                className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-[11px] font-bold cursor-pointer transition-all ${
                   mode === 'text'
-                    ? 'bg-accent-soft text-accent-text border border-accent/60'
-                    : 'text-ink-muted hover:text-ink'
+                    ? 'bg-gradient-to-r from-cyan-500/18 to-violet-500/22 text-ink border border-cyan-400/45 shadow-[0_0_12px_rgba(56,189,248,0.16)]'
+                    : 'text-ink-muted hover:text-ink border border-transparent'
                 }`}
               >
                 <Type className="w-3.5 h-3.5" />
@@ -1673,7 +1673,7 @@ export function MotionStudioTab({
               type="button"
               disabled={generating || exporting}
               onClick={() => void handleGenerate()}
-              className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-accent-ink text-xs font-extrabold cursor-pointer transition-colors"
+              className="cosmic-cta w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl disabled:opacity-50 text-white text-xs font-extrabold cursor-pointer transition-all"
             >
               {generating ? (
                 <>
@@ -1693,7 +1693,7 @@ export function MotionStudioTab({
                 type="button"
                 disabled={generating || exporting}
                 onClick={() => handleResetWorkspace(false)}
-                className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-rose-500/35 bg-rose-500/10 hover:bg-rose-600 hover:text-white disabled:opacity-45 text-rose-700 dark:text-rose-300 text-xs font-semibold cursor-pointer transition-colors"
+                className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border border-rose-500/35 bg-rose-500/10 hover:bg-rose-600 hover:text-white disabled:opacity-45 text-rose-700 dark:text-rose-300 text-xs font-semibold cursor-pointer transition-colors"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 সব ক্লিয়ার করে নতুন শুরু করুন
@@ -1705,27 +1705,27 @@ export function MotionStudioTab({
         {/* CENTER STAGE: Live 4K Motion Canvas */}
         <section className="xl:col-span-6 space-y-3.5">
           {!activeScene ? (
-            <div className="rounded-xl border border-line bg-surface aspect-video flex flex-col items-center justify-center p-8 text-center">
-              <div className="w-12 h-12 rounded-xl bg-accent-soft border border-accent/25 flex items-center justify-center text-accent-text text-xl font-black mb-4">
+            <div className="cosmic-dropzone rounded-2xl aspect-video flex flex-col items-center justify-center p-8 text-center">
+              <div className="cosmic-icon-glow w-14 h-14 rounded-2xl flex items-center justify-center text-cyan-600 dark:text-cyan-200 text-xl font-black mb-4">
                 M
               </div>
               <h2 className="text-lg font-extrabold text-ink">Your motion canvas is ready</h2>
               <p className="text-xs text-ink-muted max-w-md mt-1.5">
                 বাম পাশ থেকে প্রম্পট লিখে বা রেফারেন্স ইমেজ দিয়ে সাথে সাথে মাল্টি-লেয়ার{' '}
-                <strong className="text-accent-text">4K H.264 MP4</strong> (~{estimatedMb} MB @{' '}
+                <strong className="text-cyan-600 dark:text-cyan-300">4K H.264 MP4</strong> (~{estimatedMb} MB @{' '}
                 {QUALITY_PRESET_MAP[qualityPreset].shortLabel}) স্টুডিও ভিডিও তৈরি করুন।
               </p>
               <button
                 type="button"
                 onClick={() => handleRestorePreset(STARTER_MOTION_SCENES[1])}
-                className="mt-5 inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-surface-subtle hover:bg-surface-hover border border-line text-xs font-bold text-accent-text cursor-pointer"
+                className="cosmic-cta mt-5 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold text-white cursor-pointer transition-all"
               >
                 <Play className="w-3.5 h-3.5" />
                 ডেমো 4K সিন দেখুন
               </button>
             </div>
           ) : (
-            <div className="rounded-xl border border-line bg-surface overflow-hidden">
+            <div className="surface-card rounded-2xl overflow-hidden">
               {/* Live 16:9 Canvas Viewport */}
               <div className="relative aspect-video bg-black">
                 <canvas
@@ -1856,7 +1856,7 @@ export function MotionStudioTab({
                       phaseRef.current = val;
                       setProgress(val);
                     }}
-                    className="w-full accent-accent cursor-pointer"
+                    className="cosmic-slider w-full cursor-pointer"
                   />
                 </div>
 
@@ -2460,7 +2460,7 @@ export function MotionStudioTab({
 
         {/* RIGHT PANEL: Library / Recent Drafts */}
         <aside className="xl:col-span-3">
-          <div className="rounded-xl border border-line bg-surface p-3.5 space-y-3">
+          <div className="surface-card rounded-2xl p-3.5 space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-extrabold text-ink">
                 Library ({drafts.length})

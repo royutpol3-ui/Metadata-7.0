@@ -278,7 +278,7 @@ export function PromptTab({
 
   return (
     <div className="space-y-5">
-      <section className="rounded-xl border border-line bg-surface p-4 sm:p-5 space-y-4">
+      <section className="surface-card rounded-2xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-bold text-ink">
@@ -293,9 +293,9 @@ export function PromptTab({
               <button
                 type="button"
                 onClick={handleImportFromTab1}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-surface-subtle border border-line hover:border-accent text-xs font-semibold text-ink cursor-pointer"
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface-subtle border border-line hover:border-cyan-400/50 text-xs font-semibold text-ink cursor-pointer transition-colors"
               >
-                <Import className="w-3.5 h-3.5 text-accent-text" />
+                <Import className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-300" />
                 Tab 1 থেকে নিন ({importable.length})
               </button>
             )}
@@ -303,18 +303,18 @@ export function PromptTab({
               type="button"
               onClick={downloadTxt}
               disabled={doneItems.length === 0}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-accent-soft hover:bg-accent-soft-hover disabled:opacity-40 text-xs font-semibold text-ink cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-line bg-surface-subtle hover:bg-surface-hover hover:border-violet-400/50 disabled:opacity-40 text-xs font-semibold text-ink cursor-pointer transition-colors"
             >
-              <Download className="w-3.5 h-3.5" />
+              <Download className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-300" />
               .TXT
             </button>
             <button
               type="button"
               onClick={downloadCsv}
               disabled={doneItems.length === 0}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-accent-soft hover:bg-accent-soft-hover disabled:opacity-40 text-xs font-semibold text-ink cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-line bg-surface-subtle hover:bg-surface-hover hover:border-violet-400/50 disabled:opacity-40 text-xs font-semibold text-ink cursor-pointer transition-colors"
             >
-              <Download className="w-3.5 h-3.5" />
+              <Download className="w-3.5 h-3.5 text-violet-600 dark:text-violet-300" />
               .CSV
             </button>
           </div>
@@ -322,11 +322,11 @@ export function PromptTab({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-3 border-t border-line">
           <div>
-            <label className="block text-[11px] font-semibold text-ink-muted mb-1">Aspect Ratio</label>
+            <label className="block text-[11px] font-semibold text-ink-secondary mb-1">Aspect Ratio</label>
             <select
               value={aspectRatio}
               onChange={(e) => setAspectRatio(e.target.value)}
-              className="w-full rounded-lg border border-line bg-surface-subtle px-3 py-2 text-xs text-ink"
+              className="cosmic-input w-full rounded-xl px-3 py-2 text-xs text-ink"
             >
               <option value="auto">Auto-detect</option>
               <option value="16:9">16:9 (Widescreen)</option>
@@ -337,11 +337,11 @@ export function PromptTab({
             </select>
           </div>
           <div>
-            <label className="block text-[11px] font-semibold text-ink-muted mb-1">Detail Style</label>
+            <label className="block text-[11px] font-semibold text-ink-secondary mb-1">Detail Style</label>
             <select
               value={detailLevel}
               onChange={(e) => setDetailLevel(e.target.value as 'detailed' | 'concise' | 'vector')}
-              className="w-full rounded-lg border border-line bg-surface-subtle px-3 py-2 text-xs text-ink"
+              className="cosmic-input w-full rounded-xl px-3 py-2 text-xs text-ink"
             >
               <option value="detailed">Rich &amp; Commercial</option>
               <option value="concise">Clean &amp; Concise</option>
@@ -353,7 +353,7 @@ export function PromptTab({
               type="button"
               onClick={runBatch}
               disabled={processing || items.filter((i) => i.status !== 'done').length === 0}
-              className="flex-1 flex items-center justify-center gap-2 py-2 px-4 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-40 text-accent-ink text-xs font-bold cursor-pointer"
+              className="cosmic-cta flex-1 flex items-center justify-center gap-2 h-[38px] px-4 rounded-xl disabled:opacity-45 text-white text-xs font-bold cursor-pointer transition-all"
             >
               <Wand2 className="w-4 h-4" />
               {processing ? `প্রসেস হচ্ছে (${progress.current}/${progress.total})` : 'Generate All Prompts'}
@@ -364,7 +364,7 @@ export function PromptTab({
                 onClick={() => {
                   abortRef.current = true;
                 }}
-                className="flex items-center gap-1 py-2 px-3 rounded-lg bg-rose-600 text-white text-xs font-semibold cursor-pointer"
+                className="flex items-center gap-1 h-[38px] px-3 rounded-xl bg-rose-600 text-white text-xs font-semibold cursor-pointer"
               >
                 <Square className="w-3.5 h-3.5" />
                 Stop
@@ -374,7 +374,7 @@ export function PromptTab({
               type="button"
               onClick={clearAll}
               disabled={items.length === 0 && copiedCount === 0}
-              className="inline-flex items-center gap-1.5 py-2 px-3 rounded-lg border border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300 hover:bg-rose-600 hover:text-white disabled:opacity-40 text-xs font-semibold cursor-pointer transition-colors"
+              className="inline-flex items-center gap-1.5 h-[38px] px-3 rounded-xl border border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300 hover:bg-rose-600 hover:text-white disabled:opacity-40 text-xs font-semibold cursor-pointer transition-colors"
             >
               <Trash2 className="w-3.5 h-3.5" />
               সব ক্লিয়ার
@@ -390,7 +390,7 @@ export function PromptTab({
           e.preventDefault();
           addFiles(e.dataTransfer.files);
         }}
-        className="rounded-xl border-2 border-dashed border-line hover:border-accent bg-surface/80 p-6 text-center cursor-pointer transition-colors"
+        className="cosmic-dropzone rounded-2xl border-dashed p-8 sm:p-10 text-center cursor-pointer transition-all hover:border-cyan-400/60"
       >
         <input
           ref={inputRef}
@@ -403,8 +403,10 @@ export function PromptTab({
             e.target.value = '';
           }}
         />
-        <Upload className="w-6 h-6 text-accent-text mx-auto mb-2" />
-        <p className="text-sm font-semibold text-ink">
+        <div className="cosmic-icon-glow w-12 h-12 rounded-2xl flex items-center justify-center mx-auto mb-3">
+          <Upload className="w-5 h-5 text-cyan-600 dark:text-cyan-300" />
+        </div>
+        <p className="text-sm sm:text-[15px] font-semibold text-ink">
           একাধিক JPG / PNG / WebP ইমেজ এখানে ড্র্যাগ বা ক্লিক করে আপলোড করুন
         </p>
       </section>

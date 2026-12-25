@@ -1718,10 +1718,10 @@ export default function App() {
                 key={t.id}
                 type="button"
                 onClick={() => setActiveTab(t.id)}
-                className={`relative inline-flex items-center gap-2 px-3 xl:px-4 py-3 text-[12px] xl:text-[12.5px] whitespace-nowrap shrink-0 transition-all cursor-pointer rounded-t-xl ${
+                className={`relative inline-flex items-center gap-2 px-3 xl:px-4 py-3 text-[12px] xl:text-[12.5px] whitespace-nowrap shrink-0 transition-all cursor-pointer rounded-t-xl border border-b-0 ${
                   active
-                    ? 'text-ink font-semibold bg-gradient-to-b from-cyan-500/12 via-indigo-500/10 to-violet-500/14'
-                    : 'text-ink-muted hover:text-ink font-medium hover:bg-surface-subtle/40'
+                    ? 'text-ink font-semibold bg-gradient-to-b from-cyan-500/14 via-indigo-500/14 to-violet-500/18 border-cyan-400/45 shadow-[0_0_18px_rgba(56,189,248,0.16)]'
+                    : 'text-ink-muted hover:text-ink font-medium border-transparent hover:bg-surface-subtle/40'
                 }`}
               >
                 <Icon
@@ -1734,7 +1734,7 @@ export default function App() {
                 {active && (
                   <span
                     aria-hidden="true"
-                    className="absolute inset-x-1.5 bottom-0 h-[2.5px] rounded-full bg-gradient-to-r from-cyan-400 via-indigo-400 to-fuchsia-400 shadow-[0_0_12px_rgba(56,189,248,0.65)]"
+                    className="absolute inset-x-0 bottom-0 h-[2.5px] rounded-full bg-gradient-to-r from-cyan-400 via-indigo-400 to-fuchsia-400 shadow-[0_0_14px_rgba(56,189,248,0.75)]"
                   />
                 )}
               </button>

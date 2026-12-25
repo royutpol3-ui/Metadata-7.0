@@ -312,29 +312,29 @@ export function AdobeTrackerTab({ userId, sourceItems, onToast }: AdobeTrackerTa
   return (
     <div className="space-y-5">
       {/* Sub-tab switcher: Live Portfolio Tracker vs Personal Income Log */}
-      <div className="inline-flex flex-wrap items-center gap-1.5 rounded-xl border border-line bg-surface p-1">
+      <div className="surface-card inline-flex flex-wrap items-center gap-1.5 rounded-xl p-1">
         <button
           type="button"
           onClick={() => setSubTab('live')}
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold cursor-pointer transition-all ${
             subTab === 'live'
-              ? 'bg-accent text-accent-ink'
-              : 'text-ink-muted hover:text-ink'
+              ? 'bg-gradient-to-r from-cyan-500/20 via-indigo-500/25 to-violet-500/25 border border-cyan-400/45 text-ink shadow-[0_0_14px_rgba(56,189,248,0.18)]'
+              : 'text-ink-muted hover:text-ink border border-transparent'
           }`}
         >
-          <Search className="w-3.5 h-3.5" />
+          <Search className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-300" />
           লাইভ ডাউনলোড ট্র্যাকার (যেকোনো ID)
         </button>
         <button
           type="button"
           onClick={() => setSubTab('log')}
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold cursor-pointer transition-all ${
             subTab === 'log'
-              ? 'bg-accent text-accent-ink'
-              : 'text-ink-muted hover:text-ink'
+              ? 'bg-gradient-to-r from-cyan-500/20 via-indigo-500/25 to-violet-500/25 border border-cyan-400/45 text-ink shadow-[0_0_14px_rgba(56,189,248,0.18)]'
+              : 'text-ink-muted hover:text-ink border border-transparent'
           }`}
         >
-          <BarChart3 className="w-3.5 h-3.5" />
+          <BarChart3 className="w-3.5 h-3.5 text-violet-600 dark:text-violet-300" />
           আমার ইনকাম ও ব্যাচ লগ ({entries.length})
         </button>
       </div>
@@ -344,10 +344,10 @@ export function AdobeTrackerTab({ userId, sourceItems, onToast }: AdobeTrackerTa
       ) : (
         <>
           {/* Top Header */}
-      <section className="rounded-xl border border-line bg-surface p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <section className="surface-card rounded-2xl p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-bold text-ink flex items-center gap-2">
-            <BarChart3 className="w-4 h-4 text-accent-text" />
+            <BarChart3 className="w-4 h-4 text-cyan-600 dark:text-cyan-300" />
             Adobe Stock Contributor Tracker
           </h2>
           <p className="text-xs text-ink-muted mt-0.5">
@@ -359,24 +359,24 @@ export function AdobeTrackerTab({ userId, sourceItems, onToast }: AdobeTrackerTa
             href="https://contributor.stock.adobe.com/en/uploads"
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-surface-subtle border border-line hover:border-accent text-xs font-semibold text-ink"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface-subtle border border-line hover:border-cyan-400/50 text-xs font-semibold text-ink transition-colors"
           >
-            <ExternalLink className="w-3.5 h-3.5 text-accent-text" />
+            <ExternalLink className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-300" />
             Adobe Portal
           </a>
           <button
             type="button"
             onClick={handleImportFromWorkspace}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-surface-subtle border border-line hover:border-accent text-xs font-semibold text-ink cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface-subtle border border-line hover:border-violet-400/50 text-xs font-semibold text-ink cursor-pointer transition-colors"
           >
-            <Import className="w-3.5 h-3.5 text-accent-text" />
+            <Import className="w-3.5 h-3.5 text-violet-600 dark:text-violet-300" />
             Tab 1 থেকে নিন ({sourceItems.length})
           </button>
           <button
             type="button"
             onClick={handleExportCsv}
             disabled={entries.length === 0}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-accent-soft hover:bg-accent-soft-hover disabled:opacity-40 text-xs font-semibold text-ink cursor-pointer"
+            className="cosmic-cta inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl disabled:opacity-45 text-xs font-bold text-white cursor-pointer transition-all"
           >
             <Download className="w-3.5 h-3.5" />
             CSV Export
@@ -385,7 +385,7 @@ export function AdobeTrackerTab({ userId, sourceItems, onToast }: AdobeTrackerTa
             type="button"
             onClick={() => void loadEntries()}
             disabled={loading}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-surface-subtle border border-line hover:border-accent text-xs text-ink-muted hover:text-ink cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface-subtle border border-line hover:border-cyan-400/50 text-xs text-ink-muted hover:text-ink cursor-pointer transition-colors"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           </button>
@@ -394,10 +394,10 @@ export function AdobeTrackerTab({ userId, sourceItems, onToast }: AdobeTrackerTa
 
       {/* KPI Summary Cards */}
       <section className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-        <div className="rounded-xl border border-line bg-surface p-4">
+        <div className="surface-card rounded-xl p-4">
           <div className="flex items-center justify-between text-[11px] text-ink-muted">
             <span>মোট সাবমিট</span>
-            <TrendingUp className="w-3.5 h-3.5 text-accent-text" />
+            <TrendingUp className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-300" />
           </div>
           <p className="text-2xl font-bold font-mono tabular-nums text-ink mt-1">
             {totals.submitted}
@@ -405,7 +405,7 @@ export function AdobeTrackerTab({ userId, sourceItems, onToast }: AdobeTrackerTa
           <p className="text-[11px] text-ink-muted mt-0.5">{entries.length} টি ব্যাচ</p>
         </div>
 
-        <div className="rounded-xl border border-emerald-500/35 bg-surface p-4">
+        <div className="surface-card rounded-xl border-emerald-500/35 p-4">
           <div className="flex items-center justify-between text-[11px] text-emerald-700 dark:text-emerald-300">
             <span>অ্যাপ্রুভড</span>
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
@@ -418,7 +418,7 @@ export function AdobeTrackerTab({ userId, sourceItems, onToast }: AdobeTrackerTa
           </p>
         </div>
 
-        <div className="rounded-xl border border-amber-500/35 bg-surface p-4">
+        <div className="surface-card rounded-xl border-amber-500/35 p-4">
           <div className="flex items-center justify-between text-[11px] text-amber-700 dark:text-amber-300">
             <span>পেন্ডিং</span>
             <Clock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
@@ -431,12 +431,12 @@ export function AdobeTrackerTab({ userId, sourceItems, onToast }: AdobeTrackerTa
           </p>
         </div>
 
-        <div className="rounded-xl border border-line bg-surface p-4">
+        <div className="surface-card rounded-xl p-4">
           <div className="flex items-center justify-between text-[11px] text-ink-muted">
             <span>ডাউনলোড</span>
-            <Download className="w-3.5 h-3.5 text-accent-text" />
+            <Download className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-300" />
           </div>
-          <p className="text-2xl font-bold font-mono tabular-nums text-accent-text mt-1">
+          <p className="text-2xl font-bold font-mono tabular-nums text-cyan-600 dark:text-cyan-300 mt-1">
             {totals.downloads}
           </p>
           <p className="text-[11px] text-ink-muted mt-0.5">
@@ -447,10 +447,10 @@ export function AdobeTrackerTab({ userId, sourceItems, onToast }: AdobeTrackerTa
           </p>
         </div>
 
-        <div className="col-span-2 lg:col-span-1 rounded-xl border border-accent/45 bg-accent-soft/25 p-4">
-          <div className="flex items-center justify-between text-[11px] text-accent-text">
+        <div className="col-span-2 lg:col-span-1 surface-card rounded-xl border-cyan-400/40 p-4">
+          <div className="flex items-center justify-between text-[11px] text-cyan-700 dark:text-cyan-300">
             <span>মোট আয়</span>
-            <DollarSign className="w-3.5 h-3.5 text-accent-text" />
+            <DollarSign className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-300" />
           </div>
           <p className="text-2xl font-bold font-mono tabular-nums text-ink mt-1">
             ${totals.earningsUsd.toFixed(2)}

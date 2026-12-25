@@ -408,7 +408,7 @@ export function LiveAdobeTracker({ onToast }: LiveAdobeTrackerProps) {
   return (
     <div className="space-y-5">
       {/* Hero Title + Right Controls (Watchlist & Apify API) */}
-      <section className="rounded-2xl border border-line bg-surface p-5 sm:p-6 space-y-5">
+      <section className="surface-card rounded-2xl p-5 sm:p-6 space-y-5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1.5">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
@@ -417,7 +417,9 @@ export function LiveAdobeTracker({ onToast }: LiveAdobeTrackerProps) {
             </span>
             <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight text-ink">
               Adobe Stock Asset &amp;{' '}
-              <span className="text-accent-text">Live Download Tracker</span>
+              <span className="bg-gradient-to-r from-cyan-500 via-indigo-400 to-violet-400 bg-clip-text text-transparent">
+                Live Download Tracker
+              </span>
             </h2>
             <p className="text-xs sm:text-sm text-ink-muted">
               যেকোনো অন্য Contributor ID, Asset ID, URL বা Keyword দিয়ে প্রতিটি ইমেজের আসল ডাউনলোড সংখ্যা আলাদাভাবে দেখুন।
@@ -460,14 +462,14 @@ export function LiveAdobeTracker({ onToast }: LiveAdobeTrackerProps) {
             e.preventDefault();
             void handleSearch();
           }}
-          className="rounded-xl border border-line bg-surface-subtle p-3 space-y-3"
+          className="rounded-xl border border-line bg-canvas-deep/45 dark:bg-[#0d1226]/70 p-3 space-y-3"
         >
           <div className="flex flex-col md:flex-row items-stretch md:items-center gap-2">
             <select
               aria-label="Search mode"
               value={mode}
               onChange={(e) => setMode(e.target.value as TrackerSearchMode)}
-              className="rounded-lg border border-line bg-surface px-3 py-2.5 text-xs font-semibold text-ink md:w-40 shrink-0"
+              className="cosmic-input rounded-xl px-3 py-2.5 text-xs font-semibold text-ink md:w-40 shrink-0"
             >
               <option value="auto">Auto (ID / Keyword / URL)</option>
               <option value="creator">Creator ID</option>
@@ -482,7 +484,7 @@ export function LiveAdobeTracker({ onToast }: LiveAdobeTrackerProps) {
                 value={queryInput}
                 onChange={(e) => setQueryInput(e.target.value)}
                 placeholder="যেমন: 213371976 (Creator ID), creator:213371976, Asset ID বা URL..."
-                className="w-full rounded-lg border border-line bg-surface pl-9 pr-28 py-2.5 text-xs sm:text-sm text-ink placeholder:text-ink-muted/60 focus:border-accent focus:outline-none"
+                className="cosmic-input w-full rounded-xl pl-9 pr-28 py-2.5 text-xs sm:text-sm text-ink placeholder:text-ink-muted/65"
               />
               <div className="absolute right-2 flex items-center gap-1">
                 {queryInput && (
@@ -498,7 +500,7 @@ export function LiveAdobeTracker({ onToast }: LiveAdobeTrackerProps) {
                 <button
                   type="button"
                   onClick={() => void handlePaste()}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-surface-subtle border border-line hover:border-accent text-[11px] text-ink-muted hover:text-ink cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface-subtle border border-line hover:border-cyan-400/50 text-[11px] text-ink-muted hover:text-ink cursor-pointer transition-colors"
                 >
                   <ClipboardPaste className="w-3 h-3" />
                   Paste
@@ -511,7 +513,7 @@ export function LiveAdobeTracker({ onToast }: LiveAdobeTrackerProps) {
                 <button
                   type="button"
                   onClick={() => abortRef.current?.abort()}
-                  className="flex-1 md:flex-none inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer"
+                  className="flex-1 md:flex-none inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer"
                 >
                   <Square className="w-3.5 h-3.5" />
                   Stop
@@ -519,7 +521,7 @@ export function LiveAdobeTracker({ onToast }: LiveAdobeTrackerProps) {
               ) : (
                 <button
                   type="submit"
-                  className="flex-1 md:flex-none inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-lg bg-accent hover:bg-accent-hover text-accent-ink text-xs font-bold cursor-pointer"
+                  className="cosmic-cta flex-1 md:flex-none inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl text-white text-xs font-bold cursor-pointer transition-all"
                 >
                   <Search className="w-3.5 h-3.5" />
                   Search
@@ -530,7 +532,7 @@ export function LiveAdobeTracker({ onToast }: LiveAdobeTrackerProps) {
                   type="button"
                   onClick={handleClearTracker}
                   title="সার্চ, ফিল্টার ও রেজাল্ট ক্লিয়ার করুন"
-                  className="inline-flex items-center justify-center gap-1 px-3 py-2.5 rounded-lg border border-rose-500/35 bg-rose-500/10 hover:bg-rose-600 hover:text-white text-rose-700 dark:text-rose-300 text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors"
+                  className="inline-flex items-center justify-center gap-1 px-3 py-2.5 rounded-xl border border-rose-500/35 bg-rose-500/10 hover:bg-rose-600 hover:text-white text-rose-700 dark:text-rose-300 text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   ক্লিয়ার
@@ -539,7 +541,7 @@ export function LiveAdobeTracker({ onToast }: LiveAdobeTrackerProps) {
               <button
                 type="button"
                 onClick={() => setHelpOpen(true)}
-                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-lg border border-emerald-500/45 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-teal-400/45 bg-teal-500/12 hover:bg-teal-500/22 text-teal-700 dark:text-teal-300 text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors"
               >
                 <HelpCircle className="w-3.5 h-3.5" />
                 How to Work
@@ -554,7 +556,7 @@ export function LiveAdobeTracker({ onToast }: LiveAdobeTrackerProps) {
               <select
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as TrackerSortBy)}
-                className="rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs text-ink"
+                className="cosmic-input rounded-lg px-2.5 py-1.5 text-xs text-ink"
               >
                 <option value="most_downloaded">Most Downloaded</option>
                 <option value="most_recent">Newest First</option>
@@ -568,7 +570,7 @@ export function LiveAdobeTracker({ onToast }: LiveAdobeTrackerProps) {
               <select
                 value={contentType}
                 onChange={(e) => setContentType(e.target.value as TrackerContentType)}
-                className="rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs text-ink"
+                className="cosmic-input rounded-lg px-2.5 py-1.5 text-xs text-ink"
               >
                 <option value="all">All Types</option>
                 <option value="photo">Photos</option>
@@ -584,7 +586,7 @@ export function LiveAdobeTracker({ onToast }: LiveAdobeTrackerProps) {
               <select
                 value={aiFilter}
                 onChange={(e) => setAiFilter(e.target.value as TrackerAiFilter)}
-                className="rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs text-ink"
+                className="cosmic-input rounded-lg px-2.5 py-1.5 text-xs text-ink"
               >
                 <option value="all">All (AI &amp; Human)</option>
                 <option value="exclude">Human Only</option>
@@ -602,7 +604,7 @@ export function LiveAdobeTracker({ onToast }: LiveAdobeTrackerProps) {
                 onChange={(e) =>
                   setFilesToLoad(Math.max(1, Math.min(100, Number(e.target.value) || 20)))
                 }
-                className="w-16 rounded-lg border border-line bg-surface px-2 py-1.5 text-xs font-mono text-ink"
+                className="cosmic-input w-16 rounded-lg px-2 py-1.5 text-xs font-mono text-ink"
               />
             </label>
           </div>

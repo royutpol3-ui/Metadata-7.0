@@ -435,11 +435,11 @@ export function TrendingNichesTab({
   return (
     <div className="space-y-5 pb-10">
       {/* Header & Controls Card */}
-      <section className="surface-card rounded-xl p-4 sm:p-5 space-y-4">
+      <section className="surface-card rounded-2xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-lg bg-emerald-500/12 border border-emerald-500/30 flex items-center justify-center shrink-0">
-              <TrendingUp className="w-5 h-5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+            <div className="cosmic-icon-glow w-10 h-10 rounded-xl flex items-center justify-center shrink-0">
+              <TrendingUp className="w-5 h-5 text-cyan-600 dark:text-cyan-300" aria-hidden="true" />
             </div>
             <div>
               <h2 className="text-[16px] font-bold text-ink leading-tight">
@@ -467,10 +467,10 @@ export function TrendingNichesTab({
         <div className="grid grid-cols-1 lg:grid-cols-[auto_auto_minmax(0,1fr)_auto] gap-3 items-end">
           {/* 30 / 60 / 180 day toggle */}
           <div className="space-y-1.5">
-            <span className="block text-[11px] font-semibold text-ink-muted">
+            <span className="block text-[11px] font-semibold text-ink-secondary">
               সময়কাল (Days)
             </span>
-            <div className="inline-flex rounded-lg border border-line bg-surface-subtle p-1 gap-1">
+            <div className="inline-flex rounded-xl border border-line bg-canvas-deep/55 dark:bg-[#0d1226]/75 p-1 gap-1">
               {WINDOW_OPTIONS.map((opt) => {
                 const active = windowDays === opt.value;
                 return (
@@ -488,9 +488,9 @@ export function TrendingNichesTab({
                         setPrompts([]);
                       }
                     }}
-                    className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
                       active
-                        ? 'bg-emerald-600 text-white shadow-xs'
+                        ? 'cosmic-pill-cyan'
                         : 'text-ink-muted hover:text-ink'
                     }`}
                   >
@@ -503,10 +503,10 @@ export function TrendingNichesTab({
 
           {/* Asset Filter */}
           <div className="space-y-1.5">
-            <span className="block text-[11px] font-semibold text-ink-muted">
+            <span className="block text-[11px] font-semibold text-ink-secondary">
               ফরম্যাট ফিল্টার
             </span>
-            <div className="inline-flex rounded-lg border border-line bg-surface-subtle p-1 gap-1 flex-wrap">
+            <div className="inline-flex rounded-xl border border-line bg-canvas-deep/55 dark:bg-[#0d1226]/75 p-1 gap-1 flex-wrap">
               {ASSET_FILTER_OPTIONS.map((opt) => {
                 const active = assetFilter === opt.value;
                 return (
@@ -524,9 +524,9 @@ export function TrendingNichesTab({
                         setPrompts([]);
                       }
                     }}
-                    className={`px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                    className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
                       active
-                        ? 'bg-surface text-emerald-700 dark:text-emerald-300 border border-emerald-500/35'
+                        ? 'cosmic-pill-violet border border-cyan-300/35'
                         : 'text-ink-muted hover:text-ink border border-transparent'
                     }`}
                   >
@@ -539,7 +539,7 @@ export function TrendingNichesTab({
 
           {/* Optional Focus Topic */}
           <div className="space-y-1.5 min-w-0">
-            <label htmlFor="trend-focus-topic" className="block text-[11px] font-semibold text-ink-muted">
+            <label htmlFor="trend-focus-topic" className="block text-[11px] font-semibold text-ink-secondary">
               নির্দিষ্ট টপিক (ঐচ্ছিক)
             </label>
             <div className="relative">
@@ -558,7 +558,7 @@ export function TrendingNichesTab({
                   }
                 }}
                 placeholder="যেমন: Fintech, Ramadan, Minimal Icons, Sustainability..."
-                className="w-full h-9 rounded-lg border border-line bg-surface-subtle pl-8 pr-8 text-[12.5px] text-ink placeholder:text-ink-muted/60 focus:border-emerald-500 focus:outline-none"
+                className="cosmic-input w-full h-10 rounded-xl pl-8 pr-8 text-[12.5px] text-ink placeholder:text-ink-muted/65"
               />
               {focusTopic && (
                 <button
@@ -579,7 +579,7 @@ export function TrendingNichesTab({
               type="button"
               disabled={loadingTrends}
               onClick={() => void handleAnalyze()}
-              className="h-9 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
+              className="cosmic-cta h-10 px-5 rounded-xl disabled:opacity-60 text-white text-xs font-bold inline-flex items-center justify-center gap-2 transition-all whitespace-nowrap cursor-pointer"
             >
               {loadingTrends ? (
                 <>
@@ -599,7 +599,7 @@ export function TrendingNichesTab({
                 onClick={() => void handleAnalyze({ forceRefresh: true })}
                 title="নতুন করে লাইভ মার্কেট রিফ্রেশ করুন"
                 aria-label="Refresh trends"
-                className="h-9 w-9 rounded-lg border border-line bg-surface-subtle hover:border-emerald-500 text-ink-muted hover:text-emerald-600 dark:hover:text-emerald-400 inline-flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+                className="h-10 w-10 rounded-xl border border-line bg-surface-subtle hover:border-cyan-400/50 text-ink-muted hover:text-cyan-600 dark:hover:text-cyan-300 inline-flex items-center justify-center transition-colors shrink-0 cursor-pointer"
               >
                 <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
@@ -668,11 +668,11 @@ export function TrendingNichesTab({
 
       {/* Main Two-Column Workspace */}
       {!analysis && !loadingTrends ? (
-        <section className="surface-card rounded-xl p-8 sm:p-10 text-center space-y-3">
-          <div className="w-12 h-12 rounded-xl bg-emerald-500/12 border border-emerald-500/30 flex items-center justify-center mx-auto">
-            <TrendingUp className="w-6 h-6 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+        <section className="surface-card rounded-2xl p-10 sm:p-14 text-center space-y-4">
+          <div className="cosmic-icon-glow w-14 h-14 rounded-2xl flex items-center justify-center mx-auto">
+            <TrendingUp className="w-6 h-6 text-cyan-600 dark:text-cyan-300" aria-hidden="true" />
           </div>
-          <h3 className="text-[15px] font-bold text-ink">
+          <h3 className="text-[16px] font-bold text-ink">
             রিসেন্ট ৩০, ৬০ বা ১৮০ দিনের ট্রেন্ডিং নিস বের করুন
           </h3>
           <p className="text-[13px] text-ink-muted max-w-xl mx-auto leading-relaxed">
@@ -717,10 +717,10 @@ export function TrendingNichesTab({
                     key={niche.id}
                     type="button"
                     onClick={() => handleSelectNiche(niche)}
-                    className={`w-full text-left rounded-xl border p-4 transition-all cursor-pointer space-y-2.5 ${
+                    className={`w-full text-left rounded-2xl border p-4 transition-all cursor-pointer space-y-2.5 ${
                       isSelected
-                        ? 'bg-emerald-500/8 border-emerald-500 ring-1 ring-emerald-500/35'
-                        : 'bg-surface border-line hover:border-emerald-500/50 hover:bg-surface-subtle/60'
+                        ? 'bg-gradient-to-br from-cyan-500/10 via-indigo-500/10 to-violet-500/12 border-cyan-400/55 ring-1 ring-cyan-400/35 shadow-[0_0_20px_rgba(56,189,248,0.12)]'
+                        : 'surface-card hover:border-cyan-400/45'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-3">
@@ -728,7 +728,7 @@ export function TrendingNichesTab({
                         <span
                           className={`mt-0.5 w-6 h-6 rounded-md font-mono text-[11px] font-bold flex items-center justify-center shrink-0 ${
                             isSelected
-                              ? 'bg-emerald-600 text-white'
+                              ? 'cosmic-pill-cyan'
                               : 'bg-surface-subtle border border-line text-ink-muted'
                           }`}
                         >
