@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { inferMotionFromImageStats } from './localFallback';
+import {
+  buildLocalStockMetadata,
+  defaultVisualAnalysis,
+  inferMotionFromImageStats,
+} from './localFallback';
 
 test('inferMotionFromImageStats detects warm horizontal sunset as landscape with copy space', () => {
   const res = inferMotionFromImageStats({
@@ -87,4 +91,37 @@ test('inferMotionFromImageStats detects dark vertical cool sky-lit streaks as au
   assert.equal(res.orientationFlow, 'vertical');
   assert.equal(res.suggestedArchetype, 'aurora');
   assert.equal(res.focalY, 34);
+});
+
+test('buildLocalStockMetadata generates natural titles and clean relevant keywords without unrelated junk', () => {
+  const visual = {
+    ...defaultVisualAnalysis(),
+    colorNames: ['emerald green', 'slate gray', 'warm cream'],
+    edgeDensity: 'high' as const,
+    suggestedArchetype: 'geometric' as const,
+    suggestedCopySpace: 'none' as const,
+    brightnessMood: 'balanced natural' as const,
+  };
+
+  const coffeeMeta = buildLocalStockMetadata({
+    visual,
+    filename: 'espresso_coffee_cup_wooden_table.jpg',
+    assetType: 'photo',
+    maxTitleLength: 85,
+    keywordCount: 30,
+  });
+
+  assert.equal(/^[A-Z][a-z]/.test(coffeeMeta.title), true);
+  assert.equal(/\bin [A-Z]/.test(coffeeMeta.title), false, `Unexpected title casing: ${coffeeMeta.title}`);
+  assert.equal(coffeeMeta.title.includes('composition'), false);
+  assert.equal(coffeeMeta.keywords.includes('espresso'), true);
+  assert.equal(coffeeMeta.keywords.includes('coffee'), true);
+  assert.equal(coffeeMeta.keywords.includes('wallpaper'), false);
+  assert.equal(coffeeMeta.keywords.includes('horizon'), false);
+  assert.equal(coffeeMeta.keywords.includes('studio'), false);
+  assert.equal(coffeeMeta.keywords.includes('obsidian'), false);
+  assert.equal(coffeeMeta.keywords.includes('slate'), false);
+  assert.equal(coffeeMeta.keywords.includes('copy space'), false);
+  assert.equal(coffeeMeta.keywords.includes('green'), true);
+  assert.equal(coffeeMeta.adobeCategoryId, 7);
 });

@@ -3,9 +3,13 @@ export type StockAssetType = 'photo' | 'vector' | 'video';
 export const BANNED_SPAM_KEYWORDS = new Set<string>([
   // Resolution & technical junk
   '4k',
+  '2k',
+  '3k',
   '5k',
   '6k',
   '8k',
+  '12k',
+  '16k',
   'hd',
   'uhd',
   'fhd',
@@ -19,30 +23,62 @@ export const BANNED_SPAM_KEYWORDS = new Set<string>([
   'high res',
   'hi res',
   'high quality',
+  'best quality',
+  'studio quality',
+  'cinematic quality',
+  'high detail',
+  'very detailed',
+  'super detailed',
+  'extremely detailed',
+  'intricate detail',
   'hq',
   'fps',
   '60fps',
   '30fps',
   '24fps',
-  '1080p',
-  '2160p',
+  '480p',
   '720p',
+  '1080p',
+  '1440p',
+  '2160p',
+  '4320p',
   'hdr',
   'raw',
+  'raw file',
+  'raw image',
   'dpi',
   '300dpi',
   'cmyk',
   'rgb',
+  'srgb',
+  'alpha channel',
+  'prores',
+  'h264',
+  'h265',
+  'hevc',
+  'codec',
+  'bitrate',
   // File extensions & format clutter
   'jpg',
   'jpeg',
   'png',
   'gif',
   'webp',
+  'avif',
+  'heic',
+  'heif',
+  'jfif',
+  'ico',
   'tiff',
   'tif',
   'bmp',
   'psd',
+  'cdr',
+  'fla',
+  'aep',
+  'mogrt',
+  'prproj',
+  'indd',
   'eps',
   'eps10',
   'ai file',
@@ -57,13 +93,27 @@ export const BANNED_SPAM_KEYWORDS = new Set<string>([
   'file',
   'download',
   'free download',
+  'instant download',
+  'download now',
   'digital file',
+  'digital asset',
   // Commercial / agency / licensing spam
   'free',
+  'freebie',
   'royalty free',
   'royalty-free',
+  'royaltyfree',
+  'copyright',
   'copyright free',
   'no copyright',
+  'creative commons',
+  'cc0',
+  'public domain',
+  'no attribution',
+  'commercial use',
+  'editorial use',
+  'license',
+  'licensed',
   'stock',
   'stock photo',
   'stock image',
@@ -92,32 +142,81 @@ export const BANNED_SPAM_KEYWORDS = new Set<string>([
   'unsplash',
   'pexels',
   'pixabay',
+  'artstation',
+  'behance',
+  'dribbble',
+  'deviantart',
+  'flickr',
+  'reddit',
+  'linkedin',
+  'twitter',
+  'whatsapp',
+  'telegram',
+  'snapchat',
+  'discord',
   'pinterest',
   'instagram',
   'youtube',
   'tiktok',
   'facebook',
-  // AI / tool / software / camera brand spam
+  // AI / tool / software / render-engine / camera brand spam
   'ai generated',
+  'ai-generated',
   'ai art',
+  'ai artwork',
+  'ai image',
+  'ai photo',
+  'ai video',
+  'ai illustration',
   'generative ai',
+  'text to image',
+  'text to video',
+  'prompt',
   'midjourney',
   'dalle',
   'dall-e',
   'stable diffusion',
+  'sdxl',
+  'flux',
   'firefly',
   'imagen',
   'gemini',
+  'openai',
   'chatgpt',
+  'anthropic',
+  'claude',
   'sora',
   'veo',
   'runway',
+  'kling',
+  'luma',
+  'pika',
+  'hailuo',
+  'leonardo ai',
+  'grok',
+  'copilot',
   'photoshop',
   'illustrator',
+  'lightroom',
+  'indesign',
   'after effects',
   'premiere pro',
+  'capcut',
+  'davinci',
   'blender',
+  'cinema 4d',
+  'octane',
+  'octane render',
+  'unreal',
+  'unreal engine',
+  'ray tracing',
+  'redshift',
+  'vray',
+  'maya',
+  'zbrush',
+  'coreldraw',
   'figma',
+  'sketch',
   'canon',
   'nikon',
   'sony',
@@ -126,11 +225,29 @@ export const BANNED_SPAM_KEYWORDS = new Set<string>([
   'leica',
   'gopro',
   'iphone',
-  'apple',
+  'ipad',
+  'macbook',
   'samsung',
+  'google',
+  'microsoft',
+  'amazon',
+  'netflix',
+  'disney',
+  'marvel',
   'nike',
   'adidas',
   'gucci',
+  'prada',
+  'chanel',
+  'louis vuitton',
+  'rolex',
+  'tesla',
+  'mercedes',
+  'bmw',
+  'audi',
+  'ferrari',
+  'lamborghini',
+  'porsche',
   'coca cola',
   'pepsi',
   'starbucks',
@@ -147,6 +264,11 @@ export const BANNED_SPAM_KEYWORDS = new Set<string>([
   'video clip',
   'footage',
   'best',
+  'best seller',
+  'bestseller',
+  'top rated',
+  'must have',
+  'buy now',
   'nice',
   'good',
   'great',
@@ -157,6 +279,9 @@ export const BANNED_SPAM_KEYWORDS = new Set<string>([
   'gorgeous',
   'wonderful',
   'fantastic',
+  'incredible',
+  'superb',
+  'fabulous',
   'cool',
   'perfect',
   'professional',
@@ -167,6 +292,8 @@ export const BANNED_SPAM_KEYWORDS = new Set<string>([
   'viral',
   'sale',
   'buy',
+  'promo',
+  'discount',
   'cheap',
   'premium',
   'exclusive',
@@ -174,6 +301,17 @@ export const BANNED_SPAM_KEYWORDS = new Set<string>([
   'ultra',
   'mega',
   'super',
+  'ultra realistic',
+  'hyperrealistic',
+  'hyper realistic',
+  'photoreal',
+  'masterpiece',
+  'award winning',
+  'realistic photo',
+  'real photo',
+  'natural photo',
+  'no background',
+  'transparent background',
   'mockup',
   'wallpaper',
   'wallpapers',
@@ -181,6 +319,31 @@ export const BANNED_SPAM_KEYWORDS = new Set<string>([
   'desktop background',
   'phone wallpaper',
   'zoom background',
+  'untitled',
+  'final',
+  'copy',
+  'img',
+  'dsc',
+  'item',
+  'stuff',
+  'thing',
+  'things',
+  'pretty',
+  'very',
+  'just',
+  'more',
+  'most',
+  'some',
+  'any',
+  'all',
+  'etc',
+  'yes',
+  'no',
+  'ok',
+  'okay',
+  'really',
+  'actually',
+  'totally',
 ]);
 
 // Format words that contradict the declared asset medium (unless explicitly in title)
@@ -190,24 +353,55 @@ const PHOTO_CONFLICT_KEYWORDS = new Set([
   'vector graphic',
   'vector illustration',
   'vectors',
+  'vectorized',
+  'vector icon',
+  'vector logo',
+  'vector badge',
+  'vector pattern',
   'clipart',
   'clip art',
   'flat vector',
+  'flat icon',
+  'flat design',
+  'line icon',
+  'icon set',
+  'silhouette vector',
+  'cartoon vector',
   'editable vector',
   'scalable vector',
+  'scalable',
   'eps vector',
+  'svg',
+  'eps',
+  'eps10',
+  'ai file',
 ]);
 
 const VECTOR_CONFLICT_KEYWORDS = new Set([
+  'photo',
   'photograph',
   'photography',
+  'photographic',
   'photorealistic',
   'raw photo',
+  'raw image',
+  'film photo',
+  'macro photo',
   'dslr',
+  'slr',
+  'camera',
   'camera shot',
   'candid photo',
-  'film grain',
+  'snapshot',
+  'selfie',
+  'lens',
+  'aperture',
+  'shutter',
+  'bokeh',
   'bokeh photo',
+  'depth of field',
+  'shallow depth',
+  'film grain',
   'real photo',
   'real life photo',
 ]);
@@ -216,17 +410,32 @@ const VIDEO_CONFLICT_KEYWORDS = new Set([
   'vector',
   'vector art',
   'vector graphic',
+  'vector illustration',
   'vectors',
+  'flat vector',
+  'editable vector',
+  'scalable vector',
+  'icon set',
   'clipart',
   'clip art',
   'photograph',
   'photography',
+  'still',
   'still image',
   'still photo',
   'dslr',
+  'print',
   'printable',
   'print ready',
+  'poster',
   'poster print',
+  'flyer',
+  'brochure',
+  'eps',
+  'svg',
+  'jpg',
+  'png',
+  'psd',
 ]);
 
 // Weak generic words that should NOT crowd Top 5 priority slots when stronger subject keywords exist
@@ -379,9 +588,239 @@ const PLURAL_SAFE_EXCEPTIONS = new Set([
   'jeans',
   'shorts',
   'pants',
-  'flowers',
-  'leaves',
-  'trees',
+]);
+
+const IRREGULAR_SINGULARS: Record<string, string> = {
+  leaves: 'leaf',
+  shelves: 'shelf',
+  knives: 'knife',
+  wolves: 'wolf',
+  calves: 'calf',
+  loaves: 'loaf',
+  scarves: 'scarf',
+  wives: 'wife',
+  women: 'woman',
+  men: 'man',
+  children: 'child',
+  teeth: 'tooth',
+  feet: 'foot',
+  mice: 'mouse',
+  geese: 'goose',
+  tomatoes: 'tomato',
+  potatoes: 'potato',
+  mangoes: 'mango',
+  heroes: 'hero',
+  echoes: 'echo',
+  berries: 'berry',
+  cherries: 'cherry',
+  strawberries: 'strawberry',
+  blueberries: 'blueberry',
+};
+
+const TITLE_ACRONYMS = new Set([
+  'AI',
+  '2D',
+  '3D',
+  'VR',
+  'AR',
+  'XR',
+  'UI',
+  'UX',
+  'EV',
+  'LED',
+  'LCD',
+  'USB',
+  'CEO',
+  'CFO',
+  'CTO',
+  'USA',
+  'UK',
+  'EU',
+  'UN',
+  'GPS',
+  'QR',
+  'DNA',
+  'ESG',
+  'ROI',
+  'GDP',
+  'KPI',
+  'HR',
+  'IT',
+  'PR',
+  'SEO',
+  'B2B',
+  'B2C',
+  'DIY',
+  'FAQ',
+  'ATM',
+  'HVAC',
+  'MRI',
+  'CT',
+  'PCR',
+  'WIFI',
+  '5G',
+  '4G',
+  'VIP',
+]);
+
+const BANNED_PHRASE_TOKENS = new Set([
+  '4k',
+  '2k',
+  '3k',
+  '5k',
+  '6k',
+  '8k',
+  '12k',
+  '16k',
+  'hd',
+  'uhd',
+  'fhd',
+  '480p',
+  '720p',
+  '1080p',
+  '1440p',
+  '2160p',
+  '4320p',
+  'fps',
+  '24fps',
+  '30fps',
+  '60fps',
+  'dpi',
+  '300dpi',
+  'cmyk',
+  'srgb',
+  'prores',
+  'h264',
+  'h265',
+  'hevc',
+  'codec',
+  'bitrate',
+  'jpg',
+  'jpeg',
+  'png',
+  'webp',
+  'gif',
+  'tiff',
+  'tif',
+  'avif',
+  'heic',
+  'eps',
+  'eps10',
+  'svg',
+  'pdf',
+  'psd',
+  'mp4',
+  'mov',
+  'avi',
+  'mkv',
+  'webm',
+  'wmv',
+  'freebie',
+  'download',
+  'watermark',
+  'royalty',
+  'royaltyfree',
+  'copyright',
+  'shutterstock',
+  'adobestock',
+  'getty',
+  'istock',
+  'istockphoto',
+  'alamy',
+  'pond5',
+  'envato',
+  'canva',
+  'unsplash',
+  'pexels',
+  'pixabay',
+  'freepik',
+  'vecteezy',
+  'dreamstime',
+  'depositphotos',
+  '123rf',
+  'instagram',
+  'facebook',
+  'youtube',
+  'tiktok',
+  'pinterest',
+  'twitter',
+  'linkedin',
+  'reddit',
+  'whatsapp',
+  'telegram',
+  'artstation',
+  'behance',
+  'dribbble',
+  'openai',
+  'chatgpt',
+  'midjourney',
+  'dalle',
+  'firefly',
+  'imagen',
+  'gemini',
+  'sora',
+  'veo',
+  'runway',
+  'kling',
+  'sdxl',
+  'photoshop',
+  'illustrator',
+  'lightroom',
+  'indesign',
+  'blender',
+  'figma',
+  'canon',
+  'nikon',
+  'sony',
+  'fujifilm',
+  'gopro',
+  'iphone',
+  'ipad',
+  'macbook',
+  'samsung',
+  'nike',
+  'adidas',
+  'gucci',
+  'prada',
+  'chanel',
+  'rolex',
+  'tesla',
+  'starbucks',
+  'mcdonalds',
+  'disney',
+  'marvel',
+  'netflix',
+  'amazon',
+  'google',
+  'microsoft',
+  'prompt',
+  'bestseller',
+  'viral',
+  'promo',
+  'discount',
+  'cheap',
+  'octane',
+  'unreal',
+  'hyperrealistic',
+  'photoreal',
+  'masterpiece',
+  'wallpaper',
+  'wallpapers',
+  'screensaver',
+  'untitled',
+  'mockup',
+]);
+
+const ALLOWED_SHORT_ALPHANUM = new Set([
+  '2d',
+  '3d',
+  '4g',
+  '5g',
+  'a4',
+  'b2b',
+  'b2c',
+  'h2o',
+  'co2',
 ]);
 
 const TRAILING_STOP_WORDS = new Set([
@@ -397,6 +836,10 @@ const TRAILING_STOP_WORDS = new Set([
   'with',
   'and',
   'or',
+  'but',
+  'nor',
+  'yet',
+  'so',
   'by',
   'from',
   'into',
@@ -408,6 +851,26 @@ const TRAILING_STOP_WORDS = new Set([
   'are',
   'that',
   'this',
+  'its',
+  'their',
+  'his',
+  'her',
+  'our',
+  'your',
+  'such',
+  'very',
+  'too',
+  'about',
+  'through',
+  'during',
+  'between',
+  'without',
+  'around',
+  'against',
+  'across',
+  'behind',
+  'toward',
+  'towards',
 ]);
 
 /**
@@ -454,19 +917,56 @@ export function sanitizeStockTitle(raw: string, maxLen: number): string {
     .replace(/^["'`.,;:\-\s]+|["'`.,;:\-\s]+$/g, '')
     .trim();
 
-  // Strip trailing commercial/resolution spam chunks
+  // First strip standalone inline spam tokens so legitimate subject words after them (e.g. "Sunset beach, 4K, palm trees") survive
   title = title
     .replace(
-      /\s*(?:[,|\-–]\s*|\s+)(?:4k|5k|6k|8k|hd|uhd|fhd|full\s*hd|ultra\s*hd|royalty[\s\-]*free|stock\s*(?:photo|image|video|footage|vector|illustration)|free\s*download|no\s*copyright|high\s*quality|high\s*resolution|300\s*dpi|eps\s*10|ai\s*generated)\b.*$/i,
-      ''
+      /\b(?:4k|2k|3k|5k|6k|8k|12k|16k|hd|uhd|fhd|1080p|2160p|720p|full\s*hd|ultra\s*hd|royalty[\s\-]*free|free\s*download|instant\s*download|no\s*copyright|no\s*watermark|watermark|creative\s*commons|high\s*quality|best\s*quality|high\s*resolution|high\s*detail|ultra\s*realistic|hyper\s*realistic|hyperrealistic|octane\s*render|unreal\s*engine|masterpiece|award\s*winning|ai[\s\-]*generated|made\s*with\s*ai|shutterstock|adobe\s*stock|freepik|vecteezy|getty\s*images|istock|dreamstime|depositphotos|midjourney|stable\s*diffusion|dall[\s\-]*e|eps\s*10|eps10|300\s*dpi)\b/gi,
+      ' '
     )
-    .trim();
-
-  // Strip standalone inline 4K/8K/UHD/royalty-free tokens
-  title = title
-    .replace(/\b(?:4k|5k|6k|8k|uhd|fhd|full\s*hd|royalty[\s\-]*free|free\s*download|watermark)\b/gi, ' ')
+    .replace(
+      /\bstock\s+(?:photo|photography|image|video|footage|vector|illustration)\b/gi,
+      ' '
+    )
+    .replace(/\s*,\s*,+/g, ', ')
+    .replace(/\s+([,.;:])/g, '$1')
+    .replace(/\s*[-|/:]+\s*[-|/:]+/g, ' ')
+    .replace(/^[,.;:\-\s]+|[,.;:\-\s]+$/g, '')
     .replace(/\s+/g, ' ')
     .trim();
+
+  // Then strip trailing tool/render attribution chunks anchored cleanly to end of title
+  title = title
+    .replace(
+      /\s*(?:[,|\-:]\s*|\s+)(?:created\s*with|rendered\s*in|made\s*with|digital\s*art)\b.*$/i,
+      ''
+    )
+    .replace(/\s*,\s*,+/g, ', ')
+    .replace(/^[,.;:\-\s]+|[,.;:\-\s]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // Normalize ALL-CAPS titles to clean sentence case while keeping real acronyms uppercase
+  const lettersOnly = title.replace(/[^a-zA-Z]/g, '');
+  if (lettersOnly.length >= 6) {
+    const upperCount = (lettersOnly.match(/[A-Z]/g) || []).length;
+    const wordCount = title.split(/\s+/).filter(Boolean).length;
+    if (upperCount === lettersOnly.length || (wordCount >= 3 && upperCount / lettersOnly.length > 0.85)) {
+      title = title
+        .split(' ')
+        .map((w, idx) => {
+          const bare = w.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+          if (TITLE_ACRONYMS.has(bare)) {
+            return w.toUpperCase();
+          }
+          const lower = w.toLowerCase();
+          if (idx === 0) {
+            return lower.replace(/[a-z]/, (c) => c.toUpperCase());
+          }
+          return lower;
+        })
+        .join(' ');
+    }
+  }
 
   // Collapse immediate consecutive duplicate words ("red red apple" -> "red apple")
   const words = title.split(' ').filter(Boolean);
@@ -487,14 +987,17 @@ export function sanitizeStockTitle(raw: string, maxLen: number): string {
       .trim();
     // Drop dangling trailing stop words ("Woman walking in the" -> "Woman walking")
     const parts = title.split(' ');
-    while (parts.length > 2 && TRAILING_STOP_WORDS.has(parts[parts.length - 1].toLowerCase())) {
+    while (parts.length > 2 && TRAILING_STOP_WORDS.has(parts[parts.length - 1].toLowerCase().replace(/[^a-z]/g, ''))) {
       parts.pop();
     }
     title = parts.join(' ').replace(/[\s.,;:\-]+$/, '').trim();
   }
 
-  // Remove any remaining trailing sentence punctuation for clean stock titles
-  title = title.replace(/[\s.,;:\-]+$/, '').trim();
+  // Remove any remaining trailing sentence punctuation and stray separators
+  title = title
+    .replace(/\s*,\s*,+/g, ', ')
+    .replace(/[\s.,;:\-]+$/, '')
+    .trim();
 
   // Ensure natural leading capital letter
   if (title.length > 0 && /^[a-z]/.test(title)) {
@@ -527,11 +1030,16 @@ function normalizeKeywordToken(item: unknown): string {
 
 function singularKey(kw: string): string {
   if (kw.includes(' ')) return kw; // Only fold single-word simple plurals
+  if (IRREGULAR_SINGULARS[kw]) return IRREGULAR_SINGULARS[kw];
   if (kw.length <= 4 || PLURAL_SAFE_EXCEPTIONS.has(kw)) return kw;
   if (kw.endsWith('ies') && kw.length > 5) return kw.slice(0, -3) + 'y';
   if (kw.endsWith('es') && /(s|x|z|ch|sh)es$/.test(kw) && kw.length > 5) return kw.slice(0, -2);
   if (kw.endsWith('s') && !kw.endsWith('ss')) return kw.slice(0, -1);
   return kw;
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 function parseRawList(raw: unknown): unknown[] {
@@ -547,36 +1055,58 @@ function isKeywordAllowed(
   titleLower: string
 ): boolean {
   if (!kw || kw.length < 2 || kw.length > 38) return false;
-  // Reject pure numbers or single-char words inside tiny garbage
+  // Reject pure numbers
   if (/^\d+$/.test(kw)) return false;
+  // Reject technical/export alphanumeric garbage tokens (e.g., a1, 12px, v2, 16x9, dsc004)
+  if (
+    !ALLOWED_SHORT_ALPHANUM.has(kw) &&
+    /^(?:\d+px|\d+x\d+|\d+dpi|\d+fps|\d+p|\d+k|\d+mbps|\d+bit|v\d+|dsc\d+|img\d+|vid\d+|pxl\d+|mov\d+|mvi\d+|[a-z]\d{1,3})$/.test(
+      kw
+    )
+  ) {
+    return false;
+  }
   // Reject bloated phrases (> 3 words)
   if (kw.split(' ').length > 3) return false;
   if (BANNED_SPAM_KEYWORDS.has(kw) || banned.has(kw)) return false;
-  // Check if any banned single word exactly matches inside a phrase (e.g. "free icon", "4k sunset", "shutterstock photo")
+
+  // Reject multi-word user-banned phrases contained inside a longer keyword
+  for (const b of banned) {
+    if (b.includes(' ') && kw.includes(b)) return false;
+  }
+
+  // Block commercial spam phrase combos while preserving genuine buyer terms like "stock market" or "gluten free"
+  if (/\bstock\s+(?:photo|photography|image|picture|pic|video|footage|vector|illustration|asset|media|clip|art|icon|graphic|background|template|design|file)\b/.test(kw)) {
+    return false;
+  }
+  if (/\bfree\s+(?:download|vector|icon|image|photo|video|stock|template|font|clipart|graphic|background|file)\b/.test(kw)) {
+    return false;
+  }
+  if (/\badobe\s+(?:stock|photoshop|illustrator|firefly|premiere|after|express|creative|pdf)\b/.test(kw)) {
+    return false;
+  }
+  if (/\b(?:quality|resolution|detail)\s+(?:photo|image|video|vector|background|render)\b/.test(kw)) {
+    return false;
+  }
+  if (/\b(?:high|best|ultra|super|top|studio|cinematic)\s+(?:quality|resolution|detail|detailed)\b/.test(kw)) {
+    return false;
+  }
+  if (/\b(?:ai|midjourney|chatgpt|dalle|firefly|gemini|sora|veo)\s+(?:generated|art|artwork|image|photo|video|illustration|render|design)\b/.test(kw)) {
+    return false;
+  }
+
+  // Check if any spam token or user-banned single word appears inside a phrase of ANY length
   const tokens = kw.split(/[\s\-]+/);
   for (const t of tokens) {
-    if (
-      t === '4k' ||
-      t === '8k' ||
-      t === 'hd' ||
-      t === 'uhd' ||
-      t === 'fps' ||
-      t === 'watermark' ||
-      t === 'royalty' ||
-      t === 'shutterstock' ||
-      t === 'freepik' ||
-      t === 'vecteezy' ||
-      t === 'midjourney' ||
-      t === 'dalle'
-    ) {
-      return false;
-    }
-    if (banned.has(t) && tokens.length <= 2) {
-      return false;
-    }
+    if (BANNED_PHRASE_TOKENS.has(t)) return false;
+    if (banned.has(t)) return false;
   }
-  // Prevent cross-medium spam unless that word genuinely appears in the asset title
-  if (!titleLower.includes(kw)) {
+
+  // Prevent cross-medium spam unless that exact whole word/phrase genuinely appears in the asset title
+  const appearsInTitle =
+    titleLower.length > 0 &&
+    new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(kw)}(?:$|[^a-z0-9])`).test(titleLower);
+  if (!appearsInTitle) {
     if (assetType === 'photo' && PHOTO_CONFLICT_KEYWORDS.has(kw)) return false;
     if (assetType === 'vector' && VECTOR_CONFLICT_KEYWORDS.has(kw)) return false;
     if (assetType === 'video' && VIDEO_CONFLICT_KEYWORDS.has(kw)) return false;

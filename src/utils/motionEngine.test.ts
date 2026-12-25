@@ -243,4 +243,45 @@ test('getToggleableSceneLayers returns accurate separable layer keys per archety
   assert.ok(exactKeys.includes('grain_vignette'));
 });
 
+test('LUXURY_COMMERCIAL_PALETTES and avoidPaletteKeys/avoidLayoutVariants prevent cross-user collisions', async () => {
+  const {
+    buildLocalMotionSceneFromPrompt,
+    LUXURY_COMMERCIAL_PALETTES,
+    paletteFamilyKey,
+  } = await import('./motionEngine');
+  const { paletteSimilarity } = await import('./stockUniqueness');
 
+  assert.ok(LUXURY_COMMERCIAL_PALETTES.length >= 20);
+  const usedArchetypes: string[] = [];
+  const usedPaletteKeys: string[] = [];
+  const usedVariants: number[] = [];
+  const scenes = [];
+
+  for (let i = 0; i < 8; i++) {
+    const s = buildLocalMotionSceneFromPrompt({
+      prompt: 'modern business presentation background',
+      motionStyle: 'smooth',
+      entropySalt: `user-global-${i}`,
+      nonce: 5000 + i * 9137,
+      avoidArchetypes: usedArchetypes as never,
+      avoidPaletteKeys: usedPaletteKeys,
+      avoidLayoutVariants: usedVariants,
+    });
+    scenes.push(s);
+    usedArchetypes.push(s.archetype);
+    usedPaletteKeys.push(paletteFamilyKey(s.palette));
+    usedVariants.push(s.layoutVariant ?? 0);
+  }
+
+  assert.equal(new Set(scenes.map((s) => s.archetype)).size, 8);
+  assert.equal(new Set(scenes.map((s) => s.layoutVariant)).size, 8);
+  assert.equal(new Set(scenes.map((s) => paletteFamilyKey(s.palette))).size, 8);
+  // Adjacent user outputs must not share near-identical palettes
+  let identicalPairs = 0;
+  for (let i = 0; i < scenes.length; i++) {
+    for (let j = i + 1; j < scenes.length; j++) {
+      if (paletteSimilarity(scenes[i].palette, scenes[j].palette) > 0.92) identicalPairs++;
+    }
+  }
+  assert.equal(identicalPairs, 0);
+});

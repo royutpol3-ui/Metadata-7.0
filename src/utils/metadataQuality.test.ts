@@ -155,4 +155,65 @@ describe('sanitizeAndRankKeywords', () => {
     assert.equal(result.slice(0, 5).includes('glow'), true);
     assert.equal(result.slice(0, 5).length, 5);
   });
+
+  it('deduplicates flowers/leaves/trees, blocks 3-word banned phrases, rejects spam phrases & alphanumeric junk, and preserves valid terms like stock market / gluten free / 3d', () => {
+    const result = sanitizeAndRankKeywords({
+      topKeywords: ['flower', 'flowers', 'leaf', 'leaves', 'tree', 'trees'],
+      keywords: [
+        'nike running shoes',
+        'octane render',
+        'best quality',
+        '1080p video',
+        'stock footage',
+        'freebie',
+        'a1',
+        '12px',
+        '16x9',
+        'v2',
+        '3d',
+        'stock market',
+        'gluten free',
+        'photographic', // should be blocked for vector even if title says "photo"
+        'garden',
+        'botanical',
+      ],
+      title: 'Minimal photo-inspired garden botanical illustration',
+      assetType: 'vector',
+      bannedList: ['nike'],
+      targetCount: 20,
+    });
+
+    assert.equal(result.filter((k) => k === 'flower' || k === 'flowers').length, 1);
+    assert.equal(result.filter((k) => k === 'leaf' || k === 'leaves').length, 1);
+    assert.equal(result.filter((k) => k === 'tree' || k === 'trees').length, 1);
+    assert.equal(result.includes('nike running shoes'), false);
+    assert.equal(result.includes('octane render'), false);
+    assert.equal(result.includes('best quality'), false);
+    assert.equal(result.includes('1080p video'), false);
+    assert.equal(result.includes('stock footage'), false);
+    assert.equal(result.includes('freebie'), false);
+    assert.equal(result.includes('a1'), false);
+    assert.equal(result.includes('12px'), false);
+    assert.equal(result.includes('16x9'), false);
+    assert.equal(result.includes('v2'), false);
+    assert.equal(result.includes('photographic'), false);
+    assert.equal(result.includes('3d'), true);
+    assert.equal(result.includes('stock market'), true);
+    assert.equal(result.includes('gluten free'), true);
+  });
+
+  it('normalizes ALL-CAPS titles preserving acronyms and removes stray commas after stripping inline spam', () => {
+    assert.equal(
+      sanitizeStockTitle('MODERN 3D AI ELECTRIC EV CHARGING STATION AT NIGHT', 80),
+      'Modern 3D AI electric EV charging station at night'
+    );
+    assert.equal(
+      sanitizeStockTitle('Sunset beach, 4K, royalty free, palm trees - Adobe Stock', 80),
+      'Sunset beach, palm trees'
+    );
+    assert.equal(
+      sanitizeStockTitle('Ceramic coffee mug on oak table, ultra realistic octane render', 80),
+      'Ceramic coffee mug on oak table'
+    );
+  });
 });

@@ -319,3 +319,219 @@ export function getWindowStartDateIso(referenceDateIso: string, windowDays: Tren
   const startMs = baseMs - windowDays * 24 * 60 * 60 * 1000;
   return new Date(startMs).toISOString().slice(0, 10);
 }
+
+export interface UniquePromptDirective {
+  slot: number;
+  angle: string;
+  palette: string;
+  lighting: string;
+  setting: string;
+  useCase: string;
+  mediumStyle: string;
+  aspectRatio: string;
+  focalTreatment: string;
+}
+
+const DIVERSITY_ANGLES = [
+  'low-angle heroic perspective looking slightly upward',
+  'clean overhead top-down flat-lay viewpoint',
+  'candid eye-level documentary framing',
+  'wide panoramic architectural establishing shot',
+  'intimate macro close-up focusing on tactile texture',
+  'refined isometric three-quarter elevated view',
+  'over-the-shoulder viewer-point-of-view angle',
+  'dynamic diagonal composition with leading lines',
+  'balanced symmetrical centered frontal shot',
+  'framed-through-foreground depth perspective',
+  'high-angle bird-eye overview showing spatial layout',
+  'side-profile minimal silhouette framing',
+  'pull-back environmental wide frame with context',
+  'tabletop three-quarter hero angle with subtle reflection',
+  'off-center rule-of-thirds editorial framing',
+  'gentle tilted vantage creating organic visual rhythm',
+];
+
+const DIVERSITY_PALETTES = [
+  'warm terracotta, sand beige, and muted olive',
+  'deep midnight navy, soft cyan, and crisp white',
+  'forest emerald, antique gold, and warm ivory',
+  'soft blush, dusty rose, and champagne',
+  'charcoal slate, brushed copper, and cream',
+  'cobalt blue, warm saffron, and cool gray',
+  'sage green, natural oak wood, and linen white',
+  'rich burgundy, warm amber, and espresso',
+  'pastel lavender, silver mist, and pearl white',
+  'burnt sienna, muted teal, and off-white',
+  'sunlit lemon, sky blue, and pale concrete',
+  'indigo dusk, coral rim accent, and soft stone',
+  'nordic ice blue, frosted gray, and pale birch',
+  'botanical moss, warm ochre, and raw clay',
+  'graphite black, champagne gold, and pearl',
+  'mint eucalyptus, soft peach, and alabaster',
+];
+
+const DIVERSITY_LIGHTING = [
+  'soft morning golden-hour side light',
+  'bright diffused overcast studio light',
+  'dramatic chiaroscuro rim lighting',
+  'dappled sunlit window shadows',
+  'cool blue-hour twilight ambiance',
+  'crisp high-key commercial daylight',
+  'warm ambient evening bokeh glow',
+  'soft translucent backlit illumination',
+  'balanced natural architectural daylight',
+  'refined editorial softbox lighting',
+  'subtle warm sunset horizon flare',
+  'calm misty dawn directional light',
+];
+
+const DIVERSITY_SETTINGS = [
+  'sunlit minimalist studio desk with matte props',
+  'modern glass corporate atrium with clean geometry',
+  'cozy Scandinavian interior corner with natural textures',
+  'lush outdoor botanical garden terrace',
+  'honed travertine marble countertop surface',
+  'artisan sunlit workshop workbench',
+  'bright airy residential living space',
+  'sleek dark matte architectural backdrop',
+  'natural woven linen fabric surface',
+  'serene coastal stone balcony at calm hour',
+  'minimal contemporary gallery wall setting',
+  'warm walnut wooden cafe tabletop',
+  'open urban rooftop overlooking soft skyline haze',
+  'quiet open nature clearing with soft depth',
+];
+
+const DIVERSITY_USE_CASES = [
+  'generous left-third negative space for website headline',
+  'open right-side copy space for landing page hero banner',
+  'balanced centered framing tailored for social media ad post',
+  'tall vertical framing with clean top breathing room for mobile story',
+  'editorial magazine feature visual with authentic atmosphere',
+  'uncluttered commercial banner layout for campaign header',
+  'executive annual report cover visual aesthetic',
+  'clean minimalist product showcase backdrop',
+  'subtle visual backdrop suitable for slide deck title screen',
+  'gallery-ready minimalist poster framing',
+];
+
+const DIVERSITY_VECTOR_STYLES = [
+  'Swiss geometric flat vector style with crisp shapes',
+  'warm risograph textured grain editorial illustration',
+  'refined monoline continuous line art illustration',
+  'clean isometric layered vector graphic',
+  'mid-century modern organic shape illustration',
+  'subtle layered paper-cut shadow vector artwork',
+  'soft modern gradient mesh abstract vector',
+  'bold minimalist bauhaus poster vector',
+];
+
+const DIVERSITY_VIDEO_MOTIONS = [
+  'ultra-slow steady forward dolly push-in',
+  'gentle horizontal slider drift from left to right',
+  'calm locked-off tripod frame with subtle ambient subject motion',
+  'smooth aerial pull-back reveal with atmospheric depth',
+  'slow graceful orbital arc around the focal point',
+  'delicate macro rack focus shifting smoothly across textures',
+  'serene upward pedestal tilt opening toward copy space',
+  'subtle diagonal parallax glide across layered depth',
+];
+
+const DIVERSITY_PHOTO_FOCALS = [
+  'shot on 35mm lens with authentic natural film grain and crisp realism',
+  'shot on 85mm prime lens with creamy shallow depth of field',
+  'shot on 50mm documentary lens with balanced true-to-life perspective',
+  'shot on 24mm architectural lens with clean vertical lines',
+  'shot on 90mm macro lens capturing crisp organic micro-texture',
+  'editorial medium-format clarity with delicate highlight roll-off',
+];
+
+const DIVERSITY_FOCAL_TREATMENTS = [
+  'single hero subject placed cleanly with intentional breathing room',
+  'paired complementary elements arranged asymmetrically for balance',
+  'layered foreground-midground-background composition creating depth',
+  'minimalist sparse arrangement emphasizing form and negative space',
+  'rhythmic repeating visual motif leading the viewer eye smoothly',
+  'intimate human-scale interaction cue without visible logos or text',
+];
+
+function fnv1aHash(input: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return h >>> 0;
+}
+
+function createMulberry32(seed: number): () => number {
+  let t = seed >>> 0;
+  return () => {
+    t += 0x6d2b79f5;
+    let x = Math.imul(t ^ (t >>> 15), 1 | t);
+    x ^= x + Math.imul(x ^ (x >>> 7), 61 | x);
+    return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function pickDistinct<T>(pool: readonly T[], count: number, rand: () => number): T[] {
+  const copy = [...pool];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  const out: T[] = [];
+  for (let i = 0; i < count; i++) {
+    out.push(copy[i % copy.length]);
+  }
+  return out;
+}
+
+export function buildUniquePromptDirectives(params: {
+  seedStr: string;
+  assetType: NicheAssetType;
+  nonce?: number;
+  count?: number;
+}): { seed: number; directives: UniquePromptDirective[] } {
+  const count = Math.max(1, Math.min(8, Math.round(params.count ?? 5)));
+  const noncePart = Math.abs(Math.floor(params.nonce ?? 0)) % 2147483647;
+  const seed = (fnv1aHash(params.seedStr || 'default') ^ Math.imul(noncePart + 1, 2654435761)) >>> 0;
+  const rand = createMulberry32(seed);
+
+  const angles = pickDistinct(DIVERSITY_ANGLES, count, rand);
+  const palettes = pickDistinct(DIVERSITY_PALETTES, count, rand);
+  const lightings = pickDistinct(DIVERSITY_LIGHTING, count, rand);
+  const settings = pickDistinct(DIVERSITY_SETTINGS, count, rand);
+  const useCases = pickDistinct(DIVERSITY_USE_CASES, count, rand);
+  const focals = pickDistinct(DIVERSITY_FOCAL_TREATMENTS, count, rand);
+
+  const mediumPool =
+    params.assetType === 'vector'
+      ? DIVERSITY_VECTOR_STYLES
+      : params.assetType === 'video'
+        ? DIVERSITY_VIDEO_MOTIONS
+        : DIVERSITY_PHOTO_FOCALS;
+  const mediumStyles = pickDistinct(mediumPool, count, rand);
+
+  const aspectPool =
+    params.assetType === 'video'
+      ? ['16:9', '9:16', '1:1', '16:9', '21:9']
+      : params.assetType === 'vector'
+        ? ['1:1', '16:9', '4:5', '3:2', '9:16']
+        : ['3:2', '16:9', '4:5', '1:1', '9:16'];
+  const aspectRatios = pickDistinct(aspectPool, count, rand);
+
+  const directives: UniquePromptDirective[] = Array.from({ length: count }, (_, idx) => ({
+    slot: idx + 1,
+    angle: angles[idx],
+    palette: palettes[idx],
+    lighting: lightings[idx],
+    setting: settings[idx],
+    useCase: useCases[idx],
+    mediumStyle: mediumStyles[idx],
+    aspectRatio: aspectRatios[idx],
+    focalTreatment: focals[idx],
+  }));
+
+  return { seed, directives };
+}

@@ -5,12 +5,13 @@ import {
   sanitizeStockTitle,
   type StockAssetType,
 } from './metadataQuality.ts';
-import type {
-  NicheAssetType,
-  NichePromptItem,
-  TrendAssetFilter,
-  TrendingNicheItem,
-  TrendWindowDays,
+import {
+  buildUniquePromptDirectives,
+  type NicheAssetType,
+  type NichePromptItem,
+  type TrendAssetFilter,
+  type TrendingNicheItem,
+  type TrendWindowDays,
 } from './trendingNiches.ts';
 
 export type LocalMotionArchetype =
@@ -580,10 +581,6 @@ export function extractFilenameTopicWords(filename: string): string[] {
   return Array.from(new Set(rawWords)).slice(0, 8);
 }
 
-function titleCaseWords(words: string[]): string {
-  return words.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
-}
-
 function detectLocalCategories(topicText: string, assetType: StockAssetType): {
   adobeCategoryId: number;
   adobeCategoryName: string;
@@ -655,6 +652,76 @@ function detectLocalCategories(topicText: string, assetType: StockAssetType): {
   };
 }
 
+function simplifyBuyerColor(rawColor: string): { shade: string; base: string } {
+  const c = String(rawColor || '').trim().toLowerCase();
+  if (!c) return { shade: 'neutral', base: 'neutral' };
+
+  const mappings: Array<[RegExp, string, string]> = [
+    [/obsidian|jet\s*black|\bblack\b/, 'black', 'black'],
+    [/charcoal|graphite|slate/, 'dark gray', 'gray'],
+    [/silver|ash|cool\s*gray|light\s*gray|\bgray\b|\bgrey\b/, 'gray', 'gray'],
+    [/ivory|off\s*white|snow|\bwhite\b/, 'white', 'white'],
+    [/cream|beige|sand|linen|taupe|khaki/, 'beige', 'beige'],
+    [/espresso|walnut|chestnut|cocoa|\bbrown\b|earth/, 'brown', 'brown'],
+    [/gold|amber|honey|ochre|brass/, 'gold', 'gold'],
+    [/yellow|lemon|mustard|sun/, 'yellow', 'yellow'],
+    [/terracotta|rust|copper|burnt\s*orange|coral|peach|orange/, 'orange', 'orange'],
+    [/crimson|burgundy|maroon|ruby|scarlet|\bred\b/, 'red', 'red'],
+    [/rose|blush|magenta|fuchsia|\bpink\b/, 'pink', 'pink'],
+    [/lavender|lilac|violet|plum|purple/, 'purple', 'purple'],
+    [/navy|midnight\s*blue/, 'navy blue', 'blue'],
+    [/indigo/, 'indigo', 'blue'],
+    [/sky\s*blue|azure|cerulean|cobalt|royal\s*blue|\bblue\b/, 'blue', 'blue'],
+    [/aqua|cyan|turquoise/, 'turquoise', 'cyan'],
+    [/teal/, 'teal', 'teal'],
+    [/forest\s*green|pine\s*green/, 'dark green', 'green'],
+    [/emerald|sage|olive|mint|lime|moss|\bgreen\b/, 'green', 'green'],
+  ];
+
+  for (const [pattern, shade, base] of mappings) {
+    if (pattern.test(c)) return { shade, base };
+  }
+  return { shade: c, base: c.split(/\s+/).pop() || c };
+}
+
+function toSentenceCase(text: string): string {
+  const cleaned = text.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '';
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+}
+
+function getDomainSemanticKeywords(topicText: string, assetType: StockAssetType): string[] {
+  const t = topicText.toLowerCase();
+  if (/food|coffee|tea|latte|espresso|meal|fruit|apple|bread|cake|recipe|kitchen|dish|dessert|drink|juice|wine|restaurant|cafe|breakfast|lunch|dinner/.test(t)) {
+    return ['culinary', 'gastronomy', 'dining', 'cafe', 'beverage', 'ingredient', 'recipe', 'menu', 'kitchen', 'tableware', 'delicious', 'appetizing', 'nutrition', 'flavor'];
+  }
+  if (/business|office|finance|chart|graph|meeting|team|corporate|money|laptop|work|marketing|startup|growth|desk|career/.test(t)) {
+    return ['corporate', 'workplace', 'productivity', 'strategy', 'teamwork', 'success', 'growth', 'career', 'enterprise', 'management', 'finance', 'planning', 'leadership', 'commerce'];
+  }
+  if (/tech|ai|cyber|digital|circuit|code|data|server|network|robot|future|hud|software|cloud|chip|analytics/.test(t)) {
+    return ['technology', 'innovation', 'futuristic', 'connectivity', 'network', 'digital', 'data', 'cyber', 'interface', 'automation', 'system', 'signal', 'computing', 'science'];
+  }
+  if (/nature|forest|mountain|ocean|sea|water|wave|beach|leaf|leaves|botanical|flower|floral|plant|tree|sunset|sunrise|sky|landscape|garden|park/.test(t)) {
+    return ['nature', 'outdoor', 'environment', 'natural', 'scenic', 'organic', 'botanical', 'wilderness', 'ecosystem', 'ecology', 'sustainability', 'tranquil', 'peaceful', 'serenity'];
+  }
+  if (/architecture|building|city|urban|street|bridge|interior|room|house|home|apartment|facade|skyline|tower/.test(t)) {
+    return ['architecture', 'urban', 'structure', 'building', 'exterior', 'cityscape', 'real estate', 'contemporary', 'geometric', 'property', 'design', 'construction', 'landmark'];
+  }
+  if (/medical|health|doctor|hospital|dna|science|molecule|lab|care|fitness|yoga|wellness|clinic|medicine|sport/.test(t)) {
+    return ['wellness', 'healthcare', 'vitality', 'health', 'lifestyle', 'balance', 'research', 'science', 'clinic', 'care', 'wellbeing', 'medical', 'healthy'];
+  }
+  if (/fashion|beauty|cosmetic|skincare|makeup|perfume|jewelry|luxury|spa|portrait/.test(t)) {
+    return ['beauty', 'fashion', 'skincare', 'cosmetic', 'luxury', 'style', 'elegance', 'glamour', 'lifestyle', 'grooming', 'minimal', 'aesthetic'];
+  }
+  if (assetType === 'vector') {
+    return ['illustration', 'editorial', 'artwork', 'visual', 'graphic', 'symbol', 'creative', 'contemporary', 'decorative'];
+  }
+  if (assetType === 'video') {
+    return ['motion', 'animation', 'seamless', 'loop', 'ambient', 'flowing', 'dynamic', 'visual', 'cinematic'];
+  }
+  return ['editorial', 'surface', 'lighting', 'tone', 'aesthetic', 'atmosphere', 'harmony', 'visual'];
+}
+
 export function buildLocalStockMetadata(params: {
   visual: LocalVisualAnalysis;
   filename: string;
@@ -684,78 +751,127 @@ export function buildLocalStockMetadata(params: {
         .slice(0, 4)
     : [];
 
-  const mainColor = params.visual.colorNames[0] || 'neutral';
-  const secondColor = params.visual.colorNames[1] || '';
-  const mediumNoun =
-    params.assetType === 'vector'
-      ? 'vector illustration'
-      : params.assetType === 'video'
-        ? 'looping background'
-        : 'composition';
+  const combinedContext = `${topicWords.join(' ')} ${params.styleHint || ''}`.trim();
+  const mappedColors = params.visual.colorNames.map(simplifyBuyerColor);
+  const primaryColor = mappedColors[0] || { shade: 'neutral', base: 'neutral' };
+  const secondaryColor = mappedColors.find((c) => c.base !== primaryColor.base);
 
-  const topicPhrase = topicWords.length > 0 ? titleCaseWords(topicWords.slice(0, 4)) : '';
-  const rawTitle = topicPhrase
-    ? `${topicPhrase} in ${titleCaseWords([mainColor])} ${params.visual.brightnessMood} ${mediumNoun}`
-    : `${titleCaseWords([params.visual.saturationMood, mainColor])} Abstract ${mediumNoun}${secondColor ? ` with ${titleCaseWords([secondColor])} Tones` : ''}`;
+  const uniqueBuyerColors = Array.from(
+    new Set(
+      mappedColors
+        .slice(0, 3)
+        .flatMap((c) => (c.shade === c.base ? [c.base] : [c.shade, c.base]))
+        .filter((c) => c && c !== 'neutral')
+    )
+  ).slice(0, 4);
 
-  const rawDescription = topicPhrase
-    ? `${titleCaseWords([params.visual.brightnessMood])} ${params.assetType} depicting ${topicPhrase.toLowerCase()} with ${mainColor}${secondColor ? ` and ${secondColor}` : ''} palette, ${params.visual.contrastLevel} lighting, and ${params.visual.orientation} framing.`
-    : `${titleCaseWords([params.visual.saturationMood])} ${params.assetType} ${mediumNoun} featuring ${params.visual.colorNames.join(', ')} tones with ${params.visual.brightnessMood} lighting and clean ${params.visual.orientation} layout.`;
+  const topicPhrase = topicWords.slice(0, 4).join(' ');
+  const moodAdj =
+    params.visual.brightnessMood === 'bright airy'
+      ? 'bright'
+      : params.visual.brightnessMood === 'moody dark'
+        ? 'dark moody'
+        : params.visual.edgeDensity === 'low'
+          ? 'minimalist'
+          : params.visual.saturationMood === 'vibrant colorful'
+            ? 'vibrant'
+            : 'natural';
 
-  const colorTokens = params.visual.colorNames.flatMap((c) => [c, ...c.split(' ')]);
-  const genericStockPool = [
+  const colorPairText = secondaryColor
+    ? `${primaryColor.shade} and ${secondaryColor.base}`
+    : primaryColor.shade;
+
+  let rawTitle: string;
+  let rawDescription: string;
+  if (topicPhrase) {
+    if (params.assetType === 'vector') {
+      rawTitle = `${toSentenceCase(topicPhrase)} vector illustration in ${colorPairText} tones`;
+      rawDescription = `Clean ${moodAdj} vector illustration of ${topicPhrase} featuring ${colorPairText} color tones and balanced ${params.visual.orientation} layout.`;
+    } else if (params.assetType === 'video') {
+      rawTitle = `${toSentenceCase(topicPhrase)} looping background in ${colorPairText} tones`;
+      rawDescription = `Seamless ${moodAdj} motion background featuring ${topicPhrase} with ${colorPairText} color tones and smooth ${params.visual.orientation} framing.`;
+    } else {
+      rawTitle = `${toSentenceCase(topicPhrase)} with ${moodAdj} ${primaryColor.shade} tones`;
+      rawDescription = `${toSentenceCase(moodAdj)} scene showing ${topicPhrase} with ${colorPairText} tones, ${params.visual.colorTemp} lighting, and ${params.visual.orientation} framing.`;
+    }
+  } else {
+    if (params.assetType === 'vector') {
+      rawTitle = `${toSentenceCase(moodAdj)} abstract vector illustration in ${colorPairText} tones`;
+      rawDescription = `${toSentenceCase(moodAdj)} abstract vector artwork featuring ${colorPairText} colors and clean ${params.visual.orientation} graphic composition.`;
+    } else if (params.assetType === 'video') {
+      rawTitle = `${toSentenceCase(moodAdj)} ${colorPairText} abstract looping motion background`;
+      rawDescription = `${toSentenceCase(moodAdj)} seamless looping motion background in ${colorPairText} tones with ${params.visual.contrastLevel} lighting and ${params.visual.orientation} aspect.`;
+    } else {
+      rawTitle = `${toSentenceCase(moodAdj)} ${colorPairText} abstract background texture`;
+      rawDescription = `${toSentenceCase(moodAdj)} abstract background texture in ${colorPairText} tones featuring ${params.visual.colorTemp} light and ${params.visual.orientation} composition.`;
+    }
+  }
+
+  // Signal-gated visual attributes (only emit when actually supported by pixel analysis or topic)
+  const gatedAttributes: string[] = [];
+  if (params.visual.suggestedCopySpace && params.visual.suggestedCopySpace !== 'none') {
+    gatedAttributes.push('copy space', 'negative space');
+  }
+  if (params.visual.edgeDensity === 'low' || params.visual.saturationMood === 'muted minimalist') {
+    gatedAttributes.push('minimalist', 'minimal', 'clean', 'simple');
+  }
+  if (params.visual.brightnessMood === 'bright airy') {
+    gatedAttributes.push('bright', 'airy', 'soft light');
+  } else if (params.visual.brightnessMood === 'moody dark') {
+    gatedAttributes.push('dark', 'moody', 'dramatic');
+  }
+  if (params.visual.colorTemp === 'warm golden') {
+    gatedAttributes.push('warm tones', 'warm light');
+  } else if (params.visual.colorTemp === 'cool crisp') {
+    gatedAttributes.push('cool tones', 'crisp');
+  }
+  if (params.visual.contrastLevel === 'high contrast') {
+    gatedAttributes.push('high contrast');
+  } else {
+    gatedAttributes.push('soft tonal');
+  }
+  if (
+    params.visual.suggestedArchetype === 'landscape' ||
+    /horizon|sunset|sunrise|ocean|sea|mountain|landscape|beach|sky|desert|coast/.test(combinedContext)
+  ) {
+    gatedAttributes.push('horizon', 'scenic');
+  }
+  if (/studio|product|portrait|isolated|white background/.test(combinedContext)) {
+    gatedAttributes.push('studio lighting', 'studio');
+  }
+  if (params.assetType === 'vector') {
+    gatedAttributes.push('vector', 'illustration', 'flat design', 'clean lines', 'graphic');
+  } else if (params.assetType === 'video') {
+    gatedAttributes.push('motion', 'seamless', 'loop', 'animation', 'motion background');
+  } else {
+    gatedAttributes.push('natural light', 'depth', 'editorial');
+  }
+
+  const domainKeywords = getDomainSemanticKeywords(combinedContext, params.assetType);
+  const keywordPool = [
     ...topicWords,
     ...styleWords,
-    ...colorTokens,
+    ...domainKeywords,
+    ...uniqueBuyerColors,
+    ...gatedAttributes,
     params.visual.orientation,
-    params.visual.brightnessMood,
-    params.visual.saturationMood,
-    params.visual.colorTemp,
-    params.visual.contrastLevel,
-    params.assetType === 'vector' ? 'illustration' : params.assetType === 'video' ? 'motion' : 'photography',
     'background',
     'texture',
-    'minimal',
+    'commercial',
+    'aesthetic',
     'modern',
     'contemporary',
-    'decorative',
     'creative',
-    'design',
-    'concept',
-    'copy space',
-    'template',
-    'editorial',
-    'commercial',
-    'layout',
-    'pattern',
-    'backdrop',
-    'aesthetic',
-    'artistic',
-    'surface',
-    'tone',
-    'color palette',
     'visual',
-    'banner',
-    'wallpaper',
-    'graphic',
-    'style',
-    'composition',
-    'lighting',
-    'shadow',
+    'tone',
+    'surface',
     'harmony',
     'elegant',
-    'clean',
-    'calm',
-    'fresh',
-    'vivid',
-    'gradient',
-    'shape',
-    'form',
-    'detail',
-    'framing',
-    'horizon',
-    'soft',
-    'studio',
+    'lighting',
+    'composition',
+    'atmosphere',
+    'backdrop',
+    'color palette',
   ];
 
   const bannedList = (params.bannedKeywords || '')
@@ -765,19 +881,23 @@ export function buildLocalStockMetadata(params: {
 
   const title = sanitizeStockTitle(rawTitle, params.maxTitleLength);
   const description = sanitizeStockDescription(rawDescription, title, 180);
+  const topSeed = [
+    ...topicWords.slice(0, 4),
+    ...domainKeywords.slice(0, 2),
+    primaryColor.base !== 'neutral' ? primaryColor.base : '',
+    secondaryColor ? secondaryColor.base : '',
+  ].filter(Boolean);
+
   const keywords = sanitizeAndRankKeywords({
-    topKeywords: [...topicWords.slice(0, 3), mainColor, params.visual.orientation].filter(Boolean),
-    keywords: genericStockPool,
+    topKeywords: topSeed,
+    keywords: keywordPool,
     title,
     assetType: params.assetType,
     targetCount: params.keywordCount,
     bannedList,
   });
 
-  const categories = detectLocalCategories(
-    `${topicWords.join(' ')} ${params.styleHint || ''}`,
-    params.assetType
-  );
+  const categories = detectLocalCategories(combinedContext, params.assetType);
 
   return {
     title,
@@ -1011,67 +1131,74 @@ export function buildLocalNichePrompts(params: {
   assetType: NicheAssetType;
   previousTitles?: string[];
   variationNonce?: number;
+  userSeed?: string;
 }): NichePromptItem[] {
   const kw = (params.keywords && params.keywords.length > 0
     ? params.keywords
-    : [params.nicheName.toLowerCase(), 'minimal', 'commercial', 'modern', 'clean']
-  ).slice(0, 5);
+    : [params.nicheName.toLowerCase(), 'minimal', 'commercial', 'editorial', 'clean']
+  ).slice(0, 6);
+
   const nonce = Math.abs(Math.floor(params.variationNonce ?? Date.now()));
-  const paletteCycle = [
-    'warm cream, sage green, and soft gold',
-    'deep navy, cyan glow, and crisp white',
-    'emerald green, antique gold, and charcoal',
-    'terracotta, sand beige, and muted olive',
-    'slate blue, soft silver, and pastel peach',
+  const entropyStr = `${params.userSeed || 'anon'}|${params.nicheName}|${params.assetType}|${(params.previousTitles || []).join(',')}`;
+  const { seed, directives } = buildUniquePromptDirectives({
+    seedStr: entropyStr,
+    assetType: params.assetType,
+    nonce,
+    count: 5,
+  });
+
+  const conceptVerbs = [
+    'Editorial Frame',
+    'Dynamic Angle',
+    'Clean Showcase',
+    'Atmospheric Study',
+    'Modern Hero View',
+    'Tactile Detail',
+    'Minimalist Scene',
+    'Commercial Banner',
+    'Curated Layout',
+    'Signature Concept',
   ];
-  const palette = paletteCycle[nonce % paletteCycle.length];
 
   const baseMedium =
     params.assetType === 'vector'
-      ? 'Clean flat vector illustration'
+      ? 'Original commercial vector illustration'
       : params.assetType === 'video'
-        ? 'Seamless looping commercial motion background'
-        : 'Natural commercial stock photography';
-  const ratio = params.assetType === 'video' ? '16:9' : '3:2';
-
-  const templates: Array<{ title: string; styleNote: string; body: string }> = [
-    {
-      title: `Minimal Copy Space — ${params.nicheName}`,
-      styleNote: 'Left copy space · Editorial clean',
-      body: `${baseMedium} depicting ${params.nicheName}, featuring ${kw.slice(0, 3).join(', ')}. Subject composed on the right side with generous uncluttered negative space on the left for headlines. Color palette of ${palette}, soft diffused lighting, high commercial usability.`,
-    },
-    {
-      title: `Close-Up Hero Detail — ${params.nicheName}`,
-      styleNote: 'Macro texture · Shallow depth',
-      body: `${baseMedium} close-up hero angle highlighting fine textures of ${params.nicheName} (${kw.join(', ')}). Crisp focal detail with gentle bokeh background, cohesive palette of ${palette}, refined studio lighting.`,
-    },
-    {
-      title: `Wide Panoramic Scene — ${params.nicheName}`,
-      styleNote: 'Wide banner · Balanced framing',
-      body: `Wide panoramic ${baseMedium.toLowerCase()} showcasing ${params.nicheName} in an airy modern setting. Balanced rule-of-thirds composition, subtle atmospheric depth, palette of ${palette}, ready for hero web banners.`,
-    },
-    {
-      title: `Overhead Flat-Lay Concept — ${params.nicheName}`,
-      styleNote: 'Top-down · Geometric layout',
-      body: `Top-down flat-lay ${baseMedium.toLowerCase()} arranging key visual elements of ${params.nicheName} (${kw.slice(0, 4).join(', ')}) in clean geometric order. Even daylight illumination, palette of ${palette}, minimal shadows.`,
-    },
-    {
-      title: `Evening Ambient Mood — ${params.nicheName}`,
-      styleNote: 'Rich contrast · Premium mood',
-      body: `Premium moody ${baseMedium.toLowerCase()} of ${params.nicheName} with warm rim lighting and subtle glowing accents. Color harmony of ${palette}, smooth tonal gradients, modern luxury commercial look.`,
-    },
-  ];
+        ? 'Seamless looping commercial stock video shot'
+        : 'Authentic commercial stock photograph';
 
   const prevSet = new Set((params.previousTitles || []).map((t) => t.toLowerCase().trim()));
-  return templates.map((tpl, idx) => {
-    const suffix = prevSet.has(tpl.title.toLowerCase().trim()) ? ` (Set ${(nonce % 9) + 2})` : '';
+
+  return directives.map((d, idx) => {
+    const kwSubset = [
+      kw[(seed + idx) % kw.length],
+      kw[(seed + idx + 1) % kw.length],
+      kw[(seed + idx + 2) % kw.length],
+    ].filter((v, i, arr) => Boolean(v) && arr.indexOf(v) === i);
+
+    const shortLabel = conceptVerbs[(seed + idx * 3) % conceptVerbs.length];
+    const angleWord = d.angle.split(' ').slice(0, 2).join(' ');
+    const baseTitle = `${shortLabel}: ${angleWord.charAt(0).toUpperCase() + angleWord.slice(1)}`;
+    const title = (
+      prevSet.has(baseTitle.toLowerCase()) ? `${baseTitle} #${(seed % 90) + idx + 10}` : baseTitle
+    ).slice(0, 72);
+
+    const promptBody =
+      params.assetType === 'vector'
+        ? `${d.mediumStyle} depicting ${params.nicheName}, highlighting ${kwSubset.join(', ')}. ${d.angle}, set against a ${d.setting}, ${d.focalTreatment}. Palette of ${d.palette}, ${d.lighting}, framed with ${d.useCase}. Crisp clean shapes, no text, no logos, no watermarks, aspect ratio ${d.aspectRatio}.`
+        : params.assetType === 'video'
+          ? `${baseMedium} of ${params.nicheName} emphasizing ${kwSubset.join(', ')}. Camera uses ${d.mediumStyle} from a ${d.angle} inside a ${d.setting}. ${d.focalTreatment}, ${d.lighting}, cohesive color harmony of ${d.palette}, ${d.useCase}. Smooth natural motion, zero logos or text, aspect ratio ${d.aspectRatio}.`
+          : `${baseMedium} depicting ${params.nicheName} featuring ${kwSubset.join(', ')}. Captured from a ${d.angle} at a ${d.setting}, ${d.focalTreatment}. ${d.lighting}, color palette of ${d.palette}, ${d.mediumStyle}, ${d.useCase}. Natural realistic textures, zero brands or text, aspect ratio ${d.aspectRatio}.`;
+
+    const styleNote = `${d.angle.split(' ').slice(0, 3).join(' ')} · ${d.palette.split(',')[0]}`;
+
     return {
-      id: `local-prompt-${nonce}-${idx + 1}`,
-      title: `${tpl.title}${suffix}`.slice(0, 72),
-      prompt: tpl.body,
+      id: `local-prompt-${seed.toString(36)}-${idx + 1}`,
+      title,
+      prompt: promptBody,
       assetType: params.assetType,
-      styleNote: tpl.styleNote,
-      aspectRatio: ratio,
+      styleNote: styleNote.slice(0, 88),
+      aspectRatio: d.aspectRatio,
     };
   });
 }

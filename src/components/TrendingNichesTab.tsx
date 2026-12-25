@@ -27,6 +27,7 @@ import type {
 } from '../utils/trendingNiches';
 
 interface TrendingNichesTabProps {
+  userId?: string;
   userApiKey: string;
   onQuotaUpdate: (quota: QuotaUpdate) => void;
   onQuotaExceeded: (message: string) => void;
@@ -90,9 +91,9 @@ const COMP_BADGE: Record<
   },
 };
 
-const TREND_CLIENT_CACHE_KEY = 'roy-metadata-pro:trending-niches-cache:v1';
-const PROMPT_CLIENT_CACHE_KEY = 'roy-metadata-pro:niche-prompts-cache:v1';
-const CLIENT_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const TREND_CLIENT_CACHE_KEY = 'roy-metadata-pro:trending-niches-cache:v2';
+const PROMPT_CLIENT_CACHE_KEY = 'roy-metadata-pro:niche-prompts-cache:v2';
+const CLIENT_CACHE_TTL_MS = 2 * 60 * 60 * 1000;
 
 interface CachedTrendEntry {
   savedAt: number;
@@ -120,6 +121,16 @@ function makeTrendCacheKey(windowDays: TrendWindowDays, assetFilter: TrendAssetF
   return `${getLocalTodayKey()}|${windowDays}|${assetFilter}|${focusTopic.trim().toLowerCase()}`;
 }
 
+function makeUniqueNonce(): number {
+  try {
+    const arr = new Uint32Array(1);
+    window.crypto.getRandomValues(arr);
+    return (arr[0] ^ Date.now()) >>> 0;
+  } catch {
+    return (Date.now() + Math.floor(Math.random() * 1_000_000)) >>> 0;
+  }
+}
+
 function readJsonCache<T>(storageKey: string): Record<string, T> {
   try {
     const raw = window.localStorage.getItem(storageKey);
@@ -140,11 +151,13 @@ function writeJsonCache<T>(storageKey: string, map: Record<string, T>): void {
 }
 
 export function TrendingNichesTab({
+  userId,
   userApiKey,
   onQuotaUpdate,
   onQuotaExceeded,
   onToast,
 }: TrendingNichesTabProps) {
+  const userScope = (userId || 'anon').slice(0, 32);
   const [windowDays, setWindowDays] = useState<TrendWindowDays>(30);
   const [assetFilter, setAssetFilter] = useState<TrendAssetFilter>('all');
   const [focusTopic, setFocusTopic] = useState('');
@@ -164,8 +177,9 @@ export function TrendingNichesTab({
   const [promptError, setPromptError] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  // Persist 5 prompts per niche+medium in memory + localStorage for 0ms instant switching
+  // Persist 5 unique prompts per user+niche+medium in memory + localStorage for instant switching without cross-user leakage
   const promptCacheRef = useRef<Map<string, NichePromptItem[]>>(new Map());
+  const seenTitlesByNicheRef = useRef<Map<string, string[]>>(new Map());
   const trendCacheRef = useRef<Map<string, TrendingNichesResponse>>(new Map());
   const trendAbortRef = useRef<AbortController | null>(null);
   const promptAbortRef = useRef<AbortController | null>(null);
@@ -180,7 +194,7 @@ export function TrendingNichesTab({
     }
     const savedPrompts = readJsonCache<CachedPromptEntry>(PROMPT_CLIENT_CACHE_KEY);
     for (const [k, v] of Object.entries(savedPrompts)) {
-      if (v && now - v.savedAt < CLIENT_CACHE_TTL_MS && Array.isArray(v.prompts)) {
+      if (k.startsWith(`${userScope}|`) && v && now - v.savedAt < CLIENT_CACHE_TTL_MS && Array.isArray(v.prompts)) {
         promptCacheRef.current.set(k, v.prompts);
       }
     }
@@ -188,7 +202,7 @@ export function TrendingNichesTab({
       trendAbortRef.current?.abort();
       promptAbortRef.current?.abort();
     };
-  }, []);
+  }, [userScope]);
 
   const loadPromptsForNiche = useCallback(
     async (
@@ -196,7 +210,8 @@ export function TrendingNichesTab({
       medium: NicheAssetType,
       options?: { forceNew?: boolean; previousTitles?: string[] }
     ) => {
-      const cacheKey = `${niche.id}|${medium}`;
+      const cacheKey = `${userScope}|${niche.id}|${medium}`;
+      const historyKey = `${userScope}|${niche.name.toLowerCase()}|${medium}`;
       if (!options?.forceNew) {
         const hit = promptCacheRef.current.get(cacheKey);
         if (hit && hit.length > 0) {
@@ -217,6 +232,11 @@ export function TrendingNichesTab({
         setPrompts([]);
       }
 
+      const historyPrev = seenTitlesByNicheRef.current.get(historyKey) ?? [];
+      const mergedPrev = Array.from(
+        new Set([...(options?.previousTitles ?? []), ...historyPrev])
+      ).slice(-20);
+
       try {
         const result = await generateNichePrompts({
           nicheName: niche.name,
@@ -225,12 +245,17 @@ export function TrendingNichesTab({
           keywords: niche.keywords,
           windowDays: analysis?.windowDays ?? windowDays,
           assetType: medium,
-          previousTitles: options?.previousTitles ?? [],
-          variationNonce: Date.now() + Math.floor(Math.random() * 10000),
+          previousTitles: mergedPrev,
+          variationNonce: makeUniqueNonce(),
+          userSeed: userScope,
           userApiKey,
           signal: controller.signal,
         });
         if (controller.signal.aborted) return;
+        const nextHistory = Array.from(
+          new Set([...mergedPrev, ...result.prompts.map((p) => p.title)])
+        ).slice(-25);
+        seenTitlesByNicheRef.current.set(historyKey, nextHistory);
         promptCacheRef.current.set(cacheKey, result.prompts);
         const promptStore = readJsonCache<CachedPromptEntry>(PROMPT_CLIENT_CACHE_KEY);
         promptStore[cacheKey] = { savedAt: Date.now(), prompts: result.prompts };
@@ -255,7 +280,7 @@ export function TrendingNichesTab({
         }
       }
     },
-    [analysis?.windowDays, onQuotaExceeded, onQuotaUpdate, userApiKey, windowDays]
+    [analysis?.windowDays, onQuotaExceeded, onQuotaUpdate, userApiKey, userScope, windowDays]
   );
 
   const handleAnalyze = useCallback(
@@ -786,7 +811,7 @@ export function TrendingNichesTab({
                 </h3>
                 <p className="text-[12px] text-ink-muted mt-0.5 truncate">
                   {selectedNiche
-                    ? selectedNiche.name
+                    ? `${selectedNiche.name} · প্রতিটি ইউজারের জন্য আলাদা`
                     : 'বাম পাশ থেকে যেকোনো একটি নিস সিলেক্ট করুন'}
                 </p>
               </div>

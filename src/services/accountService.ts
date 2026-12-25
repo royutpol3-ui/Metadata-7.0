@@ -727,3 +727,84 @@ export async function adminResetUserDailyQuota(uid: string): Promise<void> {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
+
+async function deleteUserAdobeTrackerDocs(uid: string): Promise<number> {
+  const trackerPath = `users/${uid}/adobeTracker`;
+  let deleted = 0;
+  try {
+    for (let round = 0; round < 10; round++) {
+      const q = query(collection(db, 'users', uid, 'adobeTracker'), limit(400));
+      const snap = await getDocs(q);
+      if (snap.empty) break;
+      const batch = writeBatch(db);
+      snap.docs.forEach((d) => batch.delete(d.ref));
+      await batch.commit();
+      deleted += snap.size;
+      if (snap.size < 400) break;
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, trackerPath);
+  }
+  return deleted;
+}
+
+export async function adminClearUserHistory(
+  uid: string
+): Promise<{ deletedTrackerCount: number }> {
+  const path = `users/${uid}`;
+  const deletedTrackerCount = await deleteUserAdobeTrackerDocs(uid);
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      dailyUsageDate: getTodayDhaka(),
+      dailyUsageCount: 0,
+      lastUsageResetAt: serverTimestamp(),
+      monthlyVideoMonth: getCurrentMonthDhaka(),
+      monthlyVideoCount: 0,
+      lastVideoResetAt: serverTimestamp(),
+      totalJobsCompleted: 0,
+      lastPassKeyCode: null,
+      lastVideoPassKeyCode: null,
+      updatedAt: serverTimestamp(),
+    });
+    await invalidateServerProCache(uid);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+  return { deletedTrackerCount };
+}
+
+export async function adminDeleteUserAccount(
+  uid: string,
+  adminUid: string
+): Promise<{ deletedTrackerCount: number }> {
+  if (!uid || uid === adminUid) {
+    throw new Error('নিজের অ্যাডমিন অ্যাকাউন্ট ডিলিট করা যাবে না।');
+  }
+  const path = `users/${uid}`;
+  const deletedTrackerCount = await deleteUserAdobeTrackerDocs(uid);
+  try {
+    await deleteDoc(doc(db, 'users', uid));
+    await invalidateServerProCache(uid);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+  return { deletedTrackerCount };
+}
+
+export async function adminClearInactivePassKeys(codes: string[]): Promise<number> {
+  if (codes.length === 0) return 0;
+  let deleted = 0;
+  try {
+    for (let i = 0; i < codes.length; i += 400) {
+      const slice = codes.slice(i, i + 400);
+      const batch = writeBatch(db);
+      slice.forEach((code) => batch.delete(doc(db, 'passKeys', code)));
+      await batch.commit();
+      deleted += slice.length;
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, 'passKeys');
+  }
+  return deleted;
+}
+

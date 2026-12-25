@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  buildUniquePromptDirectives,
   extractGroundedSources,
   extractJsonBlockFromText,
   getWindowStartDateIso,
@@ -10,6 +11,7 @@ import {
   sanitizeNichePrompts,
   sanitizeTrendingNiches,
 } from './trendingNiches.ts';
+import { buildLocalNichePrompts } from './localFallback.ts';
 
 describe('trend parameter parsers', () => {
   it('accepts only 30, 60, or 180 day windows and defaults safely to 30', () => {
@@ -122,5 +124,56 @@ describe('extractGroundedSources', () => {
       { url: 'https://blog.adobe.com/trends', title: 'Adobe Trends' },
       { url: 'https://www.shutterstock.com/blog/trends', title: 'Shutterstock' },
     ]);
+  });
+});
+
+describe('per-user unique prompt diversification', () => {
+  it('assigns 5 distinct creative blueprints inside a batch and differs across different users', () => {
+    const userA = buildUniquePromptDirectives({
+      seedStr: 'user-alpha|Sustainable Packaging|photo',
+      assetType: 'photo',
+      nonce: 12345,
+      count: 5,
+    });
+    const userB = buildUniquePromptDirectives({
+      seedStr: 'user-beta|Sustainable Packaging|photo',
+      assetType: 'photo',
+      nonce: 12345,
+      count: 5,
+    });
+
+    assert.notEqual(userA.seed, userB.seed);
+    assert.equal(new Set(userA.directives.map((d) => d.angle)).size, 5);
+    assert.equal(new Set(userA.directives.map((d) => d.palette)).size, 5);
+    assert.equal(new Set(userA.directives.map((d) => d.lighting)).size, 5);
+    assert.equal(new Set(userA.directives.map((d) => d.setting)).size, 5);
+
+    const sameOrderAngles = userA.directives.every(
+      (d, idx) => d.angle === userB.directives[idx].angle
+    );
+    assert.equal(sameOrderAngles, false);
+  });
+
+  it('produces genuinely different fallback prompts for two different users on the exact same niche', () => {
+    const promptsA = buildLocalNichePrompts({
+      nicheName: 'Sustainable Zero-Waste Packaging',
+      keywords: ['kraft paper', 'eco box', 'biodegradable', 'minimal'],
+      assetType: 'photo',
+      variationNonce: 777,
+      userSeed: 'uid-alice-001',
+    });
+    const promptsB = buildLocalNichePrompts({
+      nicheName: 'Sustainable Zero-Waste Packaging',
+      keywords: ['kraft paper', 'eco box', 'biodegradable', 'minimal'],
+      assetType: 'photo',
+      variationNonce: 777,
+      userSeed: 'uid-bob-002',
+    });
+
+    assert.equal(promptsA.length, 5);
+    assert.equal(promptsB.length, 5);
+    const setA = new Set(promptsA.map((p) => p.prompt));
+    const exactOverlap = promptsB.filter((p) => setA.has(p.prompt)).length;
+    assert.equal(exactOverlap, 0, 'Different users must not get identical prompts');
   });
 });

@@ -202,12 +202,13 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Tier 1: Admin can grant/extend/reset Metadata Pro, Video Pro, or usage counters independently
+          // Tier 1: Admin can grant/extend/reset Metadata Pro, Video Pro, usage counters, or clear history
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
             'plan', 'proExpiresAt', 'videoPlan', 'videoExpiresAt',
             'dailyUsageCount', 'dailyUsageDate',
             'lastUsageResetAt', 'monthlyVideoMonth', 'monthlyVideoCount',
-            'lastVideoResetAt', 'displayName', 'updatedAt'
+            'lastVideoResetAt', 'totalJobsCompleted', 'lastPassKeyCode',
+            'lastVideoPassKeyCode', 'displayName', 'updatedAt'
           ]))
           // Action: Update display name only
           || (isOwner(userId)
@@ -313,7 +314,7 @@ service cloud.firestore {
       // Private per-user Adobe Stock submission & earnings tracker
       match /adobeTracker/{entryId} {
         allow get: if isValidId(userId) && isValidId(entryId) && isVerified() && isOwner(userId);
-        allow list: if isValidId(userId) && isVerified() && isOwner(userId);
+        allow list: if isValidId(userId) && isVerified() && (isOwner(userId) || isAdmin());
 
         allow create: if isValidId(userId)
           && isValidId(entryId)
@@ -340,7 +341,7 @@ service cloud.firestore {
             'status', 'note', 'updatedAt'
           ]);
 
-        allow delete: if isValidId(userId) && isValidId(entryId) && isVerified() && isOwner(userId);
+        allow delete: if isValidId(userId) && isValidId(entryId) && isVerified() && (isOwner(userId) || isAdmin());
       }
     }
 

@@ -9,7 +9,7 @@
     <meta property="og:description" content="Generate image-aware titles and keywords, reverse-engineer prompts, and embed offline EXIF/XMP SEO tags with zero API hassle." />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="theme-color" content="#4338ca" />
+    <meta name="theme-color" content="#0b0f1e" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -21,7 +21,7 @@
       (function () {
         try {
           var t = localStorage.getItem('roy-metadata-pro:theme:v1');
-          var dark = t === 'dark';
+          var dark = t !== 'light';
           if (dark) document.documentElement.classList.add('dark');
           else document.documentElement.classList.remove('dark');
           document.documentElement.dataset.theme = dark ? 'dark' : 'light';

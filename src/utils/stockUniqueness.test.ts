@@ -73,3 +73,45 @@ test('diversifyMotionScene changes seed, palette, background angle, and copy-spa
   const rotated = diversifyMotionScene(orig, 444555, { rotateArchetype: true });
   assert.notEqual(rotated.archetype, orig.archetype);
 });
+
+test('assessStockUniqueness flags matching layoutVariant higher and luxury diversify produces 4-stop palette', () => {
+  const base = sanitizeMotionScene({
+    title: 'Executive Silk',
+    archetype: 'liquid_silk',
+    layoutVariant: 2,
+    palette: ['#040d1e', '#102a56', '#3b82f6', '#dbeafe'],
+  });
+  const sameVar = assessStockUniqueness(base, 'aabbccddeeff0011', [
+    {
+      id: 'r1',
+      title: 'Other Silk',
+      archetype: 'liquid_silk',
+      heroSubject: 'none',
+      palette: ['#040d1e', '#102a56', '#3b82f6', '#dbeafe'],
+      copySpaceSide: 'none',
+      layoutVariant: 2,
+      dHash: 'aabbccddeeff0011',
+      exportedAt: '2026-12-20T00:00:00Z',
+    },
+  ]);
+  const diffVar = assessStockUniqueness(base, 'aabbccddeeff0011', [
+    {
+      id: 'r2',
+      title: 'Other Silk',
+      archetype: 'liquid_silk',
+      heroSubject: 'none',
+      palette: ['#040d1e', '#102a56', '#3b82f6', '#dbeafe'],
+      copySpaceSide: 'none',
+      layoutVariant: 5,
+      dHash: 'aabbccddeeff0011',
+      exportedAt: '2026-12-20T00:00:00Z',
+    },
+  ]);
+  assert.ok(sameVar.similarityPercent > diffVar.similarityPercent);
+  assert.ok(sameVar.reasons.includes('একই লেআউট কম্পোজিশন'));
+
+  const lux = diversifyMotionScene(base, 777123, { useLuxuryPalette: true });
+  assert.equal(lux.palette.length, 4);
+  assert.notDeepEqual(lux.palette, base.palette);
+});
+

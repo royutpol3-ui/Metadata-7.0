@@ -1130,56 +1130,92 @@ export function enrichMotionSceneFromPrompt(
   // Ensure crisp cinema grain >= 0.045 for anti-banding & true 4K bitrate retention
   if (scene.filmGrain < 0.045) scene.filmGrain = 0.055;
 
-  // Give each archetype distinct, clean hero composition (NO cookie-cutter copy-paste!)
+  const variant = Math.abs(scene.layoutVariant ?? pSeed) % 8;
+
+  // Give each archetype distinct, seed- & variant-driven business-class composition (NO cookie-cutter copy-paste!)
   switch (scene.archetype) {
     case 'landscape':
       if (scene.mountains.length === 0) {
+        const yFar = 58 + (variant * 2.1) + ((pSeed % 9) - 4);
+        const yMid = Math.min(82, yFar + 10 + (pSeed % 5));
+        const yFore = Math.min(90, yMid + 9 + (pSeed % 4));
         scene.mountains = [
-          { color: mid, yPercent: 68, heightPercent: 21, peaks: 4 + (pSeed % 4), seed: pSeed + 5, driftX: 0.7 },
-          { color: scene.palette[0], yPercent: 81, heightPercent: 16, peaks: 5 + (pSeed % 4), seed: pSeed + 19, driftX: 1.5, trees: true },
+          { color: scene.palette[2] || mid, yPercent: yFar, heightPercent: 18 + (pSeed % 8), peaks: 3 + (variant % 5), seed: pSeed + 5, driftX: 0.45 },
+          { color: mid, yPercent: yMid, heightPercent: 15 + ((pSeed >> 2) % 7), peaks: 4 + ((pSeed >> 1) % 5), seed: pSeed + 19, driftX: 0.95 },
+          { color: scene.palette[0], yPercent: yFore, heightPercent: 11 + ((pSeed >> 3) % 6), peaks: 3 + ((pSeed >> 2) % 4), seed: pSeed + 37, driftX: 1.5, trees: variant % 2 === 0 },
         ];
       }
       if (!scene.orb) {
+        const orbPositions = [22, 34, 50, 66, 78, 28, 72, 44];
         scene.orb = {
-          color: '#fef08a',
+          color: shiftHexColor(accent, 0, -0.18, 0.16),
           glowColor: accent,
-          x: 28 + (pSeed % 44),
-          y: 34 + (pSeed % 16),
-          radiusPercent: 11,
-          pulseAmount: 0.07,
-          driftX: 1,
-          driftY: 0.5,
+          x: orbPositions[variant],
+          y: 24 + (pSeed % 22),
+          radiusPercent: 7.5 + (pSeed % 7),
+          pulseAmount: 0.05 + ((pSeed % 5) * 0.01),
+          driftX: (variant % 2 === 0 ? 1 : -1) * 1.1,
+          driftY: 0.45,
           opacity: 0.92,
         };
       }
       if (scene.clouds.length === 0) {
-        scene.clouds.push({ color: accent, yPercent: 32, count: 5, scale: 1.2, opacity: 0.18, driftCycles: 1, seed: pSeed + 29 });
+        scene.clouds.push({
+          color: accent,
+          yPercent: 24 + (variant * 3),
+          count: 4 + (pSeed % 5),
+          scale: 0.9 + ((pSeed % 6) * 0.12),
+          opacity: 0.14 + ((pSeed % 6) * 0.015),
+          driftCycles: variant % 2 === 0 ? 1 : -1,
+          seed: pSeed + 29,
+        });
       }
       break;
     case 'matrix_grid':
       if (!scene.grid) {
-        scene.grid = { color: accent, opacity: 0.42, horizonY: 54 + (pSeed % 12), perspective: true, spacing: 56 + (pSeed % 28) };
+        scene.grid = {
+          color: accent,
+          opacity: 0.36 + ((pSeed % 18) / 100),
+          horizonY: 42 + (variant * 3.2),
+          perspective: true,
+          spacing: 42 + (pSeed % 46),
+        };
       }
       if (!scene.constellation) {
-        scene.constellation = { color: '#f8fafc', lineColor: accent, count: 24, connectDistPercent: 18, opacity: 0.42, seed: pSeed + 41 };
+        scene.constellation = {
+          color: '#f8fafc',
+          lineColor: accent,
+          count: 18 + (pSeed % 18),
+          connectDistPercent: 14 + (pSeed % 10),
+          opacity: 0.34 + ((pSeed % 20) / 100),
+          seed: pSeed + 41,
+        };
       }
       break;
     case 'aurora':
       if (!scene.stars) {
-        scene.stars = { color: '#f0f9ff', count: 130, opacity: 0.9, flareCount: 10, seed: pSeed + 7 };
+        scene.stars = { color: '#f0f9ff', count: 95 + (pSeed % 75), opacity: 0.85, flareCount: 6 + (pSeed % 10), seed: pSeed + 7 };
       }
       break;
     case 'fireworks':
       if (!scene.stars) {
-        scene.stars = { color: '#fef9c3', count: 70, opacity: 0.65, flareCount: 4, seed: pSeed + 13 };
+        scene.stars = { color: '#fef9c3', count: 55 + (pSeed % 45), opacity: 0.62, flareCount: 3 + (pSeed % 5), seed: pSeed + 13 };
       }
       break;
     case 'liquid_silk':
       if (scene.ribbons.length === 0 && scene.waves.length === 0) {
-        scene.waves = [
-          { color: mid, opacity: 0.48, yPercent: 56, amplitude: 8, frequency: 1.4, phase: 0.1, cycles: 1, fillToBottom: true },
-          { color: accent, opacity: 0.35, yPercent: 72, amplitude: 6, frequency: 2.0, phase: 0.5, cycles: 1, fillToBottom: true },
-        ];
+        const waveCount = 3 + (variant % 2);
+        const startY = 30 + (variant * 4);
+        scene.waves = Array.from({ length: waveCount }, (_, i) => ({
+          color: scene.palette[(i + 1) % scene.palette.length] || (i % 2 === 0 ? mid : accent),
+          opacity: 0.32 + (i * 0.08),
+          yPercent: Math.min(84, startY + i * (48 / waveCount)),
+          amplitude: 6 + ((pSeed + i * 7) % 8),
+          frequency: 0.9 + (((pSeed + i * 11) % 14) / 10),
+          phase: ((pSeed % 100) / 100 + i * 0.27) % 1,
+          cycles: i === waveCount - 1 ? 1 : ((pSeed + i) % 3 === 0 ? 2 : 1),
+          fillToBottom: true,
+        }));
       }
       break;
     default:
@@ -1266,6 +1302,17 @@ function renderTunnelArchetype(
         ctx.beginPath();
         ctx.arc(cx, cy, radius, a0, a0 + arcSpan);
         ctx.stroke();
+        // Crisp platinum specular filament along the portal edge
+        if (depth > 0.2) {
+          ctx.save();
+          ctx.shadowBlur = 0;
+          ctx.strokeStyle = hexToRgba('#ffffff', alpha * 0.42);
+          ctx.lineWidth = Math.max(0.8, (0.9 + depth * 2.2) * scale);
+          ctx.beginPath();
+          ctx.arc(cx, cy, radius, a0, a0 + arcSpan);
+          ctx.stroke();
+          ctx.restore();
+        }
       }
     } else if (portalMode === 2) {
       const squish = 0.68 + ((scene.seed % 26) / 100);
@@ -1274,6 +1321,10 @@ function renderTunnelArchetype(
       ctx.rotate(rot);
       ctx.beginPath();
       ctx.ellipse(0, 0, radius, radius * squish, 0, 0, TWO_PI);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = hexToRgba('#ffffff', alpha * 0.36);
+      ctx.lineWidth = Math.max(0.8, (0.8 + depth * 2) * scale);
       ctx.stroke();
       ctx.restore();
     } else if (portalMode === 3) {
@@ -1285,13 +1336,30 @@ function renderTunnelArchetype(
     } else {
       drawPolygonPath(ctx, cx, cy, radius, sides, rot);
       ctx.stroke();
+      if (depth > 0.22) {
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = hexToRgba('#ffffff', alpha * 0.34);
+        ctx.lineWidth = Math.max(0.8, (0.9 + depth * 1.9) * scale);
+        drawPolygonPath(ctx, cx, cy, radius * 0.992, sides, rot);
+        ctx.stroke();
+      }
     }
   }
 
-  // Perspective speed rails
+  // Luminous aperture core ring for luxury broadcast depth
   ctx.shadowBlur = 0;
-  ctx.lineWidth = Math.max(1, 2 * scale);
-  ctx.strokeStyle = hexToRgba(primary, clamp(0.28 * glowBoost, 0, 0.62));
+  const apertureHalo = ctx.createRadialGradient(cx, cy, 2 * scale, cx, cy, Math.min(width, height) * 0.14);
+  apertureHalo.addColorStop(0, hexToRgba('#ffffff', clamp(0.45 * glowBoost, 0, 0.78)));
+  apertureHalo.addColorStop(0.28, hexToRgba(primary, clamp(0.28 * glowBoost, 0, 0.52)));
+  apertureHalo.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = apertureHalo;
+  ctx.beginPath();
+  ctx.arc(cx, cy, Math.min(width, height) * 0.14, 0, TWO_PI);
+  ctx.fill();
+
+  // Perspective speed rails
+  ctx.lineWidth = Math.max(1, 1.8 * scale);
+  ctx.strokeStyle = hexToRgba(primary, clamp(0.26 * glowBoost, 0, 0.58));
   const railCount = portalMode === 1 ? sides * 2 : sides;
   for (let k = 0; k < railCount; k++) {
     const a = phase * 0.5 * spinDir + (k * TWO_PI) / railCount;
@@ -1927,37 +1995,68 @@ function renderGeometricArchetype(
       cy = rand() * height + Math.cos(phase + i * 1.1) * 40 * scale;
     }
 
-    const r = (36 + rand() * 145) * scale;
+    const depth = i / Math.max(1, count - 1);
+    const r = (34 + rand() * 145) * scale * (0.68 + depth * 0.55);
     const rot = phase * (i % 2 === 0 ? 1 : -1) * (i % 3 === 0 ? 0.5 : 1) + rand() * TWO_PI;
     const col = scene.palette[i % scene.palette.length];
     const litCol = scene.palette[scene.palette.length - 1] || '#ffffff';
-    const alpha = clamp((0.16 + rand() * 0.28) * glowBoost, 0, 0.65);
+    const alpha = clamp((0.14 + depth * 0.22 + rand() * 0.14) * glowBoost, 0, 0.68);
 
-    // 3D faceted crystal shading
+    // Subtle soft ambient drop shadow for 3D floating elevation
+    ctx.save();
+    ctx.shadowColor = hexToRgba(scene.palette[0] || '#020617', 0.45);
+    ctx.shadowBlur = (16 + depth * 26) * scale;
+    ctx.shadowOffsetY = (6 + depth * 12) * scale;
+
+    // 3D frosted crystal glass shading
     const fg = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
-    fg.addColorStop(0, hexToRgba('#ffffff', alpha * 0.65));
-    fg.addColorStop(0.35, hexToRgba(col, alpha));
-    fg.addColorStop(1, hexToRgba(scene.palette[0] || col, alpha * 0.9));
+    fg.addColorStop(0, hexToRgba('#ffffff', alpha * 0.72));
+    fg.addColorStop(0.28, hexToRgba(litCol, alpha * 0.85));
+    fg.addColorStop(0.62, hexToRgba(col, alpha * 0.92));
+    fg.addColorStop(1, hexToRgba(scene.palette[0] || col, alpha * 0.88));
 
     ctx.fillStyle = fg;
     drawPolygonPath(ctx, cx, cy, r, sides, rot);
     ctx.fill();
+    ctx.restore();
 
-    // Inner facet bevel
-    ctx.fillStyle = hexToRgba(litCol, alpha * 0.35);
-    ctx.beginPath();
-    ctx.moveTo(cx, cy);
+    // Dual inner crystal facet bevels for architectural luxury polish
     const a0 = rot;
     const a1 = rot + TWO_PI / sides;
+    const a2 = rot + (2 * TWO_PI) / sides;
+    ctx.fillStyle = hexToRgba('#ffffff', alpha * 0.28);
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
     ctx.lineTo(cx + Math.cos(a0) * r, cy + Math.sin(a0) * r);
     ctx.lineTo(cx + Math.cos(a1) * r, cy + Math.sin(a1) * r);
     ctx.closePath();
     ctx.fill();
 
-    ctx.strokeStyle = hexToRgba('#ffffff', clamp(0.32 * glowBoost, 0, 0.78));
-    ctx.lineWidth = Math.max(1, 2 * scale);
+    ctx.fillStyle = hexToRgba(litCol, alpha * 0.18);
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(a1) * r, cy + Math.sin(a1) * r);
+    ctx.lineTo(cx + Math.cos(a2) * r, cy + Math.sin(a2) * r);
+    ctx.closePath();
+    ctx.fill();
+
+    // Crisp rim catchlight
+    const rimGrad = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
+    rimGrad.addColorStop(0, hexToRgba('#ffffff', clamp(0.55 * glowBoost, 0, 0.9)));
+    rimGrad.addColorStop(0.5, hexToRgba(litCol, clamp(0.28 * glowBoost, 0, 0.65)));
+    rimGrad.addColorStop(1, hexToRgba('#ffffff', clamp(0.12 * glowBoost, 0, 0.35)));
+    ctx.strokeStyle = rimGrad;
+    ctx.lineWidth = Math.max(1, (1.4 + depth * 1.1) * scale);
     drawPolygonPath(ctx, cx, cy, r, sides, rot);
     ctx.stroke();
+
+    // Fine inner wireframe echo on hero foreground crystals
+    if (depth > 0.6 && i % 2 === 0) {
+      ctx.strokeStyle = hexToRgba('#ffffff', clamp(0.2 * glowBoost, 0, 0.42));
+      ctx.lineWidth = Math.max(0.8, 1 * scale);
+      drawPolygonPath(ctx, cx, cy, r * 0.62, sides, rot);
+      ctx.stroke();
+    }
   }
   ctx.restore();
 }
@@ -2564,6 +2663,56 @@ export function renderMotionFrame(
         }
         ctx.restore();
       }
+
+      // Business-class studio atmospheric lighting varied per layoutVariant so videos never feel flat or uniform
+      const bgVariant = Math.abs(scene.layoutVariant ?? scene.seed) % 8;
+      const hiHex = scene.palette[scene.palette.length - 1] || '#ffffff';
+      const midHex = scene.palette[Math.floor(scene.palette.length / 2)] || hiHex;
+      const fx = clamp((scene.focalX ?? 50) / 100, 0.18, 0.82) * width;
+      const fy = clamp((scene.focalY ?? 48) / 100, 0.22, 0.78) * height;
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      // Studio key-light halo behind focal zone for instant executive depth
+      const keyHalo = ctx.createRadialGradient(fx, fy, 0, fx, fy, Math.max(width, height) * 0.44);
+      keyHalo.addColorStop(0, hexToRgba(hiHex, clamp(0.14 * glowBoost, 0, 0.3)));
+      keyHalo.addColorStop(0.45, hexToRgba(midHex, clamp(0.06 * glowBoost, 0, 0.16)));
+      keyHalo.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = keyHalo;
+      ctx.fillRect(0, 0, width, height);
+
+      if (bgVariant % 3 === 0) {
+        // Subtle animated diagonal glass-light sweep
+        const sx = width * (0.18 + ((t * 1.0) % 1) * 0.64);
+        const sweep = ctx.createLinearGradient(sx - width * 0.26, 0, sx + width * 0.26, height);
+        sweep.addColorStop(0, 'rgba(0,0,0,0)');
+        sweep.addColorStop(0.48, hexToRgba(hiHex, clamp(0.075 * Math.sin(t * Math.PI) * glowBoost, 0, 0.18)));
+        sweep.addColorStop(0.52, hexToRgba('#ffffff', clamp(0.045 * Math.sin(t * Math.PI) * glowBoost, 0, 0.12)));
+        sweep.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = sweep;
+        ctx.fillRect(0, 0, width, height);
+      } else if (bgVariant % 3 === 1 && scene.archetype !== 'landscape') {
+        // Clean anamorphic horizontal lens gleam
+        const gleamY = fy + Math.sin(phase) * height * 0.03;
+        const gleamH = Math.max(18, height * 0.045);
+        const gg = ctx.createLinearGradient(0, gleamY, width, gleamY);
+        gg.addColorStop(0, 'rgba(0,0,0,0)');
+        gg.addColorStop(0.35, hexToRgba(midHex, clamp(0.08 * glowBoost, 0, 0.2)));
+        gg.addColorStop(0.5, hexToRgba('#ffffff', clamp(0.14 * glowBoost, 0, 0.28)));
+        gg.addColorStop(0.65, hexToRgba(hiHex, clamp(0.08 * glowBoost, 0, 0.2)));
+        gg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = gg;
+        ctx.fillRect(0, gleamY - gleamH * 0.5, width, gleamH);
+      } else if (bgVariant % 3 === 2) {
+        // Subtle architectural framing light arc
+        ctx.strokeStyle = hexToRgba(hiHex, clamp(0.09 * glowBoost, 0, 0.22));
+        ctx.lineWidth = Math.max(1, 1.6 * scale);
+        const arcR = Math.min(width, height) * (0.48 + (bgVariant % 4) * 0.08);
+        ctx.beginPath();
+        ctx.arc(fx, fy, arcR, phase * 0.5, phase * 0.5 + Math.PI * 0.85);
+        ctx.stroke();
+      }
+      ctx.restore();
     }
   } else if (!referenceImage || visualMatch !== 'exact') {
     // Keep camera roll framing consistent even if background layer is hidden for compositing
@@ -2647,9 +2796,15 @@ export function renderMotionFrame(
     ctx.beginPath();
     ctx.arc(ox, oy, r * 3.8, 0, TWO_PI);
     ctx.fill();
-    ctx.fillStyle = hexToRgba(o.color, o.opacity);
+    // Multi-stop volumetric solar/lunar sphere instead of a flat solid disc
+    const sphereGrad = ctx.createRadialGradient(ox - r * 0.22, oy - r * 0.22, r * 0.06, ox, oy, r);
+    sphereGrad.addColorStop(0, hexToRgba('#ffffff', clamp(o.opacity, 0, 1)));
+    sphereGrad.addColorStop(0.42, hexToRgba(o.color, clamp(o.opacity * 0.96, 0, 1)));
+    sphereGrad.addColorStop(0.88, hexToRgba(o.glowColor, clamp(o.opacity * 0.85, 0, 1)));
+    sphereGrad.addColorStop(1, hexToRgba(o.glowColor, 0));
+    ctx.fillStyle = sphereGrad;
     ctx.beginPath();
-    ctx.arc(ox, oy, r, 0, TWO_PI);
+    ctx.arc(ox, oy, r * 1.06, 0, TWO_PI);
     ctx.fill();
   }
 
@@ -2727,6 +2882,23 @@ export function renderMotionFrame(
       ctx.lineTo(width, y);
       ctx.stroke();
     }
+
+    // Crisp executive glowing horizon laser line + subtle vanishing-point core
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    const hl = ctx.createLinearGradient(0, horizon, width, horizon);
+    hl.addColorStop(0, 'rgba(0,0,0,0)');
+    hl.addColorStop(0.28, hexToRgba(g.color, clamp(0.45 * glowBoost, 0, 0.85)));
+    hl.addColorStop(0.5, hexToRgba('#ffffff', clamp(0.72 * glowBoost, 0, 0.98)));
+    hl.addColorStop(0.72, hexToRgba(accentHex, clamp(0.45 * glowBoost, 0, 0.85)));
+    hl.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.strokeStyle = hl;
+    ctx.lineWidth = Math.max(1.5, 2.8 * scale);
+    ctx.beginPath();
+    ctx.moveTo(0, horizon);
+    ctx.lineTo(width, horizon);
+    ctx.stroke();
+    ctx.restore();
     ctx.restore();
   }
 
@@ -2944,13 +3116,22 @@ export function renderMotionFrame(
         ctx.lineTo(width, height);
         ctx.lineTo(0, height);
         ctx.closePath();
-        const wg = ctx.createLinearGradient(0, baseY - amp, 0, Math.min(height, baseY + height * 0.42));
+        ctx.save();
+        if (scene.archetype === 'liquid_silk') {
+          ctx.shadowColor = hexToRgba(scene.palette[0] || '#020617', 0.48);
+          ctx.shadowBlur = 28 * scale;
+          ctx.shadowOffsetY = -8 * scale;
+        }
+        const wg = ctx.createLinearGradient(0, baseY - amp, 0, Math.min(height, baseY + height * 0.44));
         const op = w.opacity * (referenceImage && visualMatch === 'exact' ? 0.32 : 1);
-        wg.addColorStop(0, hexToRgba(w.color, clamp(op, 0, 0.95)));
-        wg.addColorStop(1, hexToRgba(scene.palette[0] || w.color, clamp(op * 0.72, 0, 0.92)));
+        wg.addColorStop(0, hexToRgba(w.color, clamp(op * 1.08, 0, 0.96)));
+        wg.addColorStop(0.32, hexToRgba(w.color, clamp(op * 0.88, 0, 0.94)));
+        wg.addColorStop(1, hexToRgba(scene.palette[0] || w.color, clamp(op * 0.78, 0, 0.94)));
         ctx.fillStyle = wg;
         ctx.fill();
-        // Glossy silk crest specular highlight
+        ctx.restore();
+
+        // Glossy metallic/satin silk crest specular highlights
         if (scene.archetype === 'liquid_silk') {
           ctx.save();
           ctx.globalCompositeOperation = 'screen';
@@ -2959,13 +3140,26 @@ export function renderMotionFrame(
             if (i === 0) ctx.moveTo(pt.x, pt.y);
             else ctx.lineTo(pt.x, pt.y);
           });
+          // Soft outer satin glow band
+          const bandGrad = ctx.createLinearGradient(0, 0, width, 0);
+          bandGrad.addColorStop(0, 'rgba(255,255,255,0)');
+          bandGrad.addColorStop(0.28, hexToRgba(sheenColor, clamp(0.22 * glowBoost, 0, 0.45)));
+          bandGrad.addColorStop(0.55, hexToRgba('#ffffff', clamp(0.2 * glowBoost, 0, 0.4)));
+          bandGrad.addColorStop(0.82, hexToRgba(sheenColor, clamp(0.16 * glowBoost, 0, 0.34)));
+          bandGrad.addColorStop(1, 'rgba(255,255,255,0)');
+          ctx.strokeStyle = bandGrad;
+          ctx.lineWidth = Math.max(4, 14 * scale);
+          ctx.stroke();
+
+          // Crisp rim specular filament
           const hg = ctx.createLinearGradient(0, 0, width, 0);
           hg.addColorStop(0, 'rgba(255,255,255,0)');
-          hg.addColorStop(0.35, hexToRgba(sheenColor, clamp(0.45 * glowBoost, 0, 0.78)));
-          hg.addColorStop(0.55, hexToRgba('#ffffff', clamp(0.32 * glowBoost, 0, 0.6)));
+          hg.addColorStop(0.32, hexToRgba(sheenColor, clamp(0.58 * glowBoost, 0, 0.88)));
+          hg.addColorStop(0.52, hexToRgba('#ffffff', clamp(0.52 * glowBoost, 0, 0.82)));
+          hg.addColorStop(0.76, hexToRgba(sheenColor, clamp(0.35 * glowBoost, 0, 0.66)));
           hg.addColorStop(1, 'rgba(255,255,255,0)');
           ctx.strokeStyle = hg;
-          ctx.lineWidth = Math.max(1.2, 2.8 * scale);
+          ctx.lineWidth = Math.max(1.2, 2.6 * scale);
           ctx.stroke();
           ctx.restore();
         }
@@ -3131,16 +3325,17 @@ export function renderMotionFrame(
     }
 
     if (vigOpacity > 0.01) {
+      const vigBase = scene.palette[0] || '#020610';
       const vig = ctx.createRadialGradient(
         width * 0.5,
         height * 0.5,
-        Math.min(width, height) * 0.28,
+        Math.min(width, height) * 0.3,
         width * 0.5,
         height * 0.5,
-        Math.hypot(width, height) * 0.55
+        Math.hypot(width, height) * 0.58
       );
       vig.addColorStop(0, 'rgba(0,0,0,0)');
-      vig.addColorStop(1, `rgba(2, 6, 16, ${vigOpacity.toFixed(3)})`);
+      vig.addColorStop(1, hexToRgba(vigBase, vigOpacity));
       ctx.fillStyle = vig;
       ctx.fillRect(0, 0, width, height);
     }
@@ -3273,6 +3468,151 @@ const LOCAL_PALETTE_KEYWORDS: Array<{ re: RegExp; colors: [string, string, strin
   { re: /\b(coral|peach|salmon|tropical|flamingo)\b/i, colors: ['#200b0c', '#e11d48', '#fdba74'] },
 ];
 
+export interface LuxuryCommercialPalette {
+  key: string;
+  label: string;
+  colors: [string, string, string, string];
+  tags: string[];
+}
+
+export const LUXURY_COMMERCIAL_PALETTES: LuxuryCommercialPalette[] = [
+  { key: 'obsidian-champagne', label: 'Obsidian & Champagne Gold', colors: ['#07080d', '#2b2419', '#a68246', '#f7e5b7'], tags: ['gold', 'luxury', 'black', 'corporate', 'elegant'] },
+  { key: 'sovereign-navy-platinum', label: 'Sovereign Navy & Platinum', colors: ['#040d1e', '#102a56', '#3b82f6', '#dbeafe'], tags: ['blue', 'navy', 'corporate', 'business', 'finance'] },
+  { key: 'private-emerald-brass', label: 'Emerald Bank & Warm Brass', colors: ['#021c17', '#065244', '#10b981', '#fde68a'], tags: ['emerald', 'green', 'gold', 'ramadan', 'wealth'] },
+  { key: 'fintech-midnight-ice', label: 'Fintech Midnight & Ice Cyan', colors: ['#030816', '#0c2340', '#06b6d4', '#cffafe'], tags: ['cyan', 'tech', 'ai', 'fintech', 'blue'] },
+  { key: 'velvet-plum-rosegold', label: 'Velvet Plum & Rose Gold', colors: ['#160918', '#4a1d4f', '#be185d', '#fecdd3'], tags: ['pink', 'rose', 'purple', 'beauty', 'luxury'] },
+  { key: 'nordic-slate-copper', label: 'Nordic Slate & Brushed Copper', colors: ['#0d131a', '#263544', '#b45309', '#fed7aa'], tags: ['copper', 'bronze', 'slate', 'minimal', 'architecture'] },
+  { key: 'royal-sapphire-aqua', label: 'Royal Sapphire & Electric Aqua', colors: ['#050b24', '#1d3b8b', '#0ea5e9', '#67e8f9'], tags: ['blue', 'sapphire', 'aqua', 'tech', 'modern'] },
+  { key: 'titanium-amber', label: 'Titanium Graphite & Warm Amber', colors: ['#0c0d10', '#27272a', '#d97706', '#fef08a'], tags: ['amber', 'gold', 'industrial', 'black', 'energy'] },
+  { key: 'burgundy-silk-gold', label: 'Burgundy Silk & Soft Gold', colors: ['#1a050b', '#6b122b', '#e11d48', '#fde68a'], tags: ['red', 'burgundy', 'gold', 'event', 'luxury'] },
+  { key: 'deep-teal-coral', label: 'Deep Teal & Editorial Coral', colors: ['#041b20', '#0f5c66', '#f43f5e', '#fecdd3'], tags: ['teal', 'coral', 'creative', 'editorial', 'modern'] },
+  { key: 'midnight-indigo-lilac', label: 'Midnight Indigo & Soft Lilac', colors: ['#0a071d', '#2e1f6e', '#7c3aed', '#e9d5ff'], tags: ['indigo', 'violet', 'purple', 'saas', 'future'] },
+  { key: 'forest-sage-gold', label: 'Forest Moss & Sunlit Gold', colors: ['#061611', '#1b4332', '#52b788', '#fef3c7'], tags: ['green', 'forest', 'nature', 'eco', 'organic'] },
+  { key: 'pearl-alabaster-slate', label: 'Pearl Alabaster & Cool Slate', colors: ['#eef2f6', '#cbd5e1', '#64748b', '#0f172a'], tags: ['white', 'minimal', 'clean', 'medical', 'business'] },
+  { key: 'editorial-cream-sage', label: 'Editorial Cream & Sage', colors: ['#f5f1e8', '#d6d1be', '#6b8c73', '#2d4739'], tags: ['cream', 'beige', 'sage', 'minimal', 'wellness'] },
+  { key: 'espresso-bronze-sand', label: 'Espresso Bronze & Warm Sand', colors: ['#140b07', '#4a2511', '#c27b48', '#f5dec9'], tags: ['brown', 'bronze', 'coffee', 'warm', 'craft'] },
+  { key: 'glacier-steel-silver', label: 'Glacier Steel & Liquid Silver', colors: ['#0b1220', '#334155', '#94a3b8', '#f8fafc'], tags: ['silver', 'steel', 'corporate', 'minimal', 'tech'] },
+  { key: 'crimson-obsidian', label: 'Crimson Pulse & Obsidian', colors: ['#130407', '#5c0c1c', '#dc2626', '#fca5a5'], tags: ['red', 'crimson', 'bold', 'promo', 'energy'] },
+  { key: 'terracotta-sunset', label: 'Terracotta Dusk & Peach Glow', colors: ['#1d0b08', '#7c2d12', '#ea580c', '#ffedd5'], tags: ['orange', 'sunset', 'terracotta', 'warm', 'travel'] },
+  { key: 'cobalt-electric-mint', label: 'Cobalt Executive & Mint', colors: ['#061029', '#1e40af', '#14b8a6', '#ccfbf1'], tags: ['cobalt', 'blue', 'mint', 'health', 'science'] },
+  { key: 'amethyst-pearl', label: 'Smoked Amethyst & Pearl', colors: ['#12081c', '#4c1d95', '#a855f7', '#fae8ff'], tags: ['purple', 'amethyst', 'luxury', 'beauty', 'ai'] },
+  { key: 'arctic-ocean-sky', label: 'Arctic Ocean & Luminous Sky', colors: ['#021324', '#0369a1', '#38bdf8', '#e0f2fe'], tags: ['ocean', 'water', 'blue', 'sky', 'calm'] },
+  { key: 'charcoal-jade', label: 'Charcoal Executive & Jade', colors: ['#090f0e', '#1f3a36', '#059669', '#a7f3d0'], tags: ['jade', 'green', 'fintech', 'crypto', 'modern'] },
+  { key: 'dusk-magenta-cyan', label: 'Dusk Magenta & Neon Cyan', colors: ['#12051f', '#831843', '#2563eb', '#67e8f9'], tags: ['neon', 'cyber', 'magenta', 'synthwave', 'night'] },
+  { key: 'ivory-rosegold', label: 'Ivory Silk & Soft Rose Gold', colors: ['#faf4f0', '#e8d5cc', '#c98a7a', '#6b4238'], tags: ['white', 'pink', 'rose', 'wedding', 'minimal'] },
+];
+
+export function paletteFamilyKey(palette: string[]): string {
+  return palette
+    .slice(0, 4)
+    .map((h) => h.trim().toLowerCase())
+    .join('|');
+}
+
+export function pickLuxuryCommercialPalette(
+  prompt: string,
+  seed: number,
+  avoidPaletteKeys: string[] = []
+): [string, string, string, string] {
+  const rand = seededRand(seed + 4129);
+  const lower = prompt.toLowerCase();
+  const blocked = new Set(avoidPaletteKeys.map((k) => k.toLowerCase()));
+
+  // Check explicit user color keywords first so prompt fidelity remains high
+  const hits = LOCAL_PALETTE_KEYWORDS.filter((entry) => entry.re.test(prompt));
+  if (hits.length > 0) {
+    // Also check curated luxury palettes matching those color tags
+    const matchingLuxury = LUXURY_COMMERCIAL_PALETTES.filter(
+      (p) =>
+        !blocked.has(p.key) &&
+        !blocked.has(paletteFamilyKey(p.colors)) &&
+        p.tags.some((tag) => lower.includes(tag))
+    );
+    if (matchingLuxury.length > 0 && rand() > 0.32) {
+      const picked = matchingLuxury[Math.floor(rand() * matchingLuxury.length)];
+      const j = (rand() - 0.5) * 34;
+      const a = (rand() - 0.5) * 42;
+      const s = (rand() - 0.5) * 0.14;
+      return [
+        shiftHexColor(picked.colors[0], j * 0.35, s * 0.4, (rand() - 0.5) * 0.04),
+        shiftHexColor(picked.colors[1], j * 0.8, s, (rand() - 0.5) * 0.06),
+        shiftHexColor(picked.colors[2], a, s * 0.7, (rand() - 0.5) * 0.06),
+        shiftHexColor(picked.colors[3], a * 0.55, s * 0.4, (rand() - 0.5) * 0.04),
+      ];
+    }
+
+    const base = hits[0].colors;
+    const secondary = hits.length > 1 ? hits[1].colors : null;
+    // Wide golden-angle inspired nuance so two "gold" or "blue" prompts feel unmistakably distinct
+    const hueJitter = (rand() - 0.5) * 62;
+    const accentShift = ((seed % 7) - 3) * 26 + (rand() - 0.5) * 34;
+    const satShift = (rand() - 0.5) * 0.2;
+    const lumShift = (rand() - 0.5) * 0.09;
+
+    const c0 = shiftHexColor(base[0], hueJitter * 0.45, satShift * 0.5, lumShift * 0.4);
+    const c1 = shiftHexColor(base[1], hueJitter, satShift, lumShift);
+    const c2 = secondary
+      ? shiftHexColor(secondary[1], accentShift * 0.65, satShift * 0.6, 0.04)
+      : shiftHexColor(base[1], 48 + accentShift, Math.max(-0.08, satShift), 0.14);
+    const c3 = secondary
+      ? shiftHexColor(secondary[2], accentShift * 0.5, 0.04, 0)
+      : shiftHexColor(base[2], hueJitter * 0.65 + accentShift * 0.45, satShift * 0.4, lumShift * 0.4);
+    return [c0, c1, c2, c3];
+  }
+
+  // Extract blocked hues/luminances from any hex-based paletteFamilyKey entries
+  const blockedHues: Array<{ midH: number; accH: number; baseL: number }> = [];
+  for (const rawKey of avoidPaletteKeys) {
+    if (!rawKey.includes('|')) continue;
+    const parts = rawKey.split('|').map((s) => (s.length === 5 ? `${s}88` : s));
+    if (parts.length >= 4 && parts.every((p) => /^#[0-9a-f]{6}$/i.test(p))) {
+      const midHsl = hexToHsl(parts[1]);
+      const accHsl = hexToHsl(parts[2]);
+      const baseHsl = hexToHsl(parts[0]);
+      blockedHues.push({ midH: midHsl.h, accH: accHsl.h, baseL: baseHsl.l });
+    }
+  }
+  const hueDist = (a: number, b: number) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
+  const minDistanceToBlocked = (colors: [string, string, string, string]): number => {
+    if (blockedHues.length === 0) return 999;
+    const m = hexToHsl(colors[1]);
+    const a = hexToHsl(colors[2]);
+    const b = hexToHsl(colors[0]);
+    let worst = 999;
+    for (const bh of blockedHues) {
+      const d =
+        (hueDist(m.h, bh.midH) / 180) * 0.45 +
+        (hueDist(a.h, bh.accH) / 180) * 0.35 +
+        Math.abs(b.l - bh.baseL) * 0.9;
+      if (d < worst) worst = d;
+    }
+    return worst;
+  };
+
+  // No explicit color in prompt: use farthest-point selection across ALL 24 luxury executive palettes
+  // so sequential users spread maximally across warm, cool, dark velvet, and crisp light editorial themes!
+  const keyFree = LUXURY_COMMERCIAL_PALETTES.filter(
+    (p) => !blocked.has(p.key) && !blocked.has(paletteFamilyKey(p.colors))
+  );
+  const candidates = keyFree.length > 0 ? keyFree : LUXURY_COMMERCIAL_PALETTES;
+  const picked =
+    blockedHues.length === 0
+      ? candidates[Math.abs(seed + Math.floor(rand() * candidates.length)) % candidates.length]
+      : candidates
+          .map((p) => ({ p, d: minDistanceToBlocked(p.colors) }))
+          .sort((x, y) => y.d - x.d)
+          .slice(0, Math.min(3, candidates.length))[Math.abs(seed) % Math.min(3, candidates.length)].p;
+  const hueNuance = (rand() - 0.5) * 26;
+  const secNuance = (rand() - 0.5) * 34;
+  const satNuance = (rand() - 0.5) * 0.1;
+  return [
+    shiftHexColor(picked.colors[0], hueNuance * 0.4, satNuance * 0.4, (rand() - 0.5) * 0.04),
+    shiftHexColor(picked.colors[1], hueNuance, satNuance, (rand() - 0.5) * 0.06),
+    shiftHexColor(picked.colors[2], secNuance, satNuance * 0.6, (rand() - 0.5) * 0.06),
+    shiftHexColor(picked.colors[3], secNuance * 0.5, satNuance * 0.3, (rand() - 0.5) * 0.04),
+  ];
+}
+
 export function mixUserEntropySeed(prompt: string, entropySalt = '', nonce?: number): number {
   const combined = `${prompt.trim().toLowerCase()}|${entropySalt}|${nonce ?? ''}`;
   let h = 2166136261;
@@ -3289,44 +3629,12 @@ export function mixUserEntropySeed(prompt: string, entropySalt = '', nonce?: num
   return (Math.abs(h) % 900_000) + 1000;
 }
 
-function deriveUniquePaletteFromPrompt(prompt: string, seed: number): string[] {
-  const rand = seededRand(seed + 4129);
-  const hits = LOCAL_PALETTE_KEYWORDS.filter((entry) => entry.re.test(prompt));
-
-  if (hits.length > 0) {
-    const base = hits[0].colors;
-    const secondary = hits.length > 1 ? hits[1].colors : null;
-    const hueJitter = (rand() - 0.5) * 42;
-    const accentShift = (rand() - 0.5) * 68;
-    const satShift = (rand() - 0.5) * 0.18;
-    const lumShift = (rand() - 0.5) * 0.08;
-
-    const c0 = shiftHexColor(base[0], hueJitter * 0.5, satShift * 0.5, lumShift * 0.4);
-    const c1 = shiftHexColor(base[1], hueJitter, satShift, lumShift);
-    const c2 = secondary
-      ? shiftHexColor(secondary[1], accentShift * 0.65, satShift * 0.6, 0.04)
-      : shiftHexColor(base[1], 44 + accentShift, Math.max(-0.08, satShift), 0.14);
-    const c3 = secondary
-      ? shiftHexColor(secondary[2], accentShift * 0.55, 0.04, 0)
-      : shiftHexColor(base[2], hueJitter * 0.75 + accentShift * 0.45, satShift * 0.4, lumShift * 0.5);
-    return [c0, c1, c2, c3];
-  }
-
-  const baseHue = Math.floor(rand() * 360);
-  const scheme = seed % 4;
-  const secondHue =
-    scheme === 0 ? baseHue + 148 : scheme === 1 ? baseHue + 120 : scheme === 2 ? baseHue + 44 : baseHue + 180;
-  const accentHue =
-    scheme === 0 ? baseHue + 212 : scheme === 1 ? baseHue + 240 : scheme === 2 ? baseHue + 195 : baseHue + 34;
-  const deepSat = 0.55 + rand() * 0.32;
-  const midSat = 0.62 + rand() * 0.3;
-  const hiSat = 0.72 + rand() * 0.24;
-  return [
-    hslToHex(baseHue, deepSat, 0.05 + rand() * 0.07),
-    hslToHex(baseHue + (rand() - 0.5) * 20, midSat, 0.22 + rand() * 0.16),
-    hslToHex(secondHue, midSat, 0.42 + rand() * 0.16),
-    hslToHex(accentHue, hiSat, 0.68 + rand() * 0.18),
-  ];
+function deriveUniquePaletteFromPrompt(
+  prompt: string,
+  seed: number,
+  avoidPaletteKeys: string[] = []
+): string[] {
+  return pickLuxuryCommercialPalette(prompt, seed, avoidPaletteKeys);
 }
 
 export interface MotionImageCue {
@@ -3350,6 +3658,8 @@ export function buildLocalMotionSceneFromPrompt(params: {
   heroSubjectPreference?: MotionHeroSubject | 'auto';
   copySpaceSide?: CopySpaceSide | 'auto';
   avoidArchetypes?: MotionArchetype[];
+  avoidPaletteKeys?: string[];
+  avoidLayoutVariants?: number[];
   nonce?: number;
   entropySalt?: string;
   customPalette?: string[];
@@ -3372,27 +3682,13 @@ export function buildLocalMotionSceneFromPrompt(params: {
         ? cue.suggestedArchetype
         : detectArchetypeFromText(cleanPrompt, seed);
 
-  // Preserve ~90% prompt fidelity & reference image structural match:
-  // ONLY rotate archetype when the prompt is genuinely generic and has no image structure cue.
-  if (
-    !lockedByPreference &&
-    !hasExplicitPrompt &&
-    !cue?.suggestedArchetype &&
-    params.avoidArchetypes?.includes(archetype)
-  ) {
-    const candidates = ALL_MOTION_ARCHETYPES.filter((a) => !params.avoidArchetypes?.includes(a));
-    if (candidates.length > 0) {
-      archetype = candidates[Math.floor(rand() * candidates.length) % candidates.length];
-    }
-  } else if (
-    !lockedByPreference &&
-    !hasExplicitPrompt &&
-    !cue?.suggestedArchetype &&
-    rand() > 0.58
-  ) {
-    const candidates = ALL_MOTION_ARCHETYPES.filter((a) => !params.avoidArchetypes?.includes(a));
-    if (candidates.length > 0) {
-      archetype = candidates[Math.floor(rand() * candidates.length) % candidates.length];
+  // Strict anti-similar rotation: when prompt is genuinely generic (no explicit cue / pref / image),
+  // ALWAYS distribute across unused archetypes instead of collapsing onto a single default.
+  if (!lockedByPreference && !hasExplicitPrompt && !cue?.suggestedArchetype) {
+    const blocked = new Set<MotionArchetype>(params.avoidArchetypes || []);
+    const candidates = ALL_MOTION_ARCHETYPES.filter((a) => !blocked.has(a));
+    if (candidates.length > 0 && (blocked.has(archetype) || rand() > 0.25)) {
+      archetype = candidates[Math.abs(seed + Math.floor(rand() * candidates.length)) % candidates.length];
     }
   }
 
@@ -3423,7 +3719,7 @@ export function buildLocalMotionSceneFromPrompt(params: {
             idx === params.customPalette!.length - 1 ? 0.05 : 0
           )
         )
-      : deriveUniquePaletteFromPrompt(cleanPrompt, seed);
+      : deriveUniquePaletteFromPrompt(cleanPrompt, seed, params.avoidPaletteKeys);
 
   // Ensure rich 4-stop palette even if reference image had only 2–3 dominant colors
   while (palette.length < 4) {
@@ -3437,7 +3733,12 @@ export function buildLocalMotionSceneFromPrompt(params: {
     );
   }
 
-  const layoutVariant = Math.floor(rand() * 8) % 8;
+  const blockedVariants = new Set(params.avoidLayoutVariants || []);
+  const freeVariants = [0, 1, 2, 3, 4, 5, 6, 7].filter((v) => !blockedVariants.has(v));
+  const layoutVariant =
+    freeVariants.length > 0
+      ? freeVariants[Math.abs(seed + Math.floor(rand() * freeVariants.length)) % freeVariants.length]
+      : Math.floor(rand() * 8) % 8;
   const rollMagnitude = cue?.motionEnergy === 'calm' ? 6 : cue?.motionEnergy === 'dynamic' ? 14 : 11;
   const cameraRollDeg = (rand() - 0.5) * rollMagnitude;
   const secondaryHueShiftDeg = (rand() - 0.5) * (cue ? 36 : 56);

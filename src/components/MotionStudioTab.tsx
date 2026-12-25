@@ -70,6 +70,7 @@ import {
   type MotionScene,
   type MotionStyle,
   type MotionVisualMatch,
+  paletteFamilyKey,
   QUALITY_PRESET_MAP,
   renderMotionFrame,
   renderMotionThumbnailDataUrl,
@@ -657,10 +658,26 @@ export function MotionStudioTab({
         return cachedImageVisual;
       };
 
+      const avoidPaletteKeys = Array.from(
+        new Set<string>([
+          ...drafts.slice(0, 8).map((d) => paletteFamilyKey(d.scene.palette)),
+          ...fingerprints.slice(0, 12).map((f) => paletteFamilyKey(f.palette)),
+        ])
+      );
+      const avoidLayoutVariants = Array.from(
+        new Set<number>(
+          drafts
+            .slice(0, 6)
+            .map((d) => d.scene.layoutVariant)
+            .filter((v): v is number => typeof v === 'number')
+        )
+      );
+
       const buildFallbackScene = async (
         promptText: string,
         nonceVal: number,
-        avoidList: MotionArchetype[]
+        avoidList: MotionArchetype[],
+        extraPaletteKeys: string[] = []
       ): Promise<MotionScene> => {
         const refVisual = await getRefImageVisual();
         return buildLocalMotionSceneFromPrompt({
@@ -674,6 +691,8 @@ export function MotionStudioTab({
             mode === 'image' && visualMatch === 'exact' ? 'none' : heroSubjectPreference,
           copySpaceSide: copySpacePreference,
           avoidArchetypes: avoidList,
+          avoidPaletteKeys: [...avoidPaletteKeys, ...extraPaletteKeys],
+          avoidLayoutVariants,
           nonce: nonceVal,
           entropySalt,
           customPalette: refVisual?.palette,
@@ -686,24 +705,36 @@ export function MotionStudioTab({
         candidate: MotionScene,
         useRefImg: HTMLImageElement | null,
         vm: MotionVisualMatch,
-        sourcePrompt: string
+        sourcePrompt: string,
+        extraHistory: MotionFingerprintRecord[] = []
       ): MotionScene => {
-        if (vm === 'exact' || fingerprints.length === 0) return candidate;
+        if (vm === 'exact') return candidate;
+        const comparisonPool = [...extraHistory, ...fingerprints];
+        if (comparisonPool.length === 0) return candidate;
         const baseHash = computeSceneDHash(candidate, useRefImg, vm, renderOverrides);
         let bestScene = candidate;
-        let bestSim = assessStockUniqueness(candidate, baseHash, fingerprints, null).similarityPercent;
-        if (bestSim <= 38) return candidate;
+        let bestSim = assessStockUniqueness(candidate, baseHash, comparisonPool, null).similarityPercent;
+        if (bestSim <= 28) return candidate;
         const allowRotate =
           archetypePreference === 'auto' &&
           !hasExplicitPromptArchetype(sourcePrompt) &&
           !(mode === 'image' && cachedImageVisual?.cue.suggestedArchetype);
-        for (let attempt = 0; attempt < 4 && bestSim > 38; attempt++) {
+        const blockedPalettes = [
+          ...avoidPaletteKeys,
+          ...extraHistory.map((h) => paletteFamilyKey(h.palette)),
+        ];
+        for (let attempt = 0; attempt < 6 && bestSim > 28; attempt++) {
           const trial = diversifyMotionScene(bestScene, createCryptoNonce() + attempt * 997, {
-            rotateArchetype: allowRotate && attempt >= 1,
-            avoidArchetypes,
+            rotateArchetype: allowRotate && attempt >= 0,
+            avoidArchetypes: [
+              ...avoidArchetypes,
+              ...extraHistory.map((h) => h.archetype as MotionArchetype),
+            ],
+            avoidPaletteKeys: blockedPalettes,
+            useLuxuryPalette: true,
           });
           const trialHash = computeSceneDHash(trial, useRefImg, vm, renderOverrides);
-          const trialSim = assessStockUniqueness(trial, trialHash, fingerprints, null).similarityPercent;
+          const trialSim = assessStockUniqueness(trial, trialHash, comparisonPool, null).similarityPercent;
           if (trialSim < bestSim) {
             bestSim = trialSim;
             bestScene = trial;
@@ -816,6 +847,8 @@ export function MotionStudioTab({
         const useRefImg = mode === 'image' && visualMatch === 'exact' ? refHtmlImage : null;
         const batchAvoid: MotionArchetype[] = [...avoidArchetypes];
         const batchTitles: string[] = [...recentTitles];
+        const batchFingerprints: MotionFingerprintRecord[] = [];
+        const batchPaletteKeys: string[] = [];
 
         for (let i = 0; i < tasks.length; i++) {
           const nonce = createCryptoNonce() + i * 7919;
@@ -830,7 +863,7 @@ export function MotionStudioTab({
                 );
               }
             }
-            scene = await buildFallbackScene(tasks[i].prompt, nonce, batchAvoid.slice(-8));
+            scene = await buildFallbackScene(tasks[i].prompt, nonce, batchAvoid.slice(-8), batchPaletteKeys);
           } else {
             try {
               const result = await generateMotionScene({
@@ -868,13 +901,25 @@ export function MotionStudioTab({
                 }
               }
               usedLocalFallback = true;
-              scene = await buildFallbackScene(tasks[i].prompt, nonce, batchAvoid.slice(-8));
+              scene = await buildFallbackScene(tasks[i].prompt, nonce, batchAvoid.slice(-8), batchPaletteKeys);
             }
           }
           const effectiveVm: MotionVisualMatch = mode === 'image' ? visualMatch : 'remix';
-          scene = pickMostUniqueScene(scene, useRefImg, effectiveVm, tasks[i].prompt);
+          scene = pickMostUniqueScene(scene, useRefImg, effectiveVm, tasks[i].prompt, batchFingerprints);
           batchAvoid.push(scene.archetype);
           batchTitles.push(scene.title);
+          batchPaletteKeys.push(paletteFamilyKey(scene.palette));
+          batchFingerprints.unshift({
+            id: `batch-${i}-${nonce}`,
+            title: scene.title,
+            archetype: scene.archetype,
+            heroSubject: scene.heroSubject,
+            palette: scene.palette,
+            copySpaceSide: scene.copySpaceSide,
+            layoutVariant: scene.layoutVariant,
+            dHash: computeSceneDHash(scene, useRefImg, effectiveVm, renderOverrides),
+            exportedAt: new Date().toISOString(),
+          });
           const draft = pushDraft(scene, {
             mode,
             visualMatch: effectiveVm,
@@ -981,6 +1026,7 @@ export function MotionStudioTab({
         heroSubject: activeScene.heroSubject,
         palette: activeScene.palette,
         copySpaceSide: activeScene.copySpaceSide,
+        layoutVariant: activeScene.layoutVariant,
         dHash: exportHash,
         exportedAt: new Date().toISOString(),
       });
@@ -1076,10 +1122,16 @@ export function MotionStudioTab({
     const nonce = createCryptoNonce();
     const curHash = computeSceneDHash(activeScene, activeRefImage, activeVisualMatch, renderOverrides);
     const curReport = assessStockUniqueness(activeScene, curHash, fingerprints, null);
-    const avoid = fingerprints.slice(0, 6).map((f) => f.archetype as MotionArchetype);
+    const avoid = fingerprints.slice(0, 8).map((f) => f.archetype as MotionArchetype);
+    const avoidPalettes = [
+      paletteFamilyKey(activeScene.palette),
+      ...fingerprints.slice(0, 12).map((f) => paletteFamilyKey(f.palette)),
+    ];
     const diversified = diversifyMotionScene(activeScene, nonce, {
-      rotateArchetype: archetypePreference === 'auto' && curReport.similarityPercent >= 35,
+      rotateArchetype: archetypePreference === 'auto' && curReport.similarityPercent >= 26,
       avoidArchetypes: avoid,
+      avoidPaletteKeys: avoidPalettes,
+      useLuxuryPalette: true,
     });
     setActiveScene(diversified);
     setActiveDraftId(`unique-${Date.now()}`);

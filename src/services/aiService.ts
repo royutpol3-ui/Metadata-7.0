@@ -800,6 +800,7 @@ export async function generateNichePrompts(params: {
   assetType: NicheAssetType;
   previousTitles?: string[];
   variationNonce?: number;
+  userSeed?: string;
   userApiKey?: string;
   signal?: AbortSignal;
 }): Promise<{ prompts: NichePromptItem[]; quota: QuotaUpdate | null }> {
@@ -820,7 +821,7 @@ export async function generateNichePrompts(params: {
         variationNonce: params.variationNonce ?? Date.now(),
       }),
     },
-    { maxAttempts: 2, timeoutMs: 22_000, externalSignal: params.signal }
+    { maxAttempts: 2, timeoutMs: 24_000, externalSignal: params.signal }
   );
 
   const payload = parseJsonPayload<{
@@ -844,6 +845,7 @@ export async function generateNichePrompts(params: {
         assetType: params.assetType,
         previousTitles: params.previousTitles,
         variationNonce: params.variationNonce,
+        userSeed: params.userSeed,
       });
       return { prompts: localPrompts, quota: null };
     }

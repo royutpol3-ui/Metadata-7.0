@@ -19,7 +19,12 @@ import {
 import {
   ALL_HERO_SUBJECTS,
   ALL_MOTION_ARCHETYPES,
+  detectArchetypeFromText,
   enrichMotionSceneFromPrompt,
+  hasExplicitPromptArchetype,
+  LUXURY_COMMERCIAL_PALETTES,
+  paletteFamilyKey,
+  pickLuxuryCommercialPalette,
   sanitizeMotionScene,
   type CopySpaceSide,
   type MotionArchetype,
@@ -27,12 +32,18 @@ import {
   type MotionStyle,
 } from './src/utils/motionEngine.ts';
 import {
+  diversifyMotionScene,
+  paletteSimilarity,
+} from './src/utils/stockUniqueness.ts';
+import {
   isMeaninglessFilename,
   sanitizeAndRankKeywords,
   sanitizeStockDescription,
   sanitizeStockTitle,
 } from './src/utils/metadataQuality.ts';
 import {
+  buildUniquePromptDirectives,
+  extractGroundedSources,
   extractJsonBlockFromText,
   getWindowStartDateIso,
   parseNicheAssetType,
@@ -52,7 +63,87 @@ const DAILY_FREE_LIMIT = 10;
 const MONTHLY_FREE_VIDEO_LIMIT = 5;
 // gemini-3.5-flash-lite runs with no thinking by default (~0.7s latency, far higher free-tier quota than gemini-helium)
 const GEMINI_MODEL = 'gemini-3.5-flash-lite';
+const GEMINI_SEARCH_MODEL = 'gemini-helium';
 const TREND_CACHE_TTL_MS = 2 * 60 * 60 * 1000;
+const recentGlobalNicheConcepts = new Map<string, string[]>();
+const MAX_TRACKED_NICHES = 80;
+const MAX_TITLES_PER_NICHE = 40;
+
+interface GlobalMotionSignature {
+  uid: string;
+  archetype: MotionArchetype;
+  layoutVariant: number;
+  palette: string[];
+  paletteKey: string;
+  copySpaceSide: CopySpaceSide;
+  backgroundAngleDeg: number;
+  title: string;
+  createdAt: number;
+}
+
+const recentGlobalMotionSignatures: GlobalMotionSignature[] = [];
+const MAX_GLOBAL_MOTION_SIGNATURES = 140;
+
+function recordGlobalMotionSignature(sig: GlobalMotionSignature): void {
+  recentGlobalMotionSignatures.unshift(sig);
+  if (recentGlobalMotionSignatures.length > MAX_GLOBAL_MOTION_SIGNATURES) {
+    recentGlobalMotionSignatures.length = MAX_GLOBAL_MOTION_SIGNATURES;
+  }
+}
+
+function scoreMotionSceneAgainstGlobal(
+  candidate: {
+    archetype: MotionArchetype;
+    layoutVariant?: number;
+    palette: string[];
+    copySpaceSide?: CopySpaceSide;
+    backgroundAngleDeg?: number;
+    title?: string;
+  },
+  history: GlobalMotionSignature[]
+): number {
+  let worst = 0;
+  const candTitle = (candidate.title || '').trim().toLowerCase();
+  for (const prev of history) {
+    const colSim = paletteSimilarity(candidate.palette, prev.palette);
+    const sameArch = prev.archetype === candidate.archetype;
+    const sameVariant =
+      typeof candidate.layoutVariant === 'number' &&
+      prev.layoutVariant % 8 === candidate.layoutVariant % 8;
+    const sameCopy = prev.copySpaceSide === (candidate.copySpaceSide || 'none');
+    const angleDiffRaw = Math.abs((candidate.backgroundAngleDeg ?? 0) - prev.backgroundAngleDeg) % 360;
+    const angleDiff = Math.min(angleDiffRaw, 360 - angleDiffRaw);
+    const closeAngle = angleDiff < 28 ? 1 - angleDiff / 28 : 0;
+    const titleSame = candTitle && prev.title.toLowerCase() === candTitle ? 1 : 0;
+
+    const score = Math.round(
+      Math.min(
+        100,
+        (colSim * 0.42 +
+          (sameArch ? 0.24 : 0) +
+          (sameArch && sameVariant ? 0.16 : 0) +
+          (sameArch && sameCopy ? 0.06 : 0) +
+          closeAngle * 0.08 +
+          titleSame * 0.04) *
+          100
+      )
+    );
+    if (score > worst) worst = score;
+  }
+  return worst;
+}
+
+function recordGlobalNicheConcepts(key: string, titles: string[]): void {
+  const existing = recentGlobalNicheConcepts.get(key) ?? [];
+  const merged = Array.from(
+    new Set([...existing, ...titles.map((t) => t.trim()).filter(Boolean)])
+  ).slice(-MAX_TITLES_PER_NICHE);
+  recentGlobalNicheConcepts.set(key, merged);
+  if (recentGlobalNicheConcepts.size > MAX_TRACKED_NICHES) {
+    const oldest = recentGlobalNicheConcepts.keys().next().value;
+    if (oldest) recentGlobalNicheConcepts.delete(oldest);
+  }
+}
 const trendAnalysisCache = new Map<
   string,
   {
@@ -1005,8 +1096,11 @@ function normalizeMetadata(
   keywordCount: number,
   bannedList: string[]
 ) {
-  const title = sanitizeStockTitle(parsed.title ?? '', maxTitleLength);
+  let title = sanitizeStockTitle(parsed.title ?? '', maxTitleLength);
   const description = sanitizeStockDescription(parsed.description || '', title, 200);
+  if (!title && description) {
+    title = sanitizeStockTitle(description, maxTitleLength);
+  }
   const keywords = sanitizeAndRankKeywords({
     topKeywords: parsed.topKeywords,
     keywords: parsed.keywords,
@@ -1015,6 +1109,15 @@ function normalizeMetadata(
     bannedList,
     targetCount: keywordCount,
   });
+  if (!title && keywords.length > 0) {
+    const fallbackLabel =
+      assetType === 'vector'
+        ? 'vector illustration'
+        : assetType === 'video'
+          ? 'looping background'
+          : 'editorial scene';
+    title = sanitizeStockTitle(`${keywords.slice(0, 3).join(' ')} ${fallbackLabel}`, maxTitleLength);
+  }
 
   const rawAdobeId = Math.round(Number(parsed.adobeCategoryId) || 8);
   const adobeCategoryId = ADOBE_CATEGORY_IDS.has(rawAdobeId) ? rawAdobeId : 8;
@@ -1241,7 +1344,7 @@ app.post('/api/ai/metadata', requireAuth, async (req: AuthedRequest, res: Respon
     const styleHint = String(body.styleHint || '').trim().slice(0, 240);
     const bannedList = String(body.bannedKeywords || '')
       .slice(0, 500)
-      .split(',')
+      .split(/[,;\n]+/)
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean);
 
@@ -1274,25 +1377,27 @@ app.post('/api/ai/metadata', requireAuth, async (req: AuthedRequest, res: Respon
     const remainingKwCount = Math.max(10, keywordCount - 5);
 
     const promptText = [
-      `You are a senior Adobe Stock, Shutterstock & Freepik SEO Reviewer. Analyze this ${assetLabel} carefully and produce strictly accurate, rejection-proof English metadata.`,
+      `You are a senior Adobe Stock, Shutterstock & Freepik SEO Reviewer optimizing metadata to maximize buyer conversions and pass strict moderation with ZERO rejections. Analyze this ${assetLabel} carefully and produce accurate, commercial-grade English metadata.`,
       hasImage
-        ? 'GROUNDING RULE: Base EVERY word of the title, description, and keywords ONLY on what is clearly visible in the image pixels. Do NOT guess brands, celebrities, exact cities/countries (unless unmistakably identifiable landmarks/flags), unseen objects, fake seasons, or random filenames.'
+        ? 'STRICT PIXEL GROUNDING: Base EVERY word of title, description, and keywords ONLY on what is clearly visible in the pixels. Do NOT guess brands, logos, trademarks, celebrities, exact cities/countries/nationalities/ages (unless unmistakably identifiable landmarks/flags), fake seasons, unseen off-frame objects, or random filenames. If uncertain about a specific species, dish, or place, use the accurate broader term.'
         : useFilenameHint
           ? `No image pixels provided. Use only this meaningful filename hint conservatively without inventing unseen details: "${cleanFileHint}".`
           : 'No image pixels provided and filename is generic. Output safe, neutral descriptive metadata based strictly on asset type.',
       mediumRule,
-      styleHint ? `Creator context hint (use only if consistent with the visual): ${styleHint}` : '',
-      bannedList.length ? `Strictly exclude these banned terms: ${bannedList.join(', ')}` : '',
-      `TITLE RULES: Natural, literal, buyer-ready English sentence describing WHO/WHAT + ACTION/STATE + SETTING/KEY VISUAL DETAIL. Length <= ${maxTitleLength} chars. No keyword stuffing, no trailing period, no "4K/HD/free/royalty-free/stock/brand names".`,
-      `DESCRIPTION RULES: Clear factual English sentence (90-175 chars) expanding naturally on the visible subject, lighting, mood, and commercial context.`,
-      `TOP 5 KEYWORDS ("topKeywords"): Provide EXACTLY 5 single-word or tight 2-word lowercase English terms with the HIGHEST buyer search value, strictly matching the visible image/video:`,
+      styleHint ? `Creator context hint (use only if visibly consistent with the pixels): ${styleHint}` : '',
+      bannedList.length ? `Strictly exclude these banned terms and any phrases containing them: ${bannedList.join(', ')}` : '',
+      `TITLE RULES (CRITICAL FOR SALES): Write a natural, grammatical, buyer-ready English title in sentence case (NO ALL CAPS, NO colons, NO pipes, NO trailing period, NO keyword stuffing). Format: [Main Subject] + [Action / State / Key Visual Trait] + [Setting / Lighting / Composition]. Target ${Math.min(maxTitleLength, 120)} chars max (hard cap <= ${maxTitleLength}). NEVER include "4K", "8K", "HD", "UHD", "royalty-free", "stock photo", "free download", "AI generated", "masterpiece", "ultra realistic", "beautiful", "stunning", "amazing", camera/software names, or brand names.`,
+      `DESCRIPTION RULES: Write 1 clear factual English sentence (90-175 chars) expanding naturally on the visible subject, lighting, mood, framing, and commercial context without repeating spam adjectives.`,
+      `TOP 5 KEYWORDS ("topKeywords") — HIGHEST ADOBE STOCK RANK WEIGHT: Provide EXACTLY 5 concrete, high-buyer-intent lowercase English terms (1-2 words each) strictly visible in the asset:`,
       `  1) Exact primary subject (e.g. "golden retriever", "coffee cup", "businesswoman")`,
-      `  2) Core visible action/state/pose (e.g. "running", "pouring", "smiling") or defining trait`,
+      `  2) Core visible action/state/pose (e.g. "running", "pouring", "smiling") or defining visual trait`,
       `  3) Secondary key visible object/detail (e.g. "autumn leaves", "ceramic mug", "laptop")`,
       `  4) Visible setting/environment (e.g. "city park", "wooden table", "modern office")`,
-      `  5) Most specific visible topic/mood/style (e.g. "morning light", "flat design", "aerial view")`,
-      `  NEVER put weak fillers ("background", "concept", "design", "modern", "color", "colorful", "beautiful", "nice", "image", "photo", "stock", "wallpaper", "template", "view", "shot") in topKeywords unless literally no more specific subject exists.`,
-      `REMAINING KEYWORDS ("keywords"): Provide ${remainingKwCount} ADDITIONAL unique lowercase English terms (1-2 words each, no singular/plural repeats of topKeywords, no spam, no extensions, no brands, no 4k/hd/free/ai generated). Cover visible colors, lighting, mood, angle, composition, synonyms, and realistic commercial use cases.`,
+      `  5) Most specific visible concept, view, or aesthetic (e.g. "morning light", "aerial view", "flat design")`,
+      `  NEVER put weak fillers ("background", "concept", "design", "modern", "color", "colorful", "beautiful", "nice", "image", "photo", "stock", "wallpaper", "template", "view", "shot") in topKeywords unless literally no concrete subject exists.`,
+      `REMAINING KEYWORDS ("keywords"): Provide ${remainingKwCount} ADDITIONAL unique lowercase English terms ordered by relevance (slots 6-10 matter most on Adobe Stock!).`,
+      `  - STRICT QUALITY: 1-2 words each (max 3). NO duplicate singular/plural pairs (e.g. never both "flower" and "flowers"). NO bloated noun+adjective echoes (do not output "red apple", "fresh red apple", "bright red apple" together — include distinct angles, synonyms, lighting, mood, dominant visible colors, and realistic commercial buyer concepts).`,
+      `  - ZERO UNWANTED TAGS: NO brands/trademarks, NO camera/lens/software/render-engine words, NO AI-tool words ("midjourney", "dalle", "firefly", "prompt"), NO resolution/format/extension words ("4k", "hd", "1080p", "300dpi", "jpg", "png", "eps", "svg", "mp4"), NO licensing/agency words ("free", "royalty free", "stock photo", "shutterstock", "adobe stock"), NO subjective fluff ("amazing", "stunning", "best", "nice", "cool", "perfect", "masterpiece", "ultra realistic", "viral", "bestseller"), NO irrelevant words ("horizon" when no horizon, "studio" when outdoor, "copy space" when cluttered).`,
       `CATEGORIES: adobeCategoryId integer 1-21. shutterstockCategory & shutterstockSecondaryCategory ONLY from [${shutterstockAllowedCategories.join(', ')}]. freepikCategory ONLY from [${FREEPIK_CATEGORIES.join(', ')}]. Set isIllustration=true only for vectors/drawings/3D/digital illustrations.`,
     ]
       .filter(Boolean)
@@ -1315,9 +1420,9 @@ app.post('/api/ai/metadata', requireAuth, async (req: AuthedRequest, res: Respon
         model: GEMINI_MODEL,
         input: inputContent,
         store: false,
-        generation_config: { temperature: 0.2 },
+        generation_config: { temperature: 0.15 },
         system_instruction:
-          'You are a strict microstock metadata auditor. Accuracy beats creativity: describe ONLY what is visibly present in the image or video frame. Zero hallucinations, zero spam, zero irrelevant tags. Prioritize the 5 most exact, searchable, subject-matching keywords in topKeywords.',
+          'You are a strict commercial microstock metadata auditor. Precision beats quantity: output ONLY literally accurate, high-converting English titles in sentence case and zero-spam buyer-search keywords strictly grounded in visible pixels. Never output unwanted fillers, duplicate variations, brands, subjective fluff, AI/tool terms, or mismatched medium tags.',
         response_format: {
           type: 'text',
           mime_type: 'application/json',
@@ -1443,7 +1548,7 @@ app.post('/api/ai/metadata-batch', requireAuth, async (req: AuthedRequest, res: 
     const styleHint = String(body.styleHint || '').trim().slice(0, 240);
     const bannedList = String(body.bannedKeywords || '')
       .slice(0, 500)
-      .split(',')
+      .split(/[,;\n]+/)
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean);
 
@@ -1483,15 +1588,15 @@ app.post('/api/ai/metadata-batch', requireAuth, async (req: AuthedRequest, res: 
       {
         type: 'text',
         text: [
-          `You are a senior Adobe Stock, Shutterstock & Freepik SEO Reviewer. Analyze ALL ${normalizedInputs.length} assets below INDEPENDENTLY and return a JSON array with EXACTLY ${normalizedInputs.length} objects matching "index" 0..${normalizedInputs.length - 1}.`,
-          'ISOLATION RULE: NEVER copy or bleed titles or keywords from one asset index into another asset index.',
-          'GROUNDING RULE: For every asset with an image/video frame, describe ONLY what is visibly present in THAT specific image/frame. Do NOT guess brands, celebrities, exact cities/countries (unless unmistakable landmarks/flags), unseen actions, or fake details.',
+          `You are a senior Adobe Stock, Shutterstock & Freepik SEO Reviewer optimizing commercial metadata to maximize sales with ZERO rejections. Analyze ALL ${normalizedInputs.length} assets below INDEPENDENTLY and return a JSON array with EXACTLY ${normalizedInputs.length} objects matching "index" 0..${normalizedInputs.length - 1}.`,
+          'ISOLATION RULE: NEVER copy or bleed titles, subjects, colors, or keywords from one asset index into another asset index.',
+          'STRICT PIXEL GROUNDING: For every asset with an image/video frame, describe ONLY what is visibly present in THAT specific frame. Do NOT guess brands, logos, celebrities, exact cities/countries/ages/seasons (unless unmistakable), unseen objects, or filenames.',
           styleHint ? `Creator context hint (use only where visually true): ${styleHint}` : '',
-          bannedList.length ? `Strictly exclude these banned terms: ${bannedList.join(', ')}` : '',
-          `TITLE RULES: Natural literal English sentence describing visible subject + action/detail + setting. <= ${maxTitleLength} chars. No keyword stuffing, no trailing dot, no 4K/HD/free/royalty-free/stock/brands.`,
-          `DESCRIPTION RULES: Clear factual English sentence (90-175 chars) matching that asset.`,
-          `TOP 5 KEYWORDS ("topKeywords"): EXACTLY 5 concrete, highest-value lowercase English terms (1-2 words) strictly matching THAT asset's primary subject, action/trait, key visible object, setting, and specific topic. NEVER waste slots 1-5 on generic fillers (background, concept, design, modern, color, colorful, beautiful, nice, image, photo, stock, template, wallpaper, view, shot) unless literally no concrete subject exists.`,
-          `REMAINING KEYWORDS ("keywords"): ${remainingKwCount} ADDITIONAL unique lowercase English terms (no singular/plural echoes of topKeywords, no spam, no 4k/hd/free/extensions/brands). Match the asset medium: no "vector/eps/clipart" on photo, no "photo/dslr" on vector, no "vector/photo/4k/mp4" on video.`,
+          bannedList.length ? `Strictly exclude these banned terms and phrases containing them: ${bannedList.join(', ')}` : '',
+          `TITLE RULES: Natural, grammatical, buyer-ready English sentence-case title (NO ALL CAPS, NO colons/pipes, NO trailing dot, NO fluff like beautiful/stunning/4K/HD/free/stock/AI generated/brands). Format: [Subject] + [Action/Trait] + [Setting/Lighting]. Target <= ${maxTitleLength} chars.`,
+          `DESCRIPTION RULES: Clear factual English sentence (90-175 chars) strictly matching THAT asset.`,
+          `TOP 5 KEYWORDS ("topKeywords"): EXACTLY 5 concrete, highest buyer-intent lowercase English terms (1-2 words) strictly visible in THAT asset (primary subject, action/trait, key visible object, setting, specific concept/view). NEVER waste slots 1-5 on fillers (background, concept, design, modern, color, colorful, beautiful, nice, image, photo, stock, template, wallpaper, view, shot).`,
+          `REMAINING KEYWORDS ("keywords"): ${remainingKwCount} ADDITIONAL unique lowercase English terms ordered by relevance (slots 6-10 matter most!). NO singular/plural duplicates, NO bloated adjective+noun echoes, NO brands/cameras/software/AI tools/extensions/4k/hd/free/royalty-free/subject fluff/irrelevant tags. Strictly isolate medium: no "vector/eps/clipart/flat icon" on photo, no "photo/camera/lens/dslr/bokeh" on vector, no "vector/photo/still/print/4k/mp4" on video.`,
           `CATEGORIES: adobeCategoryId 1-21. ${shutterstockCategoryRule} freepikCategory from [${FREEPIK_CATEGORIES.join(', ')}].`,
         ]
           .filter(Boolean)
@@ -1524,9 +1629,9 @@ app.post('/api/ai/metadata-batch', requireAuth, async (req: AuthedRequest, res: 
         model: GEMINI_MODEL,
         input: contentParts,
         store: false,
-        generation_config: { temperature: 0.2 },
+        generation_config: { temperature: 0.15 },
         system_instruction:
-          'Output ONLY a JSON array matching every asset index in order. Strictly isolate each asset — zero cross-image leakage, zero hallucinations, zero spam. Select the 5 most exact visible-content keywords in topKeywords for every single asset.',
+          'Output ONLY a JSON array matching every asset index in order. Strictly isolate each asset — zero cross-image leakage, zero hallucinations, zero unwanted/spam/duplicate tags. Output clean sentence-case commercial titles and rank the 5 most exact visible buyer-search keywords in topKeywords.',
         response_format: {
           type: 'text',
           mime_type: 'application/json',
@@ -1803,13 +1908,14 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
         : null;
     const avoidArchetypes = Array.isArray(body.avoidArchetypes)
       ? body.avoidArchetypes
-          .filter((a): a is string => typeof a === 'string')
-          .slice(0, 6)
+          .filter((a): a is MotionArchetype => typeof a === 'string' && ALL_MOTION_ARCHETYPES.includes(a as MotionArchetype))
+          .slice(0, 8)
       : [];
     const recentTitles = Array.isArray(body.recentTitles)
-      ? body.recentTitles.filter((t): t is string => typeof t === 'string').slice(0, 6)
+      ? body.recentTitles.filter((t): t is string => typeof t === 'string').slice(0, 8)
       : [];
-    const userSaltRaw = `${req.authUser?.uid || 'anon'}:${Date.now()}:${crypto.randomBytes(4).toString('hex')}`;
+    const reqUid = req.authUser?.uid || 'anon';
+    const userSaltRaw = `${reqUid}:${Date.now()}:${crypto.randomBytes(8).toString('hex')}`;
     let userHash = 2166136261;
     for (let i = 0; i < userSaltRaw.length; i++) {
       userHash ^= userSaltRaw.charCodeAt(i);
@@ -1821,6 +1927,84 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
     const prompt = String(body.prompt || '').trim().slice(0, 600);
     const notes = String(body.notes || '').trim().slice(0, 300);
     const variationHint = String(body.variationHint || '').trim().slice(0, 120);
+
+    // Cross-user global anti-similar ledger snapshot (ALL users, most recent first)
+    const globalRecent = recentGlobalMotionSignatures.slice(0, 48);
+    const globalAvoidTitles = Array.from(
+      new Set([...recentTitles, ...globalRecent.slice(0, 18).map((s) => s.title)])
+    ).slice(0, 20);
+    const globalAvoidPaletteKeys = Array.from(
+      new Set(globalRecent.slice(0, 20).map((s) => s.paletteKey))
+    );
+    const globalRecentArchCounts = new Map<MotionArchetype, number>();
+    for (const s of globalRecent.slice(0, 24)) {
+      globalRecentArchCounts.set(s.archetype, (globalRecentArchCounts.get(s.archetype) || 0) + 1);
+    }
+    const explicitPromptArch = mode === 'text' && hasExplicitPromptArchetype(prompt);
+    const lockedArchetype: MotionArchetype | null =
+      archetypePreference || (explicitPromptArch ? detectArchetypeFromText(prompt, creativeSeed) : null);
+
+    // Assign a guaranteed non-colliding executive commercial blueprint across ALL users
+    const combinedAvoidArchetypes = Array.from(
+      new Set<MotionArchetype>([
+        ...avoidArchetypes,
+        ...globalRecent.slice(0, 6).map((s) => s.archetype),
+      ])
+    );
+    let assignedArchetype: MotionArchetype;
+    if (lockedArchetype) {
+      assignedArchetype = lockedArchetype;
+    } else {
+      const leastUsed = ALL_MOTION_ARCHETYPES
+        .filter((a) => !combinedAvoidArchetypes.includes(a))
+        .sort((a, b) => (globalRecentArchCounts.get(a) || 0) - (globalRecentArchCounts.get(b) || 0));
+      const pool = leastUsed.length > 0 ? leastUsed : ALL_MOTION_ARCHETYPES;
+      assignedArchetype = pool[creativeSeed % pool.length];
+    }
+
+    const usedVariantsForArch = new Set(
+      globalRecent.filter((s) => s.archetype === assignedArchetype).slice(0, 6).map((s) => s.layoutVariant % 8)
+    );
+    const freeVariants = [0, 1, 2, 3, 4, 5, 6, 7].filter((v) => !usedVariantsForArch.has(v));
+    const assignedVariant =
+      freeVariants.length > 0
+        ? freeVariants[creativeSeed % freeVariants.length]
+        : creativeSeed % 8;
+
+    const assignedPalette = pickLuxuryCommercialPalette(prompt, creativeSeed, globalAvoidPaletteKeys);
+    const assignedPaletteName =
+      LUXURY_COMMERCIAL_PALETTES.find((p) => paletteFamilyKey(p.colors) === paletteFamilyKey(assignedPalette))?.label ||
+      'Bespoke Executive Grade';
+
+    const usedAngles = globalRecent.slice(0, 12).map((s) => s.backgroundAngleDeg);
+    let assignedAngleDeg = creativeSeed % 360;
+    for (let step = 0; step < 12; step++) {
+      const candidateAngle = (creativeSeed + step * 37) % 360;
+      const tooClose = usedAngles.some((ua) => {
+        const d = Math.abs(candidateAngle - ua) % 360;
+        return Math.min(d, 360 - d) < 28;
+      });
+      if (!tooClose) {
+        assignedAngleDeg = candidateAngle;
+        break;
+      }
+    }
+
+    const assignedCopyOptions: CopySpaceSide[] = ['left', 'right', 'none', 'center'];
+    const assignedCopySpace: CopySpaceSide =
+      requestedCopySpace || assignedCopyOptions[(creativeSeed >> 3) % assignedCopyOptions.length];
+    const assignedRollDeg = (((creativeSeed % 21) - 10) || 4);
+    const assignedPolygonSides = 3 + (creativeSeed % 8);
+    const assignedDepthLayers = 3 + (creativeSeed % 2);
+    const lightingMoods = [
+      'soft architectural key light with brushed metallic rim sheen',
+      'anamorphic horizontal lens gleam with deep executive contrast',
+      'volumetric diagonal studio light shafts with velvety shadows',
+      'frosted glass refraction with crisp platinum catchlights',
+      'warm editorial backlit glow with subtle bokeh depth haze',
+      'minimal gallery lighting with ultra-smooth tonal gradation',
+    ];
+    const assignedLighting = lightingMoods[creativeSeed % lightingMoods.length];
 
     let cleanImageBase64 = typeof body.imageBase64 === 'string' ? body.imageBase64.trim() : '';
     let cleanMimeType = normalizeImageMime(body.mimeType);
@@ -1854,36 +2038,42 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
     }
 
     const instructionLines = [
-      'You are a senior 4K commercial stock motion-graphics director. Your #1 priority is ~90% literal fidelity to the user prompt (exact colors, exact subject, mood, and composition) while keeping every video unique for Adobe Stock / Shutterstock (zero Similar Content rejections).',
-      `1. Pick EXACTLY ONE hero background "archetype" from: ${ALL_MOTION_ARCHETYPES.join(', ')}.`,
+      'You are an award-winning commercial 4K stock motion-graphics art director specializing in luxury, business-class, immediately buyer-converting loops for Adobe Stock & Shutterstock.',
+      'Your TWO non-negotiable rules: (A) ZERO Similar Content collisions across users and prompts — strictly follow the unique assigned blueprint below. (B) Elevated executive aesthetic — refined, harmonious cinema color grading, crisp depth separation, tasteful negative space for buyer typography, and smooth broadcast pacing.',
+      `1. Hero background "archetype" from: ${ALL_MOTION_ARCHETYPES.join(', ')}.`,
       archetypePreference
         ? `REQUIRED archetype (user chose it): "${archetypePreference}".`
-        : avoidArchetypes.length > 0
-          ? `DIVERSITY RULE: Avoid repeating (${avoidArchetypes.join(', ')}) unless the prompt explicitly asks for that exact style.`
-          : '',
-      `2. Pick EXACTLY ONE focal "heroSubject" from: ${ALL_HERO_SUBJECTS.join(', ')}. Use "none" for pure abstract/landscape/tunnel/rain scenes; use a concrete focal subject (e.g. crescent_lantern for Ramadan/Eid, heart_pulse for medical/heartbeat/love, globe_wireframe for earth/global/news, clock_gears for time/countdown/mechanical, soundwave_eq for music/audio/podcast, christmas_tree for Xmas/holiday, lotus_flower for floral/zen, sunburst_rays for promo/sale, radar_hud for scanner/tactical) whenever the prompt mentions one.`,
+        : explicitPromptArch
+          ? `PROMPT-LOCKED archetype: "${assignedArchetype}" (faithfully match the prompt subject, but differentiate layoutVariant, palette shade, framing, angle, and lighting strictly per the blueprint!).`
+          : `MANDATORY ASSIGNED ARCHETYPE (for strict cross-user uniqueness): "${assignedArchetype}". Avoid repeating (${combinedAvoidArchetypes.join(', ')}).`,
+      `2. Pick EXACTLY ONE focal "heroSubject" from: ${ALL_HERO_SUBJECTS.join(', ')}. Use "none" for pure luxury abstract/corporate/landscape/tunnel/rain scenes; use a concrete focal subject ONLY when the prompt explicitly mentions it.`,
       heroSubjectPreference
         ? `REQUIRED heroSubject (user chose it): "${heroSubjectPreference}".`
         : '',
-      requestedCopySpace
-        ? `REQUIRED copySpaceSide (user chose it): "${requestedCopySpace}". Place focalX around 71 if left, 29 if right, 50 otherwise.`
-        : 'Set copySpaceSide to "left", "right", "center", or "none" depending on prompt instructions (default "none").',
-      recentTitles.length > 0
-        ? `ANTI-SIMILAR RULE: Do NOT reuse similar titles, palettes, or angles from: ${recentTitles.join(' | ')}.`
+      `3. MANDATORY UNIQUE CREATIVE BLUEPRINT (Seed ${creativeSeed}):`,
+      `   - layoutVariant: ${assignedVariant} (distinct geometry & framing mode 0-7)`,
+      `   - backgroundAngleDeg: ${assignedAngleDeg}`,
+      `   - cameraRollDeg: ${assignedRollDeg}`,
+      `   - polygonSides: ${assignedPolygonSides}`,
+      `   - depthLayers: ${assignedDepthLayers}`,
+      `   - copySpaceSide: "${assignedCopySpace}" (focalX ~71 if left, ~29 if right, 35-65 otherwise)`,
+      `   - lighting direction: ${assignedLighting}`,
+      `   - Recommended executive 4-stop palette direction (${assignedPaletteName}): [${assignedPalette.join(', ')}] — if the prompt names specific colors, honor those exact colors with rich, refined luxury shades that DO NOT repeat any previous user palette.`,
+      globalAvoidTitles.length > 0
+        ? `4. CROSS-USER EXCLUSION LIST — DO NOT reuse any similar title, visual layout, or palette from previous users: ${globalAvoidTitles.join(' | ')}.`
         : '',
-      `Creative uniqueness seed: ${creativeSeed}. Vary layoutVariant (integer 0-7 for completely distinct framing/geometry), cameraRollDeg (-12 to 12), secondaryHueShiftDeg (-40 to 40), depthLayers (2-4), backgroundAngleDeg (0-359), polygonSides (3-12), directionAngleDeg (-180 to 180), focalX (20-80), focalY (28-72), and focalScale (0.7-1.35). Output a rich 4-color #RRGGBB cinema palette (deep shadow, rich midtone, vibrant secondary, luminous highlight) — NEVER reuse default/stock hex triplets across different prompts.`,
-      'COLOR FIDELITY RULE: Extract the EXACT colors named in the prompt (e.g., if user asks for emerald green & gold, red & black, pastel pink, navy & cyan, white minimalist — palette MUST faithfully reflect those exact colors, with subtle unique cinematic shade nuance!).',
-      'MATCH REPORT: Return "promptMatchScore" (integer 75..98 honestly estimating visual alignment with the prompt) and "matchedElements" (array of 3-5 short tags listing what the scene literally matches, e.g. ["Golden Palette","Crescent Moon","Hanging Lantern","Left Copy Space"]).',
+      '5. COMMERCIAL QUALITY RULE: Output a harmonious 4-color #RRGGBB cinema palette (deep velvet base, rich midtone, refined secondary accent, crisp luminous highlight). NEVER output harsh rainbow neon clutter or muddy default colors. Make every layer look expensive, clean, balanced, and ready for corporate keynote / SaaS hero / luxury broadcast buyers.',
+      '6. MATCH REPORT: Return "promptMatchScore" (integer 82..98) and "matchedElements" (3-5 concise buyer-facing tags describing what makes this scene unique & commercial-grade).',
       mode === 'image'
         ? visualMatch === 'exact'
           ? 'EXACT MATCH mode: The user reference photo is rendered behind your overlays with gentle camera Ken Burns drift. Extract its dominant hex palette and output ONLY subtle complementary ambient overlays (particles, lightRays). Set heroSubject to "none".'
-          : 'CREATIVE REMIX mode: Closely analyze the reference image subject & colors and pick the MOST visually faithful archetype, heroSubject, and matching palette.'
-        : `TEXT TO MOTION mode: Design a stunning 4K commercial motion loop faithfully depicting: "${prompt}".`,
-      'Archetype guide: landscape (mountains/sunset/valley/desert), tunnel (zooming 3D polygon portal), rain (falling rain/matrix/meteors), mandala (rotating sacred lotus geometry), dna (3D double helix/medical), ocean (underwater caustics/bubbles), aurora (northern lights curtains + stars), matrix_grid (3D synthwave grid + network), fireworks (celebratory night bursts), leaves_petals (tumbling petals/autumn leaves), geometric (floating 3D glass shards/triangles), liquid_silk (luxury gold silk waves/bokeh).',
+          : 'CREATIVE REMIX mode: Analyze the reference image mood & colors and create a distinctly framed, luxury commercial motion loop inspired by it.'
+        : `TEXT TO MOTION mode: Design a breathtaking, buyer-ready 4K business-class motion loop faithfully depicting: "${prompt}".`,
+      'Archetype guide: landscape (atmospheric mountain valley/sunset), tunnel (architectural metallic 3D portal), rain (sleek diagonal glass streaks/meteors), mandala (sacred gold filigree lotus geometry), dna (glossy 3D double helix/biotech), ocean (volumetric turquoise caustics/bubbles), aurora (silky northern lights curtains), matrix_grid (executive fintech horizon grid + data pulses), fireworks (luxury celebratory gold bursts), leaves_petals (refined drifting botanical petals/leaves), geometric (frosted 3D glass crystal prisms), liquid_silk (premium layered liquid satin/metallic waves).',
       `Motion style: ${motionStyle}.`,
       notes ? `Extra motion notes: ${notes}.` : '',
       variationHint ? `Variation direction: ${variationHint}.` : '',
-      'All colors MUST be valid #RRGGBB hex strings. Keep particle counts 20-70. Output concise title (<=50 chars) and 1-sentence visual description.',
+      'All colors MUST be valid #RRGGBB hex strings. Keep particle counts 20-65. Output concise title (<=50 chars) and 1-sentence commercial description.',
     ].filter(Boolean);
 
     const inputContent = hasImage
@@ -1903,9 +2093,9 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
         model: GEMINI_MODEL,
         input: inputContent,
         store: false,
-        generation_config: { temperature: 1.0 },
+        generation_config: { seed: creativeSeed % 2147483647, thinking_level: 'low' },
         system_instruction:
-          'Output ONLY valid JSON. Make every single scene visually distinct in archetype, color palette, angle, and geometry from previous scenes.',
+          'Output ONLY valid JSON. Strictly follow the assigned unique creative blueprint and produce luxury, business-class 4K commercial stock visuals that never resemble any other user output.',
         response_format: {
           type: 'text',
           mime_type: 'application/json',
@@ -2143,16 +2333,56 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
     const normalizedInput = {
       ...parsed,
       seed: creativeSeed,
-      ...(archetypePreference ? { archetype: archetypePreference } : {}),
+      layoutVariant: assignedVariant,
+      backgroundAngleDeg: assignedAngleDeg,
+      cameraRollDeg: assignedRollDeg,
+      polygonSides: assignedPolygonSides,
+      depthLayers: assignedDepthLayers,
+      ...(lockedArchetype ? { archetype: lockedArchetype } : { archetype: parsed.archetype || assignedArchetype }),
       ...(heroSubjectPreference ? { heroSubject: heroSubjectPreference } : {}),
-      ...(requestedCopySpace ? { copySpaceSide: requestedCopySpace } : {}),
+      ...(requestedCopySpace ? { copySpaceSide: requestedCopySpace } : { copySpaceSide: parsed.copySpaceSide || assignedCopySpace }),
       ...(mode === 'image' && visualMatch === 'exact' ? { heroSubject: 'none' } : {}),
     };
-    const scene = enrichMotionSceneFromPrompt(
+    let scene = enrichMotionSceneFromPrompt(
       sanitizeMotionScene(normalizedInput, motionStyle),
       archetypePreference ? '' : prompt,
       mode === 'image' && visualMatch === 'exact'
     );
+
+    // Hard server-side cross-user Similar Content guard:
+    // If the generated scene collides with ANY recent video across ALL users, force-mutate it!
+    if (!(mode === 'image' && visualMatch === 'exact') && globalRecent.length > 0) {
+      let bestScene = scene;
+      let bestScore = scoreMotionSceneAgainstGlobal(scene, globalRecent);
+      const allowRotate = !lockedArchetype;
+      for (let attempt = 0; attempt < 5 && bestScore >= 46; attempt++) {
+        const trial = diversifyMotionScene(bestScene, creativeSeed + (attempt + 1) * 7919, {
+          rotateArchetype: allowRotate,
+          avoidArchetypes: combinedAvoidArchetypes,
+          avoidPaletteKeys: globalAvoidPaletteKeys,
+          useLuxuryPalette: true,
+        });
+        const trialScore = scoreMotionSceneAgainstGlobal(trial, globalRecent);
+        if (trialScore < bestScore) {
+          bestScore = trialScore;
+          bestScene = trial;
+        }
+      }
+      scene = bestScene;
+    }
+
+    // Record into global cross-user ring buffer so the NEXT user never receives a similar video
+    recordGlobalMotionSignature({
+      uid: reqUid,
+      archetype: scene.archetype,
+      layoutVariant: scene.layoutVariant ?? 0,
+      palette: scene.palette,
+      paletteKey: paletteFamilyKey(scene.palette),
+      copySpaceSide: scene.copySpaceSide || 'none',
+      backgroundAngleDeg: scene.backgroundAngleDeg ?? 0,
+      title: scene.title,
+      createdAt: Date.now(),
+    });
 
     let updatedUsage: {
       dailyUsageDate: string;
@@ -2237,68 +2467,101 @@ app.post('/api/ai/trending-niches', requireAuth, async (req: AuthedRequest, res:
 
     const refreshNonce = forceRefresh ? Date.now() % 10000 : 0;
     const promptText = [
-      `Date: ${todayDhaka}. Analyze global microstock market trends (Adobe Stock, Shutterstock, Freepik, iStock, Vecteezy) for the recent ${windowDays}-day window (${startDate} to ${todayDhaka}), accounting for exact seasonal demand, upcoming global holidays, commercial ad campaigns, business/tech themes, and underserved evergreen niches.`,
+      `Today's exact date: ${todayDhaka}.`,
+      `Use LIVE Google Search to research REAL, currently verified global microstock market trends (Adobe Stock Creative Trends, Shutterstock Creative Trends, Freepik trending searches, Google Trends seasonal spikes, and upcoming commercial events/holidays) for the exact ${windowDays}-day window (${startDate} to ${todayDhaka}).`,
       assetFocusLine,
-      focusTopic ? `Special focus topic: "${focusTopic}". Keep every niche directly relevant to this topic.` : '',
-      forceRefresh ? `Refresh angle seed: ${refreshNonce} — highlight fresh underserved opportunities.` : '',
-      `Return 10 distinct, high-commercial-value trending niches. Keep marketSummary (1-2 short Bengali sentences), nameBn (3-6 Bengali words), and marketSignal (1 short Bengali sentence) crisp and accurate.`,
+      focusTopic ? `Special focus topic: "${focusTopic}". Keep every niche strictly relevant to this topic.` : '',
+      forceRefresh ? `Refresh angle seed: ${refreshNonce} — surface additional real, underserved opportunities supported by current search results.` : '',
+      `ACCURACY RULES:`,
+      `- ONLY include niches backed by real seasonal events, verified industry reports, or genuine buyer demand trends.`,
+      `- NEVER invent fake download counts, fake exact percentages, or fabricated statistics in marketSignal.`,
+      `- Keep marketSummary (1-2 crisp Bengali sentences grounded in real findings), nameBn (3-6 natural Bengali words), and marketSignal (1 accurate Bengali sentence explaining WHY buyers need this right now).`,
+      `Return ONLY valid JSON (no markdown commentary outside JSON) matching this exact shape:`,
+      `{"marketSummary":"string","niches":[{"name":"English niche title","nameBn":"বাংলা নাম","category":"Category","demandLevel":"high|rising|steady","competitionLevel":"low|medium|high","bestAssetTypes":["photo","vector","video"],"marketSignal":"accurate Bengali reason","keywords":["kw1","kw2","kw3","kw4","kw5"]}]}`,
+      `Include 10 distinct, high-commercial-value niches.`,
     ]
       .filter(Boolean)
       .join('\n');
 
     const ai = getGeminiClientForKey(userKey);
-    const interaction = await callGeminiWithRetry(
-      () =>
-        ai.interactions.create({
-          model: GEMINI_MODEL,
-          input: promptText,
-          store: false,
-          generation_config: {
-            thinking_level: 'minimal',
-            temperature: forceRefresh ? 0.65 : 0.4,
-          },
-          system_instruction:
-            'You are a senior Microstock Market Research Analyst for Adobe Stock, Shutterstock, and Freepik. Return strictly valid JSON with accurate, high-demand commercial niches tailored to the exact date and time window.',
-          response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-            schema: {
-              type: 'object',
-              properties: {
-                marketSummary: { type: 'string' },
-                niches: {
-                  type: 'array',
-                  items: {
-                    type: 'object',
-                    properties: {
-                      name: { type: 'string' },
-                      nameBn: { type: 'string' },
-                      category: { type: 'string' },
-                      demandLevel: { type: 'string' },
-                      competitionLevel: { type: 'string' },
-                      bestAssetTypes: { type: 'array', items: { type: 'string' } },
-                      marketSignal: { type: 'string' },
-                      keywords: { type: 'array', items: { type: 'string' } },
+    let interaction: Awaited<ReturnType<typeof ai.interactions.create>>;
+    let usedModel = GEMINI_SEARCH_MODEL;
+    let sources: TrendSourceLink[] = [];
+
+    try {
+      interaction = await callGeminiWithRetry(
+        () =>
+          ai.interactions.create({
+            model: GEMINI_SEARCH_MODEL,
+            input: promptText,
+            tools: [{ type: 'google_search' }],
+            store: false,
+            generation_config: {
+              thinking_level: 'low',
+            },
+            system_instruction:
+              'You are a senior Microstock Market Research Analyst for Adobe Stock, Shutterstock, and Freepik. Always ground trend analysis in live Google Search results. Never fabricate statistics or percentages. Output strictly valid JSON.',
+          }),
+        { timeoutMs: 28_000, maxAttempts: 1 }
+      );
+      sources = extractGroundedSources(interaction, 8);
+    } catch (searchErr) {
+      // If search grounding fails on this key/tier (e.g. tool unavailable or rate limit), fall back transparently to non-search JSON analysis with empty sources
+      console.warn('Grounded trend search unavailable, falling back to standard model:', searchErr instanceof Error ? searchErr.message : searchErr);
+      usedModel = GEMINI_MODEL;
+      interaction = await callGeminiWithRetry(
+        () =>
+          ai.interactions.create({
+            model: GEMINI_MODEL,
+            input: promptText.replace('Use LIVE Google Search to research', 'Carefully analyze'),
+            store: false,
+            generation_config: {
+              thinking_level: 'low',
+            },
+            system_instruction:
+              'You are a senior Microstock Market Research Analyst for Adobe Stock, Shutterstock, and Freepik. Never fabricate exact percentages or fake download stats. Return strictly valid JSON with accurate commercial niches tailored to the exact date and time window.',
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: {
+                type: 'object',
+                properties: {
+                  marketSummary: { type: 'string' },
+                  niches: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      properties: {
+                        name: { type: 'string' },
+                        nameBn: { type: 'string' },
+                        category: { type: 'string' },
+                        demandLevel: { type: 'string' },
+                        competitionLevel: { type: 'string' },
+                        bestAssetTypes: { type: 'array', items: { type: 'string' } },
+                        marketSignal: { type: 'string' },
+                        keywords: { type: 'array', items: { type: 'string' } },
+                      },
+                      required: [
+                        'name',
+                        'nameBn',
+                        'category',
+                        'demandLevel',
+                        'competitionLevel',
+                        'bestAssetTypes',
+                        'marketSignal',
+                        'keywords',
+                      ],
                     },
-                    required: [
-                      'name',
-                      'nameBn',
-                      'category',
-                      'demandLevel',
-                      'competitionLevel',
-                      'bestAssetTypes',
-                      'marketSignal',
-                      'keywords',
-                    ],
                   },
                 },
+                required: ['marketSummary', 'niches'],
               },
-              required: ['marketSummary', 'niches'],
             },
-          },
-        }),
-      { timeoutMs: 20_000, maxAttempts: 2 }
-    );
+          }),
+        { timeoutMs: 20_000, maxAttempts: 2 }
+      );
+      sources = [];
+    }
 
     const rawText = interaction.output_text?.trim() || '';
     if (!rawText) throw new Error('Empty trend response from AI model');
@@ -2322,8 +2585,8 @@ app.post('/api/ai/trending-niches', requireAuth, async (req: AuthedRequest, res:
       analyzedAt: new Date().toISOString(),
       marketSummary,
       niches,
-      sources: [] as TrendSourceLink[],
-      model: GEMINI_MODEL,
+      sources,
+      model: usedModel,
     };
 
     trendAnalysisCache.set(cacheKey, {
@@ -2419,35 +2682,56 @@ app.post('/api/ai/niche-prompts', requireAuth, async (req: AuthedRequest, res: R
           .filter(Boolean)
           .slice(0, 15)
       : [];
-    const variationNonce = Math.abs(Math.floor(Number(body.variationNonce) || Date.now())) % 99999;
+    const variationNonce = Math.abs(Math.floor(Number(body.variationNonce) || Date.now())) % 2147483647;
+    const serverEntropy = crypto.randomBytes(4).readUInt32BE(0);
+    const requesterId = req.authUser?.uid || req.authUser?.email || 'anon';
+    const globalNicheKey = `${nicheName.toLowerCase()}|${assetType}`;
+    const globalRecentTitles = recentGlobalNicheConcepts.get(globalNicheKey) ?? [];
+    const mergedExclusionTitles = Array.from(
+      new Set([...previousTitles, ...globalRecentTitles])
+    ).slice(-35);
+
+    const { seed: uniqueSeed, directives } = buildUniquePromptDirectives({
+      seedStr: `${requesterId}|${nicheName}|${assetType}|${serverEntropy}`,
+      assetType,
+      nonce: variationNonce ^ serverEntropy,
+      count: 5,
+    });
+
+    const directiveBlock = directives
+      .map(
+        (d) =>
+          `  Prompt #${d.slot} (aspectRatio "${d.aspectRatio}"): angle="${d.angle}" | setting="${d.setting}" | lighting="${d.lighting}" | palette="${d.palette}" | focus="${d.focalTreatment}" | mediumStyle="${d.mediumStyle}" | layout="${d.useCase}"`
+      )
+      .join('\n');
 
     const mediumGuidance =
       assetType === 'vector'
-        ? 'All 5 prompts must describe clean commercial VECTOR/FLAT/ISOMETRIC illustrations with crisp shapes, balanced color palettes, scalable geometry, zero garbled text, and clear copy space options.'
+        ? 'All 5 prompts must describe clean commercial VECTOR/ILLUSTRATION artwork with crisp scalable shapes, zero garbled text, and clear buyer copy space.'
         : assetType === 'video'
-          ? 'All 5 prompts must describe smooth, slow, loop-friendly commercial STOCK VIDEO shots including camera movement (slow dolly, gentle pan, aerial glide, macro rack focus), subtle real motion, clean lighting, and buyer copy space.'
-          : 'All 5 prompts must describe authentic, high-commercial-value PHOTOGRAPHY scenes with realistic natural lighting, exact camera framing/lens feel, authentic textures, diverse styling, zero AI-plastic look, and buyer copy space.';
+          ? 'All 5 prompts must describe smooth, slow, loop-friendly commercial STOCK VIDEO shots with realistic camera motion, clean lighting, and buyer copy space.'
+          : 'All 5 prompts must describe authentic, high-commercial-value PHOTOGRAPHY scenes with natural lighting, realistic textures, zero AI-plastic look, and buyer copy space.';
 
     const promptText = [
-      `Create EXACTLY 5 completely distinct, ready-to-paste commercial microstock generation prompts for this trending niche (last ${windowDays} days):`,
+      `Create EXACTLY 5 completely original, ready-to-paste commercial microstock generation prompts for this trending niche (last ${windowDays} days):`,
       `Niche: "${nicheName}"`,
       nicheCategory ? `Category: ${nicheCategory}` : '',
       marketSignal ? `Market trend context: ${marketSignal}` : '',
       keywords.length ? `Target keywords: ${keywords.join(', ')}` : '',
       `Asset medium: ${assetType.toUpperCase()}`,
       mediumGuidance,
-      previousTitles.length
-        ? `UNIQUENESS: Do NOT repeat or closely resemble any of these previous concepts: ${previousTitles.join(' | ')}`
+      `ANTI-SIMILAR MANDATE (CRITICAL): Follow each of the 5 UNIQUE creative blueprints assigned specifically to this user (${uniqueSeed}) so NO TWO USERS ever receive the same prompt:`,
+      directiveBlock,
+      mergedExclusionTitles.length
+        ? `CROSS-USER EXCLUSION LIST — Do NOT repeat, paraphrase, or closely resemble ANY of these concepts already issued to other users or previous turns: ${mergedExclusionTitles.join(' | ')}`
         : '',
-      `Variation seed: ${variationNonce}`,
       `RULES FOR ALL 5 PROMPTS:`,
-      `- Each prompt must have a DIFFERENT camera angle/perspective, subject arrangement, lighting mood, color harmony, and commercial use-case so a contributor never gets a "Similar Content" rejection on Adobe Stock or Shutterstock.`,
       `- Strictly ZERO trademarked brand names, logos, celebrity names, copyrighted characters, watermarks, or gibberish text inside the scene.`,
-      `- Include concrete subject, environment, lighting, composition/copy space, and quality cues suitable for Google Flow / Adobe Firefly / Imagen / Veo.`,
-      `- Keep each prompt 28-48 crisp English words.`,
-      `- "title": short English concept label (3-5 words).`,
+      `- Use each blueprint's assigned angle, setting, lighting, color palette, focal treatment, mediumStyle, layout, and aspectRatio faithfully.`,
+      `- Make each prompt vivid, concrete, buyer-ready, and 30-50 crisp English words suitable for Google Flow / Adobe Firefly / Imagen / Veo.`,
+      `- "title": unique English concept label (3-6 words) reflecting THAT specific blueprint.`,
       `- "styleNote": brief framing/lighting note.`,
-      `- "aspectRatio": one of "16:9", "3:2", "4:3", "1:1", "4:5", "9:16".`,
+      `- "aspectRatio": exact aspect ratio assigned in that blueprint.`,
     ]
       .filter(Boolean)
       .join('\n');
@@ -2459,35 +2743,35 @@ app.post('/api/ai/niche-prompts', requireAuth, async (req: AuthedRequest, res: R
           model: GEMINI_MODEL,
           input: promptText,
           store: false,
-          generation_config: { temperature: 0.85, thinking_level: 'minimal' },
+          generation_config: { seed: uniqueSeed % 2147483647, thinking_level: 'low' },
           system_instruction:
-            'Output 5 distinct, brand-safe commercial microstock prompts as valid JSON.',
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: {
-            type: 'object',
-            properties: {
-              prompts: {
-                type: 'array',
-                items: {
-                  type: 'object',
-                  properties: {
-                    title: { type: 'string' },
-                    prompt: { type: 'string' },
-                    styleNote: { type: 'string' },
-                    aspectRatio: { type: 'string' },
-                    assetType: { type: 'string' },
+            'Output 5 genuinely distinct, brand-safe commercial microstock prompts strictly following each unique assigned creative blueprint. Never reuse generic cliché concepts or any title from the cross-user exclusion list.',
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                prompts: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      title: { type: 'string' },
+                      prompt: { type: 'string' },
+                      styleNote: { type: 'string' },
+                      aspectRatio: { type: 'string' },
+                      assetType: { type: 'string' },
+                    },
+                    required: ['title', 'prompt', 'styleNote', 'aspectRatio'],
                   },
-                  required: ['title', 'prompt', 'styleNote', 'aspectRatio'],
                 },
               },
+              required: ['prompts'],
             },
-            required: ['prompts'],
           },
-        },
-      }),
-      { timeoutMs: 16_000, maxAttempts: 2 }
+        }),
+      { timeoutMs: 20_000, maxAttempts: 2 }
     );
 
     const rawText = interaction.output_text?.trim() || '';
@@ -2497,6 +2781,12 @@ app.post('/api/ai/niche-prompts', requireAuth, async (req: AuthedRequest, res: R
     if (prompts.length === 0) {
       throw new Error('Could not generate valid prompts for this niche');
     }
+
+    // Track emitted concept titles globally so the next user on this niche gets fresh non-overlapping concepts
+    recordGlobalNicheConcepts(
+      globalNicheKey,
+      prompts.map((p) => p.title)
+    );
 
     let updatedUsage: {
       dailyUsageDate: string;

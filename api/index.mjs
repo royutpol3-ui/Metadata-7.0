@@ -101217,6 +101217,12 @@ function hashPromptSeed(text) {
   }
   return Math.abs(h2) % 9e4 + 1e3;
 }
+var EXPLICIT_ARCHETYPE_CUE_RE = /\b(mandala|lotus|sacred|kaleido|ornament|ramadan|eid|islamic|arabesque|zen|chakra|dna|helix|gene|medical|bio|science|molecule|atom|virus|health|protein|pharma|tunnel|vortex|portal|wormhole|hyperspace|corridor|hexagon|warp|firework|celebrat|new year|diwali|spark fountain|festival|confetti|party|rain|matrix|code|storm|meteor|shower|drizzle|waterfall|petal|leaf|leaves|autumn|cherry|blossom|sakura|flower|rose|feather|botanical|spring|ocean|water|underwater|sea|bubble|caustic|aqua|coral|pool|marine|beach|aurora|northern light|polar|night sky|galaxy|nebula|cosmos|space|star|milky way|midnight|snow|winter|ice|frost|grid|synthwave|retrowave|vaporwave|cyber|neon|blockchain|network|circuit|ai|data|tech|hud|digital|mountain|valley|forest|pine|sunset|sunrise|golden hour|desert|dune|hill|nature|landscape|horizon|cloud|triangle|prism|crystal|shard|polygon|geometric|cube|glass|diamond|low poly|minimal|minimalist|silk|gold|golden|luxury|champagne|liquid|satin|ribbon|velvet|wave|marble|wedding|elegance|fire|flame|ember|smoke|fog|mist|glow|bokeh|light|heart|globe|earth|clock|music|sound|audio)\b/i;
+function hasExplicitPromptArchetype(text) {
+  const clean = text.trim();
+  if (!clean) return false;
+  return EXPLICIT_ARCHETYPE_CUE_RE.test(clean);
+}
 function detectArchetypeFromText(text, seed = 0) {
   const p = text.toLowerCase();
   if (/mandala|lotus|sacred|kaleido|ornament|ramadan|eid|islamic|arabesque|pattern|zen|chakra|floral ring/.test(p)) {
@@ -101336,11 +101342,71 @@ function safeHex(input, fallback) {
   }
   return fallback;
 }
+function seededRand(seed) {
+  let s2 = (Math.floor(Math.abs(seed) * 9301) + 49297) % 233280;
+  if (s2 <= 0) s2 += 233280;
+  return () => {
+    s2 = (s2 * 9301 + 49297) % 233280;
+    return s2 / 233280;
+  };
+}
 function normalizeStyle(raw) {
   if (raw === "smooth" || raw === "pulse" || raw === "parallax" || raw === "ambient" || raw === "auto") {
     return raw;
   }
   return "smooth";
+}
+function hexToHsl(hex) {
+  const clean = hex.replace("#", "");
+  const full = clean.length === 3 ? clean.split("").map((c) => c + c).join("") : clean.padEnd(6, "0").slice(0, 6);
+  const r2 = (parseInt(full.slice(0, 2), 16) || 0) / 255;
+  const g = (parseInt(full.slice(2, 4), 16) || 0) / 255;
+  const b = (parseInt(full.slice(4, 6), 16) || 0) / 255;
+  const max = Math.max(r2, g, b);
+  const min = Math.min(r2, g, b);
+  const l = (max + min) / 2;
+  let h2 = 0;
+  let s2 = 0;
+  if (max !== min) {
+    const d = max - min;
+    s2 = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    switch (max) {
+      case r2:
+        h2 = (g - b) / d + (g < b ? 6 : 0);
+        break;
+      case g:
+        h2 = (b - r2) / d + 2;
+        break;
+      default:
+        h2 = (r2 - g) / d + 4;
+        break;
+    }
+    h2 *= 60;
+  }
+  return { h: h2, s: s2, l };
+}
+function hslToHex(h2, s2, l) {
+  const hue = (h2 % 360 + 360) % 360;
+  const sat = clamp(s2, 0, 1);
+  const lig = clamp(l, 0, 1);
+  const c = (1 - Math.abs(2 * lig - 1)) * sat;
+  const x2 = c * (1 - Math.abs(hue / 60 % 2 - 1));
+  const m2 = lig - c / 2;
+  let r2 = 0;
+  let g = 0;
+  let b = 0;
+  if (hue < 60) [r2, g, b] = [c, x2, 0];
+  else if (hue < 120) [r2, g, b] = [x2, c, 0];
+  else if (hue < 180) [r2, g, b] = [0, c, x2];
+  else if (hue < 240) [r2, g, b] = [0, x2, c];
+  else if (hue < 300) [r2, g, b] = [x2, 0, c];
+  else [r2, g, b] = [c, 0, x2];
+  const toHex = (v) => Math.round((v + m2) * 255).toString(16).padStart(2, "0");
+  return `#${toHex(r2)}${toHex(g)}${toHex(b)}`;
+}
+function shiftHexColor(hex, dh, ds = 0, dl = 0) {
+  const hsl = hexToHsl(hex);
+  return hslToHex(hsl.h + dh, hsl.s + ds, hsl.l + dl);
 }
 function sanitizeMotionScene(raw, fallbackStyle = "smooth") {
   const obj = raw && typeof raw === "object" ? raw : {};
@@ -101605,55 +101671,90 @@ function enrichMotionSceneFromPrompt(base, prompt, exactImageOverlay = false) {
   const accent = scene.palette[scene.palette.length - 1] || "#38bdf8";
   const mid = scene.palette[Math.floor(scene.palette.length / 2)] || "#1e40af";
   if (scene.filmGrain < 0.045) scene.filmGrain = 0.055;
+  const variant = Math.abs(scene.layoutVariant ?? pSeed) % 8;
   switch (scene.archetype) {
     case "landscape":
       if (scene.mountains.length === 0) {
+        const yFar = 58 + variant * 2.1 + (pSeed % 9 - 4);
+        const yMid = Math.min(82, yFar + 10 + pSeed % 5);
+        const yFore = Math.min(90, yMid + 9 + pSeed % 4);
         scene.mountains = [
-          { color: mid, yPercent: 68, heightPercent: 21, peaks: 4 + pSeed % 4, seed: pSeed + 5, driftX: 0.7 },
-          { color: scene.palette[0], yPercent: 81, heightPercent: 16, peaks: 5 + pSeed % 4, seed: pSeed + 19, driftX: 1.5, trees: true }
+          { color: scene.palette[2] || mid, yPercent: yFar, heightPercent: 18 + pSeed % 8, peaks: 3 + variant % 5, seed: pSeed + 5, driftX: 0.45 },
+          { color: mid, yPercent: yMid, heightPercent: 15 + (pSeed >> 2) % 7, peaks: 4 + (pSeed >> 1) % 5, seed: pSeed + 19, driftX: 0.95 },
+          { color: scene.palette[0], yPercent: yFore, heightPercent: 11 + (pSeed >> 3) % 6, peaks: 3 + (pSeed >> 2) % 4, seed: pSeed + 37, driftX: 1.5, trees: variant % 2 === 0 }
         ];
       }
       if (!scene.orb) {
+        const orbPositions = [22, 34, 50, 66, 78, 28, 72, 44];
         scene.orb = {
-          color: "#fef08a",
+          color: shiftHexColor(accent, 0, -0.18, 0.16),
           glowColor: accent,
-          x: 28 + pSeed % 44,
-          y: 34 + pSeed % 16,
-          radiusPercent: 11,
-          pulseAmount: 0.07,
-          driftX: 1,
-          driftY: 0.5,
+          x: orbPositions[variant],
+          y: 24 + pSeed % 22,
+          radiusPercent: 7.5 + pSeed % 7,
+          pulseAmount: 0.05 + pSeed % 5 * 0.01,
+          driftX: (variant % 2 === 0 ? 1 : -1) * 1.1,
+          driftY: 0.45,
           opacity: 0.92
         };
       }
       if (scene.clouds.length === 0) {
-        scene.clouds.push({ color: accent, yPercent: 32, count: 5, scale: 1.2, opacity: 0.18, driftCycles: 1, seed: pSeed + 29 });
+        scene.clouds.push({
+          color: accent,
+          yPercent: 24 + variant * 3,
+          count: 4 + pSeed % 5,
+          scale: 0.9 + pSeed % 6 * 0.12,
+          opacity: 0.14 + pSeed % 6 * 0.015,
+          driftCycles: variant % 2 === 0 ? 1 : -1,
+          seed: pSeed + 29
+        });
       }
       break;
     case "matrix_grid":
       if (!scene.grid) {
-        scene.grid = { color: accent, opacity: 0.42, horizonY: 54 + pSeed % 12, perspective: true, spacing: 56 + pSeed % 28 };
+        scene.grid = {
+          color: accent,
+          opacity: 0.36 + pSeed % 18 / 100,
+          horizonY: 42 + variant * 3.2,
+          perspective: true,
+          spacing: 42 + pSeed % 46
+        };
       }
       if (!scene.constellation) {
-        scene.constellation = { color: "#f8fafc", lineColor: accent, count: 24, connectDistPercent: 18, opacity: 0.42, seed: pSeed + 41 };
+        scene.constellation = {
+          color: "#f8fafc",
+          lineColor: accent,
+          count: 18 + pSeed % 18,
+          connectDistPercent: 14 + pSeed % 10,
+          opacity: 0.34 + pSeed % 20 / 100,
+          seed: pSeed + 41
+        };
       }
       break;
     case "aurora":
       if (!scene.stars) {
-        scene.stars = { color: "#f0f9ff", count: 130, opacity: 0.9, flareCount: 10, seed: pSeed + 7 };
+        scene.stars = { color: "#f0f9ff", count: 95 + pSeed % 75, opacity: 0.85, flareCount: 6 + pSeed % 10, seed: pSeed + 7 };
       }
       break;
     case "fireworks":
       if (!scene.stars) {
-        scene.stars = { color: "#fef9c3", count: 70, opacity: 0.65, flareCount: 4, seed: pSeed + 13 };
+        scene.stars = { color: "#fef9c3", count: 55 + pSeed % 45, opacity: 0.62, flareCount: 3 + pSeed % 5, seed: pSeed + 13 };
       }
       break;
     case "liquid_silk":
       if (scene.ribbons.length === 0 && scene.waves.length === 0) {
-        scene.waves = [
-          { color: mid, opacity: 0.48, yPercent: 56, amplitude: 8, frequency: 1.4, phase: 0.1, cycles: 1, fillToBottom: true },
-          { color: accent, opacity: 0.35, yPercent: 72, amplitude: 6, frequency: 2, phase: 0.5, cycles: 1, fillToBottom: true }
-        ];
+        const waveCount = 3 + variant % 2;
+        const startY = 30 + variant * 4;
+        scene.waves = Array.from({ length: waveCount }, (_, i2) => ({
+          color: scene.palette[(i2 + 1) % scene.palette.length] || (i2 % 2 === 0 ? mid : accent),
+          opacity: 0.32 + i2 * 0.08,
+          yPercent: Math.min(84, startY + i2 * (48 / waveCount)),
+          amplitude: 6 + (pSeed + i2 * 7) % 8,
+          frequency: 0.9 + (pSeed + i2 * 11) % 14 / 10,
+          phase: (pSeed % 100 / 100 + i2 * 0.27) % 1,
+          cycles: i2 === waveCount - 1 ? 1 : (pSeed + i2) % 3 === 0 ? 2 : 1,
+          fillToBottom: true
+        }));
       }
       break;
     default:
@@ -101751,14 +101852,294 @@ var STARTER_MOTION_SCENES = [
     })
   }
 ];
+var LOCAL_PALETTE_KEYWORDS = [
+  { re: /\b(emerald|ramadan|eid|islamic|jade)\b/i, colors: ["#022c22", "#047857", "#fbbf24"] },
+  { re: /\b(gold|golden|luxury|champagne|amber|honey|brass)\b/i, colors: ["#120a02", "#92400e", "#fde68a"] },
+  { re: /\b(red|crimson|ruby|scarlet|valentine|love|blood)\b/i, colors: ["#1f0409", "#be123c", "#fda4af"] },
+  { re: /\b(pink|rose|magenta|sakura|cherry|blossom|pastel)\b/i, colors: ["#23071d", "#db2777", "#f9a8d4"] },
+  { re: /\b(purple|violet|lavender|indigo|synthwave|vaporwave)\b/i, colors: ["#0c0524", "#6d28d9", "#e879f9"] },
+  { re: /\b(cyan|aqua|turquoise|teal|ocean|underwater|ice|winter)\b/i, colors: ["#02131d", "#0284c7", "#5eead4"] },
+  { re: /\b(green|forest|nature|leaf|leaves|botanical|mint|lime)\b/i, colors: ["#04170c", "#15803d", "#86efac"] },
+  { re: /\b(orange|sunset|sunrise|autumn|fire|flame|warm|desert)\b/i, colors: ["#1c0b04", "#ea580c", "#fde047"] },
+  { re: /\b(blue|navy|midnight|cosmos|galaxy|space|night|cyber)\b/i, colors: ["#020617", "#1d4ed8", "#38bdf8"] },
+  { re: /\b(white|silver|minimal|minimalist|pearl|marble|clean|cream)\b/i, colors: ["#1e293b", "#64748b", "#f8fafc"] },
+  { re: /\b(black|obsidian|monochrome|noir|dark|shadow)\b/i, colors: ["#020617", "#334155", "#e2e8f0"] },
+  { re: /\b(copper|bronze|terracotta|rust|cinnamon|coffee|espresso)\b/i, colors: ["#180b06", "#9a3412", "#fdba74"] },
+  { re: /\b(yellow|sun|solar|bright|lemon|citrine)\b/i, colors: ["#171303", "#ca8a04", "#fef08a"] },
+  { re: /\b(coral|peach|salmon|tropical|flamingo)\b/i, colors: ["#200b0c", "#e11d48", "#fdba74"] }
+];
+var LUXURY_COMMERCIAL_PALETTES = [
+  { key: "obsidian-champagne", label: "Obsidian & Champagne Gold", colors: ["#07080d", "#2b2419", "#a68246", "#f7e5b7"], tags: ["gold", "luxury", "black", "corporate", "elegant"] },
+  { key: "sovereign-navy-platinum", label: "Sovereign Navy & Platinum", colors: ["#040d1e", "#102a56", "#3b82f6", "#dbeafe"], tags: ["blue", "navy", "corporate", "business", "finance"] },
+  { key: "private-emerald-brass", label: "Emerald Bank & Warm Brass", colors: ["#021c17", "#065244", "#10b981", "#fde68a"], tags: ["emerald", "green", "gold", "ramadan", "wealth"] },
+  { key: "fintech-midnight-ice", label: "Fintech Midnight & Ice Cyan", colors: ["#030816", "#0c2340", "#06b6d4", "#cffafe"], tags: ["cyan", "tech", "ai", "fintech", "blue"] },
+  { key: "velvet-plum-rosegold", label: "Velvet Plum & Rose Gold", colors: ["#160918", "#4a1d4f", "#be185d", "#fecdd3"], tags: ["pink", "rose", "purple", "beauty", "luxury"] },
+  { key: "nordic-slate-copper", label: "Nordic Slate & Brushed Copper", colors: ["#0d131a", "#263544", "#b45309", "#fed7aa"], tags: ["copper", "bronze", "slate", "minimal", "architecture"] },
+  { key: "royal-sapphire-aqua", label: "Royal Sapphire & Electric Aqua", colors: ["#050b24", "#1d3b8b", "#0ea5e9", "#67e8f9"], tags: ["blue", "sapphire", "aqua", "tech", "modern"] },
+  { key: "titanium-amber", label: "Titanium Graphite & Warm Amber", colors: ["#0c0d10", "#27272a", "#d97706", "#fef08a"], tags: ["amber", "gold", "industrial", "black", "energy"] },
+  { key: "burgundy-silk-gold", label: "Burgundy Silk & Soft Gold", colors: ["#1a050b", "#6b122b", "#e11d48", "#fde68a"], tags: ["red", "burgundy", "gold", "event", "luxury"] },
+  { key: "deep-teal-coral", label: "Deep Teal & Editorial Coral", colors: ["#041b20", "#0f5c66", "#f43f5e", "#fecdd3"], tags: ["teal", "coral", "creative", "editorial", "modern"] },
+  { key: "midnight-indigo-lilac", label: "Midnight Indigo & Soft Lilac", colors: ["#0a071d", "#2e1f6e", "#7c3aed", "#e9d5ff"], tags: ["indigo", "violet", "purple", "saas", "future"] },
+  { key: "forest-sage-gold", label: "Forest Moss & Sunlit Gold", colors: ["#061611", "#1b4332", "#52b788", "#fef3c7"], tags: ["green", "forest", "nature", "eco", "organic"] },
+  { key: "pearl-alabaster-slate", label: "Pearl Alabaster & Cool Slate", colors: ["#eef2f6", "#cbd5e1", "#64748b", "#0f172a"], tags: ["white", "minimal", "clean", "medical", "business"] },
+  { key: "editorial-cream-sage", label: "Editorial Cream & Sage", colors: ["#f5f1e8", "#d6d1be", "#6b8c73", "#2d4739"], tags: ["cream", "beige", "sage", "minimal", "wellness"] },
+  { key: "espresso-bronze-sand", label: "Espresso Bronze & Warm Sand", colors: ["#140b07", "#4a2511", "#c27b48", "#f5dec9"], tags: ["brown", "bronze", "coffee", "warm", "craft"] },
+  { key: "glacier-steel-silver", label: "Glacier Steel & Liquid Silver", colors: ["#0b1220", "#334155", "#94a3b8", "#f8fafc"], tags: ["silver", "steel", "corporate", "minimal", "tech"] },
+  { key: "crimson-obsidian", label: "Crimson Pulse & Obsidian", colors: ["#130407", "#5c0c1c", "#dc2626", "#fca5a5"], tags: ["red", "crimson", "bold", "promo", "energy"] },
+  { key: "terracotta-sunset", label: "Terracotta Dusk & Peach Glow", colors: ["#1d0b08", "#7c2d12", "#ea580c", "#ffedd5"], tags: ["orange", "sunset", "terracotta", "warm", "travel"] },
+  { key: "cobalt-electric-mint", label: "Cobalt Executive & Mint", colors: ["#061029", "#1e40af", "#14b8a6", "#ccfbf1"], tags: ["cobalt", "blue", "mint", "health", "science"] },
+  { key: "amethyst-pearl", label: "Smoked Amethyst & Pearl", colors: ["#12081c", "#4c1d95", "#a855f7", "#fae8ff"], tags: ["purple", "amethyst", "luxury", "beauty", "ai"] },
+  { key: "arctic-ocean-sky", label: "Arctic Ocean & Luminous Sky", colors: ["#021324", "#0369a1", "#38bdf8", "#e0f2fe"], tags: ["ocean", "water", "blue", "sky", "calm"] },
+  { key: "charcoal-jade", label: "Charcoal Executive & Jade", colors: ["#090f0e", "#1f3a36", "#059669", "#a7f3d0"], tags: ["jade", "green", "fintech", "crypto", "modern"] },
+  { key: "dusk-magenta-cyan", label: "Dusk Magenta & Neon Cyan", colors: ["#12051f", "#831843", "#2563eb", "#67e8f9"], tags: ["neon", "cyber", "magenta", "synthwave", "night"] },
+  { key: "ivory-rosegold", label: "Ivory Silk & Soft Rose Gold", colors: ["#faf4f0", "#e8d5cc", "#c98a7a", "#6b4238"], tags: ["white", "pink", "rose", "wedding", "minimal"] }
+];
+function paletteFamilyKey(palette) {
+  return palette.slice(0, 4).map((h2) => h2.trim().toLowerCase()).join("|");
+}
+function pickLuxuryCommercialPalette(prompt, seed, avoidPaletteKeys = []) {
+  const rand = seededRand(seed + 4129);
+  const lower2 = prompt.toLowerCase();
+  const blocked = new Set(avoidPaletteKeys.map((k) => k.toLowerCase()));
+  const hits = LOCAL_PALETTE_KEYWORDS.filter((entry) => entry.re.test(prompt));
+  if (hits.length > 0) {
+    const matchingLuxury = LUXURY_COMMERCIAL_PALETTES.filter(
+      (p) => !blocked.has(p.key) && !blocked.has(paletteFamilyKey(p.colors)) && p.tags.some((tag2) => lower2.includes(tag2))
+    );
+    if (matchingLuxury.length > 0 && rand() > 0.32) {
+      const picked2 = matchingLuxury[Math.floor(rand() * matchingLuxury.length)];
+      const j = (rand() - 0.5) * 34;
+      const a = (rand() - 0.5) * 42;
+      const s2 = (rand() - 0.5) * 0.14;
+      return [
+        shiftHexColor(picked2.colors[0], j * 0.35, s2 * 0.4, (rand() - 0.5) * 0.04),
+        shiftHexColor(picked2.colors[1], j * 0.8, s2, (rand() - 0.5) * 0.06),
+        shiftHexColor(picked2.colors[2], a, s2 * 0.7, (rand() - 0.5) * 0.06),
+        shiftHexColor(picked2.colors[3], a * 0.55, s2 * 0.4, (rand() - 0.5) * 0.04)
+      ];
+    }
+    const base = hits[0].colors;
+    const secondary = hits.length > 1 ? hits[1].colors : null;
+    const hueJitter = (rand() - 0.5) * 62;
+    const accentShift = (seed % 7 - 3) * 26 + (rand() - 0.5) * 34;
+    const satShift = (rand() - 0.5) * 0.2;
+    const lumShift = (rand() - 0.5) * 0.09;
+    const c0 = shiftHexColor(base[0], hueJitter * 0.45, satShift * 0.5, lumShift * 0.4);
+    const c1 = shiftHexColor(base[1], hueJitter, satShift, lumShift);
+    const c2 = secondary ? shiftHexColor(secondary[1], accentShift * 0.65, satShift * 0.6, 0.04) : shiftHexColor(base[1], 48 + accentShift, Math.max(-0.08, satShift), 0.14);
+    const c3 = secondary ? shiftHexColor(secondary[2], accentShift * 0.5, 0.04, 0) : shiftHexColor(base[2], hueJitter * 0.65 + accentShift * 0.45, satShift * 0.4, lumShift * 0.4);
+    return [c0, c1, c2, c3];
+  }
+  const blockedHues = [];
+  for (const rawKey2 of avoidPaletteKeys) {
+    if (!rawKey2.includes("|")) continue;
+    const parts = rawKey2.split("|").map((s2) => s2.length === 5 ? `${s2}88` : s2);
+    if (parts.length >= 4 && parts.every((p) => /^#[0-9a-f]{6}$/i.test(p))) {
+      const midHsl = hexToHsl(parts[1]);
+      const accHsl = hexToHsl(parts[2]);
+      const baseHsl = hexToHsl(parts[0]);
+      blockedHues.push({ midH: midHsl.h, accH: accHsl.h, baseL: baseHsl.l });
+    }
+  }
+  const hueDist = (a, b) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
+  const minDistanceToBlocked = (colors) => {
+    if (blockedHues.length === 0) return 999;
+    const m2 = hexToHsl(colors[1]);
+    const a = hexToHsl(colors[2]);
+    const b = hexToHsl(colors[0]);
+    let worst = 999;
+    for (const bh of blockedHues) {
+      const d = hueDist(m2.h, bh.midH) / 180 * 0.45 + hueDist(a.h, bh.accH) / 180 * 0.35 + Math.abs(b.l - bh.baseL) * 0.9;
+      if (d < worst) worst = d;
+    }
+    return worst;
+  };
+  const keyFree = LUXURY_COMMERCIAL_PALETTES.filter(
+    (p) => !blocked.has(p.key) && !blocked.has(paletteFamilyKey(p.colors))
+  );
+  const candidates = keyFree.length > 0 ? keyFree : LUXURY_COMMERCIAL_PALETTES;
+  const picked = blockedHues.length === 0 ? candidates[Math.abs(seed + Math.floor(rand() * candidates.length)) % candidates.length] : candidates.map((p) => ({ p, d: minDistanceToBlocked(p.colors) })).sort((x2, y) => y.d - x2.d).slice(0, Math.min(3, candidates.length))[Math.abs(seed) % Math.min(3, candidates.length)].p;
+  const hueNuance = (rand() - 0.5) * 26;
+  const secNuance = (rand() - 0.5) * 34;
+  const satNuance = (rand() - 0.5) * 0.1;
+  return [
+    shiftHexColor(picked.colors[0], hueNuance * 0.4, satNuance * 0.4, (rand() - 0.5) * 0.04),
+    shiftHexColor(picked.colors[1], hueNuance, satNuance, (rand() - 0.5) * 0.06),
+    shiftHexColor(picked.colors[2], secNuance, satNuance * 0.6, (rand() - 0.5) * 0.06),
+    shiftHexColor(picked.colors[3], secNuance * 0.5, satNuance * 0.3, (rand() - 0.5) * 0.04)
+  ];
+}
+
+// src/utils/stockUniqueness.ts
+function hexToHsl2(hex) {
+  const clean = hex.replace("#", "");
+  const full = clean.length === 3 ? clean.split("").map((c) => c + c).join("") : clean.padEnd(6, "0").slice(0, 6);
+  const r2 = (parseInt(full.slice(0, 2), 16) || 0) / 255;
+  const g = (parseInt(full.slice(2, 4), 16) || 0) / 255;
+  const b = (parseInt(full.slice(4, 6), 16) || 0) / 255;
+  const max = Math.max(r2, g, b);
+  const min = Math.min(r2, g, b);
+  const l = (max + min) / 2;
+  let h2 = 0;
+  let s2 = 0;
+  if (max !== min) {
+    const d = max - min;
+    s2 = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    switch (max) {
+      case r2:
+        h2 = (g - b) / d + (g < b ? 6 : 0);
+        break;
+      case g:
+        h2 = (b - r2) / d + 2;
+        break;
+      default:
+        h2 = (r2 - g) / d + 4;
+        break;
+    }
+    h2 *= 60;
+  }
+  return { h: h2, s: s2, l };
+}
+function hslToHex2(h2, s2, l) {
+  const hue = (h2 % 360 + 360) % 360;
+  const sat = Math.min(1, Math.max(0, s2));
+  const lig = Math.min(1, Math.max(0, l));
+  const c = (1 - Math.abs(2 * lig - 1)) * sat;
+  const x2 = c * (1 - Math.abs(hue / 60 % 2 - 1));
+  const m2 = lig - c / 2;
+  let r2 = 0;
+  let g = 0;
+  let b = 0;
+  if (hue < 60) [r2, g, b] = [c, x2, 0];
+  else if (hue < 120) [r2, g, b] = [x2, c, 0];
+  else if (hue < 180) [r2, g, b] = [0, c, x2];
+  else if (hue < 240) [r2, g, b] = [0, x2, c];
+  else if (hue < 300) [r2, g, b] = [x2, 0, c];
+  else [r2, g, b] = [c, 0, x2];
+  const toHex = (v) => Math.round((v + m2) * 255).toString(16).padStart(2, "0");
+  return `#${toHex(r2)}${toHex(g)}${toHex(b)}`;
+}
+function paletteSimilarity(a, b) {
+  if (!a.length || !b.length) return 0;
+  const ha = a.map(hexToHsl2);
+  const hb = b.map(hexToHsl2);
+  let sum = 0;
+  for (const ca of ha) {
+    let best = 0;
+    for (const cb of hb) {
+      const dh = Math.min(Math.abs(ca.h - cb.h), 360 - Math.abs(ca.h - cb.h)) / 180;
+      const ds = Math.abs(ca.s - cb.s);
+      const dl = Math.abs(ca.l - cb.l);
+      const sim = Math.max(0, 1 - (dh * 0.65 + ds * 0.2 + dl * 0.15));
+      if (sim > best) best = sim;
+    }
+    sum += best;
+  }
+  return sum / ha.length;
+}
+function diversifyMotionScene(scene, stepNonce = Date.now(), opts) {
+  const safeNonce = Math.abs(Math.floor(stepNonce)) || 1;
+  const hueShift = 58 + (safeNonce % 190 + 25);
+  const newSeed = Math.abs(Math.floor(scene.seed * 1.37 + safeNonce % 7919)) % 89e4 + 1e3;
+  const shiftedPalette = opts?.useLuxuryPalette ? pickLuxuryCommercialPalette("", newSeed, opts.avoidPaletteKeys || []) : scene.palette.map((hex, i2) => {
+    const hsl = hexToHsl2(hex);
+    const delta = i2 === 0 ? hueShift * 0.55 : i2 === 1 ? hueShift : hueShift + (newSeed % 55 - 27);
+    const satCap = Math.min(0.88, Math.max(0.24, hsl.s + (newSeed % 11 - 5) * 0.018));
+    return hslToHex2(hsl.h + delta, satCap, hsl.l);
+  });
+  const copySides = ["none", "left", "right"];
+  const currentCopy = scene.copySpaceSide || "none";
+  const nextCopy = copySides[(copySides.indexOf(currentCopy) + 1) % copySides.length];
+  const focalX = nextCopy === "left" ? 71 : nextCopy === "right" ? 29 : 26 + newSeed % 48;
+  const focalY = 28 + (newSeed >> 2) % 44;
+  const nextVariant = ((scene.layoutVariant ?? 0) + 1 + newSeed % 7) % 8;
+  const nextRoll = newSeed % 28 - 14 || 5;
+  const nextHueSecondary = newSeed % 90 - 45;
+  const nextDepth = 2 + newSeed % 3;
+  let nextArchetype = scene.archetype;
+  if (opts?.rotateArchetype) {
+    const pool = [
+      "landscape",
+      "tunnel",
+      "rain",
+      "mandala",
+      "dna",
+      "ocean",
+      "aurora",
+      "matrix_grid",
+      "fireworks",
+      "leaves_petals",
+      "geometric",
+      "liquid_silk"
+    ];
+    const blocked = /* @__PURE__ */ new Set([scene.archetype, ...opts.avoidArchetypes || []]);
+    const candidates = pool.filter((a) => !blocked.has(a));
+    if (candidates.length > 0) {
+      nextArchetype = candidates[newSeed % candidates.length];
+    }
+  }
+  return {
+    ...scene,
+    archetype: nextArchetype,
+    seed: newSeed,
+    layoutVariant: nextVariant,
+    cameraRollDeg: nextRoll,
+    secondaryHueShiftDeg: nextHueSecondary,
+    depthLayers: nextDepth,
+    palette: shiftedPalette,
+    backgroundAngleDeg: (scene.backgroundAngleDeg + 67 + newSeed % 83) % 360,
+    polygonSides: 3 + ((scene.polygonSides ?? 6) - 2 + 2 + newSeed % 5) % 9,
+    directionAngleDeg: ((scene.directionAngleDeg ?? 95) + 42 + newSeed % 110) % 360 - 180,
+    copySpaceSide: nextCopy,
+    focalX,
+    focalY,
+    focalScale: 0.72 + newSeed % 58 / 100,
+    filmGrain: Math.max(0.048, Math.min(0.11, scene.filmGrain + (newSeed % 3 - 1) * 0.01)),
+    meshBlobs: scene.meshBlobs.map((b, idx) => ({
+      ...b,
+      color: shiftedPalette[(idx + 1) % shiftedPalette.length],
+      x: (100 - b.x + idx * 23 + newSeed % 19) % 88 + 6,
+      y: (100 - b.y + idx * 17 + newSeed % 17) % 84 + 8,
+      phase: (b.phase + 0.37 + idx * 0.14) % 1
+    })),
+    particles: scene.particles.map((p, idx) => ({
+      ...p,
+      color: shiftedPalette[shiftedPalette.length - 1 - idx % shiftedPalette.length],
+      seed: newSeed + 101 + idx * 47,
+      driftX: p.driftX === 0 ? newSeed % 2 === 0 ? 1 : -1 : -p.driftX
+    })),
+    waves: scene.waves.map((w, idx) => ({
+      ...w,
+      color: shiftedPalette[(idx + 1) % shiftedPalette.length],
+      phase: (w.phase + 0.41 + idx * 0.13) % 1,
+      frequency: Math.max(0.8, Math.min(4.5, w.frequency + (idx % 2 === 0 ? 0.55 : -0.4)))
+    })),
+    ribbons: scene.ribbons.map((r2, idx) => ({
+      ...r2,
+      colorA: shiftedPalette[(idx + 1) % shiftedPalette.length],
+      colorB: shiftedPalette[(idx + 2) % shiftedPalette.length],
+      phase: (r2.phase + 0.33 + idx * 0.17) % 1
+    })),
+    mountains: scene.mountains.map((m2, idx) => ({
+      ...m2,
+      color: shiftedPalette[Math.min(idx, shiftedPalette.length - 1)],
+      seed: newSeed + idx * 59,
+      peaks: 3 + (m2.peaks + 2 + newSeed % 3) % 8
+    }))
+  };
+}
 
 // src/utils/metadataQuality.ts
 var BANNED_SPAM_KEYWORDS = /* @__PURE__ */ new Set([
   // Resolution & technical junk
   "4k",
+  "2k",
+  "3k",
   "5k",
   "6k",
   "8k",
+  "12k",
+  "16k",
   "hd",
   "uhd",
   "fhd",
@@ -101772,30 +102153,62 @@ var BANNED_SPAM_KEYWORDS = /* @__PURE__ */ new Set([
   "high res",
   "hi res",
   "high quality",
+  "best quality",
+  "studio quality",
+  "cinematic quality",
+  "high detail",
+  "very detailed",
+  "super detailed",
+  "extremely detailed",
+  "intricate detail",
   "hq",
   "fps",
   "60fps",
   "30fps",
   "24fps",
-  "1080p",
-  "2160p",
+  "480p",
   "720p",
+  "1080p",
+  "1440p",
+  "2160p",
+  "4320p",
   "hdr",
   "raw",
+  "raw file",
+  "raw image",
   "dpi",
   "300dpi",
   "cmyk",
   "rgb",
+  "srgb",
+  "alpha channel",
+  "prores",
+  "h264",
+  "h265",
+  "hevc",
+  "codec",
+  "bitrate",
   // File extensions & format clutter
   "jpg",
   "jpeg",
   "png",
   "gif",
   "webp",
+  "avif",
+  "heic",
+  "heif",
+  "jfif",
+  "ico",
   "tiff",
   "tif",
   "bmp",
   "psd",
+  "cdr",
+  "fla",
+  "aep",
+  "mogrt",
+  "prproj",
+  "indd",
   "eps",
   "eps10",
   "ai file",
@@ -101810,13 +102223,27 @@ var BANNED_SPAM_KEYWORDS = /* @__PURE__ */ new Set([
   "file",
   "download",
   "free download",
+  "instant download",
+  "download now",
   "digital file",
+  "digital asset",
   // Commercial / agency / licensing spam
   "free",
+  "freebie",
   "royalty free",
   "royalty-free",
+  "royaltyfree",
+  "copyright",
   "copyright free",
   "no copyright",
+  "creative commons",
+  "cc0",
+  "public domain",
+  "no attribution",
+  "commercial use",
+  "editorial use",
+  "license",
+  "licensed",
   "stock",
   "stock photo",
   "stock image",
@@ -101845,32 +102272,81 @@ var BANNED_SPAM_KEYWORDS = /* @__PURE__ */ new Set([
   "unsplash",
   "pexels",
   "pixabay",
+  "artstation",
+  "behance",
+  "dribbble",
+  "deviantart",
+  "flickr",
+  "reddit",
+  "linkedin",
+  "twitter",
+  "whatsapp",
+  "telegram",
+  "snapchat",
+  "discord",
   "pinterest",
   "instagram",
   "youtube",
   "tiktok",
   "facebook",
-  // AI / tool / software / camera brand spam
+  // AI / tool / software / render-engine / camera brand spam
   "ai generated",
+  "ai-generated",
   "ai art",
+  "ai artwork",
+  "ai image",
+  "ai photo",
+  "ai video",
+  "ai illustration",
   "generative ai",
+  "text to image",
+  "text to video",
+  "prompt",
   "midjourney",
   "dalle",
   "dall-e",
   "stable diffusion",
+  "sdxl",
+  "flux",
   "firefly",
   "imagen",
   "gemini",
+  "openai",
   "chatgpt",
+  "anthropic",
+  "claude",
   "sora",
   "veo",
   "runway",
+  "kling",
+  "luma",
+  "pika",
+  "hailuo",
+  "leonardo ai",
+  "grok",
+  "copilot",
   "photoshop",
   "illustrator",
+  "lightroom",
+  "indesign",
   "after effects",
   "premiere pro",
+  "capcut",
+  "davinci",
   "blender",
+  "cinema 4d",
+  "octane",
+  "octane render",
+  "unreal",
+  "unreal engine",
+  "ray tracing",
+  "redshift",
+  "vray",
+  "maya",
+  "zbrush",
+  "coreldraw",
   "figma",
+  "sketch",
   "canon",
   "nikon",
   "sony",
@@ -101879,11 +102355,29 @@ var BANNED_SPAM_KEYWORDS = /* @__PURE__ */ new Set([
   "leica",
   "gopro",
   "iphone",
-  "apple",
+  "ipad",
+  "macbook",
   "samsung",
+  "google",
+  "microsoft",
+  "amazon",
+  "netflix",
+  "disney",
+  "marvel",
   "nike",
   "adidas",
   "gucci",
+  "prada",
+  "chanel",
+  "louis vuitton",
+  "rolex",
+  "tesla",
+  "mercedes",
+  "bmw",
+  "audi",
+  "ferrari",
+  "lamborghini",
+  "porsche",
   "coca cola",
   "pepsi",
   "starbucks",
@@ -101900,6 +102394,11 @@ var BANNED_SPAM_KEYWORDS = /* @__PURE__ */ new Set([
   "video clip",
   "footage",
   "best",
+  "best seller",
+  "bestseller",
+  "top rated",
+  "must have",
+  "buy now",
   "nice",
   "good",
   "great",
@@ -101910,6 +102409,9 @@ var BANNED_SPAM_KEYWORDS = /* @__PURE__ */ new Set([
   "gorgeous",
   "wonderful",
   "fantastic",
+  "incredible",
+  "superb",
+  "fabulous",
   "cool",
   "perfect",
   "professional",
@@ -101920,6 +102422,8 @@ var BANNED_SPAM_KEYWORDS = /* @__PURE__ */ new Set([
   "viral",
   "sale",
   "buy",
+  "promo",
+  "discount",
   "cheap",
   "premium",
   "exclusive",
@@ -101927,13 +102431,49 @@ var BANNED_SPAM_KEYWORDS = /* @__PURE__ */ new Set([
   "ultra",
   "mega",
   "super",
+  "ultra realistic",
+  "hyperrealistic",
+  "hyper realistic",
+  "photoreal",
+  "masterpiece",
+  "award winning",
+  "realistic photo",
+  "real photo",
+  "natural photo",
+  "no background",
+  "transparent background",
   "mockup",
   "wallpaper",
   "wallpapers",
   "screensaver",
   "desktop background",
   "phone wallpaper",
-  "zoom background"
+  "zoom background",
+  "untitled",
+  "final",
+  "copy",
+  "img",
+  "dsc",
+  "item",
+  "stuff",
+  "thing",
+  "things",
+  "pretty",
+  "very",
+  "just",
+  "more",
+  "most",
+  "some",
+  "any",
+  "all",
+  "etc",
+  "yes",
+  "no",
+  "ok",
+  "okay",
+  "really",
+  "actually",
+  "totally"
 ]);
 var PHOTO_CONFLICT_KEYWORDS = /* @__PURE__ */ new Set([
   "vector",
@@ -101941,23 +102481,54 @@ var PHOTO_CONFLICT_KEYWORDS = /* @__PURE__ */ new Set([
   "vector graphic",
   "vector illustration",
   "vectors",
+  "vectorized",
+  "vector icon",
+  "vector logo",
+  "vector badge",
+  "vector pattern",
   "clipart",
   "clip art",
   "flat vector",
+  "flat icon",
+  "flat design",
+  "line icon",
+  "icon set",
+  "silhouette vector",
+  "cartoon vector",
   "editable vector",
   "scalable vector",
-  "eps vector"
+  "scalable",
+  "eps vector",
+  "svg",
+  "eps",
+  "eps10",
+  "ai file"
 ]);
 var VECTOR_CONFLICT_KEYWORDS = /* @__PURE__ */ new Set([
+  "photo",
   "photograph",
   "photography",
+  "photographic",
   "photorealistic",
   "raw photo",
+  "raw image",
+  "film photo",
+  "macro photo",
   "dslr",
+  "slr",
+  "camera",
   "camera shot",
   "candid photo",
-  "film grain",
+  "snapshot",
+  "selfie",
+  "lens",
+  "aperture",
+  "shutter",
+  "bokeh",
   "bokeh photo",
+  "depth of field",
+  "shallow depth",
+  "film grain",
   "real photo",
   "real life photo"
 ]);
@@ -101965,17 +102536,32 @@ var VIDEO_CONFLICT_KEYWORDS = /* @__PURE__ */ new Set([
   "vector",
   "vector art",
   "vector graphic",
+  "vector illustration",
   "vectors",
+  "flat vector",
+  "editable vector",
+  "scalable vector",
+  "icon set",
   "clipart",
   "clip art",
   "photograph",
   "photography",
+  "still",
   "still image",
   "still photo",
   "dslr",
+  "print",
   "printable",
   "print ready",
-  "poster print"
+  "poster",
+  "poster print",
+  "flyer",
+  "brochure",
+  "eps",
+  "svg",
+  "jpg",
+  "png",
+  "psd"
 ]);
 var WEAK_TOP5_FILLERS = /* @__PURE__ */ new Set([
   "background",
@@ -102123,10 +102709,236 @@ var PLURAL_SAFE_EXCEPTIONS = /* @__PURE__ */ new Set([
   "headphones",
   "jeans",
   "shorts",
-  "pants",
-  "flowers",
-  "leaves",
-  "trees"
+  "pants"
+]);
+var IRREGULAR_SINGULARS = {
+  leaves: "leaf",
+  shelves: "shelf",
+  knives: "knife",
+  wolves: "wolf",
+  calves: "calf",
+  loaves: "loaf",
+  scarves: "scarf",
+  wives: "wife",
+  women: "woman",
+  men: "man",
+  children: "child",
+  teeth: "tooth",
+  feet: "foot",
+  mice: "mouse",
+  geese: "goose",
+  tomatoes: "tomato",
+  potatoes: "potato",
+  mangoes: "mango",
+  heroes: "hero",
+  echoes: "echo",
+  berries: "berry",
+  cherries: "cherry",
+  strawberries: "strawberry",
+  blueberries: "blueberry"
+};
+var TITLE_ACRONYMS = /* @__PURE__ */ new Set([
+  "AI",
+  "2D",
+  "3D",
+  "VR",
+  "AR",
+  "XR",
+  "UI",
+  "UX",
+  "EV",
+  "LED",
+  "LCD",
+  "USB",
+  "CEO",
+  "CFO",
+  "CTO",
+  "USA",
+  "UK",
+  "EU",
+  "UN",
+  "GPS",
+  "QR",
+  "DNA",
+  "ESG",
+  "ROI",
+  "GDP",
+  "KPI",
+  "HR",
+  "IT",
+  "PR",
+  "SEO",
+  "B2B",
+  "B2C",
+  "DIY",
+  "FAQ",
+  "ATM",
+  "HVAC",
+  "MRI",
+  "CT",
+  "PCR",
+  "WIFI",
+  "5G",
+  "4G",
+  "VIP"
+]);
+var BANNED_PHRASE_TOKENS = /* @__PURE__ */ new Set([
+  "4k",
+  "2k",
+  "3k",
+  "5k",
+  "6k",
+  "8k",
+  "12k",
+  "16k",
+  "hd",
+  "uhd",
+  "fhd",
+  "480p",
+  "720p",
+  "1080p",
+  "1440p",
+  "2160p",
+  "4320p",
+  "fps",
+  "24fps",
+  "30fps",
+  "60fps",
+  "dpi",
+  "300dpi",
+  "cmyk",
+  "srgb",
+  "prores",
+  "h264",
+  "h265",
+  "hevc",
+  "codec",
+  "bitrate",
+  "jpg",
+  "jpeg",
+  "png",
+  "webp",
+  "gif",
+  "tiff",
+  "tif",
+  "avif",
+  "heic",
+  "eps",
+  "eps10",
+  "svg",
+  "pdf",
+  "psd",
+  "mp4",
+  "mov",
+  "avi",
+  "mkv",
+  "webm",
+  "wmv",
+  "freebie",
+  "download",
+  "watermark",
+  "royalty",
+  "royaltyfree",
+  "copyright",
+  "shutterstock",
+  "adobestock",
+  "getty",
+  "istock",
+  "istockphoto",
+  "alamy",
+  "pond5",
+  "envato",
+  "canva",
+  "unsplash",
+  "pexels",
+  "pixabay",
+  "freepik",
+  "vecteezy",
+  "dreamstime",
+  "depositphotos",
+  "123rf",
+  "instagram",
+  "facebook",
+  "youtube",
+  "tiktok",
+  "pinterest",
+  "twitter",
+  "linkedin",
+  "reddit",
+  "whatsapp",
+  "telegram",
+  "artstation",
+  "behance",
+  "dribbble",
+  "openai",
+  "chatgpt",
+  "midjourney",
+  "dalle",
+  "firefly",
+  "imagen",
+  "gemini",
+  "sora",
+  "veo",
+  "runway",
+  "kling",
+  "sdxl",
+  "photoshop",
+  "illustrator",
+  "lightroom",
+  "indesign",
+  "blender",
+  "figma",
+  "canon",
+  "nikon",
+  "sony",
+  "fujifilm",
+  "gopro",
+  "iphone",
+  "ipad",
+  "macbook",
+  "samsung",
+  "nike",
+  "adidas",
+  "gucci",
+  "prada",
+  "chanel",
+  "rolex",
+  "tesla",
+  "starbucks",
+  "mcdonalds",
+  "disney",
+  "marvel",
+  "netflix",
+  "amazon",
+  "google",
+  "microsoft",
+  "prompt",
+  "bestseller",
+  "viral",
+  "promo",
+  "discount",
+  "cheap",
+  "octane",
+  "unreal",
+  "hyperrealistic",
+  "photoreal",
+  "masterpiece",
+  "wallpaper",
+  "wallpapers",
+  "screensaver",
+  "untitled",
+  "mockup"
+]);
+var ALLOWED_SHORT_ALPHANUM = /* @__PURE__ */ new Set([
+  "2d",
+  "3d",
+  "4g",
+  "5g",
+  "a4",
+  "b2b",
+  "b2c",
+  "h2o",
+  "co2"
 ]);
 var TRAILING_STOP_WORDS = /* @__PURE__ */ new Set([
   "a",
@@ -102141,6 +102953,10 @@ var TRAILING_STOP_WORDS = /* @__PURE__ */ new Set([
   "with",
   "and",
   "or",
+  "but",
+  "nor",
+  "yet",
+  "so",
   "by",
   "from",
   "into",
@@ -102151,7 +102967,27 @@ var TRAILING_STOP_WORDS = /* @__PURE__ */ new Set([
   "is",
   "are",
   "that",
-  "this"
+  "this",
+  "its",
+  "their",
+  "his",
+  "her",
+  "our",
+  "your",
+  "such",
+  "very",
+  "too",
+  "about",
+  "through",
+  "during",
+  "between",
+  "without",
+  "around",
+  "against",
+  "across",
+  "behind",
+  "toward",
+  "towards"
 ]);
 function isMeaninglessFilename(filename) {
   const base = String(filename || "").replace(/\.[a-z0-9]{2,5}$/i, "").replace(/[_\-\s]+/g, " ").trim();
@@ -102172,10 +103008,34 @@ function sanitizeStockTitle(raw, maxLen) {
   const safeMax = Math.min(200, Math.max(30, Math.round(maxLen) || 75));
   let title = String(raw || "").replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/[\u2013\u2014\u2212]/g, "-").replace(/\u2026/g, " ").replace(/[\u00A0\u2000-\u200B\uFEFF\r\n\t]+/g, " ").replace(/[^\x20-\x7E]/g, " ").replace(/[|#*_~`^]+/g, " ").replace(/\s+/g, " ").replace(/^["'`.,;:\-\s]+|["'`.,;:\-\s]+$/g, "").trim();
   title = title.replace(
-    /\s*(?:[,|\-–]\s*|\s+)(?:4k|5k|6k|8k|hd|uhd|fhd|full\s*hd|ultra\s*hd|royalty[\s\-]*free|stock\s*(?:photo|image|video|footage|vector|illustration)|free\s*download|no\s*copyright|high\s*quality|high\s*resolution|300\s*dpi|eps\s*10|ai\s*generated)\b.*$/i,
+    /\b(?:4k|2k|3k|5k|6k|8k|12k|16k|hd|uhd|fhd|1080p|2160p|720p|full\s*hd|ultra\s*hd|royalty[\s\-]*free|free\s*download|instant\s*download|no\s*copyright|no\s*watermark|watermark|creative\s*commons|high\s*quality|best\s*quality|high\s*resolution|high\s*detail|ultra\s*realistic|hyper\s*realistic|hyperrealistic|octane\s*render|unreal\s*engine|masterpiece|award\s*winning|ai[\s\-]*generated|made\s*with\s*ai|shutterstock|adobe\s*stock|freepik|vecteezy|getty\s*images|istock|dreamstime|depositphotos|midjourney|stable\s*diffusion|dall[\s\-]*e|eps\s*10|eps10|300\s*dpi)\b/gi,
+    " "
+  ).replace(
+    /\bstock\s+(?:photo|photography|image|video|footage|vector|illustration)\b/gi,
+    " "
+  ).replace(/\s*,\s*,+/g, ", ").replace(/\s+([,.;:])/g, "$1").replace(/\s*[-|/:]+\s*[-|/:]+/g, " ").replace(/^[,.;:\-\s]+|[,.;:\-\s]+$/g, "").replace(/\s+/g, " ").trim();
+  title = title.replace(
+    /\s*(?:[,|\-:]\s*|\s+)(?:created\s*with|rendered\s*in|made\s*with|digital\s*art)\b.*$/i,
     ""
-  ).trim();
-  title = title.replace(/\b(?:4k|5k|6k|8k|uhd|fhd|full\s*hd|royalty[\s\-]*free|free\s*download|watermark)\b/gi, " ").replace(/\s+/g, " ").trim();
+  ).replace(/\s*,\s*,+/g, ", ").replace(/^[,.;:\-\s]+|[,.;:\-\s]+$/g, "").replace(/\s+/g, " ").trim();
+  const lettersOnly = title.replace(/[^a-zA-Z]/g, "");
+  if (lettersOnly.length >= 6) {
+    const upperCount = (lettersOnly.match(/[A-Z]/g) || []).length;
+    const wordCount = title.split(/\s+/).filter(Boolean).length;
+    if (upperCount === lettersOnly.length || wordCount >= 3 && upperCount / lettersOnly.length > 0.85) {
+      title = title.split(" ").map((w, idx) => {
+        const bare = w.replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
+        if (TITLE_ACRONYMS.has(bare)) {
+          return w.toUpperCase();
+        }
+        const lower2 = w.toLowerCase();
+        if (idx === 0) {
+          return lower2.replace(/[a-z]/, (c) => c.toUpperCase());
+        }
+        return lower2;
+      }).join(" ");
+    }
+  }
   const words = title.split(" ").filter(Boolean);
   const deduped = [];
   for (const w of words) {
@@ -102190,12 +103050,12 @@ function sanitizeStockTitle(raw, maxLen) {
     const lastSpace = sliced.lastIndexOf(" ");
     title = (lastSpace > safeMax * 0.55 ? sliced.slice(0, lastSpace) : sliced).replace(/[\s.,;:\-]+$/, "").trim();
     const parts = title.split(" ");
-    while (parts.length > 2 && TRAILING_STOP_WORDS.has(parts[parts.length - 1].toLowerCase())) {
+    while (parts.length > 2 && TRAILING_STOP_WORDS.has(parts[parts.length - 1].toLowerCase().replace(/[^a-z]/g, ""))) {
       parts.pop();
     }
     title = parts.join(" ").replace(/[\s.,;:\-]+$/, "").trim();
   }
-  title = title.replace(/[\s.,;:\-]+$/, "").trim();
+  title = title.replace(/\s*,\s*,+/g, ", ").replace(/[\s.,;:\-]+$/, "").trim();
   if (title.length > 0 && /^[a-z]/.test(title)) {
     title = title[0].toUpperCase() + title.slice(1);
   }
@@ -102211,11 +103071,15 @@ function normalizeKeywordToken(item) {
 }
 function singularKey(kw) {
   if (kw.includes(" ")) return kw;
+  if (IRREGULAR_SINGULARS[kw]) return IRREGULAR_SINGULARS[kw];
   if (kw.length <= 4 || PLURAL_SAFE_EXCEPTIONS.has(kw)) return kw;
   if (kw.endsWith("ies") && kw.length > 5) return kw.slice(0, -3) + "y";
   if (kw.endsWith("es") && /(s|x|z|ch|sh)es$/.test(kw) && kw.length > 5) return kw.slice(0, -2);
   if (kw.endsWith("s") && !kw.endsWith("ss")) return kw.slice(0, -1);
   return kw;
+}
+function escapeRegExp(s2) {
+  return s2.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 function parseRawList(raw) {
   if (Array.isArray(raw)) return raw;
@@ -102225,18 +103089,41 @@ function parseRawList(raw) {
 function isKeywordAllowed(kw, assetType, banned, titleLower) {
   if (!kw || kw.length < 2 || kw.length > 38) return false;
   if (/^\d+$/.test(kw)) return false;
+  if (!ALLOWED_SHORT_ALPHANUM.has(kw) && /^(?:\d+px|\d+x\d+|\d+dpi|\d+fps|\d+p|\d+k|\d+mbps|\d+bit|v\d+|dsc\d+|img\d+|vid\d+|pxl\d+|mov\d+|mvi\d+|[a-z]\d{1,3})$/.test(
+    kw
+  )) {
+    return false;
+  }
   if (kw.split(" ").length > 3) return false;
   if (BANNED_SPAM_KEYWORDS.has(kw) || banned.has(kw)) return false;
+  for (const b of banned) {
+    if (b.includes(" ") && kw.includes(b)) return false;
+  }
+  if (/\bstock\s+(?:photo|photography|image|picture|pic|video|footage|vector|illustration|asset|media|clip|art|icon|graphic|background|template|design|file)\b/.test(kw)) {
+    return false;
+  }
+  if (/\bfree\s+(?:download|vector|icon|image|photo|video|stock|template|font|clipart|graphic|background|file)\b/.test(kw)) {
+    return false;
+  }
+  if (/\badobe\s+(?:stock|photoshop|illustrator|firefly|premiere|after|express|creative|pdf)\b/.test(kw)) {
+    return false;
+  }
+  if (/\b(?:quality|resolution|detail)\s+(?:photo|image|video|vector|background|render)\b/.test(kw)) {
+    return false;
+  }
+  if (/\b(?:high|best|ultra|super|top|studio|cinematic)\s+(?:quality|resolution|detail|detailed)\b/.test(kw)) {
+    return false;
+  }
+  if (/\b(?:ai|midjourney|chatgpt|dalle|firefly|gemini|sora|veo)\s+(?:generated|art|artwork|image|photo|video|illustration|render|design)\b/.test(kw)) {
+    return false;
+  }
   const tokens = kw.split(/[\s\-]+/);
   for (const t2 of tokens) {
-    if (t2 === "4k" || t2 === "8k" || t2 === "hd" || t2 === "uhd" || t2 === "fps" || t2 === "watermark" || t2 === "royalty" || t2 === "shutterstock" || t2 === "freepik" || t2 === "vecteezy" || t2 === "midjourney" || t2 === "dalle") {
-      return false;
-    }
-    if (banned.has(t2) && tokens.length <= 2) {
-      return false;
-    }
+    if (BANNED_PHRASE_TOKENS.has(t2)) return false;
+    if (banned.has(t2)) return false;
   }
-  if (!titleLower.includes(kw)) {
+  const appearsInTitle = titleLower.length > 0 && new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(kw)}(?:$|[^a-z0-9])`).test(titleLower);
+  if (!appearsInTitle) {
     if (assetType === "photo" && PHOTO_CONFLICT_KEYWORDS.has(kw)) return false;
     if (assetType === "vector" && VECTOR_CONFLICT_KEYWORDS.has(kw)) return false;
     if (assetType === "video" && VIDEO_CONFLICT_KEYWORDS.has(kw)) return false;
@@ -102468,11 +103355,213 @@ function sanitizeNichePrompts(raw, fallbackAssetType = "photo", exactMax = 5) {
   }
   return out;
 }
+function extractGroundedSources(interaction, maxSources = 6) {
+  if (!interaction || typeof interaction !== "object") return [];
+  const steps = interaction.steps;
+  if (!Array.isArray(steps)) return [];
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (const step of steps) {
+    if (!step || typeof step !== "object") continue;
+    const s2 = step;
+    if (s2.type !== "model_output" || !Array.isArray(s2.content)) continue;
+    for (const block of s2.content) {
+      if (!block || typeof block !== "object") continue;
+      const b = block;
+      if (b.type !== "text" || !Array.isArray(b.annotations)) continue;
+      for (const ann of b.annotations) {
+        if (!ann || typeof ann !== "object") continue;
+        const a = ann;
+        if (a.type !== "url_citation" || typeof a.url !== "string") continue;
+        const url = a.url.trim();
+        if (!/^https?:\/\//i.test(url) || seen.has(url)) continue;
+        seen.add(url);
+        out.push({
+          url,
+          title: typeof a.title === "string" && a.title.trim() ? a.title.trim().slice(0, 100) : void 0
+        });
+        if (out.length >= maxSources) return out;
+      }
+    }
+  }
+  return out;
+}
 function getWindowStartDateIso(referenceDateIso, windowDays) {
   const parsed = Date.parse(`${referenceDateIso}T00:00:00Z`);
   const baseMs = Number.isFinite(parsed) ? parsed : Date.now();
   const startMs = baseMs - windowDays * 24 * 60 * 60 * 1e3;
   return new Date(startMs).toISOString().slice(0, 10);
+}
+var DIVERSITY_ANGLES = [
+  "low-angle heroic perspective looking slightly upward",
+  "clean overhead top-down flat-lay viewpoint",
+  "candid eye-level documentary framing",
+  "wide panoramic architectural establishing shot",
+  "intimate macro close-up focusing on tactile texture",
+  "refined isometric three-quarter elevated view",
+  "over-the-shoulder viewer-point-of-view angle",
+  "dynamic diagonal composition with leading lines",
+  "balanced symmetrical centered frontal shot",
+  "framed-through-foreground depth perspective",
+  "high-angle bird-eye overview showing spatial layout",
+  "side-profile minimal silhouette framing",
+  "pull-back environmental wide frame with context",
+  "tabletop three-quarter hero angle with subtle reflection",
+  "off-center rule-of-thirds editorial framing",
+  "gentle tilted vantage creating organic visual rhythm"
+];
+var DIVERSITY_PALETTES = [
+  "warm terracotta, sand beige, and muted olive",
+  "deep midnight navy, soft cyan, and crisp white",
+  "forest emerald, antique gold, and warm ivory",
+  "soft blush, dusty rose, and champagne",
+  "charcoal slate, brushed copper, and cream",
+  "cobalt blue, warm saffron, and cool gray",
+  "sage green, natural oak wood, and linen white",
+  "rich burgundy, warm amber, and espresso",
+  "pastel lavender, silver mist, and pearl white",
+  "burnt sienna, muted teal, and off-white",
+  "sunlit lemon, sky blue, and pale concrete",
+  "indigo dusk, coral rim accent, and soft stone",
+  "nordic ice blue, frosted gray, and pale birch",
+  "botanical moss, warm ochre, and raw clay",
+  "graphite black, champagne gold, and pearl",
+  "mint eucalyptus, soft peach, and alabaster"
+];
+var DIVERSITY_LIGHTING = [
+  "soft morning golden-hour side light",
+  "bright diffused overcast studio light",
+  "dramatic chiaroscuro rim lighting",
+  "dappled sunlit window shadows",
+  "cool blue-hour twilight ambiance",
+  "crisp high-key commercial daylight",
+  "warm ambient evening bokeh glow",
+  "soft translucent backlit illumination",
+  "balanced natural architectural daylight",
+  "refined editorial softbox lighting",
+  "subtle warm sunset horizon flare",
+  "calm misty dawn directional light"
+];
+var DIVERSITY_SETTINGS = [
+  "sunlit minimalist studio desk with matte props",
+  "modern glass corporate atrium with clean geometry",
+  "cozy Scandinavian interior corner with natural textures",
+  "lush outdoor botanical garden terrace",
+  "honed travertine marble countertop surface",
+  "artisan sunlit workshop workbench",
+  "bright airy residential living space",
+  "sleek dark matte architectural backdrop",
+  "natural woven linen fabric surface",
+  "serene coastal stone balcony at calm hour",
+  "minimal contemporary gallery wall setting",
+  "warm walnut wooden cafe tabletop",
+  "open urban rooftop overlooking soft skyline haze",
+  "quiet open nature clearing with soft depth"
+];
+var DIVERSITY_USE_CASES = [
+  "generous left-third negative space for website headline",
+  "open right-side copy space for landing page hero banner",
+  "balanced centered framing tailored for social media ad post",
+  "tall vertical framing with clean top breathing room for mobile story",
+  "editorial magazine feature visual with authentic atmosphere",
+  "uncluttered commercial banner layout for campaign header",
+  "executive annual report cover visual aesthetic",
+  "clean minimalist product showcase backdrop",
+  "subtle visual backdrop suitable for slide deck title screen",
+  "gallery-ready minimalist poster framing"
+];
+var DIVERSITY_VECTOR_STYLES = [
+  "Swiss geometric flat vector style with crisp shapes",
+  "warm risograph textured grain editorial illustration",
+  "refined monoline continuous line art illustration",
+  "clean isometric layered vector graphic",
+  "mid-century modern organic shape illustration",
+  "subtle layered paper-cut shadow vector artwork",
+  "soft modern gradient mesh abstract vector",
+  "bold minimalist bauhaus poster vector"
+];
+var DIVERSITY_VIDEO_MOTIONS = [
+  "ultra-slow steady forward dolly push-in",
+  "gentle horizontal slider drift from left to right",
+  "calm locked-off tripod frame with subtle ambient subject motion",
+  "smooth aerial pull-back reveal with atmospheric depth",
+  "slow graceful orbital arc around the focal point",
+  "delicate macro rack focus shifting smoothly across textures",
+  "serene upward pedestal tilt opening toward copy space",
+  "subtle diagonal parallax glide across layered depth"
+];
+var DIVERSITY_PHOTO_FOCALS = [
+  "shot on 35mm lens with authentic natural film grain and crisp realism",
+  "shot on 85mm prime lens with creamy shallow depth of field",
+  "shot on 50mm documentary lens with balanced true-to-life perspective",
+  "shot on 24mm architectural lens with clean vertical lines",
+  "shot on 90mm macro lens capturing crisp organic micro-texture",
+  "editorial medium-format clarity with delicate highlight roll-off"
+];
+var DIVERSITY_FOCAL_TREATMENTS = [
+  "single hero subject placed cleanly with intentional breathing room",
+  "paired complementary elements arranged asymmetrically for balance",
+  "layered foreground-midground-background composition creating depth",
+  "minimalist sparse arrangement emphasizing form and negative space",
+  "rhythmic repeating visual motif leading the viewer eye smoothly",
+  "intimate human-scale interaction cue without visible logos or text"
+];
+function fnv1aHash(input) {
+  let h2 = 2166136261;
+  for (let i2 = 0; i2 < input.length; i2++) {
+    h2 ^= input.charCodeAt(i2);
+    h2 = Math.imul(h2, 16777619);
+  }
+  return h2 >>> 0;
+}
+function createMulberry32(seed) {
+  let t2 = seed >>> 0;
+  return () => {
+    t2 += 1831565813;
+    let x2 = Math.imul(t2 ^ t2 >>> 15, 1 | t2);
+    x2 ^= x2 + Math.imul(x2 ^ x2 >>> 7, 61 | x2);
+    return ((x2 ^ x2 >>> 14) >>> 0) / 4294967296;
+  };
+}
+function pickDistinct(pool, count, rand) {
+  const copy = [...pool];
+  for (let i2 = copy.length - 1; i2 > 0; i2--) {
+    const j = Math.floor(rand() * (i2 + 1));
+    [copy[i2], copy[j]] = [copy[j], copy[i2]];
+  }
+  const out = [];
+  for (let i2 = 0; i2 < count; i2++) {
+    out.push(copy[i2 % copy.length]);
+  }
+  return out;
+}
+function buildUniquePromptDirectives(params) {
+  const count = Math.max(1, Math.min(8, Math.round(params.count ?? 5)));
+  const noncePart = Math.abs(Math.floor(params.nonce ?? 0)) % 2147483647;
+  const seed = (fnv1aHash(params.seedStr || "default") ^ Math.imul(noncePart + 1, 2654435761)) >>> 0;
+  const rand = createMulberry32(seed);
+  const angles = pickDistinct(DIVERSITY_ANGLES, count, rand);
+  const palettes = pickDistinct(DIVERSITY_PALETTES, count, rand);
+  const lightings = pickDistinct(DIVERSITY_LIGHTING, count, rand);
+  const settings = pickDistinct(DIVERSITY_SETTINGS, count, rand);
+  const useCases = pickDistinct(DIVERSITY_USE_CASES, count, rand);
+  const focals = pickDistinct(DIVERSITY_FOCAL_TREATMENTS, count, rand);
+  const mediumPool = params.assetType === "vector" ? DIVERSITY_VECTOR_STYLES : params.assetType === "video" ? DIVERSITY_VIDEO_MOTIONS : DIVERSITY_PHOTO_FOCALS;
+  const mediumStyles = pickDistinct(mediumPool, count, rand);
+  const aspectPool = params.assetType === "video" ? ["16:9", "9:16", "1:1", "16:9", "21:9"] : params.assetType === "vector" ? ["1:1", "16:9", "4:5", "3:2", "9:16"] : ["3:2", "16:9", "4:5", "1:1", "9:16"];
+  const aspectRatios = pickDistinct(aspectPool, count, rand);
+  const directives = Array.from({ length: count }, (_, idx) => ({
+    slot: idx + 1,
+    angle: angles[idx],
+    palette: palettes[idx],
+    lighting: lightings[idx],
+    setting: settings[idx],
+    useCase: useCases[idx],
+    mediumStyle: mediumStyles[idx],
+    aspectRatio: aspectRatios[idx],
+    focalTreatment: focals[idx]
+  }));
+  return { seed, directives };
 }
 
 // server.ts
@@ -102482,7 +103571,52 @@ var ADMIN_EMAIL = "royutpol3@gmail.com";
 var DAILY_FREE_LIMIT = 10;
 var MONTHLY_FREE_VIDEO_LIMIT = 5;
 var GEMINI_MODEL = "gemini-3.5-flash-lite";
+var GEMINI_SEARCH_MODEL = "gemini-helium";
 var TREND_CACHE_TTL_MS = 2 * 60 * 60 * 1e3;
+var recentGlobalNicheConcepts = /* @__PURE__ */ new Map();
+var MAX_TRACKED_NICHES = 80;
+var MAX_TITLES_PER_NICHE = 40;
+var recentGlobalMotionSignatures = [];
+var MAX_GLOBAL_MOTION_SIGNATURES = 140;
+function recordGlobalMotionSignature(sig2) {
+  recentGlobalMotionSignatures.unshift(sig2);
+  if (recentGlobalMotionSignatures.length > MAX_GLOBAL_MOTION_SIGNATURES) {
+    recentGlobalMotionSignatures.length = MAX_GLOBAL_MOTION_SIGNATURES;
+  }
+}
+function scoreMotionSceneAgainstGlobal(candidate, history) {
+  let worst = 0;
+  const candTitle = (candidate.title || "").trim().toLowerCase();
+  for (const prev of history) {
+    const colSim = paletteSimilarity(candidate.palette, prev.palette);
+    const sameArch = prev.archetype === candidate.archetype;
+    const sameVariant = typeof candidate.layoutVariant === "number" && prev.layoutVariant % 8 === candidate.layoutVariant % 8;
+    const sameCopy = prev.copySpaceSide === (candidate.copySpaceSide || "none");
+    const angleDiffRaw = Math.abs((candidate.backgroundAngleDeg ?? 0) - prev.backgroundAngleDeg) % 360;
+    const angleDiff = Math.min(angleDiffRaw, 360 - angleDiffRaw);
+    const closeAngle = angleDiff < 28 ? 1 - angleDiff / 28 : 0;
+    const titleSame = candTitle && prev.title.toLowerCase() === candTitle ? 1 : 0;
+    const score = Math.round(
+      Math.min(
+        100,
+        (colSim * 0.42 + (sameArch ? 0.24 : 0) + (sameArch && sameVariant ? 0.16 : 0) + (sameArch && sameCopy ? 0.06 : 0) + closeAngle * 0.08 + titleSame * 0.04) * 100
+      )
+    );
+    if (score > worst) worst = score;
+  }
+  return worst;
+}
+function recordGlobalNicheConcepts(key, titles) {
+  const existing = recentGlobalNicheConcepts.get(key) ?? [];
+  const merged = Array.from(
+    /* @__PURE__ */ new Set([...existing, ...titles.map((t2) => t2.trim()).filter(Boolean)])
+  ).slice(-MAX_TITLES_PER_NICHE);
+  recentGlobalNicheConcepts.set(key, merged);
+  if (recentGlobalNicheConcepts.size > MAX_TRACKED_NICHES) {
+    const oldest = recentGlobalNicheConcepts.keys().next().value;
+    if (oldest) recentGlobalNicheConcepts.delete(oldest);
+  }
+}
 var trendAnalysisCache = /* @__PURE__ */ new Map();
 var MAX_BATCH_SIZE = 5;
 var PORT = Number(process.env.PORT) || 3e3;
@@ -103212,8 +104346,11 @@ function normalizeShutterstockCategoryForAsset(raw, assetType) {
   return matched;
 }
 function normalizeMetadata(parsed, assetType, maxTitleLength, keywordCount, bannedList) {
-  const title = sanitizeStockTitle(parsed.title ?? "", maxTitleLength);
+  let title = sanitizeStockTitle(parsed.title ?? "", maxTitleLength);
   const description = sanitizeStockDescription(parsed.description || "", title, 200);
+  if (!title && description) {
+    title = sanitizeStockTitle(description, maxTitleLength);
+  }
   const keywords = sanitizeAndRankKeywords({
     topKeywords: parsed.topKeywords,
     keywords: parsed.keywords,
@@ -103222,6 +104359,10 @@ function normalizeMetadata(parsed, assetType, maxTitleLength, keywordCount, bann
     bannedList,
     targetCount: keywordCount
   });
+  if (!title && keywords.length > 0) {
+    const fallbackLabel = assetType === "vector" ? "vector illustration" : assetType === "video" ? "looping background" : "editorial scene";
+    title = sanitizeStockTitle(`${keywords.slice(0, 3).join(" ")} ${fallbackLabel}`, maxTitleLength);
+  }
   const rawAdobeId = Math.round(Number(parsed.adobeCategoryId) || 8);
   const adobeCategoryId = ADOBE_CATEGORY_IDS.has(rawAdobeId) ? rawAdobeId : 8;
   const defaultShutterstockCat = assetType === "video" ? "Backgrounds/Textures" : "Abstract";
@@ -103399,7 +104540,7 @@ app.post("/api/ai/metadata", requireAuth, async (req, res) => {
     const maxTitleLength = Math.min(200, Math.max(40, Number(body.maxTitleLength) || 75));
     const keywordCount = Math.min(50, Math.max(15, Number(body.keywordCount) || 40));
     const styleHint = String(body.styleHint || "").trim().slice(0, 240);
-    const bannedList = String(body.bannedKeywords || "").slice(0, 500).split(",").map((s2) => s2.trim().toLowerCase()).filter(Boolean);
+    const bannedList = String(body.bannedKeywords || "").slice(0, 500).split(/[,;\n]+/).map((s2) => s2.trim().toLowerCase()).filter(Boolean);
     const hasImage = typeof body.imageBase64 === "string" && body.imageBase64.length > 100 && body.imageBase64.length < 1e7 && typeof body.mimeType === "string" && isAllowedImageMime(body.mimeType);
     const assetLabel = assetType === "vector" ? "vector graphic" : assetType === "video" ? "video frame" : "stock photo/artwork";
     const shutterstockAllowedCategories = assetType === "video" ? SHUTTERSTOCK_VIDEO_CATEGORIES : SHUTTERSTOCK_CATEGORIES;
@@ -103408,21 +104549,23 @@ app.post("/api/ai/metadata", requireAuth, async (req, res) => {
     const useFilenameHint = !hasImage && !isMeaninglessFilename(filename);
     const remainingKwCount = Math.max(10, keywordCount - 5);
     const promptText = [
-      `You are a senior Adobe Stock, Shutterstock & Freepik SEO Reviewer. Analyze this ${assetLabel} carefully and produce strictly accurate, rejection-proof English metadata.`,
-      hasImage ? "GROUNDING RULE: Base EVERY word of the title, description, and keywords ONLY on what is clearly visible in the image pixels. Do NOT guess brands, celebrities, exact cities/countries (unless unmistakably identifiable landmarks/flags), unseen objects, fake seasons, or random filenames." : useFilenameHint ? `No image pixels provided. Use only this meaningful filename hint conservatively without inventing unseen details: "${cleanFileHint}".` : "No image pixels provided and filename is generic. Output safe, neutral descriptive metadata based strictly on asset type.",
+      `You are a senior Adobe Stock, Shutterstock & Freepik SEO Reviewer optimizing metadata to maximize buyer conversions and pass strict moderation with ZERO rejections. Analyze this ${assetLabel} carefully and produce accurate, commercial-grade English metadata.`,
+      hasImage ? "STRICT PIXEL GROUNDING: Base EVERY word of title, description, and keywords ONLY on what is clearly visible in the pixels. Do NOT guess brands, logos, trademarks, celebrities, exact cities/countries/nationalities/ages (unless unmistakably identifiable landmarks/flags), fake seasons, unseen off-frame objects, or random filenames. If uncertain about a specific species, dish, or place, use the accurate broader term." : useFilenameHint ? `No image pixels provided. Use only this meaningful filename hint conservatively without inventing unseen details: "${cleanFileHint}".` : "No image pixels provided and filename is generic. Output safe, neutral descriptive metadata based strictly on asset type.",
       mediumRule,
-      styleHint ? `Creator context hint (use only if consistent with the visual): ${styleHint}` : "",
-      bannedList.length ? `Strictly exclude these banned terms: ${bannedList.join(", ")}` : "",
-      `TITLE RULES: Natural, literal, buyer-ready English sentence describing WHO/WHAT + ACTION/STATE + SETTING/KEY VISUAL DETAIL. Length <= ${maxTitleLength} chars. No keyword stuffing, no trailing period, no "4K/HD/free/royalty-free/stock/brand names".`,
-      `DESCRIPTION RULES: Clear factual English sentence (90-175 chars) expanding naturally on the visible subject, lighting, mood, and commercial context.`,
-      `TOP 5 KEYWORDS ("topKeywords"): Provide EXACTLY 5 single-word or tight 2-word lowercase English terms with the HIGHEST buyer search value, strictly matching the visible image/video:`,
+      styleHint ? `Creator context hint (use only if visibly consistent with the pixels): ${styleHint}` : "",
+      bannedList.length ? `Strictly exclude these banned terms and any phrases containing them: ${bannedList.join(", ")}` : "",
+      `TITLE RULES (CRITICAL FOR SALES): Write a natural, grammatical, buyer-ready English title in sentence case (NO ALL CAPS, NO colons, NO pipes, NO trailing period, NO keyword stuffing). Format: [Main Subject] + [Action / State / Key Visual Trait] + [Setting / Lighting / Composition]. Target ${Math.min(maxTitleLength, 120)} chars max (hard cap <= ${maxTitleLength}). NEVER include "4K", "8K", "HD", "UHD", "royalty-free", "stock photo", "free download", "AI generated", "masterpiece", "ultra realistic", "beautiful", "stunning", "amazing", camera/software names, or brand names.`,
+      `DESCRIPTION RULES: Write 1 clear factual English sentence (90-175 chars) expanding naturally on the visible subject, lighting, mood, framing, and commercial context without repeating spam adjectives.`,
+      `TOP 5 KEYWORDS ("topKeywords") \u2014 HIGHEST ADOBE STOCK RANK WEIGHT: Provide EXACTLY 5 concrete, high-buyer-intent lowercase English terms (1-2 words each) strictly visible in the asset:`,
       `  1) Exact primary subject (e.g. "golden retriever", "coffee cup", "businesswoman")`,
-      `  2) Core visible action/state/pose (e.g. "running", "pouring", "smiling") or defining trait`,
+      `  2) Core visible action/state/pose (e.g. "running", "pouring", "smiling") or defining visual trait`,
       `  3) Secondary key visible object/detail (e.g. "autumn leaves", "ceramic mug", "laptop")`,
       `  4) Visible setting/environment (e.g. "city park", "wooden table", "modern office")`,
-      `  5) Most specific visible topic/mood/style (e.g. "morning light", "flat design", "aerial view")`,
-      `  NEVER put weak fillers ("background", "concept", "design", "modern", "color", "colorful", "beautiful", "nice", "image", "photo", "stock", "wallpaper", "template", "view", "shot") in topKeywords unless literally no more specific subject exists.`,
-      `REMAINING KEYWORDS ("keywords"): Provide ${remainingKwCount} ADDITIONAL unique lowercase English terms (1-2 words each, no singular/plural repeats of topKeywords, no spam, no extensions, no brands, no 4k/hd/free/ai generated). Cover visible colors, lighting, mood, angle, composition, synonyms, and realistic commercial use cases.`,
+      `  5) Most specific visible concept, view, or aesthetic (e.g. "morning light", "aerial view", "flat design")`,
+      `  NEVER put weak fillers ("background", "concept", "design", "modern", "color", "colorful", "beautiful", "nice", "image", "photo", "stock", "wallpaper", "template", "view", "shot") in topKeywords unless literally no concrete subject exists.`,
+      `REMAINING KEYWORDS ("keywords"): Provide ${remainingKwCount} ADDITIONAL unique lowercase English terms ordered by relevance (slots 6-10 matter most on Adobe Stock!).`,
+      `  - STRICT QUALITY: 1-2 words each (max 3). NO duplicate singular/plural pairs (e.g. never both "flower" and "flowers"). NO bloated noun+adjective echoes (do not output "red apple", "fresh red apple", "bright red apple" together \u2014 include distinct angles, synonyms, lighting, mood, dominant visible colors, and realistic commercial buyer concepts).`,
+      `  - ZERO UNWANTED TAGS: NO brands/trademarks, NO camera/lens/software/render-engine words, NO AI-tool words ("midjourney", "dalle", "firefly", "prompt"), NO resolution/format/extension words ("4k", "hd", "1080p", "300dpi", "jpg", "png", "eps", "svg", "mp4"), NO licensing/agency words ("free", "royalty free", "stock photo", "shutterstock", "adobe stock"), NO subjective fluff ("amazing", "stunning", "best", "nice", "cool", "perfect", "masterpiece", "ultra realistic", "viral", "bestseller"), NO irrelevant words ("horizon" when no horizon, "studio" when outdoor, "copy space" when cluttered).`,
       `CATEGORIES: adobeCategoryId integer 1-21. shutterstockCategory & shutterstockSecondaryCategory ONLY from [${shutterstockAllowedCategories.join(", ")}]. freepikCategory ONLY from [${FREEPIK_CATEGORIES.join(", ")}]. Set isIllustration=true only for vectors/drawings/3D/digital illustrations.`
     ].filter(Boolean).join("\n");
     const inputContent = hasImage ? [
@@ -103439,8 +104582,8 @@ app.post("/api/ai/metadata", requireAuth, async (req, res) => {
         model: GEMINI_MODEL,
         input: inputContent,
         store: false,
-        generation_config: { temperature: 0.2 },
-        system_instruction: "You are a strict microstock metadata auditor. Accuracy beats creativity: describe ONLY what is visibly present in the image or video frame. Zero hallucinations, zero spam, zero irrelevant tags. Prioritize the 5 most exact, searchable, subject-matching keywords in topKeywords.",
+        generation_config: { temperature: 0.15 },
+        system_instruction: "You are a strict commercial microstock metadata auditor. Precision beats quantity: output ONLY literally accurate, high-converting English titles in sentence case and zero-spam buyer-search keywords strictly grounded in visible pixels. Never output unwanted fillers, duplicate variations, brands, subjective fluff, AI/tool terms, or mismatched medium tags.",
         response_format: {
           type: "text",
           mime_type: "application/json",
@@ -103534,7 +104677,7 @@ app.post("/api/ai/metadata-batch", requireAuth, async (req, res) => {
     const maxTitleLength = Math.min(200, Math.max(40, Number(body.maxTitleLength) || 75));
     const keywordCount = Math.min(50, Math.max(15, Number(body.keywordCount) || 40));
     const styleHint = String(body.styleHint || "").trim().slice(0, 240);
-    const bannedList = String(body.bannedKeywords || "").slice(0, 500).split(",").map((s2) => s2.trim().toLowerCase()).filter(Boolean);
+    const bannedList = String(body.bannedKeywords || "").slice(0, 500).split(/[,;\n]+/).map((s2) => s2.trim().toLowerCase()).filter(Boolean);
     const normalizedInputs = rawItems.map((it, idx) => {
       const assetType = it.assetType === "vector" || it.assetType === "video" ? it.assetType : "photo";
       const hasImage = typeof it.imageBase64 === "string" && it.imageBase64.length > 100 && it.imageBase64.length < 4e6 && typeof it.mimeType === "string" && isAllowedImageMime(it.mimeType);
@@ -103556,15 +104699,15 @@ app.post("/api/ai/metadata-batch", requireAuth, async (req, res) => {
       {
         type: "text",
         text: [
-          `You are a senior Adobe Stock, Shutterstock & Freepik SEO Reviewer. Analyze ALL ${normalizedInputs.length} assets below INDEPENDENTLY and return a JSON array with EXACTLY ${normalizedInputs.length} objects matching "index" 0..${normalizedInputs.length - 1}.`,
-          "ISOLATION RULE: NEVER copy or bleed titles or keywords from one asset index into another asset index.",
-          "GROUNDING RULE: For every asset with an image/video frame, describe ONLY what is visibly present in THAT specific image/frame. Do NOT guess brands, celebrities, exact cities/countries (unless unmistakable landmarks/flags), unseen actions, or fake details.",
+          `You are a senior Adobe Stock, Shutterstock & Freepik SEO Reviewer optimizing commercial metadata to maximize sales with ZERO rejections. Analyze ALL ${normalizedInputs.length} assets below INDEPENDENTLY and return a JSON array with EXACTLY ${normalizedInputs.length} objects matching "index" 0..${normalizedInputs.length - 1}.`,
+          "ISOLATION RULE: NEVER copy or bleed titles, subjects, colors, or keywords from one asset index into another asset index.",
+          "STRICT PIXEL GROUNDING: For every asset with an image/video frame, describe ONLY what is visibly present in THAT specific frame. Do NOT guess brands, logos, celebrities, exact cities/countries/ages/seasons (unless unmistakable), unseen objects, or filenames.",
           styleHint ? `Creator context hint (use only where visually true): ${styleHint}` : "",
-          bannedList.length ? `Strictly exclude these banned terms: ${bannedList.join(", ")}` : "",
-          `TITLE RULES: Natural literal English sentence describing visible subject + action/detail + setting. <= ${maxTitleLength} chars. No keyword stuffing, no trailing dot, no 4K/HD/free/royalty-free/stock/brands.`,
-          `DESCRIPTION RULES: Clear factual English sentence (90-175 chars) matching that asset.`,
-          `TOP 5 KEYWORDS ("topKeywords"): EXACTLY 5 concrete, highest-value lowercase English terms (1-2 words) strictly matching THAT asset's primary subject, action/trait, key visible object, setting, and specific topic. NEVER waste slots 1-5 on generic fillers (background, concept, design, modern, color, colorful, beautiful, nice, image, photo, stock, template, wallpaper, view, shot) unless literally no concrete subject exists.`,
-          `REMAINING KEYWORDS ("keywords"): ${remainingKwCount} ADDITIONAL unique lowercase English terms (no singular/plural echoes of topKeywords, no spam, no 4k/hd/free/extensions/brands). Match the asset medium: no "vector/eps/clipart" on photo, no "photo/dslr" on vector, no "vector/photo/4k/mp4" on video.`,
+          bannedList.length ? `Strictly exclude these banned terms and phrases containing them: ${bannedList.join(", ")}` : "",
+          `TITLE RULES: Natural, grammatical, buyer-ready English sentence-case title (NO ALL CAPS, NO colons/pipes, NO trailing dot, NO fluff like beautiful/stunning/4K/HD/free/stock/AI generated/brands). Format: [Subject] + [Action/Trait] + [Setting/Lighting]. Target <= ${maxTitleLength} chars.`,
+          `DESCRIPTION RULES: Clear factual English sentence (90-175 chars) strictly matching THAT asset.`,
+          `TOP 5 KEYWORDS ("topKeywords"): EXACTLY 5 concrete, highest buyer-intent lowercase English terms (1-2 words) strictly visible in THAT asset (primary subject, action/trait, key visible object, setting, specific concept/view). NEVER waste slots 1-5 on fillers (background, concept, design, modern, color, colorful, beautiful, nice, image, photo, stock, template, wallpaper, view, shot).`,
+          `REMAINING KEYWORDS ("keywords"): ${remainingKwCount} ADDITIONAL unique lowercase English terms ordered by relevance (slots 6-10 matter most!). NO singular/plural duplicates, NO bloated adjective+noun echoes, NO brands/cameras/software/AI tools/extensions/4k/hd/free/royalty-free/subject fluff/irrelevant tags. Strictly isolate medium: no "vector/eps/clipart/flat icon" on photo, no "photo/camera/lens/dslr/bokeh" on vector, no "vector/photo/still/print/4k/mp4" on video.`,
           `CATEGORIES: adobeCategoryId 1-21. ${shutterstockCategoryRule} freepikCategory from [${FREEPIK_CATEGORIES.join(", ")}].`
         ].filter(Boolean).join("\n")
       }
@@ -103590,8 +104733,8 @@ app.post("/api/ai/metadata-batch", requireAuth, async (req, res) => {
         model: GEMINI_MODEL,
         input: contentParts,
         store: false,
-        generation_config: { temperature: 0.2 },
-        system_instruction: "Output ONLY a JSON array matching every asset index in order. Strictly isolate each asset \u2014 zero cross-image leakage, zero hallucinations, zero spam. Select the 5 most exact visible-content keywords in topKeywords for every single asset.",
+        generation_config: { temperature: 0.15 },
+        system_instruction: "Output ONLY a JSON array matching every asset index in order. Strictly isolate each asset \u2014 zero cross-image leakage, zero hallucinations, zero unwanted/spam/duplicate tags. Output clean sentence-case commercial titles and rank the 5 most exact visible buyer-search keywords in topKeywords.",
         response_format: {
           type: "text",
           mime_type: "application/json",
@@ -103779,9 +104922,10 @@ app.post("/api/ai/motion-scene", requireAuth, async (req, res) => {
     const archetypePreference = typeof body.archetypePreference === "string" && ALL_MOTION_ARCHETYPES.includes(body.archetypePreference) ? body.archetypePreference : null;
     const heroSubjectPreference = typeof body.heroSubjectPreference === "string" && ALL_HERO_SUBJECTS.includes(body.heroSubjectPreference) ? body.heroSubjectPreference : null;
     const requestedCopySpace = body.copySpaceSide === "left" || body.copySpaceSide === "right" || body.copySpaceSide === "center" || body.copySpaceSide === "none" ? body.copySpaceSide : null;
-    const avoidArchetypes = Array.isArray(body.avoidArchetypes) ? body.avoidArchetypes.filter((a) => typeof a === "string").slice(0, 6) : [];
-    const recentTitles = Array.isArray(body.recentTitles) ? body.recentTitles.filter((t2) => typeof t2 === "string").slice(0, 6) : [];
-    const userSaltRaw = `${req.authUser?.uid || "anon"}:${Date.now()}:${crypto2.randomBytes(4).toString("hex")}`;
+    const avoidArchetypes = Array.isArray(body.avoidArchetypes) ? body.avoidArchetypes.filter((a) => typeof a === "string" && ALL_MOTION_ARCHETYPES.includes(a)).slice(0, 8) : [];
+    const recentTitles = Array.isArray(body.recentTitles) ? body.recentTitles.filter((t2) => typeof t2 === "string").slice(0, 8) : [];
+    const reqUid = req.authUser?.uid || "anon";
+    const userSaltRaw = `${reqUid}:${Date.now()}:${crypto2.randomBytes(8).toString("hex")}`;
     let userHash = 2166136261;
     for (let i2 = 0; i2 < userSaltRaw.length; i2++) {
       userHash ^= userSaltRaw.charCodeAt(i2);
@@ -103792,6 +104936,67 @@ app.post("/api/ai/motion-scene", requireAuth, async (req, res) => {
     const prompt = String(body.prompt || "").trim().slice(0, 600);
     const notes = String(body.notes || "").trim().slice(0, 300);
     const variationHint = String(body.variationHint || "").trim().slice(0, 120);
+    const globalRecent = recentGlobalMotionSignatures.slice(0, 48);
+    const globalAvoidTitles = Array.from(
+      /* @__PURE__ */ new Set([...recentTitles, ...globalRecent.slice(0, 18).map((s2) => s2.title)])
+    ).slice(0, 20);
+    const globalAvoidPaletteKeys = Array.from(
+      new Set(globalRecent.slice(0, 20).map((s2) => s2.paletteKey))
+    );
+    const globalRecentArchCounts = /* @__PURE__ */ new Map();
+    for (const s2 of globalRecent.slice(0, 24)) {
+      globalRecentArchCounts.set(s2.archetype, (globalRecentArchCounts.get(s2.archetype) || 0) + 1);
+    }
+    const explicitPromptArch = mode === "text" && hasExplicitPromptArchetype(prompt);
+    const lockedArchetype = archetypePreference || (explicitPromptArch ? detectArchetypeFromText(prompt, creativeSeed) : null);
+    const combinedAvoidArchetypes = Array.from(
+      /* @__PURE__ */ new Set([
+        ...avoidArchetypes,
+        ...globalRecent.slice(0, 6).map((s2) => s2.archetype)
+      ])
+    );
+    let assignedArchetype;
+    if (lockedArchetype) {
+      assignedArchetype = lockedArchetype;
+    } else {
+      const leastUsed = ALL_MOTION_ARCHETYPES.filter((a) => !combinedAvoidArchetypes.includes(a)).sort((a, b) => (globalRecentArchCounts.get(a) || 0) - (globalRecentArchCounts.get(b) || 0));
+      const pool = leastUsed.length > 0 ? leastUsed : ALL_MOTION_ARCHETYPES;
+      assignedArchetype = pool[creativeSeed % pool.length];
+    }
+    const usedVariantsForArch = new Set(
+      globalRecent.filter((s2) => s2.archetype === assignedArchetype).slice(0, 6).map((s2) => s2.layoutVariant % 8)
+    );
+    const freeVariants = [0, 1, 2, 3, 4, 5, 6, 7].filter((v) => !usedVariantsForArch.has(v));
+    const assignedVariant = freeVariants.length > 0 ? freeVariants[creativeSeed % freeVariants.length] : creativeSeed % 8;
+    const assignedPalette = pickLuxuryCommercialPalette(prompt, creativeSeed, globalAvoidPaletteKeys);
+    const assignedPaletteName = LUXURY_COMMERCIAL_PALETTES.find((p) => paletteFamilyKey(p.colors) === paletteFamilyKey(assignedPalette))?.label || "Bespoke Executive Grade";
+    const usedAngles = globalRecent.slice(0, 12).map((s2) => s2.backgroundAngleDeg);
+    let assignedAngleDeg = creativeSeed % 360;
+    for (let step = 0; step < 12; step++) {
+      const candidateAngle = (creativeSeed + step * 37) % 360;
+      const tooClose = usedAngles.some((ua) => {
+        const d = Math.abs(candidateAngle - ua) % 360;
+        return Math.min(d, 360 - d) < 28;
+      });
+      if (!tooClose) {
+        assignedAngleDeg = candidateAngle;
+        break;
+      }
+    }
+    const assignedCopyOptions = ["left", "right", "none", "center"];
+    const assignedCopySpace = requestedCopySpace || assignedCopyOptions[(creativeSeed >> 3) % assignedCopyOptions.length];
+    const assignedRollDeg = creativeSeed % 21 - 10 || 4;
+    const assignedPolygonSides = 3 + creativeSeed % 8;
+    const assignedDepthLayers = 3 + creativeSeed % 2;
+    const lightingMoods = [
+      "soft architectural key light with brushed metallic rim sheen",
+      "anamorphic horizontal lens gleam with deep executive contrast",
+      "volumetric diagonal studio light shafts with velvety shadows",
+      "frosted glass refraction with crisp platinum catchlights",
+      "warm editorial backlit glow with subtle bokeh depth haze",
+      "minimal gallery lighting with ultra-smooth tonal gradation"
+    ];
+    const assignedLighting = lightingMoods[creativeSeed % lightingMoods.length];
     let cleanImageBase64 = typeof body.imageBase64 === "string" ? body.imageBase64.trim() : "";
     let cleanMimeType = normalizeImageMime(body.mimeType);
     const dataUrlMatch = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/s.exec(cleanImageBase64);
@@ -103817,22 +105022,30 @@ app.post("/api/ai/motion-scene", requireAuth, async (req, res) => {
       return;
     }
     const instructionLines = [
-      "You are a senior 4K commercial stock motion-graphics director. Your #1 priority is ~90% literal fidelity to the user prompt (exact colors, exact subject, mood, and composition) while keeping every video unique for Adobe Stock / Shutterstock (zero Similar Content rejections).",
-      `1. Pick EXACTLY ONE hero background "archetype" from: ${ALL_MOTION_ARCHETYPES.join(", ")}.`,
-      archetypePreference ? `REQUIRED archetype (user chose it): "${archetypePreference}".` : avoidArchetypes.length > 0 ? `DIVERSITY RULE: Avoid repeating (${avoidArchetypes.join(", ")}) unless the prompt explicitly asks for that exact style.` : "",
-      `2. Pick EXACTLY ONE focal "heroSubject" from: ${ALL_HERO_SUBJECTS.join(", ")}. Use "none" for pure abstract/landscape/tunnel/rain scenes; use a concrete focal subject (e.g. crescent_lantern for Ramadan/Eid, heart_pulse for medical/heartbeat/love, globe_wireframe for earth/global/news, clock_gears for time/countdown/mechanical, soundwave_eq for music/audio/podcast, christmas_tree for Xmas/holiday, lotus_flower for floral/zen, sunburst_rays for promo/sale, radar_hud for scanner/tactical) whenever the prompt mentions one.`,
+      "You are an award-winning commercial 4K stock motion-graphics art director specializing in luxury, business-class, immediately buyer-converting loops for Adobe Stock & Shutterstock.",
+      "Your TWO non-negotiable rules: (A) ZERO Similar Content collisions across users and prompts \u2014 strictly follow the unique assigned blueprint below. (B) Elevated executive aesthetic \u2014 refined, harmonious cinema color grading, crisp depth separation, tasteful negative space for buyer typography, and smooth broadcast pacing.",
+      `1. Hero background "archetype" from: ${ALL_MOTION_ARCHETYPES.join(", ")}.`,
+      archetypePreference ? `REQUIRED archetype (user chose it): "${archetypePreference}".` : explicitPromptArch ? `PROMPT-LOCKED archetype: "${assignedArchetype}" (faithfully match the prompt subject, but differentiate layoutVariant, palette shade, framing, angle, and lighting strictly per the blueprint!).` : `MANDATORY ASSIGNED ARCHETYPE (for strict cross-user uniqueness): "${assignedArchetype}". Avoid repeating (${combinedAvoidArchetypes.join(", ")}).`,
+      `2. Pick EXACTLY ONE focal "heroSubject" from: ${ALL_HERO_SUBJECTS.join(", ")}. Use "none" for pure luxury abstract/corporate/landscape/tunnel/rain scenes; use a concrete focal subject ONLY when the prompt explicitly mentions it.`,
       heroSubjectPreference ? `REQUIRED heroSubject (user chose it): "${heroSubjectPreference}".` : "",
-      requestedCopySpace ? `REQUIRED copySpaceSide (user chose it): "${requestedCopySpace}". Place focalX around 71 if left, 29 if right, 50 otherwise.` : 'Set copySpaceSide to "left", "right", "center", or "none" depending on prompt instructions (default "none").',
-      recentTitles.length > 0 ? `ANTI-SIMILAR RULE: Do NOT reuse similar titles, palettes, or angles from: ${recentTitles.join(" | ")}.` : "",
-      `Creative uniqueness seed: ${creativeSeed}. Vary layoutVariant (integer 0-7 for completely distinct framing/geometry), cameraRollDeg (-12 to 12), secondaryHueShiftDeg (-40 to 40), depthLayers (2-4), backgroundAngleDeg (0-359), polygonSides (3-12), directionAngleDeg (-180 to 180), focalX (20-80), focalY (28-72), and focalScale (0.7-1.35). Output a rich 4-color #RRGGBB cinema palette (deep shadow, rich midtone, vibrant secondary, luminous highlight) \u2014 NEVER reuse default/stock hex triplets across different prompts.`,
-      "COLOR FIDELITY RULE: Extract the EXACT colors named in the prompt (e.g., if user asks for emerald green & gold, red & black, pastel pink, navy & cyan, white minimalist \u2014 palette MUST faithfully reflect those exact colors, with subtle unique cinematic shade nuance!).",
-      'MATCH REPORT: Return "promptMatchScore" (integer 75..98 honestly estimating visual alignment with the prompt) and "matchedElements" (array of 3-5 short tags listing what the scene literally matches, e.g. ["Golden Palette","Crescent Moon","Hanging Lantern","Left Copy Space"]).',
-      mode === "image" ? visualMatch === "exact" ? 'EXACT MATCH mode: The user reference photo is rendered behind your overlays with gentle camera Ken Burns drift. Extract its dominant hex palette and output ONLY subtle complementary ambient overlays (particles, lightRays). Set heroSubject to "none".' : "CREATIVE REMIX mode: Closely analyze the reference image subject & colors and pick the MOST visually faithful archetype, heroSubject, and matching palette." : `TEXT TO MOTION mode: Design a stunning 4K commercial motion loop faithfully depicting: "${prompt}".`,
-      "Archetype guide: landscape (mountains/sunset/valley/desert), tunnel (zooming 3D polygon portal), rain (falling rain/matrix/meteors), mandala (rotating sacred lotus geometry), dna (3D double helix/medical), ocean (underwater caustics/bubbles), aurora (northern lights curtains + stars), matrix_grid (3D synthwave grid + network), fireworks (celebratory night bursts), leaves_petals (tumbling petals/autumn leaves), geometric (floating 3D glass shards/triangles), liquid_silk (luxury gold silk waves/bokeh).",
+      `3. MANDATORY UNIQUE CREATIVE BLUEPRINT (Seed ${creativeSeed}):`,
+      `   - layoutVariant: ${assignedVariant} (distinct geometry & framing mode 0-7)`,
+      `   - backgroundAngleDeg: ${assignedAngleDeg}`,
+      `   - cameraRollDeg: ${assignedRollDeg}`,
+      `   - polygonSides: ${assignedPolygonSides}`,
+      `   - depthLayers: ${assignedDepthLayers}`,
+      `   - copySpaceSide: "${assignedCopySpace}" (focalX ~71 if left, ~29 if right, 35-65 otherwise)`,
+      `   - lighting direction: ${assignedLighting}`,
+      `   - Recommended executive 4-stop palette direction (${assignedPaletteName}): [${assignedPalette.join(", ")}] \u2014 if the prompt names specific colors, honor those exact colors with rich, refined luxury shades that DO NOT repeat any previous user palette.`,
+      globalAvoidTitles.length > 0 ? `4. CROSS-USER EXCLUSION LIST \u2014 DO NOT reuse any similar title, visual layout, or palette from previous users: ${globalAvoidTitles.join(" | ")}.` : "",
+      "5. COMMERCIAL QUALITY RULE: Output a harmonious 4-color #RRGGBB cinema palette (deep velvet base, rich midtone, refined secondary accent, crisp luminous highlight). NEVER output harsh rainbow neon clutter or muddy default colors. Make every layer look expensive, clean, balanced, and ready for corporate keynote / SaaS hero / luxury broadcast buyers.",
+      '6. MATCH REPORT: Return "promptMatchScore" (integer 82..98) and "matchedElements" (3-5 concise buyer-facing tags describing what makes this scene unique & commercial-grade).',
+      mode === "image" ? visualMatch === "exact" ? 'EXACT MATCH mode: The user reference photo is rendered behind your overlays with gentle camera Ken Burns drift. Extract its dominant hex palette and output ONLY subtle complementary ambient overlays (particles, lightRays). Set heroSubject to "none".' : "CREATIVE REMIX mode: Analyze the reference image mood & colors and create a distinctly framed, luxury commercial motion loop inspired by it." : `TEXT TO MOTION mode: Design a breathtaking, buyer-ready 4K business-class motion loop faithfully depicting: "${prompt}".`,
+      "Archetype guide: landscape (atmospheric mountain valley/sunset), tunnel (architectural metallic 3D portal), rain (sleek diagonal glass streaks/meteors), mandala (sacred gold filigree lotus geometry), dna (glossy 3D double helix/biotech), ocean (volumetric turquoise caustics/bubbles), aurora (silky northern lights curtains), matrix_grid (executive fintech horizon grid + data pulses), fireworks (luxury celebratory gold bursts), leaves_petals (refined drifting botanical petals/leaves), geometric (frosted 3D glass crystal prisms), liquid_silk (premium layered liquid satin/metallic waves).",
       `Motion style: ${motionStyle}.`,
       notes ? `Extra motion notes: ${notes}.` : "",
       variationHint ? `Variation direction: ${variationHint}.` : "",
-      "All colors MUST be valid #RRGGBB hex strings. Keep particle counts 20-70. Output concise title (<=50 chars) and 1-sentence visual description."
+      "All colors MUST be valid #RRGGBB hex strings. Keep particle counts 20-65. Output concise title (<=50 chars) and 1-sentence commercial description."
     ].filter(Boolean);
     const inputContent = hasImage ? [
       {
@@ -103848,8 +105061,8 @@ app.post("/api/ai/motion-scene", requireAuth, async (req, res) => {
         model: GEMINI_MODEL,
         input: inputContent,
         store: false,
-        generation_config: { temperature: 1 },
-        system_instruction: "Output ONLY valid JSON. Make every single scene visually distinct in archetype, color palette, angle, and geometry from previous scenes.",
+        generation_config: { seed: creativeSeed % 2147483647, thinking_level: "low" },
+        system_instruction: "Output ONLY valid JSON. Strictly follow the assigned unique creative blueprint and produce luxury, business-class 4K commercial stock visuals that never resemble any other user output.",
         response_format: {
           type: "text",
           mime_type: "application/json",
@@ -104086,16 +105299,51 @@ app.post("/api/ai/motion-scene", requireAuth, async (req, res) => {
     const normalizedInput = {
       ...parsed,
       seed: creativeSeed,
-      ...archetypePreference ? { archetype: archetypePreference } : {},
+      layoutVariant: assignedVariant,
+      backgroundAngleDeg: assignedAngleDeg,
+      cameraRollDeg: assignedRollDeg,
+      polygonSides: assignedPolygonSides,
+      depthLayers: assignedDepthLayers,
+      ...lockedArchetype ? { archetype: lockedArchetype } : { archetype: parsed.archetype || assignedArchetype },
       ...heroSubjectPreference ? { heroSubject: heroSubjectPreference } : {},
-      ...requestedCopySpace ? { copySpaceSide: requestedCopySpace } : {},
+      ...requestedCopySpace ? { copySpaceSide: requestedCopySpace } : { copySpaceSide: parsed.copySpaceSide || assignedCopySpace },
       ...mode === "image" && visualMatch === "exact" ? { heroSubject: "none" } : {}
     };
-    const scene = enrichMotionSceneFromPrompt(
+    let scene = enrichMotionSceneFromPrompt(
       sanitizeMotionScene(normalizedInput, motionStyle),
       archetypePreference ? "" : prompt,
       mode === "image" && visualMatch === "exact"
     );
+    if (!(mode === "image" && visualMatch === "exact") && globalRecent.length > 0) {
+      let bestScene = scene;
+      let bestScore = scoreMotionSceneAgainstGlobal(scene, globalRecent);
+      const allowRotate = !lockedArchetype;
+      for (let attempt = 0; attempt < 5 && bestScore >= 46; attempt++) {
+        const trial = diversifyMotionScene(bestScene, creativeSeed + (attempt + 1) * 7919, {
+          rotateArchetype: allowRotate,
+          avoidArchetypes: combinedAvoidArchetypes,
+          avoidPaletteKeys: globalAvoidPaletteKeys,
+          useLuxuryPalette: true
+        });
+        const trialScore = scoreMotionSceneAgainstGlobal(trial, globalRecent);
+        if (trialScore < bestScore) {
+          bestScore = trialScore;
+          bestScene = trial;
+        }
+      }
+      scene = bestScene;
+    }
+    recordGlobalMotionSignature({
+      uid: reqUid,
+      archetype: scene.archetype,
+      layoutVariant: scene.layoutVariant ?? 0,
+      palette: scene.palette,
+      paletteKey: paletteFamilyKey(scene.palette),
+      copySpaceSide: scene.copySpaceSide || "none",
+      backgroundAngleDeg: scene.backgroundAngleDeg ?? 0,
+      title: scene.title,
+      createdAt: Date.now()
+    });
     let updatedUsage = null;
     if (!quota.usingUserKey && !quota.isAdmin && quota.userDoc && req.idToken) {
       try {
@@ -104154,63 +105402,92 @@ app.post("/api/ai/trending-niches", requireAuth, async (req, res) => {
     const assetFocusLine = assetFilter === "all" ? "Cover the full microstock market across Photo, Vector/Illustration, and Stock Video." : `Focus strongly on microstock demand for ${assetFilter.toUpperCase()} assets.`;
     const refreshNonce = forceRefresh ? Date.now() % 1e4 : 0;
     const promptText = [
-      `Date: ${todayDhaka}. Analyze global microstock market trends (Adobe Stock, Shutterstock, Freepik, iStock, Vecteezy) for the recent ${windowDays}-day window (${startDate} to ${todayDhaka}), accounting for exact seasonal demand, upcoming global holidays, commercial ad campaigns, business/tech themes, and underserved evergreen niches.`,
+      `Today's exact date: ${todayDhaka}.`,
+      `Use LIVE Google Search to research REAL, currently verified global microstock market trends (Adobe Stock Creative Trends, Shutterstock Creative Trends, Freepik trending searches, Google Trends seasonal spikes, and upcoming commercial events/holidays) for the exact ${windowDays}-day window (${startDate} to ${todayDhaka}).`,
       assetFocusLine,
-      focusTopic ? `Special focus topic: "${focusTopic}". Keep every niche directly relevant to this topic.` : "",
-      forceRefresh ? `Refresh angle seed: ${refreshNonce} \u2014 highlight fresh underserved opportunities.` : "",
-      `Return 10 distinct, high-commercial-value trending niches. Keep marketSummary (1-2 short Bengali sentences), nameBn (3-6 Bengali words), and marketSignal (1 short Bengali sentence) crisp and accurate.`
+      focusTopic ? `Special focus topic: "${focusTopic}". Keep every niche strictly relevant to this topic.` : "",
+      forceRefresh ? `Refresh angle seed: ${refreshNonce} \u2014 surface additional real, underserved opportunities supported by current search results.` : "",
+      `ACCURACY RULES:`,
+      `- ONLY include niches backed by real seasonal events, verified industry reports, or genuine buyer demand trends.`,
+      `- NEVER invent fake download counts, fake exact percentages, or fabricated statistics in marketSignal.`,
+      `- Keep marketSummary (1-2 crisp Bengali sentences grounded in real findings), nameBn (3-6 natural Bengali words), and marketSignal (1 accurate Bengali sentence explaining WHY buyers need this right now).`,
+      `Return ONLY valid JSON (no markdown commentary outside JSON) matching this exact shape:`,
+      `{"marketSummary":"string","niches":[{"name":"English niche title","nameBn":"\u09AC\u09BE\u0982\u09B2\u09BE \u09A8\u09BE\u09AE","category":"Category","demandLevel":"high|rising|steady","competitionLevel":"low|medium|high","bestAssetTypes":["photo","vector","video"],"marketSignal":"accurate Bengali reason","keywords":["kw1","kw2","kw3","kw4","kw5"]}]}`,
+      `Include 10 distinct, high-commercial-value niches.`
     ].filter(Boolean).join("\n");
     const ai = getGeminiClientForKey(userKey);
-    const interaction = await callGeminiWithRetry(
-      () => ai.interactions.create({
-        model: GEMINI_MODEL,
-        input: promptText,
-        store: false,
-        generation_config: {
-          thinking_level: "minimal",
-          temperature: forceRefresh ? 0.65 : 0.4
-        },
-        system_instruction: "You are a senior Microstock Market Research Analyst for Adobe Stock, Shutterstock, and Freepik. Return strictly valid JSON with accurate, high-demand commercial niches tailored to the exact date and time window.",
-        response_format: {
-          type: "text",
-          mime_type: "application/json",
-          schema: {
-            type: "object",
-            properties: {
-              marketSummary: { type: "string" },
-              niches: {
-                type: "array",
-                items: {
-                  type: "object",
-                  properties: {
-                    name: { type: "string" },
-                    nameBn: { type: "string" },
-                    category: { type: "string" },
-                    demandLevel: { type: "string" },
-                    competitionLevel: { type: "string" },
-                    bestAssetTypes: { type: "array", items: { type: "string" } },
-                    marketSignal: { type: "string" },
-                    keywords: { type: "array", items: { type: "string" } }
-                  },
-                  required: [
-                    "name",
-                    "nameBn",
-                    "category",
-                    "demandLevel",
-                    "competitionLevel",
-                    "bestAssetTypes",
-                    "marketSignal",
-                    "keywords"
-                  ]
+    let interaction;
+    let usedModel = GEMINI_SEARCH_MODEL;
+    let sources = [];
+    try {
+      interaction = await callGeminiWithRetry(
+        () => ai.interactions.create({
+          model: GEMINI_SEARCH_MODEL,
+          input: promptText,
+          tools: [{ type: "google_search" }],
+          store: false,
+          generation_config: {
+            thinking_level: "low"
+          },
+          system_instruction: "You are a senior Microstock Market Research Analyst for Adobe Stock, Shutterstock, and Freepik. Always ground trend analysis in live Google Search results. Never fabricate statistics or percentages. Output strictly valid JSON."
+        }),
+        { timeoutMs: 28e3, maxAttempts: 1 }
+      );
+      sources = extractGroundedSources(interaction, 8);
+    } catch (searchErr) {
+      console.warn("Grounded trend search unavailable, falling back to standard model:", searchErr instanceof Error ? searchErr.message : searchErr);
+      usedModel = GEMINI_MODEL;
+      interaction = await callGeminiWithRetry(
+        () => ai.interactions.create({
+          model: GEMINI_MODEL,
+          input: promptText.replace("Use LIVE Google Search to research", "Carefully analyze"),
+          store: false,
+          generation_config: {
+            thinking_level: "low"
+          },
+          system_instruction: "You are a senior Microstock Market Research Analyst for Adobe Stock, Shutterstock, and Freepik. Never fabricate exact percentages or fake download stats. Return strictly valid JSON with accurate commercial niches tailored to the exact date and time window.",
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: {
+              type: "object",
+              properties: {
+                marketSummary: { type: "string" },
+                niches: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      name: { type: "string" },
+                      nameBn: { type: "string" },
+                      category: { type: "string" },
+                      demandLevel: { type: "string" },
+                      competitionLevel: { type: "string" },
+                      bestAssetTypes: { type: "array", items: { type: "string" } },
+                      marketSignal: { type: "string" },
+                      keywords: { type: "array", items: { type: "string" } }
+                    },
+                    required: [
+                      "name",
+                      "nameBn",
+                      "category",
+                      "demandLevel",
+                      "competitionLevel",
+                      "bestAssetTypes",
+                      "marketSignal",
+                      "keywords"
+                    ]
+                  }
                 }
-              }
-            },
-            required: ["marketSummary", "niches"]
+              },
+              required: ["marketSummary", "niches"]
+            }
           }
-        }
-      }),
-      { timeoutMs: 2e4, maxAttempts: 2 }
-    );
+        }),
+        { timeoutMs: 2e4, maxAttempts: 2 }
+      );
+      sources = [];
+    }
     const rawText = interaction.output_text?.trim() || "";
     if (!rawText) throw new Error("Empty trend response from AI model");
     const jsonBlock = extractJsonBlockFromText(rawText);
@@ -104227,8 +105504,8 @@ app.post("/api/ai/trending-niches", requireAuth, async (req, res) => {
       analyzedAt: (/* @__PURE__ */ new Date()).toISOString(),
       marketSummary,
       niches,
-      sources: [],
-      model: GEMINI_MODEL
+      sources,
+      model: usedModel
     };
     trendAnalysisCache.set(cacheKey, {
       expiresAtMs: Date.now() + TREND_CACHE_TTL_MS,
@@ -104288,26 +105565,42 @@ app.post("/api/ai/niche-prompts", requireAuth, async (req, res) => {
     const windowDays = parseTrendWindow(body.windowDays);
     const keywords = Array.isArray(body.keywords) ? body.keywords.map((k) => String(k || "").trim()).filter(Boolean).slice(0, 8) : [];
     const previousTitles = Array.isArray(body.previousTitles) ? body.previousTitles.map((t2) => String(t2 || "").trim().slice(0, 80)).filter(Boolean).slice(0, 15) : [];
-    const variationNonce = Math.abs(Math.floor(Number(body.variationNonce) || Date.now())) % 99999;
-    const mediumGuidance = assetType === "vector" ? "All 5 prompts must describe clean commercial VECTOR/FLAT/ISOMETRIC illustrations with crisp shapes, balanced color palettes, scalable geometry, zero garbled text, and clear copy space options." : assetType === "video" ? "All 5 prompts must describe smooth, slow, loop-friendly commercial STOCK VIDEO shots including camera movement (slow dolly, gentle pan, aerial glide, macro rack focus), subtle real motion, clean lighting, and buyer copy space." : "All 5 prompts must describe authentic, high-commercial-value PHOTOGRAPHY scenes with realistic natural lighting, exact camera framing/lens feel, authentic textures, diverse styling, zero AI-plastic look, and buyer copy space.";
+    const variationNonce = Math.abs(Math.floor(Number(body.variationNonce) || Date.now())) % 2147483647;
+    const serverEntropy = crypto2.randomBytes(4).readUInt32BE(0);
+    const requesterId = req.authUser?.uid || req.authUser?.email || "anon";
+    const globalNicheKey = `${nicheName.toLowerCase()}|${assetType}`;
+    const globalRecentTitles = recentGlobalNicheConcepts.get(globalNicheKey) ?? [];
+    const mergedExclusionTitles = Array.from(
+      /* @__PURE__ */ new Set([...previousTitles, ...globalRecentTitles])
+    ).slice(-35);
+    const { seed: uniqueSeed, directives } = buildUniquePromptDirectives({
+      seedStr: `${requesterId}|${nicheName}|${assetType}|${serverEntropy}`,
+      assetType,
+      nonce: variationNonce ^ serverEntropy,
+      count: 5
+    });
+    const directiveBlock = directives.map(
+      (d) => `  Prompt #${d.slot} (aspectRatio "${d.aspectRatio}"): angle="${d.angle}" | setting="${d.setting}" | lighting="${d.lighting}" | palette="${d.palette}" | focus="${d.focalTreatment}" | mediumStyle="${d.mediumStyle}" | layout="${d.useCase}"`
+    ).join("\n");
+    const mediumGuidance = assetType === "vector" ? "All 5 prompts must describe clean commercial VECTOR/ILLUSTRATION artwork with crisp scalable shapes, zero garbled text, and clear buyer copy space." : assetType === "video" ? "All 5 prompts must describe smooth, slow, loop-friendly commercial STOCK VIDEO shots with realistic camera motion, clean lighting, and buyer copy space." : "All 5 prompts must describe authentic, high-commercial-value PHOTOGRAPHY scenes with natural lighting, realistic textures, zero AI-plastic look, and buyer copy space.";
     const promptText = [
-      `Create EXACTLY 5 completely distinct, ready-to-paste commercial microstock generation prompts for this trending niche (last ${windowDays} days):`,
+      `Create EXACTLY 5 completely original, ready-to-paste commercial microstock generation prompts for this trending niche (last ${windowDays} days):`,
       `Niche: "${nicheName}"`,
       nicheCategory ? `Category: ${nicheCategory}` : "",
       marketSignal ? `Market trend context: ${marketSignal}` : "",
       keywords.length ? `Target keywords: ${keywords.join(", ")}` : "",
       `Asset medium: ${assetType.toUpperCase()}`,
       mediumGuidance,
-      previousTitles.length ? `UNIQUENESS: Do NOT repeat or closely resemble any of these previous concepts: ${previousTitles.join(" | ")}` : "",
-      `Variation seed: ${variationNonce}`,
+      `ANTI-SIMILAR MANDATE (CRITICAL): Follow each of the 5 UNIQUE creative blueprints assigned specifically to this user (${uniqueSeed}) so NO TWO USERS ever receive the same prompt:`,
+      directiveBlock,
+      mergedExclusionTitles.length ? `CROSS-USER EXCLUSION LIST \u2014 Do NOT repeat, paraphrase, or closely resemble ANY of these concepts already issued to other users or previous turns: ${mergedExclusionTitles.join(" | ")}` : "",
       `RULES FOR ALL 5 PROMPTS:`,
-      `- Each prompt must have a DIFFERENT camera angle/perspective, subject arrangement, lighting mood, color harmony, and commercial use-case so a contributor never gets a "Similar Content" rejection on Adobe Stock or Shutterstock.`,
       `- Strictly ZERO trademarked brand names, logos, celebrity names, copyrighted characters, watermarks, or gibberish text inside the scene.`,
-      `- Include concrete subject, environment, lighting, composition/copy space, and quality cues suitable for Google Flow / Adobe Firefly / Imagen / Veo.`,
-      `- Keep each prompt 28-48 crisp English words.`,
-      `- "title": short English concept label (3-5 words).`,
+      `- Use each blueprint's assigned angle, setting, lighting, color palette, focal treatment, mediumStyle, layout, and aspectRatio faithfully.`,
+      `- Make each prompt vivid, concrete, buyer-ready, and 30-50 crisp English words suitable for Google Flow / Adobe Firefly / Imagen / Veo.`,
+      `- "title": unique English concept label (3-6 words) reflecting THAT specific blueprint.`,
       `- "styleNote": brief framing/lighting note.`,
-      `- "aspectRatio": one of "16:9", "3:2", "4:3", "1:1", "4:5", "9:16".`
+      `- "aspectRatio": exact aspect ratio assigned in that blueprint.`
     ].filter(Boolean).join("\n");
     const ai = getGeminiClientForKey(userKey);
     const interaction = await callGeminiWithRetry(
@@ -104315,8 +105608,8 @@ app.post("/api/ai/niche-prompts", requireAuth, async (req, res) => {
         model: GEMINI_MODEL,
         input: promptText,
         store: false,
-        generation_config: { temperature: 0.85, thinking_level: "minimal" },
-        system_instruction: "Output 5 distinct, brand-safe commercial microstock prompts as valid JSON.",
+        generation_config: { seed: uniqueSeed % 2147483647, thinking_level: "low" },
+        system_instruction: "Output 5 genuinely distinct, brand-safe commercial microstock prompts strictly following each unique assigned creative blueprint. Never reuse generic clich\xE9 concepts or any title from the cross-user exclusion list.",
         response_format: {
           type: "text",
           mime_type: "application/json",
@@ -104342,7 +105635,7 @@ app.post("/api/ai/niche-prompts", requireAuth, async (req, res) => {
           }
         }
       }),
-      { timeoutMs: 16e3, maxAttempts: 2 }
+      { timeoutMs: 2e4, maxAttempts: 2 }
     );
     const rawText = interaction.output_text?.trim() || "";
     if (!rawText) throw new Error("Empty niche prompts response from AI model");
@@ -104351,6 +105644,10 @@ app.post("/api/ai/niche-prompts", requireAuth, async (req, res) => {
     if (prompts.length === 0) {
       throw new Error("Could not generate valid prompts for this niche");
     }
+    recordGlobalNicheConcepts(
+      globalNicheKey,
+      prompts.map((p) => p.title)
+    );
     let updatedUsage = null;
     if (!quota.usingUserKey && !quota.isAdmin && quota.userDoc && req.idToken) {
       try {

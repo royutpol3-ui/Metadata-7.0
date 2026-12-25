@@ -1,4 +1,4 @@
-import type { MotionScene } from './motionEngine';
+import { pickLuxuryCommercialPalette, type MotionScene } from './motionEngine.ts';
 
 export interface MotionFingerprintRecord {
   id: string;
@@ -7,6 +7,7 @@ export interface MotionFingerprintRecord {
   heroSubject: string;
   palette: string[];
   copySpaceSide: string;
+  layoutVariant?: number;
   dHash: string; // 64-bit hex string computed from 9x8 canvas luma
   exportedAt: string;
 }
@@ -177,18 +178,24 @@ export function assessStockUniqueness(
       scene.heroSubject !== 'none' &&
       rec.heroSubject === scene.heroSubject;
     const sameCopy = rec.copySpaceSide === (scene.copySpaceSide || 'none');
+    const sameVariant =
+      typeof rec.layoutVariant === 'number' &&
+      typeof scene.layoutVariant === 'number' &&
+      rec.layoutVariant % 8 === scene.layoutVariant % 8;
 
     if (sameArch) reasons.push('একই ভিজ্যুয়াল স্টাইল');
     if (sameHero) reasons.push('একই ফোকাল অবজেক্ট');
-    if (colSim > 0.78) reasons.push('খুব কাছাকাছি কালার প্যালেট');
-    if (visualSim > 0.72) reasons.push('ফ্রেম কম্পোজিশন অনেকটা এক');
+    if (sameArch && sameVariant) reasons.push('একই লেআউট কম্পোজিশন');
+    if (colSim > 0.72) reasons.push('খুব কাছাকাছি কালার প্যালেট');
+    if (visualSim > 0.68) reasons.push('ফ্রেম কম্পোজিশন অনেকটা এক');
 
     const weighted =
-      visualSim * 0.44 +
+      visualSim * 0.42 +
       colSim * 0.28 +
       (sameArch ? 0.16 : 0) +
       (sameHero ? 0.08 : 0) +
-      (sameCopy && sameArch ? 0.04 : 0);
+      (sameCopy && sameArch ? 0.03 : 0) +
+      (sameVariant && sameArch ? 0.03 : 0);
 
     const simPct = Math.round(Math.min(100, Math.max(0, weighted * 100)));
     if (simPct > worstSim) {
@@ -200,7 +207,7 @@ export function assessStockUniqueness(
 
   const uniquenessPercent = Math.max(0, 100 - worstSim);
   const level: UniquenessAssessment['level'] =
-    worstSim >= 70 ? 'similar' : worstSim >= 50 ? 'caution' : 'unique';
+    worstSim >= 66 ? 'similar' : worstSim >= 46 ? 'caution' : 'unique';
 
   return {
     similarityPercent: worstSim,
@@ -219,18 +226,25 @@ export function assessStockUniqueness(
 export function diversifyMotionScene(
   scene: MotionScene,
   stepNonce = Date.now(),
-  opts?: { rotateArchetype?: boolean; avoidArchetypes?: MotionScene['archetype'][] }
+  opts?: {
+    rotateArchetype?: boolean;
+    avoidArchetypes?: MotionScene['archetype'][];
+    avoidPaletteKeys?: string[];
+    useLuxuryPalette?: boolean;
+  }
 ): MotionScene {
   const safeNonce = Math.abs(Math.floor(stepNonce)) || 1;
   const hueShift = 58 + ((safeNonce % 190) + 25);
   const newSeed = (Math.abs(Math.floor(scene.seed * 1.37 + (safeNonce % 7919))) % 890_000) + 1000;
-  const shiftedPalette = scene.palette.map((hex, i) => {
-    const hsl = hexToHsl(hex);
-    // Shift hue decisively across stops while preserving dark/light luminance hierarchy
-    const delta = i === 0 ? hueShift * 0.55 : i === 1 ? hueShift : hueShift + ((newSeed % 55) - 27);
-    const satBoost = Math.min(0.95, Math.max(0.28, hsl.s + ((newSeed % 11) - 5) * 0.02));
-    return hslToHex(hsl.h + delta, satBoost, hsl.l);
-  });
+  const shiftedPalette = opts?.useLuxuryPalette
+    ? pickLuxuryCommercialPalette('', newSeed, opts.avoidPaletteKeys || [])
+    : scene.palette.map((hex, i) => {
+        const hsl = hexToHsl(hex);
+        // Shift hue decisively across stops while preserving business-class luminance hierarchy
+        const delta = i === 0 ? hueShift * 0.55 : i === 1 ? hueShift : hueShift + ((newSeed % 55) - 27);
+        const satCap = Math.min(0.88, Math.max(0.24, hsl.s + ((newSeed % 11) - 5) * 0.018));
+        return hslToHex(hsl.h + delta, satCap, hsl.l);
+      });
 
   const copySides = ['none', 'left', 'right'] as const;
   const currentCopy = scene.copySpaceSide || 'none';

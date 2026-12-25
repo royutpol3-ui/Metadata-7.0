@@ -67,22 +67,22 @@ export function UserApiKeyPanel({ activeKey, onKeyChange, onToast, defaultExpand
     : '';
 
   return (
-    <div className="pt-2 border-t border-line space-y-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0 text-[11.5px]">
+    <div className="rounded-xl border border-line bg-canvas-deep/45 dark:bg-[#0d1226]/70 px-3.5 py-2.5 space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2 min-w-0 text-[12px]">
           {hasKey ? (
             <>
-              <span className="inline-flex items-center gap-1 rounded-md bg-sky-500/15 border border-sky-500/40 px-2 py-0.5 text-[11px] font-semibold text-sky-700 dark:text-sky-300 whitespace-nowrap">
+              <span className="inline-flex items-center gap-1 rounded-full bg-cyan-500/15 border border-cyan-400/40 px-2.5 py-0.5 text-[11px] font-semibold text-cyan-700 dark:text-cyan-300 whitespace-nowrap">
                 <Zap className="w-3 h-3" aria-hidden="true" />
                 Own API Key (Ultra-Fast)
               </span>
               <span className="font-mono text-ink-muted text-[11px] truncate">{maskedKey}</span>
             </>
           ) : (
-            <span className="inline-flex items-center gap-1.5 text-ink-muted">
-              <KeyRound className="w-3.5 h-3.5 text-accent-text shrink-0" aria-hidden="true" />
+            <span className="inline-flex items-center gap-2 text-ink-secondary">
+              <KeyRound className="w-3.5 h-3.5 text-amber-500 dark:text-amber-300 shrink-0" aria-hidden="true" />
               <span>
-                সুপার-ফাস্ট ও নিজের আনলিমিটেড কোটার জন্য নিজস্ব <strong className="text-ink">Google API Key</strong> ব্যবহার করুন
+                সুপার-ফাস্ট ও নিজের আনলিমিটেড কোটার জন্য নিজস্ব <strong className="text-ink font-semibold">Google API Key</strong> ব্যবহার করুন
               </span>
             </span>
           )}
@@ -95,7 +95,7 @@ export function UserApiKeyPanel({ activeKey, onKeyChange, onToast, defaultExpand
             setStatusMsg(null);
             setExpanded((prev) => !prev);
           }}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-line bg-surface-subtle hover:border-accent text-[11px] font-semibold text-accent-text cursor-pointer whitespace-nowrap"
+          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-sky-500 via-indigo-500 to-fuchsia-500 hover:brightness-110 text-[11.5px] font-semibold text-white shadow-[0_3px_14px_rgba(99,102,241,0.35)] transition-all cursor-pointer whitespace-nowrap"
         >
           <KeyRound className="w-3 h-3" aria-hidden="true" />
           {expanded ? 'বন্ধ করুন' : hasKey ? 'Key পরিবর্তন / মুছুন' : 'নিজের API Key দিন'}

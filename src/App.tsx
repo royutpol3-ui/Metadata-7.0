@@ -13,13 +13,17 @@ import {
   CheckCircle2,
   FileImage,
   Film,
+  Filter,
+  Image as ImageIcon,
   Info,
   Maximize2,
+  PenTool,
   Search,
   Sparkles,
   Square,
   Trash2,
   TrendingUp,
+  Video,
   Wand2,
   X,
 } from 'lucide-react';
@@ -1612,10 +1616,11 @@ export default function App() {
   const pendingAiCount = items.filter((i) => i.aiStatus !== 'done').length;
 
   return (
-    <div className="min-h-screen flex flex-col bg-canvas text-ink">
+    <div className="cosmic-shell min-h-screen flex flex-col text-ink">
       <Header
         itemCount={items.length}
         userEmail={authUser.email || ''}
+        userPhotoUrl={authUser.photoURL}
         isAdmin={isAdmin}
         isProActive={isProActive}
         remainingProDays={remainingProDays}
@@ -1691,62 +1696,20 @@ export default function App() {
         </div>
       )}
 
-      {/* Lightweight Editorial Underline Navigation Tabs with Multi-Color Identity */}
+      {/* Cosmic Horizontal Numbered Navigation Tab Strip */}
       <nav
         aria-label="Workstation tabs"
-        className="bg-surface border-b border-line px-3 sm:px-5 overflow-x-auto"
+        className="bg-surface/45 dark:bg-[#0e1327]/72 backdrop-blur-lg border-b border-line px-3 sm:px-5 lg:px-6 overflow-x-auto"
       >
-        <div className="flex items-center gap-0.5 sm:gap-1 min-w-max">
+        <div className="flex items-center gap-1 min-w-max">
           {[
-            {
-              id: 'metadata' as const,
-              label: '01. AI Metadata & CSV',
-              icon: Wand2,
-              activeText: 'text-indigo-700 dark:text-indigo-300',
-              bar: 'bg-indigo-600 dark:bg-indigo-400',
-            },
-            {
-              id: 'prompt' as const,
-              label: '02. Image to Prompt',
-              icon: Sparkles,
-              activeText: 'text-violet-700 dark:text-violet-300',
-              bar: 'bg-violet-600 dark:bg-violet-400',
-            },
-            {
-              id: 'seo' as const,
-              label: '03. Offline SEO',
-              icon: FileImage,
-              activeText: 'text-sky-700 dark:text-sky-300',
-              bar: 'bg-sky-600 dark:bg-sky-400',
-            },
-            {
-              id: 'tracker' as const,
-              label: '04. Adobe Tracker',
-              icon: BarChart3,
-              activeText: 'text-amber-700 dark:text-amber-300',
-              bar: 'bg-amber-500 dark:bg-amber-400',
-            },
-            {
-              id: 'motion' as const,
-              label: '05. 4K Motion Studio',
-              icon: Film,
-              activeText: 'text-rose-700 dark:text-rose-300',
-              bar: 'bg-rose-600 dark:bg-rose-400',
-            },
-            {
-              id: 'upscale' as const,
-              label: '06. AI Upscale',
-              icon: Maximize2,
-              activeText: 'text-teal-700 dark:text-teal-300',
-              bar: 'bg-teal-600 dark:bg-teal-400',
-            },
-            {
-              id: 'trends' as const,
-              label: '07. Trending Niches',
-              icon: TrendingUp,
-              activeText: 'text-emerald-700 dark:text-emerald-300',
-              bar: 'bg-emerald-600 dark:bg-emerald-400',
-            },
+            { id: 'metadata' as const, label: '01. AI Metadata & CSV', icon: Wand2 },
+            { id: 'prompt' as const, label: '02. Image to Prompt', icon: Sparkles },
+            { id: 'seo' as const, label: '03. Offline SEO', icon: FileImage },
+            { id: 'tracker' as const, label: '04. Adobe Tracker', icon: BarChart3 },
+            { id: 'motion' as const, label: '05. 4K Motion Studio', icon: Film },
+            { id: 'upscale' as const, label: '06. AI Upscale', icon: Maximize2 },
+            { id: 'trends' as const, label: '07. Trending Niches', icon: TrendingUp },
           ].map((t) => {
             const Icon = t.icon;
             const active = activeTab === t.id;
@@ -1755,18 +1718,23 @@ export default function App() {
                 key={t.id}
                 type="button"
                 onClick={() => setActiveTab(t.id)}
-                className={`relative inline-flex items-center gap-1.5 px-2.5 xl:px-3.5 py-2.5 text-[12px] xl:text-[12.5px] whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                className={`relative inline-flex items-center gap-2 px-3 xl:px-4 py-3 text-[12px] xl:text-[12.5px] whitespace-nowrap shrink-0 transition-all cursor-pointer rounded-t-xl ${
                   active
-                    ? `${t.activeText} font-semibold`
-                    : 'text-ink-muted hover:text-ink font-medium'
+                    ? 'text-ink font-semibold bg-gradient-to-b from-cyan-500/12 via-indigo-500/10 to-violet-500/14'
+                    : 'text-ink-muted hover:text-ink font-medium hover:bg-surface-subtle/40'
                 }`}
               >
-                <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+                <Icon
+                  className={`w-3.5 h-3.5 ${
+                    active ? 'text-cyan-600 dark:text-cyan-300' : 'opacity-75'
+                  }`}
+                  aria-hidden="true"
+                />
                 {t.label}
                 {active && (
                   <span
                     aria-hidden="true"
-                    className={`absolute inset-x-2 bottom-0 h-[2.5px] rounded-full ${t.bar}`}
+                    className="absolute inset-x-1.5 bottom-0 h-[2.5px] rounded-full bg-gradient-to-r from-cyan-400 via-indigo-400 to-fuchsia-400 shadow-[0_0_12px_rgba(56,189,248,0.65)]"
                   />
                 )}
               </button>
@@ -1778,43 +1746,48 @@ export default function App() {
       {activeTab === 'metadata' && (
         <div className="flex-1 flex flex-col lg:flex-row min-w-0">
           <main className="flex-1 min-w-0 px-4 sm:px-6 py-5 pb-24 lg:pb-8 flex flex-col gap-5">
-            {/* AI Controls Panel */}
-            <section className="surface-card rounded-xl p-4 sm:p-5 space-y-3.5">
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
-                <div>
-                  <label className="block text-[11px] font-medium text-ink-muted mb-1.5">
+            {/* Cosmic Glass AI Controls Panel */}
+            <section className="surface-card rounded-2xl p-4 sm:p-5 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-12 gap-4 items-end">
+                <div className="xl:col-span-3">
+                  <label className="block text-[11.5px] font-medium text-ink-secondary mb-2">
                     Asset Mode
                   </label>
-                  <div className="grid grid-cols-3 gap-1 p-0.5 rounded-lg bg-surface-subtle border border-line">
+                  <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-canvas-deep/55 dark:bg-[#0d1226]/75 border border-line">
                     {(
                       [
-                        { id: 'photo', label: 'Photo / AI' },
-                        { id: 'vector', label: 'Vector' },
-                        { id: 'video', label: 'Video' },
+                        { id: 'photo', label: 'Photo / AI', icon: ImageIcon },
+                        { id: 'vector', label: 'Vector', icon: PenTool },
+                        { id: 'video', label: 'Video', icon: Video },
                       ] as const
-                    ).map((m) => (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => setAssetMode(m.id)}
-                        className={`rounded-md py-1.5 text-[11px] font-semibold transition-colors cursor-pointer ${
-                          assetMode === m.id
-                            ? 'bg-surface text-ink border border-line'
-                            : 'text-ink-muted hover:text-ink border border-transparent'
-                        }`}
-                      >
-                        {m.label}
-                      </button>
-                    ))}
+                    ).map((m) => {
+                      const MIcon = m.icon;
+                      const isActive = assetMode === m.id;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => setAssetMode(m.id)}
+                          className={`flex flex-col items-center justify-center gap-0.5 rounded-lg py-1.5 px-1 text-[10.5px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                            isActive
+                              ? 'bg-gradient-to-br from-sky-400/90 via-indigo-500/90 to-violet-600/90 text-white shadow-[0_4px_14px_rgba(99,102,241,0.4)] border border-cyan-300/50'
+                              : 'text-ink-muted hover:text-ink border border-transparent'
+                          }`}
+                        >
+                          <MIcon className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>{m.label}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label htmlFor="ai-max-title" className="text-[11px] font-medium text-ink-muted">
+                <div className="xl:col-span-3 pb-1.5">
+                  <div className="flex items-center justify-between mb-2.5">
+                    <label htmlFor="ai-max-title" className="text-[11.5px] font-medium text-ink-secondary">
                       Max Title Length
                     </label>
-                    <span className="text-[11px] font-mono tabular-nums font-semibold text-accent-text">
+                    <span className="text-[12px] font-mono tabular-nums font-bold text-ink">
                       {maxTitleLength} chars
                     </span>
                   </div>
@@ -1826,16 +1799,16 @@ export default function App() {
                     step={5}
                     value={maxTitleLength}
                     onChange={(e) => setMaxTitleLength(Number(e.target.value))}
-                    className="w-full cursor-pointer mt-2"
+                    className="cosmic-slider w-full cursor-pointer"
                   />
                 </div>
 
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label htmlFor="ai-kw-count" className="text-[11px] font-medium text-ink-muted">
+                <div className="xl:col-span-3 pb-1.5">
+                  <div className="flex items-center justify-between mb-2.5">
+                    <label htmlFor="ai-kw-count" className="text-[11.5px] font-medium text-ink-secondary">
                       Keywords Count
                     </label>
-                    <span className="text-[11px] font-mono tabular-nums font-semibold text-accent-text">
+                    <span className="text-[12px] font-mono tabular-nums font-bold text-ink">
                       {keywordCount} tags
                     </span>
                   </div>
@@ -1847,18 +1820,18 @@ export default function App() {
                     step={1}
                     value={keywordCount}
                     onChange={(e) => setKeywordCount(Number(e.target.value))}
-                    className="w-full cursor-pointer mt-2"
+                    className="cosmic-slider w-full cursor-pointer"
                   />
                 </div>
 
-                <div className="flex items-end gap-2">
+                <div className="xl:col-span-3 flex items-end gap-2">
                   <button
                     type="button"
                     disabled={isAiRunning || pendingAiCount === 0}
                     onClick={() => void handleGenerateAllAi()}
-                    className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 disabled:opacity-40 text-white text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors"
+                    className="cosmic-cta flex-1 inline-flex items-center justify-center gap-1.5 h-[42px] px-4 rounded-xl disabled:opacity-45 text-white text-xs sm:text-[13px] font-semibold cursor-pointer whitespace-nowrap transition-all"
                   >
-                    <Wand2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    <Wand2 className="w-4 h-4 shrink-0" aria-hidden="true" />
                     {isAiRunning
                       ? 'তৈরি হচ্ছে...'
                       : `Generate All AI (${pendingAiCount})`}
@@ -1870,7 +1843,7 @@ export default function App() {
                         aiAbortRef.current = true;
                         aiAbortControllerRef.current?.abort();
                       }}
-                      className="inline-flex items-center gap-1 py-2 px-3 rounded-lg bg-rose-600 text-white text-xs font-semibold cursor-pointer"
+                      className="inline-flex items-center gap-1 h-[42px] px-3 rounded-xl bg-rose-600 text-white text-xs font-semibold cursor-pointer"
                     >
                       <Square className="w-3.5 h-3.5" aria-hidden="true" />
                       Stop
@@ -1880,40 +1853,67 @@ export default function App() {
                     <button
                       type="button"
                       onClick={handleClearAll}
-                      className="inline-flex items-center gap-1.5 py-2 px-3 rounded-lg border border-rose-500/35 bg-rose-500/10 hover:bg-rose-600 hover:text-white text-rose-700 dark:text-rose-300 text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap"
+                      title="সব ক্লিয়ার"
+                      className="inline-flex items-center gap-1.5 h-[42px] px-3 rounded-xl border border-rose-500/35 bg-rose-500/10 hover:bg-rose-600 hover:text-white text-rose-700 dark:text-rose-300 text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap"
                     >
                       <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                      সব ক্লিয়ার
+                      <span className="hidden 2xl:inline">সব ক্লিয়ার</span>
                     </button>
                   )}
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-3 border-t border-line">
-                <input
-                  type="text"
-                  value={styleHint}
-                  onChange={(e) => setStyleHint(e.target.value)}
-                  placeholder="Optional style hint (যেমন: minimalist flat vector, isolated on white)..."
-                  className="w-full rounded-lg border border-line bg-surface-subtle px-3 py-2 text-xs text-ink placeholder:text-ink-muted focus:border-accent focus:outline-none"
-                />
-                <div className="flex items-center gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                <div className="relative">
                   <input
                     type="text"
-                    value={bannedKeywords}
-                    onChange={(e) => setBannedKeywords(e.target.value)}
-                    placeholder="Banned words (comma separated: nike, apple, free)..."
-                    className="flex-1 rounded-lg border border-line bg-surface-subtle px-3 py-2 text-xs text-ink placeholder:text-ink-muted focus:border-accent focus:outline-none"
+                    value={styleHint}
+                    onChange={(e) => setStyleHint(e.target.value)}
+                    placeholder="Optional style hint (যেমন: minimalist flat vector, isolated on white)..."
+                    className="w-full rounded-xl border border-line bg-canvas-deep/45 dark:bg-[#0d1226]/70 pl-3.5 pr-9 py-2.5 text-xs text-ink placeholder:text-ink-muted/80 focus:border-cyan-400/60 focus:outline-none transition-colors"
                   />
-                  <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-ink-muted whitespace-nowrap cursor-pointer">
+                  <Wand2
+                    className="w-3.5 h-3.5 text-ink-muted absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                </div>
+                <div className="flex items-center gap-3">
+                  <div className="relative flex-1 min-w-0">
                     <input
-                      type="checkbox"
-                      checked={autoGenerateOnDrop}
-                      onChange={(e) => setAutoGenerateOnDrop(e.target.checked)}
-                      className="w-3.5 h-3.5"
+                      type="text"
+                      value={bannedKeywords}
+                      onChange={(e) => setBannedKeywords(e.target.value)}
+                      placeholder="Banned words (comma separated: nike, apple, free)..."
+                      className="w-full rounded-xl border border-line bg-canvas-deep/45 dark:bg-[#0d1226]/70 pl-3.5 pr-9 py-2.5 text-xs text-ink placeholder:text-ink-muted/80 focus:border-cyan-400/60 focus:outline-none transition-colors"
                     />
+                    <Filter
+                      className="w-3.5 h-3.5 text-ink-muted absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                      aria-hidden="true"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={autoGenerateOnDrop}
+                    onClick={() => setAutoGenerateOnDrop(!autoGenerateOnDrop)}
+                    className="inline-flex items-center gap-2 text-[11.5px] font-medium text-ink-secondary whitespace-nowrap cursor-pointer shrink-0"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`relative inline-flex h-5 w-10 rounded-full transition-all ${
+                        autoGenerateOnDrop
+                          ? 'bg-gradient-to-r from-cyan-400 via-indigo-500 to-fuchsia-500 shadow-[0_0_12px_rgba(99,102,241,0.5)]'
+                          : 'bg-slate-400/35 dark:bg-slate-700/80'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 rounded-full bg-white shadow-sm transform transition-transform mt-0.5 ${
+                          autoGenerateOnDrop ? 'translate-x-5' : 'translate-x-0.5'
+                        }`}
+                      />
+                    </span>
                     Auto-AI
-                  </label>
+                  </button>
                 </div>
               </div>
 
@@ -2170,6 +2170,7 @@ export default function App() {
       {activeTab === 'trends' && (
         <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
           <TrendingNichesTab
+            userId={authUser.uid}
             userApiKey={userApiKey}
             onQuotaUpdate={handleQuotaUpdate}
             onQuotaExceeded={handleQuotaExceeded}
