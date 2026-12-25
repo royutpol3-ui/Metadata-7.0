@@ -15,9 +15,11 @@ import {
   DEFAULT_PAYMENT_SETTINGS,
   PRO_SIX_MONTH_PRICE_BDT,
   type PaymentSettings,
+  type SiteNotice,
 } from '../services/accountService';
 import { resolveVideoPriceBdt } from '../utils/paymentPricing';
 import { DAILY_FREE_LIMIT, MONTHLY_FREE_VIDEO_LIMIT } from '../services/firebase';
+import { LiveNoticeBar } from './LiveNoticeBar';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface LoginScreenProps {
@@ -27,6 +29,7 @@ interface LoginScreenProps {
   theme: ThemeMode;
   onToggleTheme: () => void;
   paymentSettings?: PaymentSettings;
+  siteNotice?: SiteNotice;
 }
 
 function BrandKnotMark({ size = 36 }: { size?: number }) {
@@ -129,6 +132,7 @@ export function LoginScreen({
   theme,
   onToggleTheme,
   paymentSettings = DEFAULT_PAYMENT_SETTINGS,
+  siteNotice,
 }: LoginScreenProps) {
   const priceBdt = Number(paymentSettings.priceBdt) || 99;
   const durationDays = Number(paymentSettings.durationDays) || 30;
@@ -136,6 +140,7 @@ export function LoginScreen({
 
   return (
     <div className="cosmic-shell min-h-screen w-full text-ink relative overflow-x-clip flex flex-col">
+      {siteNotice && <LiveNoticeBar notice={siteNotice} isAdmin={false} />}
       {/* Subtle architectural grid veil for depth */}
       <div
         aria-hidden="true"

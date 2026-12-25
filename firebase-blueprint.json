@@ -248,6 +248,42 @@
         "updatedAt"
       ]
     },
+    "SiteNotice": {
+      "title": "SiteNotice",
+      "description": "Public top live announcement/offer notice editable only by the owner admin.",
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500,
+          "description": "Announcement or discount offer message displayed in the top bar."
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Controls whether the live notice banner is visible to visitors and users."
+        },
+        "badgeLabel": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40,
+          "description": "Short label badge shown beside the notice text (e.g. বিশেষ অফার)."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Admin UID who last updated the notice."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last notice update."
+        }
+      },
+      "required": ["text", "enabled", "badgeLabel", "updatedByUid", "updatedAt"]
+    },
     "AdobeTrackerEntry": {
       "title": "AdobeTrackerEntry",
       "description": "Contributor's Adobe Stock batch upload, approval, rejection, download, and earnings record.",
@@ -345,7 +381,7 @@
     },
     "/settings/{settingId}": {
       "schema": { "$ref": "PaymentSettings" },
-      "description": "Global payment configuration document at /settings/payment."
+      "description": "Global configuration documents at /settings/payment (signed-in read, admin write) and /settings/notice (public non-PII live announcement, admin write)."
     }
   }
 }

@@ -37,6 +37,7 @@ import { BulkEditDrawer } from './components/BulkEditDrawer';
 import { CsvPreviewModal } from './components/CsvPreviewModal';
 import { Header } from './components/Header';
 import { InspectMetadataModal } from './components/InspectMetadataModal';
+import { LiveNoticeBar } from './components/LiveNoticeBar';
 import { LoginScreen } from './components/LoginScreen';
 import { MotionStudioTab } from './components/MotionStudioTab';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -55,6 +56,7 @@ import { useTheme } from './hooks/useTheme';
 import { mapCategoryBetweenPlatforms, PLATFORM_PRESETS } from './data/presets';
 import {
   DEFAULT_PAYMENT_SETTINGS,
+  DEFAULT_SITE_NOTICE,
   ensureUserProfile,
   fetchPaymentSettings,
   fetchUserProfile,
@@ -68,6 +70,8 @@ import {
   PaymentSettings,
   recordLocalVideoUsage,
   redeemPassKeyForUser,
+  SiteNotice,
+  subscribeSiteNotice,
   UserProfile,
 } from './services/accountService';
 import { buildWhatsAppHelpUrl } from './utils/paymentPricing';
@@ -172,6 +176,7 @@ export default function App() {
   const [paymentSettings, setPaymentSettings] = useState<PaymentSettings>(
     DEFAULT_PAYMENT_SETTINGS
   );
+  const [siteNotice, setSiteNotice] = useState<SiteNotice>(DEFAULT_SITE_NOTICE);
   const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
   const [proModalOpen, setProModalOpen] = useState(false);
   const [proInitialPlan, setProInitialPlan] = useState<'1m' | '6m' | 'video'>('1m');
@@ -249,6 +254,12 @@ export default function App() {
     void checkAiServerStatus().then((s) => {
       if (s) setAiConfigured(s.aiConfigured);
     });
+  }, []);
+
+  // Subscribe to real-time live top notice bar from Firestore
+  useEffect(() => {
+    const unsub = subscribeSiteNotice(setSiteNotice);
+    return () => unsub();
   }, []);
 
   // Auth listener, redirect fallback result & profile hydration
@@ -1590,6 +1601,7 @@ export default function App() {
         theme={theme}
         onToggleTheme={toggleTheme}
         paymentSettings={paymentSettings}
+        siteNotice={siteNotice}
       />
     );
   }
@@ -1617,6 +1629,16 @@ export default function App() {
 
   return (
     <div className="cosmic-shell min-h-screen flex flex-col text-ink">
+      <LiveNoticeBar
+        notice={siteNotice}
+        isAdmin={isAdmin}
+        adminUid={authUser.uid}
+        onOpenOffer={() => {
+          setProInitialPlan('1m');
+          setProModalOpen(true);
+        }}
+        onToast={showToast}
+      />
       <Header
         itemCount={items.length}
         userEmail={authUser.email || ''}

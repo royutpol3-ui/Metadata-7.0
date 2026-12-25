@@ -128,6 +128,20 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidSiteNotice(data) {
+      return data.keys().hasAll([
+          'text', 'enabled', 'badgeLabel', 'updatedByUid', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'text', 'enabled', 'badgeLabel', 'updatedByUid', 'updatedAt'
+        ])
+        && data.text is string && data.text.size() <= 500
+        && data.enabled is bool
+        && data.badgeLabel is string && data.badgeLabel.size() <= 40
+        && isValidId(data.updatedByUid)
+        && data.updatedAt is timestamp;
+    }
+
     function isValidProExpiryForKey(proExpiresAt, keyDurationDays) {
       return keyDurationDays is int
         && keyDurationDays >= 1
@@ -394,16 +408,25 @@ service cloud.firestore {
       allow delete: if isValidPassKeyCode(code) && isAdmin();
     }
 
-    // Public payment instructions (read by signed-in users, write by admin only)
+    // Global settings: payment (signed-in read, admin write) and notice (public non-PII read, admin write)
     match /settings/{settingId} {
-      allow get: if isValidId(settingId) && settingId == 'payment' && isSignedIn();
+      allow get: if isValidId(settingId) && (
+        (settingId == 'payment' && isSignedIn())
+        || settingId == 'notice'
+      );
       allow list: if false;
 
       allow create, update: if isValidId(settingId)
-        && settingId == 'payment'
         && isAdmin()
-        && isValidPaymentSettings(incoming())
-        && incoming().updatedAt == request.time;
+        && (
+          (settingId == 'payment'
+            && isValidPaymentSettings(incoming())
+            && incoming().updatedAt == request.time)
+          || (settingId == 'notice'
+            && isValidSiteNotice(incoming())
+            && incoming().updatedByUid == request.auth.uid
+            && incoming().updatedAt == request.time)
+        );
 
       allow delete: if false;
     }

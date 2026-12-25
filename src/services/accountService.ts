@@ -6,6 +6,7 @@ import {
   getDocs,
   increment,
   limit,
+  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
@@ -104,6 +105,20 @@ export const DEFAULT_PAYMENT_SETTINGS: PaymentSettings = {
   videoDurationDays: PRO_VIDEO_DEFAULT_DAYS,
   contactNote: 'পেমেন্টের পর TrxID সহ অ্যাডমিনকে মেসেজ দিন এবং প্রো / ভিডিও প্রো পাস-কি সংগ্রহ করুন।',
   whatsappNumber: '',
+};
+
+export interface SiteNotice {
+  text: string;
+  enabled: boolean;
+  badgeLabel: string;
+  updatedByUid?: string;
+  updatedAt?: Timestamp | null;
+}
+
+export const DEFAULT_SITE_NOTICE: SiteNotice = {
+  text: 'বিশেষ অফার! মেটাডাটা এবং ভিডিও একসাথে নিলে ২৫০ টাকায় পাচ্ছেন — ৪০% ছাড়!',
+  enabled: true,
+  badgeLabel: 'বিশেষ অফার',
 };
 
 export function getTodayDhaka(): string {
@@ -323,6 +338,54 @@ export async function savePaymentSettings(settings: Omit<PaymentSettings, 'updat
       videoDurationDays: clampDurationDays(settings.videoDurationDays, PRO_VIDEO_DEFAULT_DAYS),
       contactNote: settings.contactNote.trim().slice(0, 300),
       whatsappNumber: (settings.whatsappNumber ?? '').trim().slice(0, 40),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeSiteNotice(
+  onUpdate: (notice: SiteNotice) => void
+): () => void {
+  const ref = doc(db, 'settings', 'notice');
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate(DEFAULT_SITE_NOTICE);
+        return;
+      }
+      const data = snap.data() as Partial<SiteNotice>;
+      onUpdate({
+        text: typeof data.text === 'string' ? data.text.slice(0, 500) : '',
+        enabled: typeof data.enabled === 'boolean' ? data.enabled : false,
+        badgeLabel:
+          typeof data.badgeLabel === 'string'
+            ? data.badgeLabel.slice(0, 40)
+            : DEFAULT_SITE_NOTICE.badgeLabel,
+        updatedByUid: typeof data.updatedByUid === 'string' ? data.updatedByUid : undefined,
+        updatedAt: data.updatedAt ?? null,
+      });
+    },
+    (err) => {
+      console.warn('Site notice listener error:', err);
+      onUpdate(DEFAULT_SITE_NOTICE);
+    }
+  );
+}
+
+export async function saveSiteNotice(
+  notice: { text: string; enabled: boolean; badgeLabel: string },
+  adminUid: string
+): Promise<void> {
+  const path = 'settings/notice';
+  try {
+    await setDoc(doc(db, 'settings', 'notice'), {
+      text: notice.text.trim().slice(0, 500),
+      enabled: Boolean(notice.enabled),
+      badgeLabel: notice.badgeLabel.trim().slice(0, 40) || DEFAULT_SITE_NOTICE.badgeLabel,
+      updatedByUid: adminUid,
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
