@@ -238,25 +238,27 @@ async function resolveSupportedH264Config(
     new Set([primaryCodec, 'avc1.640034', 'avc1.640033', 'avc1.64002a', 'avc1.4d0033', 'avc1.420033', 'avc1.42002a'])
   );
 
-  for (const bitrateMode of ['constant', 'variable'] as const) {
-    for (const codec of codecCandidates) {
-      const cfg: VideoEncoderConfig = {
-        codec,
-        width,
-        height,
-        bitrate,
-        framerate: fps,
-        bitrateMode,
-        latencyMode: 'quality',
-        hardwareAcceleration: 'no-preference',
-      };
-      try {
-        const support = await VideoEncoder.isConfigSupported(cfg);
-        if (support.supported) {
-          return support.config ?? cfg;
+  for (const hardwareAcceleration of ['prefer-hardware', 'no-preference'] as const) {
+    for (const bitrateMode of ['variable', 'constant'] as const) {
+      for (const codec of codecCandidates) {
+        const cfg: VideoEncoderConfig = {
+          codec,
+          width,
+          height,
+          bitrate,
+          framerate: fps,
+          bitrateMode,
+          latencyMode: hardwareAcceleration === 'prefer-hardware' ? 'realtime' : 'quality',
+          hardwareAcceleration,
+        };
+        try {
+          const support = await VideoEncoder.isConfigSupported(cfg);
+          if (support.supported) {
+            return support.config ?? cfg;
+          }
+        } catch {
+          // try next codec candidate
         }
-      } catch {
-        // try next codec candidate
       }
     }
   }
@@ -276,7 +278,9 @@ async function exportWithWebCodecsMp4(opts: ExportVideoOptions): Promise<ExportV
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
-  const ctx = canvas.getContext('2d', { alpha: false });
+  const ctx =
+    canvas.getContext('2d', { alpha: false, desynchronized: true }) ??
+    canvas.getContext('2d', { alpha: false });
   if (!ctx) throw new Error('Canvas তৈরি করা যায়নি।');
 
   const target = new ArrayBufferTarget();
@@ -305,6 +309,8 @@ async function exportWithWebCodecsMp4(opts: ExportVideoOptions): Promise<ExportV
   const frameDurationUs = Math.round(1_000_000 / fps);
   const keyFrameInterval = fps * 2;
 
+  let lastYieldMs = performance.now();
+
   try {
     for (let i = 0; i < totalFrames; i++) {
       if (opts.signal?.aborted) {
@@ -332,15 +338,17 @@ async function exportWithWebCodecsMp4(opts: ExportVideoOptions): Promise<ExportV
       encoder.encode(frame, { keyFrame: i % keyFrameInterval === 0 });
       frame.close();
 
-      // Backpressure guard keeps RAM flat even for 4K 15s 60fps renders
-      while (encoder.encodeQueueSize > 6) {
+      // Deeper queue backpressure keeps GPU/CPU H.264 encoder saturated with low RAM usage
+      while (encoder.encodeQueueSize > 14) {
         if (opts.signal?.aborted) {
           throw new DOMException('Export aborted', 'AbortError');
         }
-        await new Promise((r) => setTimeout(r, 10));
+        await new Promise((r) => setTimeout(r, 4));
       }
 
-      if (i % 2 === 0 || i === totalFrames - 1) {
+      const now = performance.now();
+      if (now - lastYieldMs >= 32 || i === totalFrames - 1) {
+        lastYieldMs = now;
         opts.onProgress?.(
           (i + 1) / totalFrames,
           `ফ্রেম ${i + 1}/${totalFrames} · H.264 MP4 (${Math.round(bitrate / 1_000_000)} Mbps)`

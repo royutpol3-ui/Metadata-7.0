@@ -341,21 +341,21 @@ export const RESOLUTION_MAP: Record<
     width: 3840,
     height: 2160,
     label: '4K UHD (3840×2160)',
-    bitrate: 50_000_000,
+    bitrate: 33_000_000,
     h264Codec: 'avc1.640033',
   },
   '1080p': {
     width: 1920,
     height: 1080,
     label: 'Full HD (1920×1080)',
-    bitrate: 25_000_000,
+    bitrate: 20_000_000,
     h264Codec: 'avc1.64002a',
   },
   '720p': {
     width: 1280,
     height: 720,
     label: 'HD (1280×720)',
-    bitrate: 12_000_000,
+    bitrate: 10_000_000,
     h264Codec: 'avc1.640020',
   },
 };
@@ -365,22 +365,22 @@ export const QUALITY_PRESET_MAP: Record<
   { label: string; shortLabel: string; bitrates: Record<MotionResolution, number>; desc: string }
 > = {
   standard: {
-    label: 'Standard (25 Mbps 4K)',
-    shortLabel: '25 Mbps',
-    bitrates: { '4k': 25_000_000, '1080p': 14_000_000, '720p': 7_000_000 },
-    desc: 'দ্রুত এক্সপোর্ট ও মাঝারি ফাইল সাইজ',
+    label: 'Standard (29.5 Mbps 4K · ~28 MB)',
+    shortLabel: '29.5 Mbps',
+    bitrates: { '4k': 29_500_000, '1080p': 14_000_000, '720p': 7_000_000 },
+    desc: 'দ্রুত ও লাইট এক্সপোর্ট (২৮–৩৫ MB)',
   },
   stock_pro: {
-    label: 'Adobe Stock Pro (50 Mbps 4K)',
-    shortLabel: '50 Mbps PRO',
-    bitrates: { '4k': 50_000_000, '1080p': 25_000_000, '720p': 12_000_000 },
-    desc: 'স্টক সাইটে আপলোডের জন্য সেরা কোয়ালিটি',
+    label: 'Adobe Stock Pro (33 Mbps 4K · ~31.5 MB)',
+    shortLabel: '33 Mbps PRO',
+    bitrates: { '4k': 33_000_000, '1080p': 20_000_000, '720p': 10_000_000 },
+    desc: 'স্টক সাইটে আপলোডের জন্য সেরা কোয়ালিটি (২৮–৩৫ MB)',
   },
   cinema_master: {
-    label: 'Cinema Master (80 Mbps 4K)',
-    shortLabel: '80 Mbps MAX',
-    bitrates: { '4k': 80_000_000, '1080p': 38_000_000, '720p': 18_000_000 },
-    desc: 'সর্বোচ্চ ডিটেইল ও বড় মাস্টার ফাইল',
+    label: 'Cinema Master (36 Mbps 4K · ~34.3 MB)',
+    shortLabel: '36 Mbps MAX',
+    bitrates: { '4k': 36_000_000, '1080p': 25_000_000, '720p': 14_000_000 },
+    desc: 'সর্বোচ্চ ডিটেইল ও ব্যালেন্সড ফাইল সাইজ (২৮–৩৫ MB)',
   },
 };
 
@@ -771,7 +771,7 @@ function getGrainTileCanvas(seed = 90210): HTMLCanvasElement | null {
   const bucket = Math.abs(Math.floor(seed)) % 8;
   const existing = cachedGrainTiles.get(bucket);
   if (existing) return existing;
-  const size = 256;
+  const size = 512;
   const c = document.createElement('canvas');
   c.width = size;
   c.height = size;
@@ -1289,60 +1289,48 @@ function renderTunnelArchetype(
     const rot = phase * 0.5 * spinDir + p * twistAmount * spinDir;
     const alpha = clamp(Math.sin(p * Math.PI) * 0.92 * glowBoost, 0, 1);
     const color = i % 3 === 0 ? primary : i % 3 === 1 ? secondary : tertiary;
-    ctx.strokeStyle = hexToRgba(color, alpha);
-    ctx.lineWidth = Math.max(1.4, (2 + depth * 13) * scale);
-    ctx.shadowColor = color;
-    ctx.shadowBlur = (8 + depth * 26) * scale * glowBoost;
-
-    if (portalMode === 1) {
-      const segs = 2 + (sides % 4);
-      const arcSpan = (TWO_PI / segs) * 0.66;
-      for (let s = 0; s < segs; s++) {
-        const a0 = rot + (s * TWO_PI) / segs;
-        ctx.beginPath();
-        ctx.arc(cx, cy, radius, a0, a0 + arcSpan);
-        ctx.stroke();
-        // Crisp platinum specular filament along the portal edge
-        if (depth > 0.2) {
-          ctx.save();
-          ctx.shadowBlur = 0;
-          ctx.strokeStyle = hexToRgba('#ffffff', alpha * 0.42);
-          ctx.lineWidth = Math.max(0.8, (0.9 + depth * 2.2) * scale);
+    const baseW = Math.max(1.4, (2 + depth * 13) * scale);
+    const glowW = baseW * 2.55;
+    const strokeRing = (lw: number, strokeCol: string, isInner = false) => {
+      ctx.lineWidth = lw;
+      ctx.strokeStyle = strokeCol;
+      if (portalMode === 1) {
+        const segs = 2 + (sides % 4);
+        const arcSpan = (TWO_PI / segs) * 0.66;
+        for (let s = 0; s < segs; s++) {
+          const a0 = rot + (s * TWO_PI) / segs;
           ctx.beginPath();
           ctx.arc(cx, cy, radius, a0, a0 + arcSpan);
           ctx.stroke();
-          ctx.restore();
         }
-      }
-    } else if (portalMode === 2) {
-      const squish = 0.68 + ((scene.seed % 26) / 100);
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate(rot);
-      ctx.beginPath();
-      ctx.ellipse(0, 0, radius, radius * squish, 0, 0, TWO_PI);
-      ctx.stroke();
-      ctx.shadowBlur = 0;
-      ctx.strokeStyle = hexToRgba('#ffffff', alpha * 0.36);
-      ctx.lineWidth = Math.max(0.8, (0.8 + depth * 2) * scale);
-      ctx.stroke();
-      ctx.restore();
-    } else if (portalMode === 3) {
-      drawPolygonPath(ctx, cx, cy, radius, sides, rot);
-      ctx.stroke();
-      ctx.lineWidth = Math.max(1, (1 + depth * 5) * scale);
-      drawPolygonPath(ctx, cx, cy, radius * 0.82, sides, -rot + Math.PI / sides);
-      ctx.stroke();
-    } else {
-      drawPolygonPath(ctx, cx, cy, radius, sides, rot);
-      ctx.stroke();
-      if (depth > 0.22) {
-        ctx.shadowBlur = 0;
-        ctx.strokeStyle = hexToRgba('#ffffff', alpha * 0.34);
-        ctx.lineWidth = Math.max(0.8, (0.9 + depth * 1.9) * scale);
-        drawPolygonPath(ctx, cx, cy, radius * 0.992, sides, rot);
+      } else if (portalMode === 2) {
+        const squish = 0.68 + ((scene.seed % 26) / 100);
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(rot);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, radius, radius * squish, 0, 0, TWO_PI);
+        ctx.stroke();
+        ctx.restore();
+      } else if (portalMode === 3) {
+        drawPolygonPath(ctx, cx, cy, radius, sides, rot);
+        ctx.stroke();
+        if (!isInner) {
+          ctx.lineWidth = Math.max(1, (1 + depth * 5) * scale);
+          drawPolygonPath(ctx, cx, cy, radius * 0.82, sides, -rot + Math.PI / sides);
+          ctx.stroke();
+        }
+      } else {
+        drawPolygonPath(ctx, cx, cy, isInner ? radius * 0.992 : radius, sides, rot);
         ctx.stroke();
       }
+    };
+
+    // Fast dual-pass luminous glow (zero expensive 4K Gaussian shadowBlur!)
+    strokeRing(glowW, hexToRgba(color, alpha * 0.22));
+    strokeRing(baseW, hexToRgba(color, alpha));
+    if (depth > 0.2 && portalMode !== 3) {
+      strokeRing(Math.max(0.8, (0.9 + depth * 2.0) * scale), hexToRgba('#ffffff', alpha * 0.36), true);
     }
   }
 
@@ -1510,11 +1498,9 @@ function renderMandalaArchetype(
 
     ctx.save();
     ctx.rotate((phase * dir) / (l % 2 === 0 ? 2 : 1));
-    ctx.strokeStyle = hexToRgba(col, clamp(0.74 * glowBoost, 0, 0.96));
-    ctx.fillStyle = hexToRgba(col, clamp(0.09 * glowBoost, 0, 0.25));
+    ctx.strokeStyle = hexToRgba(col, clamp(0.76 * glowBoost, 0, 0.96));
+    ctx.fillStyle = hexToRgba(col, clamp(0.11 * glowBoost, 0, 0.28));
     ctx.lineWidth = Math.max(1.2, (3.2 - frac * 1.1) * scale);
-    ctx.shadowColor = col;
-    ctx.shadowBlur = 14 * scale * glowBoost;
 
     for (let i = 0; i < pCount; i++) {
       ctx.save();
@@ -1589,14 +1575,11 @@ function renderDnaArchetype(
   ctx.rotate(tilt);
   ctx.globalCompositeOperation = 'screen';
 
-  // Smooth curving glowing backbone ribbons
+  // Smooth curving glowing backbone ribbons (fast double-pass glow without Gaussian blur stall)
   for (let strand = 0; strand < 2; strand++) {
-    ctx.strokeStyle = hexToRgba(strand === 0 ? primary : secondary, clamp(0.42 * glowBoost, 0, 0.8));
-    ctx.lineWidth = Math.max(2, 4.5 * scale);
-    ctx.shadowColor = strand === 0 ? primary : secondary;
-    ctx.shadowBlur = 16 * scale * glowBoost;
+    const col = strand === 0 ? primary : secondary;
     ctx.beginPath();
-    const steps = 96;
+    const steps = 64;
     for (let s = 0; s <= steps; s++) {
       const u = s / steps;
       const x = (u - 0.5) * spanLen;
@@ -1605,6 +1588,11 @@ function renderDnaArchetype(
       if (s === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     }
+    ctx.strokeStyle = hexToRgba(col, clamp(0.18 * glowBoost, 0, 0.42));
+    ctx.lineWidth = Math.max(6, 15 * scale);
+    ctx.stroke();
+    ctx.strokeStyle = hexToRgba(col, clamp(0.5 * glowBoost, 0, 0.88));
+    ctx.lineWidth = Math.max(2, 4.5 * scale);
     ctx.stroke();
   }
 
@@ -1795,19 +1783,19 @@ function renderAuroraArchetype(
       ctx.fill();
     }
 
-    // Luminous lower shimmer edge
-    ctx.strokeStyle = hexToRgba(colA, clamp(0.38 * glowBoost, 0, 0.72));
-    ctx.lineWidth = Math.max(2, 5 * scale);
-    ctx.shadowColor = colA;
-    ctx.shadowBlur = 22 * scale * glowBoost;
+    // Luminous lower shimmer edge (fast double-pass glow)
     ctx.beginPath();
     topPts.forEach((p, idx) => {
       const yy = p.y + bandH * 0.18;
       if (idx === 0) ctx.moveTo(p.x, yy);
       else ctx.lineTo(p.x, yy);
     });
+    ctx.strokeStyle = hexToRgba(colA, clamp(0.16 * glowBoost, 0, 0.36));
+    ctx.lineWidth = Math.max(8, 22 * scale);
     ctx.stroke();
-    ctx.shadowBlur = 0;
+    ctx.strokeStyle = hexToRgba(colA, clamp(0.44 * glowBoost, 0, 0.78));
+    ctx.lineWidth = Math.max(2, 5 * scale);
+    ctx.stroke();
   }
   ctx.restore();
 }
@@ -2002,11 +1990,12 @@ function renderGeometricArchetype(
     const litCol = scene.palette[scene.palette.length - 1] || '#ffffff';
     const alpha = clamp((0.14 + depth * 0.22 + rand() * 0.14) * glowBoost, 0, 0.68);
 
-    // Subtle soft ambient drop shadow for 3D floating elevation
-    ctx.save();
-    ctx.shadowColor = hexToRgba(scene.palette[0] || '#020617', 0.45);
-    ctx.shadowBlur = (16 + depth * 26) * scale;
-    ctx.shadowOffsetY = (6 + depth * 12) * scale;
+    // Fast offset silhouette drop shadow for 3D floating elevation (no 4K Gaussian blur stall)
+    if (depth > 0.35) {
+      ctx.fillStyle = hexToRgba(scene.palette[0] || '#020617', 0.24 * depth);
+      drawPolygonPath(ctx, cx, cy + (7 + depth * 11) * scale, r * 1.02, sides, rot);
+      ctx.fill();
+    }
 
     // 3D frosted crystal glass shading
     const fg = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
@@ -2018,7 +2007,6 @@ function renderGeometricArchetype(
     ctx.fillStyle = fg;
     drawPolygonPath(ctx, cx, cy, r, sides, rot);
     ctx.fill();
-    ctx.restore();
 
     // Dual inner crystal facet bevels for architectural luxury polish
     const a0 = rot;
@@ -3116,11 +3104,19 @@ export function renderMotionFrame(
         ctx.lineTo(width, height);
         ctx.lineTo(0, height);
         ctx.closePath();
-        ctx.save();
+        // Fast soft crest elevation shadow band for 3D silk separation
         if (scene.archetype === 'liquid_silk') {
-          ctx.shadowColor = hexToRgba(scene.palette[0] || '#020617', 0.48);
-          ctx.shadowBlur = 28 * scale;
-          ctx.shadowOffsetY = -8 * scale;
+          ctx.save();
+          ctx.beginPath();
+          pts.forEach((pt, i) => {
+            const sy = pt.y - 6 * scale;
+            if (i === 0) ctx.moveTo(pt.x, sy);
+            else ctx.lineTo(pt.x, sy);
+          });
+          ctx.strokeStyle = hexToRgba(scene.palette[0] || '#020617', 0.28);
+          ctx.lineWidth = Math.max(8, 22 * scale);
+          ctx.stroke();
+          ctx.restore();
         }
         const wg = ctx.createLinearGradient(0, baseY - amp, 0, Math.min(height, baseY + height * 0.44));
         const op = w.opacity * (referenceImage && visualMatch === 'exact' ? 0.32 : 1);
@@ -3129,7 +3125,6 @@ export function renderMotionFrame(
         wg.addColorStop(1, hexToRgba(scene.palette[0] || w.color, clamp(op * 0.78, 0, 0.94)));
         ctx.fillStyle = wg;
         ctx.fill();
-        ctx.restore();
 
         // Glossy metallic/satin silk crest specular highlights
         if (scene.archetype === 'liquid_silk') {
@@ -3191,24 +3186,25 @@ export function renderMotionFrame(
         pts.push({ x, y });
       }
       ctx.save();
-      if (r.glow) {
-        ctx.globalCompositeOperation = 'screen';
-        ctx.shadowColor = r.colorB;
-        ctx.shadowBlur = 28 * scale * glowBoost;
-      }
-      ctx.strokeStyle = rg;
-      ctx.lineWidth = Math.max(1.5, r.thickness * scale);
       ctx.lineCap = 'round';
       ctx.beginPath();
       pts.forEach((pt, i) => {
         if (i === 0) ctx.moveTo(pt.x, pt.y);
         else ctx.lineTo(pt.x, pt.y);
       });
+      if (r.glow) {
+        ctx.globalCompositeOperation = 'screen';
+        // Fast soft outer glow under-stroke instead of expensive 4K Gaussian blur
+        ctx.strokeStyle = hexToRgba(r.colorB, clamp(r.opacity * 0.24 * glowBoost, 0, 0.5));
+        ctx.lineWidth = Math.max(6, r.thickness * 3.1 * scale);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = rg;
+      ctx.lineWidth = Math.max(1.5, r.thickness * scale);
       ctx.stroke();
 
       // Thin crisp core specular filament for 3D silk sheen
       if (r.thickness >= 2.2) {
-        ctx.shadowBlur = 0;
         ctx.strokeStyle = hexToRgba('#ffffff', clamp(r.opacity * 0.36 * glowBoost, 0, 0.55));
         ctx.lineWidth = Math.max(0.8, r.thickness * 0.26 * scale);
         ctx.beginPath();

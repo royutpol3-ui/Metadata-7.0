@@ -62,11 +62,15 @@ test('enrichMotionSceneFromPrompt keeps prompt-specific archetypes distinct', ()
   assert.ok(dna.filmGrain >= 0.045);
 });
 
-test('estimateExportSizeMb scales properly with 4K stock pro bitrate', () => {
+test('estimateExportSizeMb keeps 8s 4K presets within 28-35 MB', () => {
+  const size8sStd = estimateExportSizeMb('4k', 8, 'standard');
   const size8sPro = estimateExportSizeMb('4k', 8, 'stock_pro');
-  assert.equal(QUALITY_PRESET_MAP.stock_pro.bitrates['4k'], 50_000_000);
-  assert.ok(size8sPro >= 45 && size8sPro <= 55);
-  assert.ok(estimateExportSizeMb('4k', 8, 'cinema_master') > size8sPro);
+  const size8sMax = estimateExportSizeMb('4k', 8, 'cinema_master');
+  assert.equal(QUALITY_PRESET_MAP.stock_pro.bitrates['4k'], 33_000_000);
+  assert.ok(size8sStd >= 28 && size8sStd <= 35, `standard=${size8sStd}`);
+  assert.ok(size8sPro >= 28 && size8sPro <= 35, `stock_pro=${size8sPro}`);
+  assert.ok(size8sMax >= 28 && size8sMax <= 35, `cinema_master=${size8sMax}`);
+  assert.ok(size8sMax > size8sPro && size8sPro > size8sStd);
 });
 
 test('RESOLUTION_MAP provides true 4K UHD dimensions and H.264 High Profile codec', () => {
