@@ -289,3 +289,25 @@ test('LUXURY_COMMERCIAL_PALETTES and avoidPaletteKeys/avoidLayoutVariants preven
   }
   assert.equal(identicalPairs, 0);
 });
+
+test('golden LED bokeh particle frame tunnel uses pure obsidian black base and low grain', async () => {
+  const { GOLD_LED_TUNNEL_PRESET } = await import('./motionEngine');
+  assert.equal(detectArchetypeFromText('golden glowing led frame bokeh stage lights'), 'tunnel');
+  assert.equal(GOLD_LED_TUNNEL_PRESET.scene.archetype, 'tunnel');
+  assert.equal(GOLD_LED_TUNNEL_PRESET.scene.palette[0], '#000000');
+
+  const enriched = enrichMotionSceneFromPrompt(
+    sanitizeMotionScene({
+      title: 'Golden LED Bokeh Particle Frame Tunnel',
+      description: 'Luxury awards stage rectangular glowing dot lights on dark backdrop',
+      archetype: 'tunnel',
+      palette: ['#181004', '#b45309', '#ffd966'],
+      filmGrain: 0.08,
+    }),
+    'golden glowing led frame tunnel'
+  );
+  assert.equal(enriched.palette[0], '#000000');
+  assert.ok(enriched.filmGrain <= 0.025);
+  assert.ok(enriched.vignetteOpacity >= 0.56);
+});
+

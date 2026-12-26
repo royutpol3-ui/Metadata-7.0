@@ -408,7 +408,7 @@ export function hashPromptSeed(text: string): number {
 }
 
 const EXPLICIT_ARCHETYPE_CUE_RE =
-  /\b(mandala|lotus|sacred|kaleido|ornament|ramadan|eid|islamic|arabesque|zen|chakra|dna|helix|gene|medical|bio|science|molecule|atom|virus|health|protein|pharma|tunnel|vortex|portal|wormhole|hyperspace|corridor|hexagon|warp|firework|celebrat|new year|diwali|spark fountain|festival|confetti|party|rain|matrix|code|storm|meteor|shower|drizzle|waterfall|petal|leaf|leaves|autumn|cherry|blossom|sakura|flower|rose|feather|botanical|spring|ocean|water|underwater|sea|bubble|caustic|aqua|coral|pool|marine|beach|aurora|northern light|polar|night sky|galaxy|nebula|cosmos|space|star|milky way|midnight|snow|winter|ice|frost|grid|synthwave|retrowave|vaporwave|cyber|neon|blockchain|network|circuit|ai|data|tech|hud|digital|mountain|valley|forest|pine|sunset|sunrise|golden hour|desert|dune|hill|nature|landscape|horizon|cloud|triangle|prism|crystal|shard|polygon|geometric|cube|glass|diamond|low poly|minimal|minimalist|silk|gold|golden|luxury|champagne|liquid|satin|ribbon|velvet|wave|marble|wedding|elegance|fire|flame|ember|smoke|fog|mist|glow|bokeh|light|heart|globe|earth|clock|music|sound|audio)\b/i;
+  /\b(mandala|lotus|sacred|kaleido|ornament|ramadan|eid|islamic|arabesque|zen|chakra|dna|helix|gene|medical|bio|science|molecule|atom|virus|health|protein|pharma|tunnel|vortex|portal|wormhole|hyperspace|corridor|hexagon|warp|led frame|bulb frame|stage lights?|particle frame|bokeh frame|dot frame|gala frame|firework|celebrat|new year|diwali|spark fountain|festival|confetti|party|rain|matrix|code|storm|meteor|shower|drizzle|waterfall|petal|leaf|leaves|autumn|cherry|blossom|sakura|flower|rose|feather|botanical|spring|ocean|water|underwater|sea|bubble|caustic|aqua|coral|pool|marine|beach|aurora|northern light|polar|night sky|galaxy|nebula|cosmos|space|star|milky way|midnight|snow|winter|ice|frost|grid|synthwave|retrowave|vaporwave|cyber|neon|blockchain|network|circuit|ai|data|tech|hud|digital|mountain|valley|forest|pine|sunset|sunrise|golden hour|desert|dune|hill|nature|landscape|horizon|cloud|triangle|prism|crystal|shard|polygon|geometric|cube|glass|diamond|low poly|minimal|minimalist|silk|gold|golden|luxury|champagne|liquid|satin|ribbon|velvet|wave|marble|wedding|elegance|fire|flame|ember|smoke|fog|mist|glow|bokeh|light|heart|globe|earth|clock|music|sound|audio)\b/i;
 
 export function hasExplicitPromptArchetype(text: string): boolean {
   const clean = text.trim();
@@ -424,7 +424,7 @@ export function detectArchetypeFromText(text: string, seed = 0): MotionArchetype
   if (/dna|helix|gene|medical|bio|science|molecule|atom|virus|health|protein|pharma/.test(p)) {
     return 'dna';
   }
-  if (/tunnel|vortex|portal|wormhole|hyperspace|corridor|zoom|hexagon|infinite|warp/.test(p)) {
+  if (/tunnel|vortex|portal|wormhole|hyperspace|corridor|zoom|hexagon|infinite|warp|led frame|bulb frame|stage light|dot tunnel|particle frame|bokeh frame|gala frame/.test(p)) {
     return 'tunnel';
   }
   if (/firework|burst|celebrat|new year|diwali|spark fountain|festival|confetti|party|\bfire\b|\bflame\b|ember/.test(p)) {
@@ -791,6 +791,145 @@ function getGrainTileCanvas(seed = 90210): HTMLCanvasElement | null {
   return c;
 }
 
+type OpticalSpriteKind = 'bulb' | 'bokeh_ring' | 'flare';
+const cachedOpticalSprites = new Map<string, HTMLCanvasElement>();
+const MAX_CACHED_SPRITES = 72;
+
+function mixHexToward(hex: string, targetHex: string, amount: number): string {
+  const expand = (raw: string) => {
+    const s = raw.replace('#', '');
+    return s.length === 3 ? s.split('').map((c) => c + c).join('') : s.padEnd(6, '0').slice(0, 6);
+  };
+  const cleanA = expand(hex);
+  const cleanB = expand(targetHex);
+  const t = clamp(amount, 0, 1);
+  const r = Math.round((parseInt(cleanA.slice(0, 2), 16) || 0) * (1 - t) + (parseInt(cleanB.slice(0, 2), 16) || 0) * t);
+  const g = Math.round((parseInt(cleanA.slice(2, 4), 16) || 0) * (1 - t) + (parseInt(cleanB.slice(2, 4), 16) || 0) * t);
+  const b = Math.round((parseInt(cleanA.slice(4, 6), 16) || 0) * (1 - t) + (parseInt(cleanB.slice(4, 6), 16) || 0) * t);
+  return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
+}
+
+/**
+ * Generates and caches high-resolution optical light sprites (LED glow bulb,
+ * f/1.4 hollow bokeh circle, subtle cross-diffraction micro-flare) so 4K frames
+ * render hundreds of cinema-grade additive lights smoothly and rapidly.
+ */
+function getOpticalSpriteCanvas(hexColor: string, kind: OpticalSpriteKind): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const norm = safeHex(hexColor, '#fbbf24').toLowerCase();
+  const key = `${kind}:${norm}`;
+  const hit = cachedOpticalSprites.get(key);
+  if (hit) return hit;
+
+  if (cachedOpticalSprites.size >= MAX_CACHED_SPRITES) {
+    const firstKey = cachedOpticalSprites.keys().next().value;
+    if (firstKey) cachedOpticalSprites.delete(firstKey);
+  }
+
+  const size = kind === 'bokeh_ring' ? 160 : 128;
+  const half = size * 0.5;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const g = c.getContext('2d');
+  if (!g) return null;
+
+  const hotCore = mixHexToward(norm, '#fffdf5', 0.86);
+  const warmMid = mixHexToward(norm, '#fff8db', 0.38);
+  const deepHalo = shiftHexColor(norm, -8, 0.08, -0.2);
+
+  if (kind === 'bulb') {
+    const grad = g.createRadialGradient(half, half, 0, half, half, half);
+    grad.addColorStop(0.0, 'rgba(255, 254, 248, 1)');
+    grad.addColorStop(0.075, hexToRgba(hotCore, 0.98));
+    grad.addColorStop(0.16, hexToRgba(warmMid, 0.86));
+    grad.addColorStop(0.28, hexToRgba(norm, 0.48));
+    grad.addColorStop(0.48, hexToRgba(deepHalo, 0.18));
+    grad.addColorStop(0.72, hexToRgba(deepHalo, 0.045));
+    grad.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, size, size);
+  } else if (kind === 'bokeh_ring') {
+    // Authentic f/1.4 optical bokeh disc: translucent warm fill + crisp bright outer lens edge
+    const disc = g.createRadialGradient(half, half, 0, half, half, half * 0.72);
+    disc.addColorStop(0.0, hexToRgba(norm, 0.08));
+    disc.addColorStop(0.58, hexToRgba(norm, 0.15));
+    disc.addColorStop(0.79, hexToRgba(warmMid, 0.34));
+    disc.addColorStop(0.87, hexToRgba(hotCore, 0.74));
+    disc.addColorStop(0.92, hexToRgba(norm, 0.24));
+    disc.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+    g.fillStyle = disc;
+    g.beginPath();
+    g.arc(half, half, half * 0.72, 0, TWO_PI);
+    g.fill();
+
+    // Soft ambient bloom wrapping the out-of-focus bokeh ring
+    const halo = g.createRadialGradient(half, half, half * 0.2, half, half, half);
+    halo.addColorStop(0.0, hexToRgba(norm, 0.22));
+    halo.addColorStop(0.55, hexToRgba(deepHalo, 0.09));
+    halo.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+    g.globalCompositeOperation = 'lighter';
+    g.fillStyle = halo;
+    g.fillRect(0, 0, size, size);
+  } else {
+    // Crisp glowing core + subtle 4-point cinema star glint
+    const core = g.createRadialGradient(half, half, 0, half, half, half * 0.68);
+    core.addColorStop(0.0, 'rgba(255, 255, 250, 1)');
+    core.addColorStop(0.11, hexToRgba(hotCore, 0.92));
+    core.addColorStop(0.28, hexToRgba(norm, 0.36));
+    core.addColorStop(0.72, hexToRgba(deepHalo, 0.05));
+    core.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+    g.fillStyle = core;
+    g.fillRect(0, 0, size, size);
+
+    g.globalCompositeOperation = 'lighter';
+    for (let axis = 0; axis < 2; axis++) {
+      g.save();
+      g.translate(half, half);
+      g.rotate(axis * (Math.PI / 2));
+      const spike = g.createLinearGradient(-half * 0.94, 0, half * 0.94, 0);
+      spike.addColorStop(0.0, 'rgba(0, 0, 0, 0)');
+      spike.addColorStop(0.38, hexToRgba(norm, 0.22));
+      spike.addColorStop(0.5, 'rgba(255, 254, 248, 0.85)');
+      spike.addColorStop(0.62, hexToRgba(norm, 0.22));
+      spike.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+      g.fillStyle = spike;
+      g.beginPath();
+      g.ellipse(0, 0, half * 0.94, size * 0.022, 0, 0, TWO_PI);
+      g.fill();
+      g.restore();
+    }
+  }
+
+  cachedOpticalSprites.set(key, c);
+  return c;
+}
+
+function drawOpticalSprite(
+  ctx: CanvasRenderingContext2D,
+  hexColor: string,
+  kind: OpticalSpriteKind,
+  cx: number,
+  cy: number,
+  radius: number,
+  alpha: number
+): void {
+  if (alpha <= 0.008 || radius <= 0.4) return;
+  const sprite = getOpticalSpriteCanvas(hexColor, kind);
+  if (!sprite) return;
+  const prevAlpha = ctx.globalAlpha;
+  ctx.globalAlpha = clamp(prevAlpha * alpha, 0, 1);
+  ctx.drawImage(sprite, cx - radius, cy - radius, radius * 2, radius * 2);
+  ctx.globalAlpha = prevAlpha;
+}
+
+function isParticleFrameTunnelScene(scene: MotionScene): boolean {
+  const combined = `${scene.title} ${scene.description}`.toLowerCase();
+  return /\b(particle|bokeh|led|bulb|bulbs|dot|dots|dotted|gold|golden|champagne|amber|stage|award|awards|gala|vip|luxury|rect|rectangular|rectangle|frame|marquee|glitter|sparkle|spotlights?|lights?)\b/.test(
+    combined
+  );
+}
+
 export function sanitizeMotionScene(raw: unknown, fallbackStyle: MotionStyle = 'smooth'): MotionScene {
   const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   const title = String(obj.title || 'Seamless Motion Loop').trim().slice(0, 80);
@@ -1127,8 +1266,17 @@ export function enrichMotionSceneFromPrompt(
   const accent = scene.palette[scene.palette.length - 1] || '#38bdf8';
   const mid = scene.palette[Math.floor(scene.palette.length / 2)] || '#1e40af';
 
-  // Ensure crisp cinema grain >= 0.045 for anti-banding & true 4K bitrate retention
-  if (scene.filmGrain < 0.045) scene.filmGrain = 0.055;
+  // Ensure crisp cinema grain >= 0.032 for anti-banding & true 4K bitrate retention
+  // (keep pure obsidian black particle tunnels ultra-clean without milky grain haze)
+  const isLedTunnel = scene.archetype === 'tunnel' && isParticleFrameTunnelScene(scene);
+  if (!isLedTunnel && scene.filmGrain < 0.045) scene.filmGrain = 0.055;
+  if (isLedTunnel) {
+    scene.filmGrain = Math.min(scene.filmGrain, 0.022);
+    scene.vignetteOpacity = Math.max(scene.vignetteOpacity, 0.56);
+    if (scene.palette.length >= 2) {
+      scene.palette = ['#000000', ...scene.palette.slice(1)];
+    }
+  }
 
   const variant = Math.abs(scene.layoutVariant ?? pSeed) % 8;
 
@@ -1247,6 +1395,290 @@ function drawPolygonPath(
   ctx.closePath();
 }
 
+function getTunnelPerimeterPoint(
+  u: number,
+  halfW: number,
+  halfH: number,
+  sides: number,
+  shapeMode: 'rect' | 'polygon' | 'ellipse',
+  rot: number
+): { x: number; y: number } {
+  const frac = ((u % 1) + 1) % 1;
+  if (shapeMode === 'rect') {
+    const perim = 4 * (halfW + halfH);
+    let d = frac * perim;
+    if (d < halfW * 2) return { x: -halfW + d, y: -halfH };
+    d -= halfW * 2;
+    if (d < halfH * 2) return { x: halfW, y: -halfH + d };
+    d -= halfH * 2;
+    if (d < halfW * 2) return { x: halfW - d, y: halfH };
+    d -= halfW * 2;
+    return { x: -halfW, y: halfH - d };
+  }
+  if (shapeMode === 'ellipse') {
+    const a = rot + frac * TWO_PI;
+    return { x: Math.cos(a) * halfW, y: Math.sin(a) * halfH };
+  }
+  // Regular polygon edge-interpolated perimeter
+  const edgePos = frac * sides;
+  const edgeIdx = Math.floor(edgePos) % sides;
+  const edgeT = edgePos - Math.floor(edgePos);
+  const a0 = rot + (edgeIdx * TWO_PI) / sides;
+  const a1 = rot + (((edgeIdx + 1) % sides) * TWO_PI) / sides;
+  const r = Math.min(halfW, halfH);
+  return {
+    x: (Math.cos(a0) + (Math.cos(a1) - Math.cos(a0)) * edgeT) * r,
+    y: (Math.sin(a0) + (Math.sin(a1) - Math.sin(a0)) * edgeT) * r,
+  };
+}
+
+function renderParticleFrameTunnel(
+  ctx: CanvasRenderingContext2D,
+  scene: MotionScene,
+  width: number,
+  height: number,
+  t: number,
+  phase: number,
+  scale: number,
+  glowBoost: number
+): void {
+  const combined = `${scene.title} ${scene.description}`.toLowerCase();
+  const isExplicitGold = /\b(gold|golden|champagne|amber|honey|brass|stage|award|awards|gala|luxury|vip)\b/.test(combined);
+  const isExplicitRect = /\b(rect|rectangular|rectangle|frame|stage|award|awards|gala|vip|led|bulb|bulbs|marquee|corridor)\b/.test(combined);
+  const isHex = /\b(hex|hexagon|hexagonal)\b/.test(combined);
+  const isCircle = /\b(circle|circular|round|oval|ellipse|ring)\b/.test(combined);
+
+  // Use rich incandescent gold palette for luxury/gold cues; otherwise honor scene palette vividly
+  const brightColor = isExplicitGold
+    ? '#ffd966'
+    : mixHexToward(scene.palette[scene.palette.length - 1] || '#fbbf24', '#ffffff', 0.16);
+  const midColor = isExplicitGold
+    ? '#f59e0b'
+    : scene.palette[Math.max(1, Math.floor(scene.palette.length / 2))] || brightColor;
+  const softWarmColor = isExplicitGold ? '#fde68a' : mixHexToward(brightColor, '#fffdf5', 0.48);
+
+  const shapeMode: 'rect' | 'polygon' | 'ellipse' = isHex
+    ? 'polygon'
+    : isCircle
+      ? 'ellipse'
+      : isExplicitRect
+        ? 'rect'
+        : Math.abs(scene.seed) % 5 === 0
+          ? 'polygon'
+          : 'rect';
+  const sides = clamp(scene.polygonSides ?? 6, 4, 8);
+
+  // Pure obsidian black backdrop with whisper-soft warm/tinted ambient falloff toward frame edges
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, width, height);
+
+  const cx = width * (0.5 + Math.sin(phase) * 0.008);
+  const cy = height * (0.5 + Math.cos(phase) * 0.006);
+
+  // Very subtle outer depth warmth so foreground feels volumetric while center stays deep black
+  const ambientGlow = ctx.createRadialGradient(
+    cx,
+    cy,
+    Math.min(width, height) * 0.12,
+    cx,
+    cy,
+    Math.hypot(width, height) * 0.56
+  );
+  ambientGlow.addColorStop(0.0, 'rgba(0, 0, 0, 0)');
+  ambientGlow.addColorStop(0.55, hexToRgba(midColor, clamp(0.045 * glowBoost, 0, 0.1)));
+  ambientGlow.addColorStop(1.0, hexToRgba(midColor, clamp(0.08 * glowBoost, 0, 0.15)));
+  ctx.fillStyle = ambientGlow;
+  ctx.fillRect(0, 0, width, height);
+
+  // True 3D perspective parameters matching cinema f/1.4 golden LED frame loop
+  const frameCount = 15;
+  const travelCycles = 2; // Silky smooth continuous forward motion over 8s seamless loop
+  const zFar = 9.2;
+  const zNear = 0.72;
+  const fov = 1.08;
+  const baseHalfW = width * 0.56;
+  const baseHalfH = height * 0.56;
+  const cols = shapeMode === 'rect' ? 16 : shapeMode === 'ellipse' ? 28 : sides * 4;
+  const rows = shapeMode === 'rect' ? 8 : 0;
+  const nodeTotal = shapeMode === 'rect' ? (cols + rows) * 2 : cols;
+
+  // Compute sorted depth frames from far to near for crisp occlusion & layering
+  const frames: Array<{ p: number; z: number; persp: number; halfW: number; halfH: number; alpha: number; rot: number; idx: number }> = [];
+  for (let i = 0; i < frameCount; i++) {
+    const rawP = ((i + t * travelCycles) % frameCount) / frameCount;
+    // Exponential z distribution gives natural camera rush toward the viewer
+    const z = zFar * Math.pow(zNear / zFar, rawP);
+    const persp = fov / z;
+    const halfW = baseHalfW * persp;
+    const halfH = baseHalfH * persp;
+    // Fade smoothly out of pure black center void & out past camera corners
+    const fadeIn = Math.pow(clamp(rawP / 0.24, 0, 1), 1.45);
+    const fadeOut = clamp((1.0 - rawP) / 0.11, 0, 1);
+    const alpha = clamp(fadeIn * fadeOut, 0, 1);
+    const rot = shapeMode === 'rect' ? 0 : shapeMode === 'ellipse' ? 0 : phase * 0.25 * (scene.seed % 2 === 0 ? 1 : -1) + (1 - rawP) * 0.08;
+    frames.push({ p: rawP, z, persp, halfW, halfH, alpha, rot, idx: i });
+  }
+  frames.sort((a, b) => a.p - b.p);
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.globalCompositeOperation = 'lighter';
+
+  // 1. Delicate perspective guide rails / dotted convergence rays connecting nodes into depth
+  const farFrame = frames[0];
+  const nearFrame = frames[frames.length - 1];
+  if (farFrame && nearFrame && shapeMode === 'rect') {
+    const cornerRatio = [
+      [-1, -1],
+      [1, -1],
+      [1, 1],
+      [-1, 1],
+    ];
+    ctx.strokeStyle = hexToRgba(midColor, clamp(0.14 * glowBoost, 0, 0.28));
+    ctx.lineWidth = Math.max(0.8, 1.3 * scale);
+    for (const [sx, sy] of cornerRatio) {
+      ctx.beginPath();
+      ctx.moveTo(sx * farFrame.halfW * 0.55, sy * farFrame.halfH * 0.55);
+      ctx.lineTo(sx * baseHalfW * 1.65, sy * baseHalfH * 1.65);
+      ctx.stroke();
+    }
+  }
+
+  // 2. Render each concentric 3D frame: subtle glowing hairline + evenly spaced optical LED bulbs
+  for (let fi = 0; fi < frames.length; fi++) {
+    const f = frames[fi];
+    if (f.alpha < 0.015) continue;
+
+    // Ultra-thin luminous rectangular/polygonal frame hairline
+    const lineAlpha = clamp(f.alpha * (0.09 + f.p * 0.17) * glowBoost, 0, 0.34);
+    ctx.strokeStyle = hexToRgba(midColor, lineAlpha);
+    ctx.lineWidth = Math.max(0.6, (0.7 + f.p * 1.8) * scale);
+    ctx.beginPath();
+    if (shapeMode === 'rect') {
+      ctx.rect(-f.halfW, -f.halfH, f.halfW * 2, f.halfH * 2);
+    } else if (shapeMode === 'ellipse') {
+      ctx.ellipse(0, 0, f.halfW, f.halfH, 0, 0, TWO_PI);
+    } else {
+      const r = Math.min(f.halfW, f.halfH);
+      for (let s = 0; s < sides; s++) {
+        const a = f.rot + (s * TWO_PI) / sides;
+        const px = Math.cos(a) * r;
+        const py = Math.sin(a) * r;
+        if (s === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+    }
+    ctx.stroke();
+
+    // Scale bulb radius naturally with perspective depth + subtle outer foreground DoF growth
+    const baseBulbR = (6 + Math.pow(f.p, 1.85) * 44) * scale;
+    const isNearDofLayer = f.p > 0.62;
+    const isMidLayer = f.p > 0.34 && f.p <= 0.62;
+
+    // Draw evenly spaced perimeter LED bulbs using cached high-DPI glow sprites
+    for (let n = 0; n < nodeTotal; n++) {
+      let x = 0;
+      let y = 0;
+      let isCorner = false;
+
+      if (shapeMode === 'rect') {
+        if (n < cols) {
+          const u = n / cols;
+          x = -f.halfW + u * f.halfW * 2;
+          y = -f.halfH;
+          isCorner = n === 0;
+        } else if (n < cols + rows) {
+          const u = (n - cols) / rows;
+          x = f.halfW;
+          y = -f.halfH + u * f.halfH * 2;
+          isCorner = n === cols;
+        } else if (n < cols * 2 + rows) {
+          const u = (n - cols - rows) / cols;
+          x = f.halfW - u * f.halfW * 2;
+          y = f.halfH;
+          isCorner = n === cols + rows;
+        } else {
+          const u = (n - cols * 2 - rows) / rows;
+          x = -f.halfW;
+          y = f.halfH - u * f.halfH * 2;
+          isCorner = n === cols * 2 + rows;
+        }
+      } else {
+        const pt = getTunnelPerimeterPoint(n / nodeTotal, f.halfW, f.halfH, sides, shapeMode, f.rot);
+        x = pt.x;
+        y = pt.y;
+        isCorner = shapeMode === 'polygon' && n % Math.max(1, Math.round(nodeTotal / sides)) === 0;
+      }
+
+      // Skip bulbs completely offscreen with margin so foreground glow stays fast & smooth
+      if (Math.abs(x) > width * 0.6 + baseBulbR || Math.abs(y) > height * 0.6 + baseBulbR) continue;
+
+      // Subtle organic optical shimmer & alternating intensity rhythm (just like real marquee LEDs)
+      const nodeHash = ((n * 73 + fi * 131 + scene.seed) % 97) / 97;
+      const shimmerFreq = nodeHash > 0.5 ? 2 : 1;
+      const shimmer = 0.72 + 0.28 * Math.sin(phase * shimmerFreq + nodeHash * TWO_PI);
+      const rhythmBoost = isCorner ? 1.38 : n % 3 === 0 ? 1.15 : 0.9;
+      const nodeAlpha = clamp(f.alpha * shimmer * rhythmBoost * (0.68 + f.p * 0.38) * glowBoost, 0, 1);
+      const r = baseBulbR * (isCorner ? 1.32 : 0.88 + nodeHash * 0.28);
+
+      // Select alternating golden-white / warm-amber sprites for rich depth realism
+      const spriteCol = isCorner || nodeHash > 0.7 ? softWarmColor : nodeHash > 0.28 ? brightColor : midColor;
+
+      if (isNearDofLayer && (isCorner || nodeHash > 0.74)) {
+        // Authentic f/1.4 hollow optical bokeh disc wrapping bright foreground bulbs!
+        drawOpticalSprite(ctx, spriteCol, 'bokeh_ring', x, y, r * 1.18, nodeAlpha * 0.42);
+      }
+
+      if (isMidLayer && isCorner && nodeHash > 0.42) {
+        drawOpticalSprite(ctx, softWarmColor, 'flare', x, y, r * 1.15, nodeAlpha * 0.55);
+      }
+
+      drawOpticalSprite(ctx, spriteCol, 'bulb', x, y, r, nodeAlpha);
+    }
+  }
+
+  // 3. Soft drifting foreground micro-sparks & bokeh orbs floating toward the lens
+  const sparkRand = seededRand(scene.seed + 419);
+  const sparkCount = 42;
+  for (let s = 0; s < sparkCount; s++) {
+    const ang = sparkRand() * TWO_PI;
+    const baseDist = 0.25 + sparkRand() * 0.85;
+    const sp = (t * (sparkRand() > 0.45 ? 1 : 2) + sparkRand()) % 1;
+    const depth = Math.pow(sp, 1.9);
+    const rad = depth * Math.hypot(width, height) * 0.62 * baseDist;
+    const sx = Math.cos(ang) * rad;
+    const sy = Math.sin(ang) * rad * (height / width) * 1.25;
+    const sa = clamp(Math.sin(sp * Math.PI) * (0.35 + sparkRand() * 0.45) * glowBoost, 0, 0.85);
+    const sr = (4 + depth * 22) * scale * (0.65 + sparkRand() * 0.7);
+    const col = sparkRand() > 0.4 ? brightColor : midColor;
+    if (sparkRand() > 0.72 && depth > 0.45) {
+      drawOpticalSprite(ctx, col, 'bokeh_ring', sx, sy, sr * 1.35, sa * 0.45);
+    } else {
+      drawOpticalSprite(ctx, col, 'bulb', sx, sy, sr, sa);
+    }
+  }
+
+  ctx.restore();
+
+  // 4. Deep pure-black inner vanishing aperture void (prevents center washout, matches reference video!)
+  const centerVoid = ctx.createRadialGradient(
+    cx,
+    cy,
+    0,
+    cx,
+    cy,
+    Math.min(width, height) * 0.19
+  );
+  centerVoid.addColorStop(0.0, 'rgba(0, 0, 0, 1)');
+  centerVoid.addColorStop(0.55, 'rgba(0, 0, 0, 0.86)');
+  centerVoid.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = centerVoid;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, width * 0.145, height * 0.185, 0, 0, TWO_PI);
+  ctx.fill();
+}
+
 function renderTunnelArchetype(
   ctx: CanvasRenderingContext2D,
   scene: MotionScene,
@@ -1258,39 +1690,49 @@ function renderTunnelArchetype(
   glowBoost: number
 ): void {
   const variant = Math.abs(scene.layoutVariant ?? scene.seed) % 8;
+  // Route explicit LED/bokeh/gold/particle/frame/stage tunnels (and half of default auto tunnels)
+  // straight into the cinema-grade 3D perspective particle frame renderer
+  if (isParticleFrameTunnelScene(scene) || variant === 0 || variant === 4) {
+    renderParticleFrameTunnel(ctx, scene, width, height, t, phase, scale, glowBoost);
+    return;
+  }
+
   const sides = clamp(scene.polygonSides ?? (4 + (scene.seed % 6)), 3, 10);
   const focalXFrac = variant % 3 === 0 ? 0.5 : clamp((scene.focalX ?? 50) / 100, 0.25, 0.75);
   const focalYFrac = variant % 4 === 0 ? 0.5 : clamp((scene.focalY ?? 50) / 100, 0.28, 0.72);
-  const cx = width * (focalXFrac + Math.sin(phase) * 0.045);
-  const cy = height * (focalYFrac + Math.cos(phase) * 0.035);
+  const cx = width * (focalXFrac + Math.sin(phase) * 0.032);
+  const cy = height * (focalYFrac + Math.cos(phase) * 0.024);
   const maxR = Math.hypot(width, height) * 0.78;
-  const count = 16 + (scene.seed % 14); // 16..29 rings
+  const count = 18 + (scene.seed % 10); // 18..27 rings
   const primary = scene.palette[scene.palette.length - 1] || '#22d3ee';
   const secondary = scene.palette[Math.floor(scene.palette.length / 2)] || '#a855f7';
   const tertiary = scene.palette[1] || secondary;
   const spinDir = scene.seed % 2 === 0 ? 1 : -1;
-  const twistAmount = 0.35 + ((scene.seed % 140) / 100);
+  const twistAmount = 0.28 + ((scene.seed % 120) / 100);
   const portalMode = variant % 4; // 0: polygon, 1: dashed cyber arcs, 2: twisted rounded aperture, 3: double-ring star vortex
 
-  const core = ctx.createRadialGradient(cx, cy, 4 * scale, cx, cy, maxR * 0.72);
-  core.addColorStop(0, hexToRgba(primary, clamp(0.6 * glowBoost, 0, 0.92)));
-  core.addColorStop(0.24, hexToRgba(secondary, clamp(0.28 * glowBoost, 0, 0.65)));
-  core.addColorStop(0.55, hexToRgba(tertiary, clamp(0.1 * glowBoost, 0, 0.35)));
+  // Deep crisp cinema radial falloff (keeps center punchy without milky washout)
+  const core = ctx.createRadialGradient(cx, cy, 4 * scale, cx, cy, maxR * 0.65);
+  core.addColorStop(0, hexToRgba(primary, clamp(0.42 * glowBoost, 0, 0.78)));
+  core.addColorStop(0.22, hexToRgba(secondary, clamp(0.2 * glowBoost, 0, 0.5)));
+  core.addColorStop(0.55, hexToRgba(tertiary, clamp(0.06 * glowBoost, 0, 0.22)));
   core.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = core;
   ctx.fillRect(0, 0, width, height);
 
   ctx.save();
-  ctx.globalCompositeOperation = 'screen';
+  ctx.globalCompositeOperation = 'lighter';
   for (let i = 0; i < count; i++) {
-    const p = (i + t) / count;
-    const depth = Math.pow(p, 2.25);
+    const p = (i + t * 2) % count / count;
+    const depth = Math.pow(p, 2.35);
     const radius = Math.max(8 * scale, depth * maxR);
-    const rot = phase * 0.5 * spinDir + p * twistAmount * spinDir;
-    const alpha = clamp(Math.sin(p * Math.PI) * 0.92 * glowBoost, 0, 1);
+    const rot = phase * 0.4 * spinDir + p * twistAmount * spinDir;
+    const fadeIn = Math.pow(clamp(p / 0.18, 0, 1), 1.3);
+    const fadeOut = clamp((1 - p) / 0.1, 0, 1);
+    const alpha = clamp(fadeIn * fadeOut * 0.88 * glowBoost, 0, 1);
     const color = i % 3 === 0 ? primary : i % 3 === 1 ? secondary : tertiary;
-    const baseW = Math.max(1.4, (2 + depth * 13) * scale);
-    const glowW = baseW * 2.55;
+    const baseW = Math.max(1.2, (1.6 + depth * 11) * scale);
+    const glowW = baseW * 2.8;
     const strokeRing = (lw: number, strokeCol: string, isInner = false) => {
       ctx.lineWidth = lw;
       ctx.strokeStyle = strokeCol;
@@ -1316,7 +1758,7 @@ function renderTunnelArchetype(
         drawPolygonPath(ctx, cx, cy, radius, sides, rot);
         ctx.stroke();
         if (!isInner) {
-          ctx.lineWidth = Math.max(1, (1 + depth * 5) * scale);
+          ctx.lineWidth = Math.max(1, (1 + depth * 4.5) * scale);
           drawPolygonPath(ctx, cx, cy, radius * 0.82, sides, -rot + Math.PI / sides);
           ctx.stroke();
         }
@@ -1326,33 +1768,48 @@ function renderTunnelArchetype(
       }
     };
 
-    // Fast dual-pass luminous glow (zero expensive 4K Gaussian shadowBlur!)
-    strokeRing(glowW, hexToRgba(color, alpha * 0.22));
-    strokeRing(baseW, hexToRgba(color, alpha));
-    if (depth > 0.2 && portalMode !== 3) {
-      strokeRing(Math.max(0.8, (0.9 + depth * 2.0) * scale), hexToRgba('#ffffff', alpha * 0.36), true);
+    // High-contrast triple-pass optical neon glow + luminous vertex LED anchor nodes
+    strokeRing(glowW, hexToRgba(color, alpha * 0.16));
+    strokeRing(baseW, hexToRgba(color, alpha * 0.85));
+    if (depth > 0.16 && portalMode !== 3) {
+      strokeRing(Math.max(0.8, (0.85 + depth * 1.9) * scale), hexToRgba('#ffffff', alpha * 0.44), true);
+    }
+
+    // Glowing optical LED nodes at polygon vertices for cinema 3D precision
+    if (portalMode !== 1 && portalMode !== 2 && depth > 0.06) {
+      const nodeR = (6 + depth * 28) * scale;
+      for (let v = 0; v < sides; v++) {
+        const a = rot + (v * TWO_PI) / sides;
+        const vx = cx + Math.cos(a) * radius;
+        const vy = cy + Math.sin(a) * radius;
+        if (Math.abs(vx - width * 0.5) < width * 0.65 && Math.abs(vy - height * 0.5) < height * 0.65) {
+          drawOpticalSprite(ctx, color, 'bulb', vx, vy, nodeR, alpha * 0.85);
+        }
+      }
     }
   }
 
-  // Luminous aperture core ring for luxury broadcast depth
-  ctx.shadowBlur = 0;
-  const apertureHalo = ctx.createRadialGradient(cx, cy, 2 * scale, cx, cy, Math.min(width, height) * 0.14);
-  apertureHalo.addColorStop(0, hexToRgba('#ffffff', clamp(0.45 * glowBoost, 0, 0.78)));
-  apertureHalo.addColorStop(0.28, hexToRgba(primary, clamp(0.28 * glowBoost, 0, 0.52)));
-  apertureHalo.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = apertureHalo;
-  ctx.beginPath();
-  ctx.arc(cx, cy, Math.min(width, height) * 0.14, 0, TWO_PI);
-  ctx.fill();
+  // Subtle rushing bokeh sparks for added Z-depth parallax
+  const sparkRand = seededRand(scene.seed + 547);
+  for (let s = 0; s < 30; s++) {
+    const a = sparkRand() * TWO_PI;
+    const sp = (t * 2 + sparkRand()) % 1;
+    const depth = Math.pow(sp, 2.0);
+    const rad = depth * maxR * 0.95;
+    const sx = cx + Math.cos(a) * rad;
+    const sy = cy + Math.sin(a) * rad;
+    const sa = clamp(Math.sin(sp * Math.PI) * 0.55 * glowBoost, 0, 0.8);
+    drawOpticalSprite(ctx, s % 2 === 0 ? primary : secondary, 'bulb', sx, sy, (4 + depth * 16) * scale, sa);
+  }
 
   // Perspective speed rails
-  ctx.lineWidth = Math.max(1, 1.8 * scale);
-  ctx.strokeStyle = hexToRgba(primary, clamp(0.26 * glowBoost, 0, 0.58));
+  ctx.lineWidth = Math.max(0.9, 1.5 * scale);
+  ctx.strokeStyle = hexToRgba(primary, clamp(0.2 * glowBoost, 0, 0.46));
   const railCount = portalMode === 1 ? sides * 2 : sides;
   for (let k = 0; k < railCount; k++) {
-    const a = phase * 0.5 * spinDir + (k * TWO_PI) / railCount;
+    const a = phase * 0.4 * spinDir + (k * TWO_PI) / railCount;
     ctx.beginPath();
-    ctx.moveTo(cx + Math.cos(a) * 10 * scale, cy + Math.sin(a) * 10 * scale);
+    ctx.moveTo(cx + Math.cos(a) * 14 * scale, cy + Math.sin(a) * 14 * scale);
     ctx.lineTo(cx + Math.cos(a) * maxR * 1.15, cy + Math.sin(a) * maxR * 1.15);
     ctx.stroke();
   }
@@ -1527,11 +1984,8 @@ function renderMandalaArchetype(
       ctx.fill();
       ctx.stroke();
 
-      // Filigree bead tip
-      ctx.fillStyle = hexToRgba('#fffbeb', clamp(0.7 * glowBoost, 0, 0.95));
-      ctx.beginPath();
-      ctx.arc(0, -baseR * 1.21, Math.max(1.2, 2.4 * scale), 0, TWO_PI);
-      ctx.fill();
+      // Luminous optical filigree bead tip
+      drawOpticalSprite(ctx, col, 'bulb', 0, -baseR * 1.21, Math.max(4, 9.5 * scale), clamp(0.85 * glowBoost, 0, 1));
       ctx.fillStyle = hexToRgba(col, clamp(0.09 * glowBoost, 0, 0.25));
       ctx.restore();
     }
@@ -1852,19 +2306,13 @@ function renderFireworksArchetype(
       ctx.lineTo(sx2, sy2);
       ctx.stroke();
 
-      ctx.fillStyle = hexToRgba('#fffbeb', clamp(fade * glowBoost, 0, 1));
-      ctx.beginPath();
-      ctx.arc(sx2, sy2, Math.max(1.2, 4.2 * scale * fade), 0, TWO_PI);
-      ctx.fill();
+      drawOpticalSprite(ctx, k % 3 === 0 ? altColor : color, 'bulb', sx2, sy2, Math.max(4, 14 * scale * fade), clamp(fade * glowBoost, 0, 1));
 
       if (burstStyle === 2) {
         const inner2 = rOuter * 0.56;
         const ix = bx + Math.cos(a + Math.PI / rays) * inner2;
         const iy = by + Math.sin(a + Math.PI / rays) * inner2 + gravity * 0.5;
-        ctx.fillStyle = hexToRgba(altColor, clamp(fade * 0.85 * glowBoost, 0, 1));
-        ctx.beginPath();
-        ctx.arc(ix, iy, Math.max(1, 3 * scale * fade), 0, TWO_PI);
-        ctx.fill();
+        drawOpticalSprite(ctx, altColor, 'bulb', ix, iy, Math.max(3, 10 * scale * fade), clamp(fade * 0.9 * glowBoost, 0, 1));
       }
     }
   }
@@ -2652,55 +3100,57 @@ export function renderMotionFrame(
         ctx.restore();
       }
 
-      // Business-class studio atmospheric lighting varied per layoutVariant so videos never feel flat or uniform
-      const bgVariant = Math.abs(scene.layoutVariant ?? scene.seed) % 8;
-      const hiHex = scene.palette[scene.palette.length - 1] || '#ffffff';
-      const midHex = scene.palette[Math.floor(scene.palette.length / 2)] || hiHex;
-      const fx = clamp((scene.focalX ?? 50) / 100, 0.18, 0.82) * width;
-      const fy = clamp((scene.focalY ?? 48) / 100, 0.22, 0.78) * height;
+      // Skip flat background light washes on tunnel scenes so deep obsidian contrast pops crisply
+      if (scene.archetype !== 'tunnel') {
+        const bgVariant = Math.abs(scene.layoutVariant ?? scene.seed) % 8;
+        const hiHex = scene.palette[scene.palette.length - 1] || '#ffffff';
+        const midHex = scene.palette[Math.floor(scene.palette.length / 2)] || hiHex;
+        const fx = clamp((scene.focalX ?? 50) / 100, 0.18, 0.82) * width;
+        const fy = clamp((scene.focalY ?? 48) / 100, 0.22, 0.78) * height;
 
-      ctx.save();
-      ctx.globalCompositeOperation = 'screen';
-      // Studio key-light halo behind focal zone for instant executive depth
-      const keyHalo = ctx.createRadialGradient(fx, fy, 0, fx, fy, Math.max(width, height) * 0.44);
-      keyHalo.addColorStop(0, hexToRgba(hiHex, clamp(0.14 * glowBoost, 0, 0.3)));
-      keyHalo.addColorStop(0.45, hexToRgba(midHex, clamp(0.06 * glowBoost, 0, 0.16)));
-      keyHalo.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = keyHalo;
-      ctx.fillRect(0, 0, width, height);
-
-      if (bgVariant % 3 === 0) {
-        // Subtle animated diagonal glass-light sweep
-        const sx = width * (0.18 + ((t * 1.0) % 1) * 0.64);
-        const sweep = ctx.createLinearGradient(sx - width * 0.26, 0, sx + width * 0.26, height);
-        sweep.addColorStop(0, 'rgba(0,0,0,0)');
-        sweep.addColorStop(0.48, hexToRgba(hiHex, clamp(0.075 * Math.sin(t * Math.PI) * glowBoost, 0, 0.18)));
-        sweep.addColorStop(0.52, hexToRgba('#ffffff', clamp(0.045 * Math.sin(t * Math.PI) * glowBoost, 0, 0.12)));
-        sweep.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = sweep;
+        ctx.save();
+        ctx.globalCompositeOperation = 'screen';
+        // Studio key-light halo behind focal zone for instant executive depth
+        const keyHalo = ctx.createRadialGradient(fx, fy, 0, fx, fy, Math.max(width, height) * 0.44);
+        keyHalo.addColorStop(0, hexToRgba(hiHex, clamp(0.14 * glowBoost, 0, 0.3)));
+        keyHalo.addColorStop(0.45, hexToRgba(midHex, clamp(0.06 * glowBoost, 0, 0.16)));
+        keyHalo.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = keyHalo;
         ctx.fillRect(0, 0, width, height);
-      } else if (bgVariant % 3 === 1 && scene.archetype !== 'landscape') {
-        // Clean anamorphic horizontal lens gleam
-        const gleamY = fy + Math.sin(phase) * height * 0.03;
-        const gleamH = Math.max(18, height * 0.045);
-        const gg = ctx.createLinearGradient(0, gleamY, width, gleamY);
-        gg.addColorStop(0, 'rgba(0,0,0,0)');
-        gg.addColorStop(0.35, hexToRgba(midHex, clamp(0.08 * glowBoost, 0, 0.2)));
-        gg.addColorStop(0.5, hexToRgba('#ffffff', clamp(0.14 * glowBoost, 0, 0.28)));
-        gg.addColorStop(0.65, hexToRgba(hiHex, clamp(0.08 * glowBoost, 0, 0.2)));
-        gg.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = gg;
-        ctx.fillRect(0, gleamY - gleamH * 0.5, width, gleamH);
-      } else if (bgVariant % 3 === 2) {
-        // Subtle architectural framing light arc
-        ctx.strokeStyle = hexToRgba(hiHex, clamp(0.09 * glowBoost, 0, 0.22));
-        ctx.lineWidth = Math.max(1, 1.6 * scale);
-        const arcR = Math.min(width, height) * (0.48 + (bgVariant % 4) * 0.08);
-        ctx.beginPath();
-        ctx.arc(fx, fy, arcR, phase * 0.5, phase * 0.5 + Math.PI * 0.85);
-        ctx.stroke();
+
+        if (bgVariant % 3 === 0) {
+          // Subtle animated diagonal glass-light sweep
+          const sx = width * (0.18 + ((t * 1.0) % 1) * 0.64);
+          const sweep = ctx.createLinearGradient(sx - width * 0.26, 0, sx + width * 0.26, height);
+          sweep.addColorStop(0, 'rgba(0,0,0,0)');
+          sweep.addColorStop(0.48, hexToRgba(hiHex, clamp(0.075 * Math.sin(t * Math.PI) * glowBoost, 0, 0.18)));
+          sweep.addColorStop(0.52, hexToRgba('#ffffff', clamp(0.045 * Math.sin(t * Math.PI) * glowBoost, 0, 0.12)));
+          sweep.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = sweep;
+          ctx.fillRect(0, 0, width, height);
+        } else if (bgVariant % 3 === 1 && scene.archetype !== 'landscape') {
+          // Clean anamorphic horizontal lens gleam
+          const gleamY = fy + Math.sin(phase) * height * 0.03;
+          const gleamH = Math.max(18, height * 0.045);
+          const gg = ctx.createLinearGradient(0, gleamY, width, gleamY);
+          gg.addColorStop(0, 'rgba(0,0,0,0)');
+          gg.addColorStop(0.35, hexToRgba(midHex, clamp(0.08 * glowBoost, 0, 0.2)));
+          gg.addColorStop(0.5, hexToRgba('#ffffff', clamp(0.14 * glowBoost, 0, 0.28)));
+          gg.addColorStop(0.65, hexToRgba(hiHex, clamp(0.08 * glowBoost, 0, 0.2)));
+          gg.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = gg;
+          ctx.fillRect(0, gleamY - gleamH * 0.5, width, gleamH);
+        } else if (bgVariant % 3 === 2) {
+          // Subtle architectural framing light arc
+          ctx.strokeStyle = hexToRgba(hiHex, clamp(0.09 * glowBoost, 0, 0.22));
+          ctx.lineWidth = Math.max(1, 1.6 * scale);
+          const arcR = Math.min(width, height) * (0.48 + (bgVariant % 4) * 0.08);
+          ctx.beginPath();
+          ctx.arc(fx, fy, arcR, phase * 0.5, phase * 0.5 + Math.PI * 0.85);
+          ctx.stroke();
+        }
+        ctx.restore();
       }
-      ctx.restore();
     }
   } else if (!referenceImage || visualMatch !== 'exact') {
     // Keep camera roll framing consistent even if background layer is hidden for compositing
@@ -2715,8 +3165,8 @@ export function renderMotionFrame(
     }
   }
 
-  // 2. Stars (for aurora, fireworks, night scenes)
-  if (scene.stars && isVisible('stars')) {
+  // 2. Stars (for aurora, fireworks, night scenes; skipped on pure-black LED particle tunnels for crisp depth)
+  if (scene.stars && isVisible('stars') && !(scene.archetype === 'tunnel' && isParticleFrameTunnelScene(scene))) {
     const sf = scene.stars;
     const rand = seededRand(sf.seed);
     ctx.save();
@@ -2977,7 +3427,7 @@ export function renderMotionFrame(
     ctx.restore();
   }
 
-  if (isVisible('speed_burst') && scene.speedBurst && scene.archetype !== 'mandala' && scene.archetype !== 'rain') {
+  if (isVisible('speed_burst') && scene.speedBurst && scene.archetype !== 'mandala' && scene.archetype !== 'rain' && !(scene.archetype === 'tunnel' && isParticleFrameTunnelScene(scene))) {
     const sb = scene.speedBurst;
     const rand = seededRand(sb.seed);
     const cx = (sb.centerX / 100) * width;
@@ -3222,14 +3672,14 @@ export function renderMotionFrame(
     const rand = seededRand(ps.seed);
     ctx.save();
     if (ps.kind === 'bokeh' || ps.kind === 'sparkle' || ps.kind === 'ember') {
-      ctx.globalCompositeOperation = 'screen';
+      ctx.globalCompositeOperation = 'lighter';
     }
     for (let i = 0; i < ps.count; i++) {
       const x0 = rand();
       const y0 = rand();
       const sz = (ps.minSize + rand() * (ps.maxSize - ps.minSize)) * scale;
       const pOffset = rand();
-      const twinkle = 0.45 + 0.55 * Math.sin(phase + pOffset * TWO_PI * 2);
+      const twinkle = 0.48 + 0.52 * Math.sin(phase + pOffset * TWO_PI * 2);
       const px = (((x0 + t * ps.driftX + Math.sin(phase + pOffset * TWO_PI) * 0.02) % 1) + 1) % 1;
       const py = (((y0 + t * ps.driftY + Math.cos(phase + pOffset * TWO_PI) * 0.015) % 1) + 1) % 1;
       const cx = px * width;
@@ -3237,25 +3687,12 @@ export function renderMotionFrame(
       const alpha = clamp(ps.opacity * twinkle * glowBoost, 0, 1);
 
       if (ps.kind === 'bokeh') {
-        const bg = ctx.createRadialGradient(cx, cy, 0, cx, cy, sz);
-        bg.addColorStop(0, hexToRgba(ps.color, alpha * 0.72));
-        bg.addColorStop(0.65, hexToRgba(ps.color, alpha * 0.22));
-        bg.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = bg;
-        ctx.beginPath();
-        ctx.arc(cx, cy, sz, 0, TWO_PI);
-        ctx.fill();
+        const spriteKind: OpticalSpriteKind = i % 3 === 0 ? 'bokeh_ring' : 'bulb';
+        drawOpticalSprite(ctx, ps.color, spriteKind, cx, cy, sz * (spriteKind === 'bokeh_ring' ? 1.15 : 1.0), alpha * (spriteKind === 'bokeh_ring' ? 0.65 : 0.85));
       } else if (ps.kind === 'sparkle') {
-        ctx.fillStyle = hexToRgba(ps.color, alpha);
-        ctx.beginPath();
-        for (let k = 0; k < 8; k++) {
-          const rad = (k * Math.PI) / 4;
-          const dist = k % 2 === 0 ? sz : sz * 0.22;
-          if (k === 0) ctx.moveTo(cx + Math.cos(rad) * dist, cy + Math.sin(rad) * dist);
-          else ctx.lineTo(cx + Math.cos(rad) * dist, cy + Math.sin(rad) * dist);
-        }
-        ctx.closePath();
-        ctx.fill();
+        drawOpticalSprite(ctx, ps.color, 'flare', cx, cy, sz * 1.45, alpha);
+      } else if (ps.kind === 'ember') {
+        drawOpticalSprite(ctx, ps.color, 'bulb', cx, cy, sz * 1.35, alpha);
       } else {
         ctx.fillStyle = hexToRgba(ps.color, alpha);
         ctx.beginPath();
@@ -3446,6 +3883,26 @@ export const STARTER_MOTION_SCENES: Array<{ id: string; scene: MotionScene; prom
     }),
   },
 ];
+
+export const GOLD_LED_TUNNEL_PRESET: { id: string; scene: MotionScene; prompt: string } = {
+  id: 'preset-gold-led-tunnel',
+  prompt: 'Golden glowing LED particle bokeh rectangular frame tunnel zooming infinitely on pure black background for luxury awards stage',
+  scene: sanitizeMotionScene({
+    title: 'Golden LED Bokeh Particle Frame Tunnel',
+    archetype: 'tunnel',
+    layoutVariant: 0,
+    polygonSides: 4,
+    description:
+      'Infinite 3D rectangular glowing golden LED bulb frame tunnel on pure black obsidian backdrop with soft f/1.4 bokeh rings for luxury awards stage.',
+    style: 'smooth',
+    palette: ['#000000', '#92400e', '#f59e0b', '#ffd966'],
+    vignetteOpacity: 0.56,
+    filmGrain: 0.015,
+    cameraZoom: 0.02,
+    cameraPanX: 0,
+    cameraPanY: 0,
+  }),
+};
 
 const LOCAL_PALETTE_KEYWORDS: Array<{ re: RegExp; colors: [string, string, string] }> = [
   { re: /\b(emerald|ramadan|eid|islamic|jade)\b/i, colors: ['#022c22', '#047857', '#fbbf24'] },

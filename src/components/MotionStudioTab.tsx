@@ -56,6 +56,7 @@ import {
   countActiveSceneLayers,
   estimateExportSizeMb,
   getToggleableSceneLayers,
+  GOLD_LED_TUNNEL_PRESET,
   HERO_SUBJECT_LABELS,
   hasExplicitPromptArchetype,
   type MotionArchetype,
@@ -104,6 +105,7 @@ const STYLE_OPTIONS: Array<{ id: MotionStyle; label: string }> = [
 ];
 
 const QUICK_PROMPTS: Array<{ tag: string; text: string }> = [
+  { tag: 'Gold Tunnel', text: 'Golden glowing LED particle bokeh rectangular frame tunnel zooming infinitely on pure black background for luxury awards stage' },
   { tag: '3D Tunnel', text: 'Infinite 3D glowing neon hexagon portal tunnel rushing forward in hyperspace' },
   { tag: 'Mandala', text: 'Rotating golden sacred geometry lotus mandala for Ramadan and luxury intros' },
   { tag: 'DNA Helix', text: 'Medical 3D rotating glowing cyan DNA double helix strand for science' },
@@ -1715,14 +1717,24 @@ export function MotionStudioTab({
                 <strong className="text-cyan-600 dark:text-cyan-300">4K H.264 MP4</strong> (~{estimatedMb} MB @{' '}
                 {QUALITY_PRESET_MAP[qualityPreset].shortLabel}) স্টুডিও ভিডিও তৈরি করুন।
               </p>
-              <button
-                type="button"
-                onClick={() => handleRestorePreset(STARTER_MOTION_SCENES[1])}
-                className="cosmic-cta mt-5 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold text-white cursor-pointer transition-all"
-              >
-                <Play className="w-3.5 h-3.5" />
-                ডেমো 4K সিন দেখুন
-              </button>
+              <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => handleRestorePreset(GOLD_LED_TUNNEL_PRESET)}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold text-slate-950 bg-gradient-to-r from-amber-300 via-yellow-400 to-amber-500 hover:brightness-110 shadow-lg shadow-amber-500/25 cursor-pointer transition-all"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  গোল্ডেন LED টানেল দেখুন
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleRestorePreset(STARTER_MOTION_SCENES[1])}
+                  className="cosmic-cta inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold text-white cursor-pointer transition-all"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  ডেমো 4K সিন দেখুন
+                </button>
+              </div>
             </div>
           ) : (
             <div className="surface-card rounded-2xl overflow-hidden">

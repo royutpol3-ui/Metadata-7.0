@@ -101217,7 +101217,7 @@ function hashPromptSeed(text) {
   }
   return Math.abs(h2) % 9e4 + 1e3;
 }
-var EXPLICIT_ARCHETYPE_CUE_RE = /\b(mandala|lotus|sacred|kaleido|ornament|ramadan|eid|islamic|arabesque|zen|chakra|dna|helix|gene|medical|bio|science|molecule|atom|virus|health|protein|pharma|tunnel|vortex|portal|wormhole|hyperspace|corridor|hexagon|warp|firework|celebrat|new year|diwali|spark fountain|festival|confetti|party|rain|matrix|code|storm|meteor|shower|drizzle|waterfall|petal|leaf|leaves|autumn|cherry|blossom|sakura|flower|rose|feather|botanical|spring|ocean|water|underwater|sea|bubble|caustic|aqua|coral|pool|marine|beach|aurora|northern light|polar|night sky|galaxy|nebula|cosmos|space|star|milky way|midnight|snow|winter|ice|frost|grid|synthwave|retrowave|vaporwave|cyber|neon|blockchain|network|circuit|ai|data|tech|hud|digital|mountain|valley|forest|pine|sunset|sunrise|golden hour|desert|dune|hill|nature|landscape|horizon|cloud|triangle|prism|crystal|shard|polygon|geometric|cube|glass|diamond|low poly|minimal|minimalist|silk|gold|golden|luxury|champagne|liquid|satin|ribbon|velvet|wave|marble|wedding|elegance|fire|flame|ember|smoke|fog|mist|glow|bokeh|light|heart|globe|earth|clock|music|sound|audio)\b/i;
+var EXPLICIT_ARCHETYPE_CUE_RE = /\b(mandala|lotus|sacred|kaleido|ornament|ramadan|eid|islamic|arabesque|zen|chakra|dna|helix|gene|medical|bio|science|molecule|atom|virus|health|protein|pharma|tunnel|vortex|portal|wormhole|hyperspace|corridor|hexagon|warp|led frame|bulb frame|stage lights?|particle frame|bokeh frame|dot frame|gala frame|firework|celebrat|new year|diwali|spark fountain|festival|confetti|party|rain|matrix|code|storm|meteor|shower|drizzle|waterfall|petal|leaf|leaves|autumn|cherry|blossom|sakura|flower|rose|feather|botanical|spring|ocean|water|underwater|sea|bubble|caustic|aqua|coral|pool|marine|beach|aurora|northern light|polar|night sky|galaxy|nebula|cosmos|space|star|milky way|midnight|snow|winter|ice|frost|grid|synthwave|retrowave|vaporwave|cyber|neon|blockchain|network|circuit|ai|data|tech|hud|digital|mountain|valley|forest|pine|sunset|sunrise|golden hour|desert|dune|hill|nature|landscape|horizon|cloud|triangle|prism|crystal|shard|polygon|geometric|cube|glass|diamond|low poly|minimal|minimalist|silk|gold|golden|luxury|champagne|liquid|satin|ribbon|velvet|wave|marble|wedding|elegance|fire|flame|ember|smoke|fog|mist|glow|bokeh|light|heart|globe|earth|clock|music|sound|audio)\b/i;
 function hasExplicitPromptArchetype(text) {
   const clean = text.trim();
   if (!clean) return false;
@@ -101231,7 +101231,7 @@ function detectArchetypeFromText(text, seed = 0) {
   if (/dna|helix|gene|medical|bio|science|molecule|atom|virus|health|protein|pharma/.test(p)) {
     return "dna";
   }
-  if (/tunnel|vortex|portal|wormhole|hyperspace|corridor|zoom|hexagon|infinite|warp/.test(p)) {
+  if (/tunnel|vortex|portal|wormhole|hyperspace|corridor|zoom|hexagon|infinite|warp|led frame|bulb frame|stage light|dot tunnel|particle frame|bokeh frame|gala frame/.test(p)) {
     return "tunnel";
   }
   if (/firework|burst|celebrat|new year|diwali|spark fountain|festival|confetti|party|\bfire\b|\bflame\b|ember/.test(p)) {
@@ -101407,6 +101407,12 @@ function hslToHex(h2, s2, l) {
 function shiftHexColor(hex, dh, ds = 0, dl = 0) {
   const hsl = hexToHsl(hex);
   return hslToHex(hsl.h + dh, hsl.s + ds, hsl.l + dl);
+}
+function isParticleFrameTunnelScene(scene) {
+  const combined = `${scene.title} ${scene.description}`.toLowerCase();
+  return /\b(particle|bokeh|led|bulb|bulbs|dot|dots|dotted|gold|golden|champagne|amber|stage|award|awards|gala|vip|luxury|rect|rectangular|rectangle|frame|marquee|glitter|sparkle|spotlights?|lights?)\b/.test(
+    combined
+  );
 }
 function sanitizeMotionScene(raw, fallbackStyle = "smooth") {
   const obj = raw && typeof raw === "object" ? raw : {};
@@ -101670,7 +101676,15 @@ function enrichMotionSceneFromPrompt(base, prompt, exactImageOverlay = false) {
   const pSeed = scene.seed;
   const accent = scene.palette[scene.palette.length - 1] || "#38bdf8";
   const mid = scene.palette[Math.floor(scene.palette.length / 2)] || "#1e40af";
-  if (scene.filmGrain < 0.045) scene.filmGrain = 0.055;
+  const isLedTunnel = scene.archetype === "tunnel" && isParticleFrameTunnelScene(scene);
+  if (!isLedTunnel && scene.filmGrain < 0.045) scene.filmGrain = 0.055;
+  if (isLedTunnel) {
+    scene.filmGrain = Math.min(scene.filmGrain, 0.022);
+    scene.vignetteOpacity = Math.max(scene.vignetteOpacity, 0.56);
+    if (scene.palette.length >= 2) {
+      scene.palette = ["#000000", ...scene.palette.slice(1)];
+    }
+  }
   const variant = Math.abs(scene.layoutVariant ?? pSeed) % 8;
   switch (scene.archetype) {
     case "landscape":
@@ -101852,6 +101866,24 @@ var STARTER_MOTION_SCENES = [
     })
   }
 ];
+var GOLD_LED_TUNNEL_PRESET = {
+  id: "preset-gold-led-tunnel",
+  prompt: "Golden glowing LED particle bokeh rectangular frame tunnel zooming infinitely on pure black background for luxury awards stage",
+  scene: sanitizeMotionScene({
+    title: "Golden LED Bokeh Particle Frame Tunnel",
+    archetype: "tunnel",
+    layoutVariant: 0,
+    polygonSides: 4,
+    description: "Infinite 3D rectangular glowing golden LED bulb frame tunnel on pure black obsidian backdrop with soft f/1.4 bokeh rings for luxury awards stage.",
+    style: "smooth",
+    palette: ["#000000", "#92400e", "#f59e0b", "#ffd966"],
+    vignetteOpacity: 0.56,
+    filmGrain: 0.015,
+    cameraZoom: 0.02,
+    cameraPanX: 0,
+    cameraPanY: 0
+  })
+};
 var LOCAL_PALETTE_KEYWORDS = [
   { re: /\b(emerald|ramadan|eid|islamic|jade)\b/i, colors: ["#022c22", "#047857", "#fbbf24"] },
   { re: /\b(gold|golden|luxury|champagne|amber|honey|brass)\b/i, colors: ["#120a02", "#92400e", "#fde68a"] },
@@ -105128,7 +105160,7 @@ app.post("/api/ai/motion-scene", requireAuth, async (req, res) => {
       "5. COMMERCIAL QUALITY RULE: Output a harmonious 4-color #RRGGBB cinema palette (deep velvet base, rich midtone, refined secondary accent, crisp luminous highlight). NEVER output harsh rainbow neon clutter or muddy default colors. Make every layer look expensive, clean, balanced, and ready for corporate keynote / SaaS hero / luxury broadcast buyers.",
       '6. MATCH REPORT: Return "promptMatchScore" (integer 82..98) and "matchedElements" (3-5 concise buyer-facing tags describing what makes this scene unique & commercial-grade).',
       mode === "image" ? visualMatch === "exact" ? 'EXACT MATCH mode: The user reference photo is rendered behind your overlays with gentle camera Ken Burns drift. Extract its dominant hex palette and output ONLY subtle complementary ambient overlays (particles, lightRays). Set heroSubject to "none".' : "CREATIVE REMIX mode: Analyze the reference image mood & colors and create a distinctly framed, luxury commercial motion loop inspired by it." : `TEXT TO MOTION mode: Design a breathtaking, buyer-ready 4K business-class motion loop faithfully depicting: "${prompt}".`,
-      "Archetype guide: landscape (atmospheric mountain valley/sunset), tunnel (architectural metallic 3D portal), rain (sleek diagonal glass streaks/meteors), mandala (sacred gold filigree lotus geometry), dna (glossy 3D double helix/biotech), ocean (volumetric turquoise caustics/bubbles), aurora (silky northern lights curtains), matrix_grid (executive fintech horizon grid + data pulses), fireworks (luxury celebratory gold bursts), leaves_petals (refined drifting botanical petals/leaves), geometric (frosted 3D glass crystal prisms), liquid_silk (premium layered liquid satin/metallic waves).",
+      'Archetype guide: landscape (atmospheric mountain valley/sunset), tunnel (architectural metallic 3D portal OR luxury 3D perspective LED/bokeh glowing particle frame tunnel on pure black #000000 \u2014 when prompt mentions gold/bokeh/particle/LED/bulb/stage/frame/awards tunnel, use #000000 base with incandescent amber/gold or requested luminous accent shades and include words like "Golden LED Bokeh Particle Frame Tunnel" in title/description), rain (sleek diagonal glass streaks/meteors), mandala (sacred gold filigree lotus geometry), dna (glossy 3D double helix/biotech), ocean (volumetric turquoise caustics/bubbles), aurora (silky northern lights curtains), matrix_grid (executive fintech horizon grid + data pulses), fireworks (luxury celebratory gold bursts), leaves_petals (refined drifting botanical petals/leaves), geometric (frosted 3D glass crystal prisms), liquid_silk (premium layered liquid satin/metallic waves).',
       `Motion style: ${motionStyle}.`,
       notes ? `Extra motion notes: ${notes}.` : "",
       variationHint ? `Variation direction: ${variationHint}.` : "",
