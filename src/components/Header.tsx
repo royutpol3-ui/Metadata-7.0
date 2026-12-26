@@ -95,10 +95,10 @@ export function Header({
           ? `Pro ${remainingProDays}d · Video ${remainingFreeVideos}/${monthlyFreeVideoLimit}`
           : `Pro · ${remainingProDays}d left`
         : isVideoProActive
-          ? `Free ${remainingFreeToday}/${dailyFreeLimit} · Video Pro ${remainingVideoProDays}d`
+          ? `Meta ${remainingFreeToday}/${dailyFreeLimit} · Video Pro ${remainingVideoProDays}d`
           : hasVideoQuota
-            ? `Free ${remainingFreeToday}/${dailyFreeLimit} · Video ${remainingFreeVideos}/${monthlyFreeVideoLimit}`
-            : `Free ${remainingFreeToday}/${dailyFreeLimit}`;
+            ? `Meta ${remainingFreeToday}/${dailyFreeLimit} · Video ${remainingFreeVideos}/${monthlyFreeVideoLimit}`
+            : `Meta ${remainingFreeToday}/${dailyFreeLimit}`;
 
   const initialLetter = (userEmail?.trim()[0] || 'U').toUpperCase();
 

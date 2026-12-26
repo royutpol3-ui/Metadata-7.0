@@ -1,4 +1,4 @@
-import { getAuthBearerToken } from './aiService';
+import { getAuthBearerToken, type QuotaUpdate } from './aiService';
 import {
   getAdobeImageFilename,
   type LiveAdobeAsset,
@@ -48,6 +48,7 @@ export interface LiveAdobeSearchResponse {
     filteredOutCount: number;
     downloadsMissingCount: number;
   };
+  quota?: QuotaUpdate | null;
 }
 
 export function getSavedApifyToken(): string {

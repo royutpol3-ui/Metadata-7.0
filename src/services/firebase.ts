@@ -10,7 +10,11 @@ export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export const ADMIN_EMAIL = 'royutpol3@gmail.com';
-export const DAILY_FREE_LIMIT = 10;
+export const FREE_DAILY_METADATA_LIMIT = 5;
+export const FREE_DAILY_PROMPT_LIMIT = 5;
+export const FREE_DAILY_TRACKER_LIMIT = 1;
+export const FREE_DAILY_TRENDS_LIMIT = 1;
+export const DAILY_FREE_LIMIT = FREE_DAILY_METADATA_LIMIT;
 export const MONTHLY_FREE_VIDEO_LIMIT = 5;
 
 export enum OperationType {

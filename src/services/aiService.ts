@@ -36,6 +36,12 @@ export interface AiServerStatus {
   aiConfigured: boolean;
   model: string;
   dailyFreeLimit: number;
+  dailyLimits?: {
+    metadata: number;
+    prompt: number;
+    tracker: number;
+    trends: number;
+  };
   monthlyFreeVideoLimit?: number;
   maxBatchSize?: number;
   todayDhaka: string;
@@ -57,11 +63,16 @@ export interface GeneratedMetadata {
 export interface QuotaUpdate {
   dailyUsageDate: string;
   dailyUsageCount: number;
+  dailyMetadataCount?: number;
+  dailyPromptCount?: number;
+  dailyTrackerCount?: number;
+  dailyTrendsCount?: number;
   monthlyVideoMonth?: string;
   monthlyVideoCount?: number;
   monthlyVideoLimit?: number;
   totalJobsCompleted: number;
   limit: number;
+  scope?: 'metadata' | 'prompt' | 'tracker' | 'trends' | 'video';
   unlimited: boolean;
 }
 
@@ -512,7 +523,7 @@ export async function generateAiMetadata(params: {
 
   if (res.status === 402 || payload.code === 'QUOTA_EXCEEDED') {
     throw new QuotaExceededError(
-      payload.message || 'আজকের ১০টি ফ্রি কাজ শেষ হয়ে গেছে। নিজের Google API Key দিন বা প্রো নিন।'
+      payload.message || 'আজকের ৫টি ফ্রি মেটাডেটা ও CSV লিমিট শেষ হয়ে গেছে। নিজের Google API Key দিন বা প্রো নিন।'
     );
   }
 
@@ -626,7 +637,7 @@ export async function generateAiMetadataBatch(params: {
 
   if (res.status === 402 || payload.code === 'QUOTA_EXCEEDED') {
     throw new QuotaExceededError(
-      payload.message || 'আজকের ১০টি ফ্রি কাজ শেষ হয়ে গেছে। নিজের Google API Key দিন বা প্রো নিন।'
+      payload.message || 'আজকের ৫টি ফ্রি মেটাডেটা ও CSV লিমিট শেষ হয়ে গেছে। নিজের Google API Key দিন বা প্রো নিন।'
     );
   }
 
@@ -692,7 +703,7 @@ export async function generateAiPrompt(params: {
 
   if (res.status === 402 || payload.code === 'QUOTA_EXCEEDED') {
     throw new QuotaExceededError(
-      payload.message || 'আজকের ১০টি ফ্রি কাজ শেষ হয়ে গেছে। নিজের Google API Key দিন বা প্রো নিন।'
+      payload.message || 'আজকের ৫টি ফ্রি ইমেজ টু প্রম্পট লিমিট শেষ হয়ে গেছে। নিজের Google API Key দিন বা প্রো নিন।'
     );
   }
 
@@ -756,7 +767,7 @@ export async function fetchTrendingStockNiches(params: {
 
   if (res.status === 402 || payload.code === 'QUOTA_EXCEEDED') {
     throw new QuotaExceededError(
-      payload.message || 'আজকের ১০টি ফ্রি কাজ শেষ হয়ে গেছে। নিজের Google API Key দিন বা প্রো নিন।'
+      payload.message || 'আজকের ১টি ফ্রি ট্রেন্ডিং নিস সিলেকশন লিমিট শেষ হয়ে গেছে। নিজের Google API Key দিন বা প্রো নিন।'
     );
   }
 
@@ -833,7 +844,7 @@ export async function generateNichePrompts(params: {
 
   if (res.status === 402 || payload.code === 'QUOTA_EXCEEDED') {
     throw new QuotaExceededError(
-      payload.message || 'আজকের ১০টি ফ্রি কাজ শেষ হয়ে গেছে। নিজের Google API Key দিন বা প্রো নিন।'
+      payload.message || 'আজকের ১টি ফ্রি ট্রেন্ডিং নিস সিলেকশন লিমিট শেষ হয়ে গেছে। নিজের Google API Key দিন বা প্রো নিন।'
     );
   }
 

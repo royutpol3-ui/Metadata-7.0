@@ -19,8 +19,11 @@ import type { User } from 'firebase/auth';
 import {
   ADMIN_EMAIL,
   auth,
-  DAILY_FREE_LIMIT,
   db,
+  FREE_DAILY_METADATA_LIMIT,
+  FREE_DAILY_PROMPT_LIMIT,
+  FREE_DAILY_TRACKER_LIMIT,
+  FREE_DAILY_TRENDS_LIMIT,
   handleFirestoreError,
   MONTHLY_FREE_VIDEO_LIMIT,
   OperationType,
@@ -47,17 +50,32 @@ export {
 };
 export type { PassKeyPlanType };
 
+export type DailyQuotaFeature = 'metadata' | 'prompt' | 'tracker' | 'trends';
+
+export const DAILY_FEATURE_LIMITS: Record<DailyQuotaFeature, number> = {
+  metadata: FREE_DAILY_METADATA_LIMIT,
+  prompt: FREE_DAILY_PROMPT_LIMIT,
+  tracker: FREE_DAILY_TRACKER_LIMIT,
+  trends: FREE_DAILY_TRENDS_LIMIT,
+};
+
 export interface UserProfile {
   uid: string;
   email: string;
   displayName: string;
   plan: 'free' | 'pro';
   proExpiresAt: Timestamp | null;
+  proStartedAt?: Timestamp | null;
   videoPlan?: 'free' | 'pro';
   videoExpiresAt?: Timestamp | null;
+  videoStartedAt?: Timestamp | null;
   lastVideoPassKeyCode?: string | null;
   dailyUsageDate: string;
   dailyUsageCount: number;
+  dailyMetadataCount?: number;
+  dailyPromptCount?: number;
+  dailyTrackerCount?: number;
+  dailyTrendsCount?: number;
   lastUsageResetAt: Timestamp | null;
   monthlyVideoMonth?: string;
   monthlyVideoCount?: number;
@@ -66,6 +84,17 @@ export interface UserProfile {
   lastPassKeyCode: string | null;
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
+}
+
+export interface ProCountdownInfo {
+  isActive: boolean;
+  hasStartDate: boolean;
+  startDateLabel: string | null;
+  expiryDateLabel: string;
+  totalDays: number | null;
+  elapsedDays: number | null;
+  remainingDays: number;
+  progressPercent: number | null;
 }
 
 export interface PassKeyRecord {
@@ -168,20 +197,101 @@ export function getRemainingVideoProDays(profile: UserProfile | null): number {
   return Math.ceil(diff / (24 * 60 * 60 * 1000));
 }
 
-export function getEffectiveUsedToday(profile: UserProfile | null): number {
-  if (!profile) return 0;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export function getProCountdownInfo(
+  startedAt: Timestamp | null | undefined,
+  expiresAt: Timestamp | null | undefined
+): ProCountdownInfo | null {
+  if (!expiresAt) return null;
+  const now = Date.now();
+  const expiryMs = expiresAt.toMillis();
+  const remainingMs = expiryMs - now;
+  const isActive = remainingMs > 0;
+  const remainingDays = isActive ? Math.ceil(remainingMs / DAY_MS) : 0;
+  const fmt = (ms: number) =>
+    new Date(ms).toLocaleDateString('bn-BD', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      timeZone: 'Asia/Dhaka',
+    });
+
+  if (!startedAt) {
+    return {
+      isActive,
+      hasStartDate: false,
+      startDateLabel: null,
+      expiryDateLabel: fmt(expiryMs),
+      totalDays: null,
+      elapsedDays: null,
+      remainingDays,
+      progressPercent: null,
+    };
+  }
+
+  const startMs = startedAt.toMillis();
+  const totalDays = Math.max(1, Math.round((expiryMs - startMs) / DAY_MS));
+  const rawElapsed = Math.floor(Math.max(0, now - startMs) / DAY_MS) + 1;
+  const elapsedDays = isActive ? Math.min(totalDays, Math.max(1, rawElapsed)) : totalDays;
+  const progressPercent = isActive
+    ? Math.min(100, Math.max(0, Math.round(((now - startMs) / Math.max(1, expiryMs - startMs)) * 100)))
+    : 100;
+
+  return {
+    isActive,
+    hasStartDate: true,
+    startDateLabel: fmt(startMs),
+    expiryDateLabel: fmt(expiryMs),
+    totalDays,
+    elapsedDays,
+    remainingDays,
+    progressPercent,
+  };
+}
+
+function isDailyWindowExpired(profile: UserProfile): boolean {
   const today = getTodayDhaka();
   if (profile.dailyUsageDate !== today) {
     const resetMs = profile.lastUsageResetAt?.toMillis() ?? 0;
     if (Date.now() >= resetMs + 18 * 60 * 60 * 1000) {
-      return 0;
+      return true;
     }
   }
-  return profile.dailyUsageCount;
+  return false;
+}
+
+export function getEffectiveFeatureUsedToday(
+  profile: UserProfile | null,
+  feature: DailyQuotaFeature
+): number {
+  if (!profile) return 0;
+  if (isDailyWindowExpired(profile)) return 0;
+  switch (feature) {
+    case 'metadata':
+      return profile.dailyMetadataCount ?? 0;
+    case 'prompt':
+      return profile.dailyPromptCount ?? 0;
+    case 'tracker':
+      return profile.dailyTrackerCount ?? 0;
+    case 'trends':
+      return profile.dailyTrendsCount ?? 0;
+  }
+}
+
+export function getRemainingFeatureFreeToday(
+  profile: UserProfile | null,
+  feature: DailyQuotaFeature
+): number {
+  return Math.max(0, DAILY_FEATURE_LIMITS[feature] - getEffectiveFeatureUsedToday(profile, feature));
+}
+
+export function getEffectiveUsedToday(profile: UserProfile | null): number {
+  return getEffectiveFeatureUsedToday(profile, 'metadata');
 }
 
 export function getRemainingFreeToday(profile: UserProfile | null): number {
-  return Math.max(0, DAILY_FREE_LIMIT - getEffectiveUsedToday(profile));
+  return getRemainingFeatureFreeToday(profile, 'metadata');
 }
 
 export function getEffectiveUsedVideosThisMonth(profile: UserProfile | null): number {
@@ -272,11 +382,17 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
     displayName: (user.displayName || user.email?.split('@')[0] || 'Contributor').slice(0, 120),
     plan: 'free' as const,
     proExpiresAt: null,
+    proStartedAt: null,
     videoPlan: 'free' as const,
     videoExpiresAt: null,
+    videoStartedAt: null,
     lastVideoPassKeyCode: null,
     dailyUsageDate: today,
     dailyUsageCount: 0,
+    dailyMetadataCount: 0,
+    dailyPromptCount: 0,
+    dailyTrackerCount: 0,
+    dailyTrendsCount: 0,
     lastUsageResetAt: serverTimestamp(),
     monthlyVideoMonth: getCurrentMonthDhaka(),
     monthlyVideoCount: 0,
@@ -457,6 +573,7 @@ export async function redeemPassKeyForUser(
     batch.update(userRef, {
       videoPlan: 'pro',
       videoExpiresAt: expiresAt,
+      videoStartedAt: serverTimestamp(),
       lastVideoPassKeyCode: code,
       updatedAt: serverTimestamp(),
     });
@@ -464,6 +581,7 @@ export async function redeemPassKeyForUser(
     batch.update(userRef, {
       plan: 'pro',
       proExpiresAt: expiresAt,
+      proStartedAt: serverTimestamp(),
       lastPassKeyCode: code,
       updatedAt: serverTimestamp(),
     });
@@ -616,12 +734,14 @@ export async function adminDisablePassKey(
       batch.update(userRef, {
         videoPlan: 'free',
         videoExpiresAt: null,
+        videoStartedAt: null,
         updatedAt: serverTimestamp(),
       });
     } else {
       batch.update(userRef, {
         plan: 'free',
         proExpiresAt: null,
+        proStartedAt: null,
         updatedAt: serverTimestamp(),
       });
     }
@@ -674,12 +794,14 @@ export async function adminRestoreUsedPassKey(
       batch.update(userRef, {
         videoPlan: 'pro',
         videoExpiresAt: expiresAt,
+        videoStartedAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
     } else {
       batch.update(userRef, {
         plan: 'pro',
         proExpiresAt: expiresAt,
+        proStartedAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
     }
@@ -716,13 +838,26 @@ export async function adminListUsers(): Promise<UserProfile[]> {
   }
 }
 
-export async function adminGrantUserPro(uid: string, days = 30): Promise<void> {
+export async function adminGrantUserPro(
+  uid: string,
+  days = 30,
+  existingUser?: Pick<UserProfile, 'plan' | 'proExpiresAt' | 'proStartedAt'>
+): Promise<void> {
   const path = `users/${uid}`;
+  const isAlreadyActive = Boolean(
+    existingUser &&
+      existingUser.plan === 'pro' &&
+      existingUser.proExpiresAt &&
+      existingUser.proExpiresAt.toMillis() > Date.now()
+  );
   const expiresAt = Timestamp.fromMillis(Date.now() + days * 24 * 60 * 60 * 1000);
   try {
     await updateDoc(doc(db, 'users', uid), {
       plan: 'pro',
       proExpiresAt: expiresAt,
+      ...(isAlreadyActive && existingUser?.proStartedAt
+        ? {}
+        : { proStartedAt: serverTimestamp() }),
       updatedAt: serverTimestamp(),
     });
     await invalidateServerProCache(uid);
@@ -737,6 +872,7 @@ export async function adminRevokeUserPro(uid: string): Promise<void> {
     await updateDoc(doc(db, 'users', uid), {
       plan: 'free',
       proExpiresAt: null,
+      proStartedAt: null,
       updatedAt: serverTimestamp(),
     });
     await invalidateServerProCache(uid);
@@ -745,13 +881,26 @@ export async function adminRevokeUserPro(uid: string): Promise<void> {
   }
 }
 
-export async function adminGrantUserVideoPro(uid: string, days = PRO_VIDEO_DEFAULT_DAYS): Promise<void> {
+export async function adminGrantUserVideoPro(
+  uid: string,
+  days = PRO_VIDEO_DEFAULT_DAYS,
+  existingUser?: Pick<UserProfile, 'videoPlan' | 'videoExpiresAt' | 'videoStartedAt'>
+): Promise<void> {
   const path = `users/${uid}`;
+  const isAlreadyActive = Boolean(
+    existingUser &&
+      existingUser.videoPlan === 'pro' &&
+      existingUser.videoExpiresAt &&
+      existingUser.videoExpiresAt.toMillis() > Date.now()
+  );
   const expiresAt = Timestamp.fromMillis(Date.now() + days * 24 * 60 * 60 * 1000);
   try {
     await updateDoc(doc(db, 'users', uid), {
       videoPlan: 'pro',
       videoExpiresAt: expiresAt,
+      ...(isAlreadyActive && existingUser?.videoStartedAt
+        ? {}
+        : { videoStartedAt: serverTimestamp() }),
       updatedAt: serverTimestamp(),
     });
     await invalidateServerProCache(uid);
@@ -766,6 +915,7 @@ export async function adminRevokeUserVideoPro(uid: string): Promise<void> {
     await updateDoc(doc(db, 'users', uid), {
       videoPlan: 'free',
       videoExpiresAt: null,
+      videoStartedAt: null,
       updatedAt: serverTimestamp(),
     });
     await invalidateServerProCache(uid);
@@ -780,6 +930,10 @@ export async function adminResetUserDailyQuota(uid: string): Promise<void> {
     await updateDoc(doc(db, 'users', uid), {
       dailyUsageDate: getTodayDhaka(),
       dailyUsageCount: 0,
+      dailyMetadataCount: 0,
+      dailyPromptCount: 0,
+      dailyTrackerCount: 0,
+      dailyTrendsCount: 0,
       lastUsageResetAt: serverTimestamp(),
       monthlyVideoMonth: getCurrentMonthDhaka(),
       monthlyVideoCount: 0,
@@ -820,6 +974,10 @@ export async function adminClearUserHistory(
     await updateDoc(doc(db, 'users', uid), {
       dailyUsageDate: getTodayDhaka(),
       dailyUsageCount: 0,
+      dailyMetadataCount: 0,
+      dailyPromptCount: 0,
+      dailyTrackerCount: 0,
+      dailyTrendsCount: 0,
       lastUsageResetAt: serverTimestamp(),
       monthlyVideoMonth: getCurrentMonthDhaka(),
       monthlyVideoCount: 0,

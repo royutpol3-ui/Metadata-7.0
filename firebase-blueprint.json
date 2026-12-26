@@ -34,6 +34,11 @@
           "format": "date-time",
           "description": "Firestore Timestamp when Metadata Pro expires, or null."
         },
+        "proStartedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Firestore Timestamp when Metadata Pro started/was granted, or null."
+        },
         "videoPlan": {
           "type": "string",
           "enum": ["free", "pro"],
@@ -44,6 +49,11 @@
           "format": "date-time",
           "description": "Firestore Timestamp when Video Pro expires, or null."
         },
+        "videoStartedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Firestore Timestamp when Video Pro started/was granted, or null."
+        },
         "dailyUsageDate": {
           "type": "string",
           "minLength": 10,
@@ -53,7 +63,23 @@
         },
         "dailyUsageCount": {
           "type": "integer",
-          "description": "Number of AI tasks executed on dailyUsageDate (max 10/day for free users)."
+          "description": "Total number of daily free AI tasks executed on dailyUsageDate."
+        },
+        "dailyMetadataCount": {
+          "type": "integer",
+          "description": "Number of Metadata & CSV jobs executed on dailyUsageDate (max 5/day for free users)."
+        },
+        "dailyPromptCount": {
+          "type": "integer",
+          "description": "Number of Image-to-Prompt jobs executed on dailyUsageDate (max 5/day for free users)."
+        },
+        "dailyTrackerCount": {
+          "type": "integer",
+          "description": "Number of Adobe Stock Tracker searches executed on dailyUsageDate (max 1/day for free users)."
+        },
+        "dailyTrendsCount": {
+          "type": "integer",
+          "description": "Number of Trending Niche selections executed on dailyUsageDate (max 1/day for free users)."
         },
         "lastUsageResetAt": {
           "type": "string",

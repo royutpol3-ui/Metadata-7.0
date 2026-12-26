@@ -103568,8 +103568,34 @@ function buildUniquePromptDirectives(params) {
 var __filename = fileURLToPath(import.meta.url);
 var __dirname = path2.dirname(__filename);
 var ADMIN_EMAIL = "royutpol3@gmail.com";
-var DAILY_FREE_LIMIT = 10;
+var FREE_DAILY_METADATA_LIMIT = 5;
+var FREE_DAILY_PROMPT_LIMIT = 5;
+var FREE_DAILY_TRACKER_LIMIT = 1;
+var FREE_DAILY_TRENDS_LIMIT = 1;
+var DAILY_FREE_LIMIT = FREE_DAILY_METADATA_LIMIT;
 var MONTHLY_FREE_VIDEO_LIMIT = 5;
+var DAILY_SCOPE_CONFIG = {
+  metadata: {
+    field: "dailyMetadataCount",
+    limit: FREE_DAILY_METADATA_LIMIT,
+    labelBn: "\u09AE\u09C7\u099F\u09BE\u09A1\u09C7\u099F\u09BE \u0993 CSV"
+  },
+  prompt: {
+    field: "dailyPromptCount",
+    limit: FREE_DAILY_PROMPT_LIMIT,
+    labelBn: "\u0987\u09AE\u09C7\u099C \u099F\u09C1 \u09AA\u09CD\u09B0\u09AE\u09CD\u09AA\u099F"
+  },
+  tracker: {
+    field: "dailyTrackerCount",
+    limit: FREE_DAILY_TRACKER_LIMIT,
+    labelBn: "Adobe Stock \u099F\u09CD\u09B0\u09CD\u09AF\u09BE\u0995\u09BE\u09B0"
+  },
+  trends: {
+    field: "dailyTrendsCount",
+    limit: FREE_DAILY_TRENDS_LIMIT,
+    labelBn: "\u099F\u09CD\u09B0\u09C7\u09A8\u09CD\u09A1\u09BF\u0982 \u09A8\u09BF\u09B8 \u09B8\u09BF\u09B2\u09C7\u0995\u09B6\u09A8"
+  }
+};
 var GEMINI_MODEL = "gemini-3.5-flash-lite";
 var GEMINI_SEARCH_MODEL = "gemini-helium";
 var TREND_CACHE_TTL_MS = 2 * 60 * 60 * 1e3;
@@ -103811,6 +103837,10 @@ function parseFirestoreUser(doc) {
     videoExpiresAtMs: videoProRaw ? Date.parse(videoProRaw) : null,
     dailyUsageDate: f3.dailyUsageDate?.stringValue ?? "",
     dailyUsageCount: Number(f3.dailyUsageCount?.integerValue ?? "0"),
+    dailyMetadataCount: Number(f3.dailyMetadataCount?.integerValue ?? "0"),
+    dailyPromptCount: Number(f3.dailyPromptCount?.integerValue ?? "0"),
+    dailyTrackerCount: Number(f3.dailyTrackerCount?.integerValue ?? "0"),
+    dailyTrendsCount: Number(f3.dailyTrendsCount?.integerValue ?? "0"),
     lastUsageResetAtMs: resetRaw ? Date.parse(resetRaw) : 0,
     monthlyVideoMonth: f3.monthlyVideoMonth?.stringValue ?? "",
     monthlyVideoCount: Number(f3.monthlyVideoCount?.integerValue ?? "0"),
@@ -103830,8 +103860,9 @@ async function fetchUserProfileWithToken(uid, idToken) {
   const json2 = await res.json();
   return parseFirestoreUser(json2);
 }
-async function recordJobUsageWithToken(user, idToken, isProActive, todayDhaka, shouldResetDay) {
+async function recordJobUsageWithToken(user, idToken, isProActive, todayDhaka, shouldResetDay, scope = "metadata") {
   const docName = `projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/users/${encodeURIComponent(user.uid)}`;
+  const scopeCfg = DAILY_SCOPE_CONFIG[scope];
   if (isProActive) {
     const res2 = await fetch(`${FIRESTORE_BASE}:commit`, {
       method: "POST",
@@ -103864,6 +103895,10 @@ async function recordJobUsageWithToken(user, idToken, isProActive, todayDhaka, s
     return {
       dailyUsageDate: user.dailyUsageDate,
       dailyUsageCount: user.dailyUsageCount,
+      dailyMetadataCount: user.dailyMetadataCount,
+      dailyPromptCount: user.dailyPromptCount,
+      dailyTrackerCount: user.dailyTrackerCount,
+      dailyTrendsCount: user.dailyTrendsCount,
       totalJobsCompleted: totalFromServer2
     };
   }
@@ -103881,6 +103916,7 @@ async function recordJobUsageWithToken(user, idToken, isProActive, todayDhaka, s
               document: docName,
               fieldTransforms: [
                 { fieldPath: "dailyUsageCount", increment: { integerValue: "1" } },
+                { fieldPath: scopeCfg.field, increment: { integerValue: "1" } },
                 { fieldPath: "totalJobsCompleted", increment: { integerValue: "1" } },
                 { fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }
               ]
@@ -103895,12 +103931,23 @@ async function recordJobUsageWithToken(user, idToken, isProActive, todayDhaka, s
     }
     const json3 = await res2.json().catch(() => ({}));
     const transforms = json3.writeResults?.[0]?.transformResults ?? [];
+    const nextScopeValue = Number(transforms[1]?.integerValue ?? user[scopeCfg.field] + 1);
     return {
       dailyUsageDate: user.dailyUsageDate,
       dailyUsageCount: Number(transforms[0]?.integerValue ?? user.dailyUsageCount + 1),
-      totalJobsCompleted: Number(transforms[1]?.integerValue ?? user.totalJobsCompleted + 1)
+      dailyMetadataCount: scope === "metadata" ? nextScopeValue : user.dailyMetadataCount,
+      dailyPromptCount: scope === "prompt" ? nextScopeValue : user.dailyPromptCount,
+      dailyTrackerCount: scope === "tracker" ? nextScopeValue : user.dailyTrackerCount,
+      dailyTrendsCount: scope === "trends" ? nextScopeValue : user.dailyTrendsCount,
+      totalJobsCompleted: Number(transforms[2]?.integerValue ?? user.totalJobsCompleted + 1)
     };
   }
+  const nextCounts = {
+    dailyMetadataCount: scope === "metadata" ? 1 : 0,
+    dailyPromptCount: scope === "prompt" ? 1 : 0,
+    dailyTrackerCount: scope === "tracker" ? 1 : 0,
+    dailyTrendsCount: scope === "trends" ? 1 : 0
+  };
   const res = await fetch(`${FIRESTORE_BASE}:commit`, {
     method: "POST",
     headers: {
@@ -103914,10 +103961,23 @@ async function recordJobUsageWithToken(user, idToken, isProActive, todayDhaka, s
             name: docName,
             fields: {
               dailyUsageDate: { stringValue: todayDhaka },
-              dailyUsageCount: { integerValue: "1" }
+              dailyUsageCount: { integerValue: "1" },
+              dailyMetadataCount: { integerValue: String(nextCounts.dailyMetadataCount) },
+              dailyPromptCount: { integerValue: String(nextCounts.dailyPromptCount) },
+              dailyTrackerCount: { integerValue: String(nextCounts.dailyTrackerCount) },
+              dailyTrendsCount: { integerValue: String(nextCounts.dailyTrendsCount) }
             }
           },
-          updateMask: { fieldPaths: ["dailyUsageDate", "dailyUsageCount"] },
+          updateMask: {
+            fieldPaths: [
+              "dailyUsageDate",
+              "dailyUsageCount",
+              "dailyMetadataCount",
+              "dailyPromptCount",
+              "dailyTrackerCount",
+              "dailyTrendsCount"
+            ]
+          },
           updateTransforms: [
             { fieldPath: "totalJobsCompleted", increment: { integerValue: "1" } },
             { fieldPath: "lastUsageResetAt", setToServerValue: "REQUEST_TIME" },
@@ -103938,6 +103998,7 @@ async function recordJobUsageWithToken(user, idToken, isProActive, todayDhaka, s
   return {
     dailyUsageDate: todayDhaka,
     dailyUsageCount: 1,
+    ...nextCounts,
     totalJobsCompleted: totalFromServer
   };
 }
@@ -104094,7 +104155,7 @@ async function requireAuth(req, res, next) {
     });
   }
 }
-async function enforceQuotaOrReject(req, res, userKey, quotaKind = "daily") {
+async function enforceQuotaOrReject(req, res, userKey, quotaKind = "metadata") {
   const decoded = req.authUser;
   const idToken = req.idToken;
   const todayDhaka = getTodayDhaka();
@@ -104224,16 +104285,18 @@ async function enforceQuotaOrReject(req, res, userKey, quotaKind = "daily") {
       userDoc
     };
   }
+  const scope = quotaKind;
+  const scopeCfg = DAILY_SCOPE_CONFIG[scope];
   const isNewDay = todayDhaka > userDoc.dailyUsageDate;
   const resetEligible = isNewDay && nowMs >= userDoc.lastUsageResetAtMs + 18 * 60 * 60 * 1e3;
-  const effectiveUsed = resetEligible ? 0 : userDoc.dailyUsageCount;
-  if (effectiveUsed >= DAILY_FREE_LIMIT) {
+  const effectiveUsed = resetEligible ? 0 : userDoc[scopeCfg.field];
+  if (effectiveUsed >= scopeCfg.limit) {
     res.status(402).json({
       code: "QUOTA_EXCEEDED",
-      quotaType: "daily",
-      message: videoProActive ? "\u0986\u09AA\u09A8\u09BE\u09B0 \u09AD\u09BF\u09A1\u09BF\u0993 \u09AA\u09CD\u09B0\u09CB \u099A\u09BE\u09B2\u09C1 \u0986\u099B\u09C7, \u09A4\u09AC\u09C7 \u0986\u099C\u0995\u09C7\u09B0 \u09E7\u09E6\u099F\u09BF \u09AB\u09CD\u09B0\u09BF \u09AE\u09C7\u099F\u09BE\u09A1\u09C7\u099F\u09BE \u0995\u09BE\u099C \u09B6\u09C7\u09B7! \u0986\u09A8\u09B2\u09BF\u09AE\u09BF\u099F\u09C7\u09A1 \u09AE\u09C7\u099F\u09BE\u09A1\u09C7\u099F\u09BE\u09B0 \u099C\u09A8\u09CD\u09AF \u0986\u09B2\u09BE\u09A6\u09BE \u09AA\u09CD\u09B0\u09CB (99\u09F3) \u09AA\u09BE\u09B8-\u0995\u09BF \u09A8\u09BF\u09A8\u0964" : "\u0986\u099C\u0995\u09C7\u09B0 \u09E7\u09E6\u099F\u09BF \u09AB\u09CD\u09B0\u09BF \u0995\u09BE\u099C \u09B6\u09C7\u09B7 \u09B9\u09DF\u09C7 \u0997\u09C7\u099B\u09C7! \u0986\u09A8\u09B2\u09BF\u09AE\u09BF\u099F\u09C7\u09A1 \u09AE\u09C7\u099F\u09BE\u09A1\u09C7\u099F\u09BE\u09B0 \u099C\u09A8\u09CD\u09AF \u09AA\u09CD\u09B0\u09CB \u09AA\u09BE\u09B8-\u0995\u09BF \u09A8\u09BF\u09A8 \u0985\u09A5\u09AC\u09BE \u09B9\u09CB\u09DF\u09BE\u099F\u09B8\u0985\u09CD\u09AF\u09BE\u09AA\u09C7 \u09AF\u09CB\u0997\u09BE\u09AF\u09CB\u0997 \u0995\u09B0\u09C1\u09A8\u0964",
+      quotaType: scope,
+      message: videoProActive ? `\u0986\u09AA\u09A8\u09BE\u09B0 \u09AD\u09BF\u09A1\u09BF\u0993 \u09AA\u09CD\u09B0\u09CB \u099A\u09BE\u09B2\u09C1 \u0986\u099B\u09C7, \u09A4\u09AC\u09C7 \u0986\u099C\u0995\u09C7\u09B0 ${scopeCfg.limit}\u099F\u09BF \u09AB\u09CD\u09B0\u09BF ${scopeCfg.labelBn} \u09B2\u09BF\u09AE\u09BF\u099F \u09B6\u09C7\u09B7! \u0986\u09A8\u09B2\u09BF\u09AE\u09BF\u099F\u09C7\u09A1 \u09AC\u09CD\u09AF\u09AC\u09B9\u09BE\u09B0\u09C7\u09B0 \u099C\u09A8\u09CD\u09AF \u09AE\u09C7\u099F\u09BE\u09A1\u09C7\u099F\u09BE \u09AA\u09CD\u09B0\u09CB \u09AA\u09BE\u09B8-\u0995\u09BF \u09A8\u09BF\u09A8\u0964` : `\u0986\u099C\u0995\u09C7\u09B0 ${scopeCfg.limit}\u099F\u09BF \u09AB\u09CD\u09B0\u09BF ${scopeCfg.labelBn} \u09B2\u09BF\u09AE\u09BF\u099F \u09B6\u09C7\u09B7 \u09B9\u09DF\u09C7 \u0997\u09C7\u099B\u09C7! \u0986\u09A8\u09B2\u09BF\u09AE\u09BF\u099F\u09C7\u09A1 \u09AC\u09CD\u09AF\u09AC\u09B9\u09BE\u09B0\u09C7\u09B0 \u099C\u09A8\u09CD\u09AF \u09AA\u09CD\u09B0\u09CB \u09AA\u09BE\u09B8-\u0995\u09BF \u09A8\u09BF\u09A8 \u0985\u09A5\u09AC\u09BE \u09B9\u09CB\u09DF\u09BE\u099F\u09B8\u0985\u09CD\u09AF\u09BE\u09AA\u09C7 \u09AF\u09CB\u0997\u09BE\u09AF\u09CB\u0997 \u0995\u09B0\u09C1\u09A8\u0964`,
       usedToday: effectiveUsed,
-      limit: DAILY_FREE_LIMIT
+      limit: scopeCfg.limit
     });
     return {
       allowed: false,
@@ -104491,6 +104554,12 @@ app.get("/api/ai/status", (_req, res) => {
     aiConfigured: Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim()),
     model: GEMINI_MODEL,
     dailyFreeLimit: DAILY_FREE_LIMIT,
+    dailyLimits: {
+      metadata: FREE_DAILY_METADATA_LIMIT,
+      prompt: FREE_DAILY_PROMPT_LIMIT,
+      tracker: FREE_DAILY_TRACKER_LIMIT,
+      trends: FREE_DAILY_TRENDS_LIMIT
+    },
     monthlyFreeVideoLimit: MONTHLY_FREE_VIDEO_LIMIT,
     maxBatchSize: MAX_BATCH_SIZE,
     todayDhaka: getTodayDhaka(),
@@ -104532,7 +104601,7 @@ app.post("/api/ai/verify-key", requireAuth, async (req, res) => {
 app.post("/api/ai/metadata", requireAuth, async (req, res) => {
   const userKey = readUserApiKey(req);
   try {
-    const quota = await enforceQuotaOrReject(req, res, userKey);
+    const quota = await enforceQuotaOrReject(req, res, userKey, "metadata");
     if (!quota.allowed) return;
     const body = req.body;
     const filename = String(body.filename || "asset").slice(0, 180);
@@ -104634,7 +104703,8 @@ app.post("/api/ai/metadata", requireAuth, async (req, res) => {
           req.idToken,
           quota.isProActive,
           quota.todayDhaka,
-          quota.shouldResetDay
+          quota.shouldResetDay,
+          "metadata"
         );
       } catch (usageErr) {
         console.error("Usage update error:", usageErr);
@@ -104646,8 +104716,13 @@ app.post("/api/ai/metadata", requireAuth, async (req, res) => {
       quota: updatedUsage ? {
         dailyUsageDate: updatedUsage.dailyUsageDate,
         dailyUsageCount: updatedUsage.dailyUsageCount,
+        dailyMetadataCount: updatedUsage.dailyMetadataCount,
+        dailyPromptCount: updatedUsage.dailyPromptCount,
+        dailyTrackerCount: updatedUsage.dailyTrackerCount,
+        dailyTrendsCount: updatedUsage.dailyTrendsCount,
         totalJobsCompleted: updatedUsage.totalJobsCompleted,
-        limit: DAILY_FREE_LIMIT,
+        limit: FREE_DAILY_METADATA_LIMIT,
+        scope: "metadata",
         unlimited: quota.isAdmin || quota.isProActive || quota.usingUserKey
       } : null
     });
@@ -104659,7 +104734,7 @@ app.post("/api/ai/metadata", requireAuth, async (req, res) => {
 app.post("/api/ai/metadata-batch", requireAuth, async (req, res) => {
   const userKey = readUserApiKey(req);
   try {
-    const quota = await enforceQuotaOrReject(req, res, userKey);
+    const quota = await enforceQuotaOrReject(req, res, userKey, "metadata");
     if (!quota.allowed) return;
     const body = req.body;
     const rawItems = Array.isArray(body.items) ? body.items.slice(0, MAX_BATCH_SIZE) : [];
@@ -104802,7 +104877,8 @@ app.post("/api/ai/metadata-batch", requireAuth, async (req, res) => {
           req.idToken,
           quota.isProActive,
           quota.todayDhaka,
-          quota.shouldResetDay
+          quota.shouldResetDay,
+          "metadata"
         );
       } catch (usageErr) {
         console.error("Usage update error:", usageErr);
@@ -104814,8 +104890,13 @@ app.post("/api/ai/metadata-batch", requireAuth, async (req, res) => {
       quota: updatedUsage ? {
         dailyUsageDate: updatedUsage.dailyUsageDate,
         dailyUsageCount: updatedUsage.dailyUsageCount,
+        dailyMetadataCount: updatedUsage.dailyMetadataCount,
+        dailyPromptCount: updatedUsage.dailyPromptCount,
+        dailyTrackerCount: updatedUsage.dailyTrackerCount,
+        dailyTrendsCount: updatedUsage.dailyTrendsCount,
         totalJobsCompleted: updatedUsage.totalJobsCompleted,
-        limit: DAILY_FREE_LIMIT,
+        limit: FREE_DAILY_METADATA_LIMIT,
+        scope: "metadata",
         unlimited: quota.isAdmin || quota.isProActive || quota.usingUserKey
       } : null
     });
@@ -104827,7 +104908,7 @@ app.post("/api/ai/metadata-batch", requireAuth, async (req, res) => {
 app.post("/api/ai/prompt", requireAuth, async (req, res) => {
   const userKey = readUserApiKey(req);
   try {
-    const quota = await enforceQuotaOrReject(req, res, userKey);
+    const quota = await enforceQuotaOrReject(req, res, userKey, "prompt");
     if (!quota.allowed) return;
     const body = req.body;
     if (typeof body.imageBase64 !== "string" || body.imageBase64.length < 100 || body.imageBase64.length > 1e7 || typeof body.mimeType !== "string" || !isAllowedImageMime(body.mimeType)) {
@@ -104886,7 +104967,8 @@ ${arInstruction}`
           req.idToken,
           quota.isProActive,
           quota.todayDhaka,
-          quota.shouldResetDay
+          quota.shouldResetDay,
+          "prompt"
         );
       } catch (usageErr) {
         console.error("Usage update error:", usageErr);
@@ -104900,8 +104982,13 @@ ${arInstruction}`
       quota: updatedUsage ? {
         dailyUsageDate: updatedUsage.dailyUsageDate,
         dailyUsageCount: updatedUsage.dailyUsageCount,
+        dailyMetadataCount: updatedUsage.dailyMetadataCount,
+        dailyPromptCount: updatedUsage.dailyPromptCount,
+        dailyTrackerCount: updatedUsage.dailyTrackerCount,
+        dailyTrendsCount: updatedUsage.dailyTrendsCount,
         totalJobsCompleted: updatedUsage.totalJobsCompleted,
-        limit: DAILY_FREE_LIMIT,
+        limit: FREE_DAILY_PROMPT_LIMIT,
+        scope: "prompt",
         unlimited: quota.isAdmin || quota.isProActive || quota.usingUserKey
       } : null
     });
@@ -105397,8 +105484,6 @@ app.post("/api/ai/trending-niches", requireAuth, async (req, res) => {
       });
       return;
     }
-    const quota = await enforceQuotaOrReject(req, res, userKey);
-    if (!quota.allowed) return;
     const assetFocusLine = assetFilter === "all" ? "Cover the full microstock market across Photo, Vector/Illustration, and Stock Video." : `Focus strongly on microstock demand for ${assetFilter.toUpperCase()} assets.`;
     const refreshNonce = forceRefresh ? Date.now() % 1e4 : 0;
     const promptText = [
@@ -105515,30 +105600,10 @@ app.post("/api/ai/trending-niches", requireAuth, async (req, res) => {
       const oldestKey = trendAnalysisCache.keys().next().value;
       if (oldestKey) trendAnalysisCache.delete(oldestKey);
     }
-    let updatedUsage = null;
-    if (!quota.usingUserKey && !quota.isAdmin && quota.userDoc && req.idToken) {
-      try {
-        updatedUsage = await recordJobUsageWithToken(
-          quota.userDoc,
-          req.idToken,
-          quota.isProActive,
-          quota.todayDhaka,
-          quota.shouldResetDay
-        );
-      } catch (usageErr) {
-        console.error("Usage update error:", usageErr);
-      }
-    }
     res.json({
       ...payload,
       cached: false,
-      quota: updatedUsage ? {
-        dailyUsageDate: updatedUsage.dailyUsageDate,
-        dailyUsageCount: updatedUsage.dailyUsageCount,
-        totalJobsCompleted: updatedUsage.totalJobsCompleted,
-        limit: DAILY_FREE_LIMIT,
-        unlimited: quota.isAdmin || quota.isProActive || quota.usingUserKey
-      } : null
+      quota: null
     });
   } catch (err) {
     const { status, code, message: message2 } = formatGeminiErrorMessage(err, Boolean(userKey));
@@ -105548,7 +105613,7 @@ app.post("/api/ai/trending-niches", requireAuth, async (req, res) => {
 app.post("/api/ai/niche-prompts", requireAuth, async (req, res) => {
   const userKey = readUserApiKey(req);
   try {
-    const quota = await enforceQuotaOrReject(req, res, userKey);
+    const quota = await enforceQuotaOrReject(req, res, userKey, "trends");
     if (!quota.allowed) return;
     const body = req.body || {};
     const nicheName = String(body.nicheName || "").replace(/\s+/g, " ").trim().slice(0, 120);
@@ -105656,7 +105721,8 @@ app.post("/api/ai/niche-prompts", requireAuth, async (req, res) => {
           req.idToken,
           quota.isProActive,
           quota.todayDhaka,
-          quota.shouldResetDay
+          quota.shouldResetDay,
+          "trends"
         );
       } catch (usageErr) {
         console.error("Usage update error:", usageErr);
@@ -105670,8 +105736,13 @@ app.post("/api/ai/niche-prompts", requireAuth, async (req, res) => {
       quota: updatedUsage ? {
         dailyUsageDate: updatedUsage.dailyUsageDate,
         dailyUsageCount: updatedUsage.dailyUsageCount,
+        dailyMetadataCount: updatedUsage.dailyMetadataCount,
+        dailyPromptCount: updatedUsage.dailyPromptCount,
+        dailyTrackerCount: updatedUsage.dailyTrackerCount,
+        dailyTrendsCount: updatedUsage.dailyTrendsCount,
         totalJobsCompleted: updatedUsage.totalJobsCompleted,
-        limit: DAILY_FREE_LIMIT,
+        limit: FREE_DAILY_TRENDS_LIMIT,
+        scope: "trends",
         unlimited: quota.isAdmin || quota.isProActive || quota.usingUserKey
       } : null
     });
@@ -105772,6 +105843,8 @@ app.post("/api/adobe-tracker/search", requireAuth, async (req, res) => {
     });
     return;
   }
+  const quota = await enforceQuotaOrReject(req, res, null, "tracker");
+  if (!quota.allowed) return;
   const sortBy = body.sortBy === "most_recent" || body.sortBy === "popularity" || body.sortBy === "relevance" ? body.sortBy : "most_downloaded";
   const contentType = body.contentType === "photo" || body.contentType === "vector" || body.contentType === "illustration" || body.contentType === "video" || body.contentType === "template" ? body.contentType : "all";
   const aiFilter = body.aiFilter === "exclude" || body.aiFilter === "only" ? body.aiFilter : "all";
@@ -105858,6 +105931,21 @@ app.post("/api/adobe-tracker/search", requireAuth, async (req, res) => {
       if (a.isAi === true) aiCount += 1;
       else if (a.isAi === false) humanCount += 1;
     }
+    let updatedUsage = null;
+    if (!quota.isAdmin && quota.userDoc && req.idToken) {
+      try {
+        updatedUsage = await recordJobUsageWithToken(
+          quota.userDoc,
+          req.idToken,
+          quota.isProActive,
+          quota.todayDhaka,
+          quota.shouldResetDay,
+          "tracker"
+        );
+      } catch (usageErr) {
+        console.error("Tracker usage update error:", usageErr);
+      }
+    }
     res.json({
       ok: true,
       query: parsed,
@@ -105880,7 +105968,19 @@ app.post("/api/adobe-tracker/search", requireAuth, async (req, res) => {
         creatorMismatchCount: validated.creatorMismatchCount,
         filteredOutCount: validated.filteredOutCount,
         downloadsMissingCount: validated.downloadsMissingCount
-      }
+      },
+      quota: updatedUsage ? {
+        dailyUsageDate: updatedUsage.dailyUsageDate,
+        dailyUsageCount: updatedUsage.dailyUsageCount,
+        dailyMetadataCount: updatedUsage.dailyMetadataCount,
+        dailyPromptCount: updatedUsage.dailyPromptCount,
+        dailyTrackerCount: updatedUsage.dailyTrackerCount,
+        dailyTrendsCount: updatedUsage.dailyTrendsCount,
+        totalJobsCompleted: updatedUsage.totalJobsCompleted,
+        limit: FREE_DAILY_TRACKER_LIMIT,
+        scope: "tracker",
+        unlimited: quota.isAdmin || quota.isProActive
+      } : null
     });
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") {

@@ -392,6 +392,10 @@ export default function App() {
             ...prev,
             dailyUsageDate: q.dailyUsageDate,
             dailyUsageCount: q.dailyUsageCount,
+            ...(q.dailyMetadataCount !== undefined ? { dailyMetadataCount: q.dailyMetadataCount } : {}),
+            ...(q.dailyPromptCount !== undefined ? { dailyPromptCount: q.dailyPromptCount } : {}),
+            ...(q.dailyTrackerCount !== undefined ? { dailyTrackerCount: q.dailyTrackerCount } : {}),
+            ...(q.dailyTrendsCount !== undefined ? { dailyTrendsCount: q.dailyTrendsCount } : {}),
             ...(q.monthlyVideoMonth !== undefined ? { monthlyVideoMonth: q.monthlyVideoMonth } : {}),
             ...(q.monthlyVideoCount !== undefined ? { monthlyVideoCount: q.monthlyVideoCount } : {}),
             totalJobsCompleted: q.totalJobsCompleted,
@@ -2163,6 +2167,8 @@ export default function App() {
           <AdobeTrackerTab
             userId={authUser.uid}
             sourceItems={items}
+            onQuotaUpdate={handleQuotaUpdate}
+            onQuotaExceeded={handleQuotaExceeded}
             onToast={(m, t) => showToast(m, t ?? 'success')}
           />
         </main>

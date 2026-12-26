@@ -18,7 +18,13 @@ import {
   type SiteNotice,
 } from '../services/accountService';
 import { resolveVideoPriceBdt } from '../utils/paymentPricing';
-import { DAILY_FREE_LIMIT, MONTHLY_FREE_VIDEO_LIMIT } from '../services/firebase';
+import {
+  FREE_DAILY_METADATA_LIMIT,
+  FREE_DAILY_PROMPT_LIMIT,
+  FREE_DAILY_TRACKER_LIMIT,
+  FREE_DAILY_TRENDS_LIMIT,
+  MONTHLY_FREE_VIDEO_LIMIT,
+} from '../services/firebase';
 import { LiveNoticeBar } from './LiveNoticeBar';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -215,9 +221,21 @@ export function LoginScreen({
                 <div className="min-w-0 space-y-0.5">
                   <p className="text-sm font-semibold text-ink">ফ্রি প্ল্যান</p>
                   <p className="text-[13.5px] text-ink-secondary leading-relaxed">
-                    প্রতিদিন{' '}
+                    প্রতিদিন মেটাডেটা{' '}
                     <span className="text-indigo-700 dark:text-indigo-300 font-semibold tabular-nums">
-                      {DAILY_FREE_LIMIT}টি AI কাজ
+                      {FREE_DAILY_METADATA_LIMIT}টি
+                    </span>
+                    , প্রম্পট{' '}
+                    <span className="text-indigo-700 dark:text-indigo-300 font-semibold tabular-nums">
+                      {FREE_DAILY_PROMPT_LIMIT}টি
+                    </span>
+                    , ট্র্যাকার{' '}
+                    <span className="text-cyan-700 dark:text-cyan-300 font-semibold tabular-nums">
+                      {FREE_DAILY_TRACKER_LIMIT}টি
+                    </span>
+                    , নিস{' '}
+                    <span className="text-violet-700 dark:text-violet-300 font-semibold tabular-nums">
+                      {FREE_DAILY_TRENDS_LIMIT}টি
                     </span>{' '}
                     ও মাসে{' '}
                     <span className="text-sky-700 dark:text-sky-300 font-semibold tabular-nums">
@@ -309,8 +327,8 @@ export function LoginScreen({
                 <dl className="divide-y divide-line border-y border-line text-[13px]">
                   <div className="flex items-center justify-between gap-4 py-3">
                     <dt className="text-ink-muted shrink-0">ফ্রি প্ল্যান</dt>
-                    <dd className="text-right font-semibold text-ink tabular-nums">
-                      {DAILY_FREE_LIMIT}টি AI · {MONTHLY_FREE_VIDEO_LIMIT}টি ভিডিও
+                    <dd className="text-right font-semibold text-ink tabular-nums text-[12px]">
+                      মেটা {FREE_DAILY_METADATA_LIMIT} · প্রম্পট {FREE_DAILY_PROMPT_LIMIT} · ট্র্যাকার {FREE_DAILY_TRACKER_LIMIT} · নিস {FREE_DAILY_TRENDS_LIMIT}/দিন · ভিডিও {MONTHLY_FREE_VIDEO_LIMIT}/মাস
                     </dd>
                   </div>
                   <div className="flex items-center justify-between gap-4 py-3">

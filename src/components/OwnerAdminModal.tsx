@@ -36,6 +36,9 @@ import {
   adminRevokeUserPro,
   adminRevokeUserVideoPro,
   adminUpdatePassKeyStatus,
+  getEffectiveFeatureUsedToday,
+  getEffectiveUsedVideosThisMonth,
+  getProCountdownInfo,
   getRemainingProDays,
   getRemainingVideoProDays,
   PassKeyRecord,
@@ -48,7 +51,14 @@ import {
   savePaymentSettings,
   UserProfile,
 } from '../services/accountService';
-import { ADMIN_EMAIL } from '../services/firebase';
+import {
+  ADMIN_EMAIL,
+  FREE_DAILY_METADATA_LIMIT,
+  FREE_DAILY_PROMPT_LIMIT,
+  FREE_DAILY_TRACKER_LIMIT,
+  FREE_DAILY_TRENDS_LIMIT,
+  MONTHLY_FREE_VIDEO_LIMIT,
+} from '../services/firebase';
 import {
   clampDurationDays,
   clampPriceBdt,
@@ -252,7 +262,9 @@ export function OwnerAdminModal({
       if (result.downgradedUser) {
         setUsers((prev) =>
           prev.map((u) =>
-            u.uid === k.usedByUid ? { ...u, plan: 'free', proExpiresAt: null } : u
+            u.uid === k.usedByUid
+              ? { ...u, plan: 'free', proExpiresAt: null, proStartedAt: null }
+              : u
           )
         );
         onToast(
@@ -1029,6 +1041,17 @@ export function OwnerAdminModal({
                       const videoDays = getRemainingVideoProDays(u);
                       const isPro = u.plan === 'pro' && days > 0;
                       const isVideoPro = u.videoPlan === 'pro' && videoDays > 0;
+                      const proCountdown = isPro
+                        ? getProCountdownInfo(u.proStartedAt, u.proExpiresAt)
+                        : null;
+                      const videoCountdown = isVideoPro
+                        ? getProCountdownInfo(u.videoStartedAt, u.videoExpiresAt)
+                        : null;
+                      const metaUsed = getEffectiveFeatureUsedToday(u, 'metadata');
+                      const promptUsed = getEffectiveFeatureUsedToday(u, 'prompt');
+                      const trackerUsed = getEffectiveFeatureUsedToday(u, 'tracker');
+                      const trendsUsed = getEffectiveFeatureUsedToday(u, 'trends');
+                      const videoUsed = getEffectiveUsedVideosThisMonth(u);
                       const isSelf = isOwnerRow(u);
                       const isRowBusy = busyUid === u.uid || actionBusy;
                       const avatarInitial = (u.displayName?.trim()[0] || u.email?.trim()[0] || 'U').toUpperCase();
@@ -1039,7 +1062,7 @@ export function OwnerAdminModal({
                           className="p-4 sm:px-5 hover:bg-surface-subtle/35 transition-colors space-y-3"
                         >
                           {/* Top Row: Serial + Avatar + Identity + Mini Metrics */}
-                          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                             <div className="flex items-start sm:items-center gap-3 min-w-0">
                               <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-canvas-deep/60 dark:bg-[#0b1022]/85 border border-line font-mono text-[11.5px] font-bold text-ink-muted shrink-0 tabular-nums">
                                 {formatSerial(idx)}
@@ -1066,7 +1089,7 @@ export function OwnerAdminModal({
                                         : 'bg-surface-subtle border-line text-ink-muted'
                                     }`}
                                   >
-                                    {isPro ? `PRO · ${days} দিন` : 'META FREE'}
+                                    {isPro ? `PRO · ${days} দিন বাকি` : 'META FREE'}
                                   </span>
                                   <span
                                     className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
@@ -1075,7 +1098,7 @@ export function OwnerAdminModal({
                                         : 'bg-surface-subtle border-line text-ink-muted'
                                     }`}
                                   >
-                                    {isVideoPro ? `VIDEO · ${videoDays} দিন` : 'VIDEO FREE'}
+                                    {isVideoPro ? `VIDEO · ${videoDays} দিন বাকি` : 'VIDEO FREE'}
                                   </span>
                                 </div>
                                 <p className="text-[11px] font-mono text-ink-muted truncate">
@@ -1086,28 +1109,114 @@ export function OwnerAdminModal({
                               </div>
                             </div>
 
-                            {/* Clean Right Metrics Chips */}
-                            <div className="grid grid-cols-3 gap-2 sm:w-auto pl-11 md:pl-0 shrink-0">
-                              <div className="rounded-xl border border-line bg-canvas-deep/40 dark:bg-[#0b1022]/65 px-3 py-1.5 text-center">
-                                <p className="text-[10px] text-ink-muted">আজকের কাজ</p>
-                                <p className="text-xs font-bold font-mono tabular-nums text-ink">
-                                  {u.dailyUsageCount}/10
+                            {/* Per-Feature Daily Free Quota & Total Chips */}
+                            <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 pl-11 lg:pl-0 shrink-0">
+                              <div className="rounded-lg border border-line bg-canvas-deep/40 dark:bg-[#0b1022]/65 px-2.5 py-1 text-center">
+                                <p className="text-[9.5px] text-ink-muted">মেটা</p>
+                                <p className="text-[11px] font-bold font-mono tabular-nums text-ink">
+                                  {metaUsed}/{FREE_DAILY_METADATA_LIMIT}
                                 </p>
                               </div>
-                              <div className="rounded-xl border border-line bg-canvas-deep/40 dark:bg-[#0b1022]/65 px-3 py-1.5 text-center">
-                                <p className="text-[10px] text-ink-muted">মাসিক ভিডিও</p>
-                                <p className="text-xs font-bold font-mono tabular-nums text-amber-700 dark:text-amber-300">
-                                  {u.monthlyVideoCount ?? 0}/5
+                              <div className="rounded-lg border border-line bg-canvas-deep/40 dark:bg-[#0b1022]/65 px-2.5 py-1 text-center">
+                                <p className="text-[9.5px] text-ink-muted">প্রম্পট</p>
+                                <p className="text-[11px] font-bold font-mono tabular-nums text-ink">
+                                  {promptUsed}/{FREE_DAILY_PROMPT_LIMIT}
                                 </p>
                               </div>
-                              <div className="rounded-xl border border-line bg-canvas-deep/40 dark:bg-[#0b1022]/65 px-3 py-1.5 text-center">
-                                <p className="text-[10px] text-ink-muted">মোট কাজ</p>
-                                <p className="text-xs font-bold font-mono tabular-nums text-cyan-700 dark:text-cyan-300">
+                              <div className="rounded-lg border border-line bg-canvas-deep/40 dark:bg-[#0b1022]/65 px-2.5 py-1 text-center">
+                                <p className="text-[9.5px] text-ink-muted">ট্র্যাকার</p>
+                                <p className="text-[11px] font-bold font-mono tabular-nums text-ink">
+                                  {trackerUsed}/{FREE_DAILY_TRACKER_LIMIT}
+                                </p>
+                              </div>
+                              <div className="rounded-lg border border-line bg-canvas-deep/40 dark:bg-[#0b1022]/65 px-2.5 py-1 text-center">
+                                <p className="text-[9.5px] text-ink-muted">নিস</p>
+                                <p className="text-[11px] font-bold font-mono tabular-nums text-ink">
+                                  {trendsUsed}/{FREE_DAILY_TRENDS_LIMIT}
+                                </p>
+                              </div>
+                              <div className="rounded-lg border border-line bg-canvas-deep/40 dark:bg-[#0b1022]/65 px-2.5 py-1 text-center">
+                                <p className="text-[9.5px] text-ink-muted">ভিডিও</p>
+                                <p className="text-[11px] font-bold font-mono tabular-nums text-amber-700 dark:text-amber-300">
+                                  {videoUsed}/{MONTHLY_FREE_VIDEO_LIMIT}
+                                </p>
+                              </div>
+                              <div className="rounded-lg border border-line bg-canvas-deep/40 dark:bg-[#0b1022]/65 px-2.5 py-1 text-center">
+                                <p className="text-[9.5px] text-ink-muted">মোট</p>
+                                <p className="text-[11px] font-bold font-mono tabular-nums text-cyan-700 dark:text-cyan-300">
                                   {u.totalJobsCompleted}
                                 </p>
                               </div>
                             </div>
                           </div>
+
+                          {/* Active Pro / Video Pro Day Countdown Strip */}
+                          {(proCountdown || videoCountdown) && (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pl-0 sm:pl-11">
+                              {proCountdown && (
+                                <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/8 px-3 py-2 space-y-1.5">
+                                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                    <span className="font-bold text-emerald-700 dark:text-emerald-300 inline-flex items-center gap-1">
+                                      <Crown className="w-3 h-3" aria-hidden="true" />
+                                      মেটাডেটা প্রো কাউনডাউন
+                                    </span>
+                                    <span className="font-mono font-bold text-emerald-700 dark:text-emerald-200 tabular-nums">
+                                      {proCountdown.hasStartDate
+                                        ? `দিন ${proCountdown.elapsedDays}/${proCountdown.totalDays} · ${proCountdown.remainingDays} দিন বাকি`
+                                        : `${proCountdown.remainingDays} দিন বাকি`}
+                                    </span>
+                                  </div>
+                                  {proCountdown.progressPercent !== null && (
+                                    <div className="h-1.5 rounded-full bg-emerald-500/15 overflow-hidden">
+                                      <div
+                                        className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-cyan-400 transition-all"
+                                        style={{ width: `${proCountdown.progressPercent}%` }}
+                                      />
+                                    </div>
+                                  )}
+                                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-ink-muted">
+                                    <span>
+                                      {proCountdown.startDateLabel
+                                        ? `শুরু: ${proCountdown.startDateLabel}`
+                                        : 'শুরু: পুরোনো এন্ট্রি'}
+                                    </span>
+                                    <span>মেয়াদ শেষ: {proCountdown.expiryDateLabel}</span>
+                                  </div>
+                                </div>
+                              )}
+                              {videoCountdown && (
+                                <div className="rounded-xl border border-amber-500/35 bg-amber-500/8 px-3 py-2 space-y-1.5">
+                                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                    <span className="font-bold text-amber-800 dark:text-amber-300 inline-flex items-center gap-1">
+                                      <Film className="w-3 h-3" aria-hidden="true" />
+                                      ভিডিও প্রো কাউনডাউন
+                                    </span>
+                                    <span className="font-mono font-bold text-amber-800 dark:text-amber-200 tabular-nums">
+                                      {videoCountdown.hasStartDate
+                                        ? `দিন ${videoCountdown.elapsedDays}/${videoCountdown.totalDays} · ${videoCountdown.remainingDays} দিন বাকি`
+                                        : `${videoCountdown.remainingDays} দিন বাকি`}
+                                    </span>
+                                  </div>
+                                  {videoCountdown.progressPercent !== null && (
+                                    <div className="h-1.5 rounded-full bg-amber-500/15 overflow-hidden">
+                                      <div
+                                        className="h-full rounded-full bg-gradient-to-r from-amber-400 to-orange-400 transition-all"
+                                        style={{ width: `${videoCountdown.progressPercent}%` }}
+                                      />
+                                    </div>
+                                  )}
+                                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-ink-muted">
+                                    <span>
+                                      {videoCountdown.startDateLabel
+                                        ? `শুরু: ${videoCountdown.startDateLabel}`
+                                        : 'শুরু: পুরোনো এন্ট্রি'}
+                                    </span>
+                                    <span>মেয়াদ শেষ: {videoCountdown.expiryDateLabel}</span>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          )}
 
                           {/* Bottom Row: Cleanly Grouped Serial Action Bar */}
                           <div className="flex flex-wrap items-center justify-between gap-2 pl-0 sm:pl-11 pt-2 border-t border-line/60">
@@ -1122,8 +1231,8 @@ export function OwnerAdminModal({
                                 onClick={() =>
                                   void runUserMutation(u.uid, async () => {
                                     try {
-                                      await adminGrantUserPro(u.uid, 30);
-                                      onToast(`${u.email}-কে ৩০ দিনের মেটাডেটা প্রো দেওয়া হয়েছে।`, 'success');
+                                      await adminGrantUserPro(u.uid, 30, u);
+                                      onToast(`${u.email}-কে ৩০ দিনের মেটাডেটা প্রো দেওয়া হয়েছে (আজ থেকে কাউনডাউন শুরু)।`, 'success');
                                       void loadData();
                                     } catch (err) {
                                       onToast(err instanceof Error ? err.message : 'প্রো চালু করা যায়নি।', 'error');
@@ -1141,8 +1250,8 @@ export function OwnerAdminModal({
                                 onClick={() =>
                                   void runUserMutation(u.uid, async () => {
                                     try {
-                                      await adminGrantUserPro(u.uid, PRO_SIX_MONTH_DAYS);
-                                      onToast(`${u.email}-কে ৬ মাসের মেটাডেটা প্রো দেওয়া হয়েছে।`, 'success');
+                                      await adminGrantUserPro(u.uid, PRO_SIX_MONTH_DAYS, u);
+                                      onToast(`${u.email}-কে ৬ মাসের মেটাডেটা প্রো দেওয়া হয়েছে (আজ থেকে কাউনডাউন শুরু)।`, 'success');
                                       void loadData();
                                     } catch (err) {
                                       onToast(err instanceof Error ? err.message : 'প্রো চালু করা যায়নি।', 'error');
@@ -1160,8 +1269,8 @@ export function OwnerAdminModal({
                                 onClick={() =>
                                   void runUserMutation(u.uid, async () => {
                                     try {
-                                      await adminGrantUserVideoPro(u.uid, videoDaysNum);
-                                      onToast(`${u.email}-কে ${videoDaysNum} দিনের ভিডিও প্রো দেওয়া হয়েছে।`, 'success');
+                                      await adminGrantUserVideoPro(u.uid, videoDaysNum, u);
+                                      onToast(`${u.email}-কে ${videoDaysNum} দিনের ভিডিও প্রো দেওয়া হয়েছে (আজ থেকে কাউনডাউন শুরু)।`, 'success');
                                       void loadData();
                                     } catch (err) {
                                       onToast(err instanceof Error ? err.message : 'ভিডিও প্রো চালু করা যায়নি।', 'error');

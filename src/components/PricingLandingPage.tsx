@@ -19,7 +19,13 @@ import {
   resolveVideoDurationDays,
   resolveVideoPriceBdt,
 } from '../utils/paymentPricing';
-import { DAILY_FREE_LIMIT, MONTHLY_FREE_VIDEO_LIMIT } from '../services/firebase';
+import {
+  FREE_DAILY_METADATA_LIMIT,
+  FREE_DAILY_PROMPT_LIMIT,
+  FREE_DAILY_TRACKER_LIMIT,
+  FREE_DAILY_TRENDS_LIMIT,
+  MONTHLY_FREE_VIDEO_LIMIT,
+} from '../services/firebase';
 import { PWAInstallButton } from './PWAInstallButton';
 
 export type BillingCycle = '1m' | '6m' | '1y';
@@ -286,8 +292,8 @@ export function PricingLandingPage({
               for 4K motion.
             </h1>
             <p className="mt-3 text-[14.5px] sm:text-[15.5px] text-ink-muted max-w-xl mx-auto leading-relaxed">
-              Free gives you {DAILY_FREE_LIMIT} daily AI tasks and {MONTHLY_FREE_VIDEO_LIMIT} monthly 4K videos.
-              Pro and Video Pro are separate subscriptions — buy only what you need, or both with separate payments.
+              Free gives you {FREE_DAILY_METADATA_LIMIT} metadata, {FREE_DAILY_PROMPT_LIMIT} prompts, {FREE_DAILY_TRACKER_LIMIT} Adobe Tracker search, and {FREE_DAILY_TRENDS_LIMIT} trending niche selection daily — plus {MONTHLY_FREE_VIDEO_LIMIT} monthly 4K videos.
+              Pro and Video Pro are separate subscriptions.
             </p>
 
             {/* Sign-in Error Feedback */}
@@ -365,11 +371,11 @@ export function PricingLandingPage({
 
                 <ul className="mt-4 space-y-2 text-[13px] leading-snug text-ink-secondary">
                   {[
-                    `প্রতিদিন ${DAILY_FREE_LIMIT}টি মেটাডেটা / প্রম্পট তৈরি`,
+                    `প্রতিদিন ${FREE_DAILY_METADATA_LIMIT}টি মেটাডেটা ও CSV তৈরি`,
+                    `প্রতিদিন ${FREE_DAILY_PROMPT_LIMIT}টি Image to Prompt`,
+                    `প্রতিদিন ${FREE_DAILY_TRACKER_LIMIT}টি Adobe Tracker ও ${FREE_DAILY_TRENDS_LIMIT}টি ট্রেন্ডিং নিস সিলেকশন`,
                     `প্রতি মাসে ${MONTHLY_FREE_VIDEO_LIMIT}টি 4K মোশন ভিডিও ফ্রি`,
                     'Embed Metadata (JPG, EPS, AI, SVG)',
-                    'সব 6টি স্টক সাইটের এরোর-ফ্রি CSV',
-                    'Adobe Live Tracker ও ইমেজ ডাউনলোড',
                   ].map((line) => (
                     <li key={line} className="flex items-start gap-2.5">
                       <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
@@ -456,7 +462,7 @@ export function PricingLandingPage({
                     'আনলিমিটেড 4K Motion Studio ভিডিও',
                     'ইমেজ ও প্রম্পট থেকে সিমলেস লুপ MP4',
                     'নিচে লেয়ার এডিটর ও স্টক-সেফ ইউনিকনেস',
-                    `মেটাডেটা দৈনিক ${DAILY_FREE_LIMIT}টি ফ্রি (প্রো নিলে আলাদা)`,
+                    `মেটাডেটা ও প্রম্পট দৈনিক ${FREE_DAILY_METADATA_LIMIT}টি করে ফ্রি`,
                     'কোনো API Key ঝামেলা নেই',
                   ].map((line) => (
                     <li key={line} className="flex items-start gap-2.5">
@@ -565,7 +571,7 @@ export function PricingLandingPage({
 
             <div className="space-y-2 text-xs text-ink-secondary leading-relaxed">
               <p>
-                ১. <strong className="text-ink">Start free</strong> বাটনে ক্লিক করে Google দিয়ে লগইন করলেই প্রতিদিন {DAILY_FREE_LIMIT}টি AI কাজ এবং মাসে {MONTHLY_FREE_VIDEO_LIMIT}টি 4K ভিডিও ফ্রি ব্যবহার করতে পারবেন।
+                ১. <strong className="text-ink">Start free</strong> বাটনে ক্লিক করে Google দিয়ে লগইন করলেই প্রতিদিন মেটাডেটা {FREE_DAILY_METADATA_LIMIT}টি, প্রম্পট {FREE_DAILY_PROMPT_LIMIT}টি, Adobe Tracker {FREE_DAILY_TRACKER_LIMIT}টি, ট্রেন্ডিং নিস সিলেকশন {FREE_DAILY_TRENDS_LIMIT}টি এবং মাসে {MONTHLY_FREE_VIDEO_LIMIT}টি 4K ভিডিও ফ্রি ব্যবহার করতে পারবেন।
               </p>
               <p>
                 ২. প্রো নিতে নিচের নম্বরে Send Money করে লগইনের পর প্রো মোডাল থেকে পাস-কি দিয়ে আনলক করুন।

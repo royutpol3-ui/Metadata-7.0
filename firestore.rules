@@ -48,9 +48,11 @@ service cloud.firestore {
           'totalJobsCompleted', 'lastPassKeyCode', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'uid', 'email', 'displayName', 'plan', 'proExpiresAt',
-          'videoPlan', 'videoExpiresAt', 'lastVideoPassKeyCode',
-          'dailyUsageDate', 'dailyUsageCount', 'lastUsageResetAt',
+          'uid', 'email', 'displayName', 'plan', 'proExpiresAt', 'proStartedAt',
+          'videoPlan', 'videoExpiresAt', 'videoStartedAt', 'lastVideoPassKeyCode',
+          'dailyUsageDate', 'dailyUsageCount',
+          'dailyMetadataCount', 'dailyPromptCount', 'dailyTrackerCount', 'dailyTrendsCount',
+          'lastUsageResetAt',
           'monthlyVideoMonth', 'monthlyVideoCount', 'lastVideoResetAt',
           'totalJobsCompleted', 'lastPassKeyCode', 'createdAt', 'updatedAt'
         ])
@@ -59,14 +61,24 @@ service cloud.firestore {
         && data.displayName is string && data.displayName.size() <= 120
         && (data.plan == 'free' || data.plan == 'pro')
         && (data.proExpiresAt == null || data.proExpiresAt is timestamp)
+        && (!('proStartedAt' in data) || data.proStartedAt == null || data.proStartedAt is timestamp)
         && (!('videoPlan' in data) || data.videoPlan == 'free' || data.videoPlan == 'pro')
         && (!('videoExpiresAt' in data) || data.videoExpiresAt == null || data.videoExpiresAt is timestamp)
+        && (!('videoStartedAt' in data) || data.videoStartedAt == null || data.videoStartedAt is timestamp)
         && (!('lastVideoPassKeyCode' in data)
           || data.lastVideoPassKeyCode == null
           || (data.lastVideoPassKeyCode is string && isValidPassKeyCode(data.lastVideoPassKeyCode)))
         && data.dailyUsageDate is string && data.dailyUsageDate.size() == 10
         && data.dailyUsageDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
         && data.dailyUsageCount is int && data.dailyUsageCount >= 0 && data.dailyUsageCount <= 10000
+        && (!('dailyMetadataCount' in data)
+          || (data.dailyMetadataCount is int && data.dailyMetadataCount >= 0 && data.dailyMetadataCount <= 10000))
+        && (!('dailyPromptCount' in data)
+          || (data.dailyPromptCount is int && data.dailyPromptCount >= 0 && data.dailyPromptCount <= 10000))
+        && (!('dailyTrackerCount' in data)
+          || (data.dailyTrackerCount is int && data.dailyTrackerCount >= 0 && data.dailyTrackerCount <= 10000))
+        && (!('dailyTrendsCount' in data)
+          || (data.dailyTrendsCount is int && data.dailyTrendsCount >= 0 && data.dailyTrendsCount <= 10000))
         && data.lastUsageResetAt is timestamp
         && (!('monthlyVideoMonth' in data)
           || (data.monthlyVideoMonth is string && data.monthlyVideoMonth.size() == 7 && data.monthlyVideoMonth.matches('^[0-9]{4}-[0-9]{2}$')))
@@ -79,6 +91,58 @@ service cloud.firestore {
         && (data.lastPassKeyCode == null || (data.lastPassKeyCode is string && isValidPassKeyCode(data.lastPassKeyCode)))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function countOrZero(data, field) {
+      return (field in data) ? data[field] : 0;
+    }
+
+    function isSameOrUnchangedFeature(oldData, newData, field) {
+      return countOrZero(newData, field) == countOrZero(oldData, field);
+    }
+
+    function isFeatureIncrementedWithinLimit(oldData, newData, field, maxLimit) {
+      return countOrZero(oldData, field) < maxLimit
+        && countOrZero(newData, field) == countOrZero(oldData, field) + 1;
+    }
+
+    function isValidDailySameDayIncrement(oldData, newData) {
+      return (
+        isFeatureIncrementedWithinLimit(oldData, newData, 'dailyMetadataCount', 5)
+        && isSameOrUnchangedFeature(oldData, newData, 'dailyPromptCount')
+        && isSameOrUnchangedFeature(oldData, newData, 'dailyTrackerCount')
+        && isSameOrUnchangedFeature(oldData, newData, 'dailyTrendsCount')
+      ) || (
+        isFeatureIncrementedWithinLimit(oldData, newData, 'dailyPromptCount', 5)
+        && isSameOrUnchangedFeature(oldData, newData, 'dailyMetadataCount')
+        && isSameOrUnchangedFeature(oldData, newData, 'dailyTrackerCount')
+        && isSameOrUnchangedFeature(oldData, newData, 'dailyTrendsCount')
+      ) || (
+        isFeatureIncrementedWithinLimit(oldData, newData, 'dailyTrackerCount', 1)
+        && isSameOrUnchangedFeature(oldData, newData, 'dailyMetadataCount')
+        && isSameOrUnchangedFeature(oldData, newData, 'dailyPromptCount')
+        && isSameOrUnchangedFeature(oldData, newData, 'dailyTrendsCount')
+      ) || (
+        isFeatureIncrementedWithinLimit(oldData, newData, 'dailyTrendsCount', 1)
+        && isSameOrUnchangedFeature(oldData, newData, 'dailyMetadataCount')
+        && isSameOrUnchangedFeature(oldData, newData, 'dailyPromptCount')
+        && isSameOrUnchangedFeature(oldData, newData, 'dailyTrackerCount')
+      );
+    }
+
+    function isValidDailyNewDayReset(newData) {
+      return ('dailyMetadataCount' in newData)
+        && ('dailyPromptCount' in newData)
+        && ('dailyTrackerCount' in newData)
+        && ('dailyTrendsCount' in newData)
+        && newData.dailyMetadataCount >= 0 && newData.dailyMetadataCount <= 1
+        && newData.dailyPromptCount >= 0 && newData.dailyPromptCount <= 1
+        && newData.dailyTrackerCount >= 0 && newData.dailyTrackerCount <= 1
+        && newData.dailyTrendsCount >= 0 && newData.dailyTrendsCount <= 1
+        && (newData.dailyMetadataCount
+          + newData.dailyPromptCount
+          + newData.dailyTrackerCount
+          + newData.dailyTrendsCount) == 1;
     }
 
     function isValidPassKey(data) {
@@ -196,10 +260,16 @@ service cloud.firestore {
         && incoming().email == request.auth.token.email.lower()
         && incoming().plan == 'free'
         && incoming().proExpiresAt == null
+        && (!('proStartedAt' in incoming()) || incoming().proStartedAt == null)
         && (!('videoPlan' in incoming()) || incoming().videoPlan == 'free')
         && (!('videoExpiresAt' in incoming()) || incoming().videoExpiresAt == null)
+        && (!('videoStartedAt' in incoming()) || incoming().videoStartedAt == null)
         && (!('lastVideoPassKeyCode' in incoming()) || incoming().lastVideoPassKeyCode == null)
         && incoming().dailyUsageCount == 0
+        && (!('dailyMetadataCount' in incoming()) || incoming().dailyMetadataCount == 0)
+        && (!('dailyPromptCount' in incoming()) || incoming().dailyPromptCount == 0)
+        && (!('dailyTrackerCount' in incoming()) || incoming().dailyTrackerCount == 0)
+        && (!('dailyTrendsCount' in incoming()) || incoming().dailyTrendsCount == 0)
         && incoming().lastUsageResetAt == request.time
         && (!('monthlyVideoCount' in incoming()) || incoming().monthlyVideoCount == 0)
         && (!('lastVideoResetAt' in incoming()) || incoming().lastVideoResetAt == request.time)
@@ -218,8 +288,10 @@ service cloud.firestore {
         && (
           // Tier 1: Admin can grant/extend/reset Metadata Pro, Video Pro, usage counters, or clear history
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-            'plan', 'proExpiresAt', 'videoPlan', 'videoExpiresAt',
+            'plan', 'proExpiresAt', 'proStartedAt',
+            'videoPlan', 'videoExpiresAt', 'videoStartedAt',
             'dailyUsageCount', 'dailyUsageDate',
+            'dailyMetadataCount', 'dailyPromptCount', 'dailyTrackerCount', 'dailyTrendsCount',
             'lastUsageResetAt', 'monthlyVideoMonth', 'monthlyVideoCount',
             'lastVideoResetAt', 'totalJobsCompleted', 'lastPassKeyCode',
             'lastVideoPassKeyCode', 'displayName', 'updatedAt'
@@ -227,22 +299,25 @@ service cloud.firestore {
           // Action: Update display name only
           || (isOwner(userId)
             && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
-          // Action: Free user records 1 completed AI job (max 10/day, reset gated by 18h server clock)
+          // Action: Free user records 1 completed daily task (metadata 5, prompt 5, tracker 1, trends 1; reset gated by 18h server clock)
           || (isOwner(userId)
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'dailyUsageDate', 'dailyUsageCount', 'lastUsageResetAt',
-              'totalJobsCompleted', 'updatedAt'
+              'dailyUsageDate', 'dailyUsageCount',
+              'dailyMetadataCount', 'dailyPromptCount', 'dailyTrackerCount', 'dailyTrendsCount',
+              'lastUsageResetAt', 'totalJobsCompleted', 'updatedAt'
             ])
             && incoming().totalJobsCompleted == existing().totalJobsCompleted + 1
             && (
               (incoming().dailyUsageDate == existing().dailyUsageDate
                 && incoming().lastUsageResetAt == existing().lastUsageResetAt
                 && incoming().dailyUsageCount == existing().dailyUsageCount + 1
-                && existing().dailyUsageCount < 10)
+                && existing().dailyUsageCount < 100
+                && isValidDailySameDayIncrement(existing(), incoming()))
               || (incoming().dailyUsageDate > existing().dailyUsageDate
                 && request.time >= existing().lastUsageResetAt + duration.value(18, 'h')
                 && incoming().lastUsageResetAt == request.time
-                && incoming().dailyUsageCount == 1)
+                && incoming().dailyUsageCount == 1
+                && isValidDailyNewDayReset(incoming()))
             ))
           // Action: Free user records 1 completed AI video (max 5/month, reset gated by 27d server clock)
           || (isOwner(userId)
@@ -285,10 +360,11 @@ service cloud.firestore {
           // Action: Atomic Metadata pass-key redemption (never unlocks Video Pro)
           || (isOwner(userId)
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'plan', 'proExpiresAt', 'lastPassKeyCode', 'updatedAt'
+              'plan', 'proExpiresAt', 'proStartedAt', 'lastPassKeyCode', 'updatedAt'
             ])
             && incoming().plan == 'pro'
             && incoming().proExpiresAt is timestamp
+            && (!('proStartedAt' in incoming()) || incoming().proStartedAt == request.time)
             && incoming().lastPassKeyCode is string
             && isValidPassKeyCode(incoming().lastPassKeyCode)
             && get(/databases/$(database)/documents/passKeys/$(incoming().lastPassKeyCode)).data.status == 'active'
@@ -303,12 +379,13 @@ service cloud.firestore {
           // Action: Atomic Video pass-key redemption (never unlocks Metadata Pro)
           || (isOwner(userId)
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'videoPlan', 'videoExpiresAt', 'lastVideoPassKeyCode', 'updatedAt'
+              'videoPlan', 'videoExpiresAt', 'videoStartedAt', 'lastVideoPassKeyCode', 'updatedAt'
             ])
             && ('videoPlan' in incoming())
             && incoming().videoPlan == 'pro'
             && ('videoExpiresAt' in incoming())
             && incoming().videoExpiresAt is timestamp
+            && (!('videoStartedAt' in incoming()) || incoming().videoStartedAt == request.time)
             && ('lastVideoPassKeyCode' in incoming())
             && incoming().lastVideoPassKeyCode is string
             && isValidPassKeyCode(incoming().lastVideoPassKeyCode)

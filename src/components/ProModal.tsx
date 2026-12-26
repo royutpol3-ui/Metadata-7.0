@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Check, Copy, Crown, KeyRound, MessageCircle, ShieldCheck, X } from 'lucide-react';
 import {
-  getEffectiveUsedToday,
+  getEffectiveFeatureUsedToday,
   getEffectiveUsedVideosThisMonth,
+  getProCountdownInfo,
   getRemainingProDays,
   getRemainingVideoProDays,
   isProCurrentlyActive,
@@ -12,7 +13,13 @@ import {
   PRO_SIX_MONTH_PRICE_BDT,
   UserProfile,
 } from '../services/accountService';
-import { DAILY_FREE_LIMIT, MONTHLY_FREE_VIDEO_LIMIT } from '../services/firebase';
+import {
+  FREE_DAILY_METADATA_LIMIT,
+  FREE_DAILY_PROMPT_LIMIT,
+  FREE_DAILY_TRACKER_LIMIT,
+  FREE_DAILY_TRENDS_LIMIT,
+  MONTHLY_FREE_VIDEO_LIMIT,
+} from '../services/firebase';
 import {
   buildWhatsAppHelpUrl,
   resolveVideoDurationDays,
@@ -96,7 +103,16 @@ export function ProModal({
   const videoProActive = isVideoProCurrentlyActive(profile, isAdmin);
   const remainingDays = getRemainingProDays(profile);
   const remainingVideoDays = getRemainingVideoProDays(profile);
-  const usedToday = getEffectiveUsedToday(profile);
+  const proCountdown = proActive && !isAdmin
+    ? getProCountdownInfo(profile?.proStartedAt, profile?.proExpiresAt)
+    : null;
+  const videoCountdown = videoProActive && !isAdmin
+    ? getProCountdownInfo(profile?.videoStartedAt, profile?.videoExpiresAt)
+    : null;
+  const usedMetaToday = getEffectiveFeatureUsedToday(profile, 'metadata');
+  const usedPromptToday = getEffectiveFeatureUsedToday(profile, 'prompt');
+  const usedTrackerToday = getEffectiveFeatureUsedToday(profile, 'tracker');
+  const usedTrendsToday = getEffectiveFeatureUsedToday(profile, 'trends');
   const usedVideosThisMonth = getEffectiveUsedVideosThisMonth(profile);
   const whatsappUrl = buildWhatsAppHelpUrl(
     paymentSettings,
@@ -208,10 +224,20 @@ export function ProModal({
               {isAdmin
                 ? 'অ্যাডমিন (আনলিমিটেড)'
                 : proActive
-                  ? `চালু (${remainingDays} দিন বাকি)`
-                  : `ফ্রি (${usedToday}/${DAILY_FREE_LIMIT} আজকে)`}
+                  ? proCountdown?.hasStartDate
+                    ? `চালু (দিন ${proCountdown.elapsedDays}/${proCountdown.totalDays} · ${remainingDays} দিন বাকি)`
+                    : `চালু (${remainingDays} দিন বাকি)`
+                  : `ফ্রি (মেটা ${usedMetaToday}/${FREE_DAILY_METADATA_LIMIT} · প্রম্পট ${usedPromptToday}/${FREE_DAILY_PROMPT_LIMIT})`}
             </span>
           </div>
+          {!isAdmin && !proActive && (
+            <div className="flex justify-between gap-2">
+              <span className="text-ink-muted">ট্র্যাকার ও নিস (ফ্রি):</span>
+              <span className="font-mono text-ink">
+                ট্র্যাকার {usedTrackerToday}/{FREE_DAILY_TRACKER_LIMIT} · নিস {usedTrendsToday}/{FREE_DAILY_TRENDS_LIMIT} / দিন
+              </span>
+            </div>
+          )}
           <div className="flex justify-between gap-2">
             <span className="text-ink-muted">ভিডিও প্রো (4K):</span>
             <span
@@ -226,16 +252,30 @@ export function ProModal({
               {isAdmin
                 ? 'অ্যাডমিন (আনলিমিটেড)'
                 : videoProActive
-                  ? `চালু (${remainingVideoDays} দিন বাকি)`
+                  ? videoCountdown?.hasStartDate
+                    ? `চালু (দিন ${videoCountdown.elapsedDays}/${videoCountdown.totalDays} · ${remainingVideoDays} দিন বাকি)`
+                    : `চালু (${remainingVideoDays} দিন বাকি)`
                   : `ফ্রি (${usedVideosThisMonth}/${MONTHLY_FREE_VIDEO_LIMIT} এই মাসে)`}
             </span>
           </div>
+          {!isAdmin && proCountdown?.startDateLabel && (
+            <div className="flex justify-between gap-2">
+              <span className="text-ink-muted">মেটাডেটা শুরু:</span>
+              <span className="font-mono text-ink">{proCountdown.startDateLabel}</span>
+            </div>
+          )}
           {!isAdmin && profile?.proExpiresAt && (
             <div className="flex justify-between gap-2">
               <span className="text-ink-muted">মেটাডেটা মেয়াদ শেষ:</span>
               <span className="font-mono text-ink">
                 {profile.proExpiresAt.toDate().toLocaleDateString('bn-BD')}
               </span>
+            </div>
+          )}
+          {!isAdmin && videoCountdown?.startDateLabel && (
+            <div className="flex justify-between gap-2">
+              <span className="text-ink-muted">ভিডিও শুরু:</span>
+              <span className="font-mono text-ink">{videoCountdown.startDateLabel}</span>
             </div>
           )}
           {!isAdmin && profile?.videoExpiresAt && (

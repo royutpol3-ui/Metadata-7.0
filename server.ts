@@ -59,8 +59,45 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const ADMIN_EMAIL = 'royutpol3@gmail.com';
-const DAILY_FREE_LIMIT = 10;
+const FREE_DAILY_METADATA_LIMIT = 5;
+const FREE_DAILY_PROMPT_LIMIT = 5;
+const FREE_DAILY_TRACKER_LIMIT = 1;
+const FREE_DAILY_TRENDS_LIMIT = 1;
+const DAILY_FREE_LIMIT = FREE_DAILY_METADATA_LIMIT;
 const MONTHLY_FREE_VIDEO_LIMIT = 5;
+
+type DailyQuotaScope = 'metadata' | 'prompt' | 'tracker' | 'trends';
+type QuotaKind = DailyQuotaScope | 'video';
+
+const DAILY_SCOPE_CONFIG: Record<
+  DailyQuotaScope,
+  {
+    field: 'dailyMetadataCount' | 'dailyPromptCount' | 'dailyTrackerCount' | 'dailyTrendsCount';
+    limit: number;
+    labelBn: string;
+  }
+> = {
+  metadata: {
+    field: 'dailyMetadataCount',
+    limit: FREE_DAILY_METADATA_LIMIT,
+    labelBn: 'মেটাডেটা ও CSV',
+  },
+  prompt: {
+    field: 'dailyPromptCount',
+    limit: FREE_DAILY_PROMPT_LIMIT,
+    labelBn: 'ইমেজ টু প্রম্পট',
+  },
+  tracker: {
+    field: 'dailyTrackerCount',
+    limit: FREE_DAILY_TRACKER_LIMIT,
+    labelBn: 'Adobe Stock ট্র্যাকার',
+  },
+  trends: {
+    field: 'dailyTrendsCount',
+    limit: FREE_DAILY_TRENDS_LIMIT,
+    labelBn: 'ট্রেন্ডিং নিস সিলেকশন',
+  },
+};
 // gemini-3.5-flash-lite runs with no thinking by default (~0.7s latency, far higher free-tier quota than gemini-helium)
 const GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const GEMINI_SEARCH_MODEL = 'gemini-helium';
@@ -358,6 +395,10 @@ interface FirestoreUserState {
   videoExpiresAtMs: number | null;
   dailyUsageDate: string;
   dailyUsageCount: number;
+  dailyMetadataCount: number;
+  dailyPromptCount: number;
+  dailyTrackerCount: number;
+  dailyTrendsCount: number;
   lastUsageResetAtMs: number;
   monthlyVideoMonth: string;
   monthlyVideoCount: number;
@@ -400,6 +441,10 @@ function parseFirestoreUser(doc: FirestoreDocResponse): FirestoreUserState {
     videoExpiresAtMs: videoProRaw ? Date.parse(videoProRaw) : null,
     dailyUsageDate: f.dailyUsageDate?.stringValue ?? '',
     dailyUsageCount: Number(f.dailyUsageCount?.integerValue ?? '0'),
+    dailyMetadataCount: Number(f.dailyMetadataCount?.integerValue ?? '0'),
+    dailyPromptCount: Number(f.dailyPromptCount?.integerValue ?? '0'),
+    dailyTrackerCount: Number(f.dailyTrackerCount?.integerValue ?? '0'),
+    dailyTrendsCount: Number(f.dailyTrendsCount?.integerValue ?? '0'),
     lastUsageResetAtMs: resetRaw ? Date.parse(resetRaw) : 0,
     monthlyVideoMonth: f.monthlyVideoMonth?.stringValue ?? '',
     monthlyVideoCount: Number(f.monthlyVideoCount?.integerValue ?? '0'),
@@ -424,14 +469,26 @@ async function fetchUserProfileWithToken(
   return parseFirestoreUser(json);
 }
 
+interface DailyUsageResult {
+  dailyUsageDate: string;
+  dailyUsageCount: number;
+  dailyMetadataCount: number;
+  dailyPromptCount: number;
+  dailyTrackerCount: number;
+  dailyTrendsCount: number;
+  totalJobsCompleted: number;
+}
+
 async function recordJobUsageWithToken(
   user: FirestoreUserState,
   idToken: string,
   isProActive: boolean,
   todayDhaka: string,
-  shouldResetDay: boolean
-): Promise<{ dailyUsageDate: string; dailyUsageCount: number; totalJobsCompleted: number }> {
+  shouldResetDay: boolean,
+  scope: DailyQuotaScope = 'metadata'
+): Promise<DailyUsageResult> {
   const docName = `projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/users/${encodeURIComponent(user.uid)}`;
+  const scopeCfg = DAILY_SCOPE_CONFIG[scope];
 
   if (isProActive) {
     const res = await fetch(`${FIRESTORE_BASE}:commit`, {
@@ -465,6 +522,10 @@ async function recordJobUsageWithToken(
     return {
       dailyUsageDate: user.dailyUsageDate,
       dailyUsageCount: user.dailyUsageCount,
+      dailyMetadataCount: user.dailyMetadataCount,
+      dailyPromptCount: user.dailyPromptCount,
+      dailyTrackerCount: user.dailyTrackerCount,
+      dailyTrendsCount: user.dailyTrendsCount,
       totalJobsCompleted: totalFromServer,
     };
   }
@@ -483,6 +544,7 @@ async function recordJobUsageWithToken(
               document: docName,
               fieldTransforms: [
                 { fieldPath: 'dailyUsageCount', increment: { integerValue: '1' } },
+                { fieldPath: scopeCfg.field, increment: { integerValue: '1' } },
                 { fieldPath: 'totalJobsCompleted', increment: { integerValue: '1' } },
                 { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
               ],
@@ -497,12 +559,24 @@ async function recordJobUsageWithToken(
     }
     const json = (await res.json().catch(() => ({}))) as FirestoreCommitResponse;
     const transforms = json.writeResults?.[0]?.transformResults ?? [];
+    const nextScopeValue = Number(transforms[1]?.integerValue ?? user[scopeCfg.field] + 1);
     return {
       dailyUsageDate: user.dailyUsageDate,
       dailyUsageCount: Number(transforms[0]?.integerValue ?? user.dailyUsageCount + 1),
-      totalJobsCompleted: Number(transforms[1]?.integerValue ?? user.totalJobsCompleted + 1),
+      dailyMetadataCount: scope === 'metadata' ? nextScopeValue : user.dailyMetadataCount,
+      dailyPromptCount: scope === 'prompt' ? nextScopeValue : user.dailyPromptCount,
+      dailyTrackerCount: scope === 'tracker' ? nextScopeValue : user.dailyTrackerCount,
+      dailyTrendsCount: scope === 'trends' ? nextScopeValue : user.dailyTrendsCount,
+      totalJobsCompleted: Number(transforms[2]?.integerValue ?? user.totalJobsCompleted + 1),
     };
   }
+
+  const nextCounts = {
+    dailyMetadataCount: scope === 'metadata' ? 1 : 0,
+    dailyPromptCount: scope === 'prompt' ? 1 : 0,
+    dailyTrackerCount: scope === 'tracker' ? 1 : 0,
+    dailyTrendsCount: scope === 'trends' ? 1 : 0,
+  };
 
   const res = await fetch(`${FIRESTORE_BASE}:commit`, {
     method: 'POST',
@@ -518,9 +592,22 @@ async function recordJobUsageWithToken(
             fields: {
               dailyUsageDate: { stringValue: todayDhaka },
               dailyUsageCount: { integerValue: '1' },
+              dailyMetadataCount: { integerValue: String(nextCounts.dailyMetadataCount) },
+              dailyPromptCount: { integerValue: String(nextCounts.dailyPromptCount) },
+              dailyTrackerCount: { integerValue: String(nextCounts.dailyTrackerCount) },
+              dailyTrendsCount: { integerValue: String(nextCounts.dailyTrendsCount) },
             },
           },
-          updateMask: { fieldPaths: ['dailyUsageDate', 'dailyUsageCount'] },
+          updateMask: {
+            fieldPaths: [
+              'dailyUsageDate',
+              'dailyUsageCount',
+              'dailyMetadataCount',
+              'dailyPromptCount',
+              'dailyTrackerCount',
+              'dailyTrendsCount',
+            ],
+          },
           updateTransforms: [
             { fieldPath: 'totalJobsCompleted', increment: { integerValue: '1' } },
             { fieldPath: 'lastUsageResetAt', setToServerValue: 'REQUEST_TIME' },
@@ -544,6 +631,7 @@ async function recordJobUsageWithToken(
   return {
     dailyUsageDate: todayDhaka,
     dailyUsageCount: 1,
+    ...nextCounts,
     totalJobsCompleted: totalFromServer,
   };
 }
@@ -746,7 +834,7 @@ async function enforceQuotaOrReject(
   req: AuthedRequest,
   res: Response,
   userKey: string | null,
-  quotaKind: 'daily' | 'video' = 'daily'
+  quotaKind: QuotaKind = 'metadata'
 ): Promise<QuotaCheckResult> {
   const decoded = req.authUser!;
   const idToken = req.idToken!;
@@ -907,19 +995,21 @@ async function enforceQuotaOrReject(
     };
   }
 
+  const scope: DailyQuotaScope = quotaKind;
+  const scopeCfg = DAILY_SCOPE_CONFIG[scope];
   const isNewDay = todayDhaka > userDoc.dailyUsageDate;
   const resetEligible = isNewDay && nowMs >= userDoc.lastUsageResetAtMs + 18 * 60 * 60 * 1000;
-  const effectiveUsed = resetEligible ? 0 : userDoc.dailyUsageCount;
+  const effectiveUsed = resetEligible ? 0 : userDoc[scopeCfg.field];
 
-  if (effectiveUsed >= DAILY_FREE_LIMIT) {
+  if (effectiveUsed >= scopeCfg.limit) {
     res.status(402).json({
       code: 'QUOTA_EXCEEDED',
-      quotaType: 'daily',
+      quotaType: scope,
       message: videoProActive
-        ? 'আপনার ভিডিও প্রো চালু আছে, তবে আজকের ১০টি ফ্রি মেটাডেটা কাজ শেষ! আনলিমিটেড মেটাডেটার জন্য আলাদা প্রো (99৳) পাস-কি নিন।'
-        : 'আজকের ১০টি ফ্রি কাজ শেষ হয়ে গেছে! আনলিমিটেড মেটাডেটার জন্য প্রো পাস-কি নিন অথবা হোয়াটসঅ্যাপে যোগাযোগ করুন।',
+        ? `আপনার ভিডিও প্রো চালু আছে, তবে আজকের ${scopeCfg.limit}টি ফ্রি ${scopeCfg.labelBn} লিমিট শেষ! আনলিমিটেড ব্যবহারের জন্য মেটাডেটা প্রো পাস-কি নিন।`
+        : `আজকের ${scopeCfg.limit}টি ফ্রি ${scopeCfg.labelBn} লিমিট শেষ হয়ে গেছে! আনলিমিটেড ব্যবহারের জন্য প্রো পাস-কি নিন অথবা হোয়াটসঅ্যাপে যোগাযোগ করুন।`,
       usedToday: effectiveUsed,
-      limit: DAILY_FREE_LIMIT,
+      limit: scopeCfg.limit,
     });
     return {
       allowed: false,
@@ -1276,6 +1366,12 @@ app.get('/api/ai/status', (_req, res) => {
     aiConfigured: Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim()),
     model: GEMINI_MODEL,
     dailyFreeLimit: DAILY_FREE_LIMIT,
+    dailyLimits: {
+      metadata: FREE_DAILY_METADATA_LIMIT,
+      prompt: FREE_DAILY_PROMPT_LIMIT,
+      tracker: FREE_DAILY_TRACKER_LIMIT,
+      trends: FREE_DAILY_TRENDS_LIMIT,
+    },
     monthlyFreeVideoLimit: MONTHLY_FREE_VIDEO_LIMIT,
     maxBatchSize: MAX_BATCH_SIZE,
     todayDhaka: getTodayDhaka(),
@@ -1322,7 +1418,7 @@ app.post('/api/ai/verify-key', requireAuth, async (req: AuthedRequest, res: Resp
 app.post('/api/ai/metadata', requireAuth, async (req: AuthedRequest, res: Response) => {
   const userKey = readUserApiKey(req);
   try {
-    const quota = await enforceQuotaOrReject(req, res, userKey);
+    const quota = await enforceQuotaOrReject(req, res, userKey, 'metadata');
     if (!quota.allowed) return;
 
     const body = req.body as {
@@ -1468,11 +1564,7 @@ app.post('/api/ai/metadata', requireAuth, async (req: AuthedRequest, res: Respon
     const parsed = parseJsonSafe<RawAiMeta>(rawText);
     const metadata = normalizeMetadata(parsed, assetType, maxTitleLength, keywordCount, bannedList);
 
-    let updatedUsage: {
-      dailyUsageDate: string;
-      dailyUsageCount: number;
-      totalJobsCompleted: number;
-    } | null = null;
+    let updatedUsage: DailyUsageResult | null = null;
 
     if (!quota.usingUserKey && !quota.isAdmin && quota.userDoc && req.idToken) {
       try {
@@ -1481,7 +1573,8 @@ app.post('/api/ai/metadata', requireAuth, async (req: AuthedRequest, res: Respon
           req.idToken,
           quota.isProActive,
           quota.todayDhaka,
-          quota.shouldResetDay
+          quota.shouldResetDay,
+          'metadata'
         );
       } catch (usageErr) {
         console.error('Usage update error:', usageErr);
@@ -1495,8 +1588,13 @@ app.post('/api/ai/metadata', requireAuth, async (req: AuthedRequest, res: Respon
         ? {
             dailyUsageDate: updatedUsage.dailyUsageDate,
             dailyUsageCount: updatedUsage.dailyUsageCount,
+            dailyMetadataCount: updatedUsage.dailyMetadataCount,
+            dailyPromptCount: updatedUsage.dailyPromptCount,
+            dailyTrackerCount: updatedUsage.dailyTrackerCount,
+            dailyTrendsCount: updatedUsage.dailyTrendsCount,
             totalJobsCompleted: updatedUsage.totalJobsCompleted,
-            limit: DAILY_FREE_LIMIT,
+            limit: FREE_DAILY_METADATA_LIMIT,
+            scope: 'metadata',
             unlimited: quota.isAdmin || quota.isProActive || quota.usingUserKey,
           }
         : null,
@@ -1511,7 +1609,7 @@ app.post('/api/ai/metadata', requireAuth, async (req: AuthedRequest, res: Respon
 app.post('/api/ai/metadata-batch', requireAuth, async (req: AuthedRequest, res: Response) => {
   const userKey = readUserApiKey(req);
   try {
-    const quota = await enforceQuotaOrReject(req, res, userKey);
+    const quota = await enforceQuotaOrReject(req, res, userKey, 'metadata');
     if (!quota.allowed) return;
 
     const body = req.body as {
@@ -1696,11 +1794,7 @@ app.post('/api/ai/metadata-batch', requireAuth, async (req: AuthedRequest, res: 
       };
     });
 
-    let updatedUsage: {
-      dailyUsageDate: string;
-      dailyUsageCount: number;
-      totalJobsCompleted: number;
-    } | null = null;
+    let updatedUsage: DailyUsageResult | null = null;
 
     if (!quota.usingUserKey && !quota.isAdmin && quota.userDoc && req.idToken) {
       try {
@@ -1709,7 +1803,8 @@ app.post('/api/ai/metadata-batch', requireAuth, async (req: AuthedRequest, res: 
           req.idToken,
           quota.isProActive,
           quota.todayDhaka,
-          quota.shouldResetDay
+          quota.shouldResetDay,
+          'metadata'
         );
       } catch (usageErr) {
         console.error('Usage update error:', usageErr);
@@ -1723,8 +1818,13 @@ app.post('/api/ai/metadata-batch', requireAuth, async (req: AuthedRequest, res: 
         ? {
             dailyUsageDate: updatedUsage.dailyUsageDate,
             dailyUsageCount: updatedUsage.dailyUsageCount,
+            dailyMetadataCount: updatedUsage.dailyMetadataCount,
+            dailyPromptCount: updatedUsage.dailyPromptCount,
+            dailyTrackerCount: updatedUsage.dailyTrackerCount,
+            dailyTrendsCount: updatedUsage.dailyTrendsCount,
             totalJobsCompleted: updatedUsage.totalJobsCompleted,
-            limit: DAILY_FREE_LIMIT,
+            limit: FREE_DAILY_METADATA_LIMIT,
+            scope: 'metadata',
             unlimited: quota.isAdmin || quota.isProActive || quota.usingUserKey,
           }
         : null,
@@ -1739,7 +1839,7 @@ app.post('/api/ai/metadata-batch', requireAuth, async (req: AuthedRequest, res: 
 app.post('/api/ai/prompt', requireAuth, async (req: AuthedRequest, res: Response) => {
   const userKey = readUserApiKey(req);
   try {
-    const quota = await enforceQuotaOrReject(req, res, userKey);
+    const quota = await enforceQuotaOrReject(req, res, userKey, 'prompt');
     if (!quota.allowed) return;
 
     const body = req.body as {
@@ -1815,11 +1915,7 @@ app.post('/api/ai/prompt', requireAuth, async (req: AuthedRequest, res: Response
     const rawText = interaction.output_text?.trim() || '';
     const parsed = parseJsonSafe<{ googleFlow?: string; adobeFirefly?: string }>(rawText);
 
-    let updatedUsage: {
-      dailyUsageDate: string;
-      dailyUsageCount: number;
-      totalJobsCompleted: number;
-    } | null = null;
+    let updatedUsage: DailyUsageResult | null = null;
 
     if (!quota.usingUserKey && !quota.isAdmin && quota.userDoc && req.idToken) {
       try {
@@ -1828,7 +1924,8 @@ app.post('/api/ai/prompt', requireAuth, async (req: AuthedRequest, res: Response
           req.idToken,
           quota.isProActive,
           quota.todayDhaka,
-          quota.shouldResetDay
+          quota.shouldResetDay,
+          'prompt'
         );
       } catch (usageErr) {
         console.error('Usage update error:', usageErr);
@@ -1844,8 +1941,13 @@ app.post('/api/ai/prompt', requireAuth, async (req: AuthedRequest, res: Response
         ? {
             dailyUsageDate: updatedUsage.dailyUsageDate,
             dailyUsageCount: updatedUsage.dailyUsageCount,
+            dailyMetadataCount: updatedUsage.dailyMetadataCount,
+            dailyPromptCount: updatedUsage.dailyPromptCount,
+            dailyTrackerCount: updatedUsage.dailyTrackerCount,
+            dailyTrendsCount: updatedUsage.dailyTrendsCount,
             totalJobsCompleted: updatedUsage.totalJobsCompleted,
-            limit: DAILY_FREE_LIMIT,
+            limit: FREE_DAILY_PROMPT_LIMIT,
+            scope: 'prompt',
             unlimited: quota.isAdmin || quota.isProActive || quota.usingUserKey,
           }
         : null,
@@ -2457,8 +2559,8 @@ app.post('/api/ai/trending-niches', requireAuth, async (req: AuthedRequest, res:
       return;
     }
 
-    const quota = await enforceQuotaOrReject(req, res, userKey);
-    if (!quota.allowed) return;
+    // Browsing trending niche lists does not consume the 1/day niche-selection quota.
+    // Free users' 1/day limit is strictly enforced when selecting a niche (/api/ai/niche-prompts).
 
     const assetFocusLine =
       assetFilter === 'all'
@@ -2600,38 +2702,10 @@ app.post('/api/ai/trending-niches', requireAuth, async (req: AuthedRequest, res:
       if (oldestKey) trendAnalysisCache.delete(oldestKey);
     }
 
-    let updatedUsage: {
-      dailyUsageDate: string;
-      dailyUsageCount: number;
-      totalJobsCompleted: number;
-    } | null = null;
-
-    if (!quota.usingUserKey && !quota.isAdmin && quota.userDoc && req.idToken) {
-      try {
-        updatedUsage = await recordJobUsageWithToken(
-          quota.userDoc,
-          req.idToken,
-          quota.isProActive,
-          quota.todayDhaka,
-          quota.shouldResetDay
-        );
-      } catch (usageErr) {
-        console.error('Usage update error:', usageErr);
-      }
-    }
-
     res.json({
       ...payload,
       cached: false,
-      quota: updatedUsage
-        ? {
-            dailyUsageDate: updatedUsage.dailyUsageDate,
-            dailyUsageCount: updatedUsage.dailyUsageCount,
-            totalJobsCompleted: updatedUsage.totalJobsCompleted,
-            limit: DAILY_FREE_LIMIT,
-            unlimited: quota.isAdmin || quota.isProActive || quota.usingUserKey,
-          }
-        : null,
+      quota: null,
     });
   } catch (err) {
     const { status, code, message } = formatGeminiErrorMessage(err, Boolean(userKey));
@@ -2643,7 +2717,7 @@ app.post('/api/ai/trending-niches', requireAuth, async (req: AuthedRequest, res:
 app.post('/api/ai/niche-prompts', requireAuth, async (req: AuthedRequest, res: Response) => {
   const userKey = readUserApiKey(req);
   try {
-    const quota = await enforceQuotaOrReject(req, res, userKey);
+    const quota = await enforceQuotaOrReject(req, res, userKey, 'trends');
     if (!quota.allowed) return;
 
     const body = (req.body || {}) as {
@@ -2788,11 +2862,7 @@ app.post('/api/ai/niche-prompts', requireAuth, async (req: AuthedRequest, res: R
       prompts.map((p) => p.title)
     );
 
-    let updatedUsage: {
-      dailyUsageDate: string;
-      dailyUsageCount: number;
-      totalJobsCompleted: number;
-    } | null = null;
+    let updatedUsage: DailyUsageResult | null = null;
 
     if (!quota.usingUserKey && !quota.isAdmin && quota.userDoc && req.idToken) {
       try {
@@ -2801,7 +2871,8 @@ app.post('/api/ai/niche-prompts', requireAuth, async (req: AuthedRequest, res: R
           req.idToken,
           quota.isProActive,
           quota.todayDhaka,
-          quota.shouldResetDay
+          quota.shouldResetDay,
+          'trends'
         );
       } catch (usageErr) {
         console.error('Usage update error:', usageErr);
@@ -2817,8 +2888,13 @@ app.post('/api/ai/niche-prompts', requireAuth, async (req: AuthedRequest, res: R
         ? {
             dailyUsageDate: updatedUsage.dailyUsageDate,
             dailyUsageCount: updatedUsage.dailyUsageCount,
+            dailyMetadataCount: updatedUsage.dailyMetadataCount,
+            dailyPromptCount: updatedUsage.dailyPromptCount,
+            dailyTrackerCount: updatedUsage.dailyTrackerCount,
+            dailyTrendsCount: updatedUsage.dailyTrendsCount,
             totalJobsCompleted: updatedUsage.totalJobsCompleted,
-            limit: DAILY_FREE_LIMIT,
+            limit: FREE_DAILY_TRENDS_LIMIT,
+            scope: 'trends',
             unlimited: quota.isAdmin || quota.isProActive || quota.usingUserKey,
           }
         : null,
@@ -2954,6 +3030,10 @@ app.post('/api/adobe-tracker/search', requireAuth, async (req: AuthedRequest, re
     return;
   }
 
+  // Enforce 1/day free limit for Adobe Stock Tracker (Pro & Admin unlimited)
+  const quota = await enforceQuotaOrReject(req, res, null, 'tracker');
+  if (!quota.allowed) return;
+
   const sortBy: TrackerSortBy =
     body.sortBy === 'most_recent' || body.sortBy === 'popularity' || body.sortBy === 'relevance'
       ? body.sortBy
@@ -3073,6 +3153,22 @@ app.post('/api/adobe-tracker/search', requireAuth, async (req: AuthedRequest, re
       else if (a.isAi === false) humanCount += 1;
     }
 
+    let updatedUsage: DailyUsageResult | null = null;
+    if (!quota.isAdmin && quota.userDoc && req.idToken) {
+      try {
+        updatedUsage = await recordJobUsageWithToken(
+          quota.userDoc,
+          req.idToken,
+          quota.isProActive,
+          quota.todayDhaka,
+          quota.shouldResetDay,
+          'tracker'
+        );
+      } catch (usageErr) {
+        console.error('Tracker usage update error:', usageErr);
+      }
+    }
+
     res.json({
       ok: true,
       query: parsed,
@@ -3099,6 +3195,20 @@ app.post('/api/adobe-tracker/search', requireAuth, async (req: AuthedRequest, re
         filteredOutCount: validated.filteredOutCount,
         downloadsMissingCount: validated.downloadsMissingCount,
       },
+      quota: updatedUsage
+        ? {
+            dailyUsageDate: updatedUsage.dailyUsageDate,
+            dailyUsageCount: updatedUsage.dailyUsageCount,
+            dailyMetadataCount: updatedUsage.dailyMetadataCount,
+            dailyPromptCount: updatedUsage.dailyPromptCount,
+            dailyTrackerCount: updatedUsage.dailyTrackerCount,
+            dailyTrendsCount: updatedUsage.dailyTrendsCount,
+            totalJobsCompleted: updatedUsage.totalJobsCompleted,
+            limit: FREE_DAILY_TRACKER_LIMIT,
+            scope: 'tracker',
+            unlimited: quota.isAdmin || quota.isProActive,
+          }
+        : null,
     });
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {

@@ -25,6 +25,7 @@ import {
   listAdobeTrackerEntries,
   updateAdobeTrackerEntry,
 } from '../services/adobeTrackerService';
+import { type QuotaUpdate } from '../services/aiService';
 import { MediaItem } from '../types/metadata';
 import { downloadTextFile, escapeCsvCell } from '../utils/csvExporter';
 import { LiveAdobeTracker } from './LiveAdobeTracker';
@@ -32,6 +33,8 @@ import { LiveAdobeTracker } from './LiveAdobeTracker';
 interface AdobeTrackerTabProps {
   userId: string;
   sourceItems: MediaItem[];
+  onQuotaUpdate?: (q: QuotaUpdate) => void;
+  onQuotaExceeded?: (msg: string) => void;
   onToast: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
@@ -67,7 +70,13 @@ const EMPTY_FORM: AdobeTrackerInput = {
   note: '',
 };
 
-export function AdobeTrackerTab({ userId, sourceItems, onToast }: AdobeTrackerTabProps) {
+export function AdobeTrackerTab({
+  userId,
+  sourceItems,
+  onQuotaUpdate,
+  onQuotaExceeded,
+  onToast,
+}: AdobeTrackerTabProps) {
   const [subTab, setSubTab] = useState<'live' | 'log'>('live');
   const [entries, setEntries] = useState<AdobeTrackerEntry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -340,7 +349,11 @@ export function AdobeTrackerTab({ userId, sourceItems, onToast }: AdobeTrackerTa
       </div>
 
       {subTab === 'live' ? (
-        <LiveAdobeTracker onToast={onToast} />
+        <LiveAdobeTracker
+          onQuotaUpdate={onQuotaUpdate}
+          onQuotaExceeded={onQuotaExceeded}
+          onToast={onToast}
+        />
       ) : (
         <>
           {/* Top Header */}

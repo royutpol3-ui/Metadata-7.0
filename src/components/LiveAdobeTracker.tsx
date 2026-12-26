@@ -49,9 +49,12 @@ import {
   TrackerSearchMode,
   TrackerSortBy,
 } from '../utils/adobeTrackerParser';
+import { type QuotaUpdate } from '../services/aiService';
 import { copyTextToClipboard, downloadTextFile, escapeCsvCell } from '../utils/csvExporter';
 
 interface LiveAdobeTrackerProps {
+  onQuotaUpdate?: (q: QuotaUpdate) => void;
+  onQuotaExceeded?: (msg: string) => void;
   onToast: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
@@ -96,7 +99,11 @@ function loadWatchlist(): WatchlistItem[] {
   }
 }
 
-export function LiveAdobeTracker({ onToast }: LiveAdobeTrackerProps) {
+export function LiveAdobeTracker({
+  onQuotaUpdate,
+  onQuotaExceeded,
+  onToast,
+}: LiveAdobeTrackerProps) {
   // Search controls
   const [mode, setMode] = useState<TrackerSearchMode>('auto');
   const [queryInput, setQueryInput] = useState('');
@@ -237,6 +244,7 @@ export function LiveAdobeTracker({ onToast }: LiveAdobeTrackerProps) {
           signal: controller.signal,
         });
         setResponse(res);
+        if (res.quota && onQuotaUpdate) onQuotaUpdate(res.quota);
         pushRecent(res.query.displayLabel);
         // Refresh credit balance silently after a live run
         void checkApifyStatus().then((s) => setApifyStatus(s));
@@ -257,6 +265,8 @@ export function LiveAdobeTracker({ onToast }: LiveAdobeTrackerProps) {
         setSearchError(msg);
         if (err instanceof AdobeTrackerApiError && err.code === 'APIFY_TOKEN_REQUIRED') {
           setApiModalOpen(true);
+        } else if (err instanceof AdobeTrackerApiError && err.code === 'QUOTA_EXCEEDED' && onQuotaExceeded) {
+          onQuotaExceeded(msg);
         } else {
           onToast(msg, 'error');
         }
@@ -267,7 +277,7 @@ export function LiveAdobeTracker({ onToast }: LiveAdobeTrackerProps) {
         setSearching(false);
       }
     },
-    [queryInput, mode, sortBy, contentType, aiFilter, filesToLoad, apifyActorDraft, pushRecent, onToast]
+    [queryInput, mode, sortBy, contentType, aiFilter, filesToLoad, apifyActorDraft, pushRecent, onQuotaExceeded, onQuotaUpdate, onToast]
   );
 
   const handlePaste = async () => {
