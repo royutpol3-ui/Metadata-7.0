@@ -135,43 +135,6 @@ export function ActionSidebar({
   const allMarkedAi = totalCount > 0 && aiCount === totalCount;
   const someMarkedAi = aiCount > 0 && aiCount < totalCount;
 
-  const statItems: Array<{
-    id: FilterMode;
-    label: string;
-    value: number;
-    accentClass: string;
-    barClass: string;
-  }> = [
-    {
-      id: 'all',
-      label: 'Total',
-      value: totalCount,
-      accentClass: 'text-ink',
-      barClass: 'from-cyan-400 to-indigo-500',
-    },
-    {
-      id: 'ready',
-      label: 'Ready',
-      value: readyCount,
-      accentClass: 'text-emerald-700 dark:text-emerald-300',
-      barClass: 'from-emerald-400 to-teal-500',
-    },
-    {
-      id: 'incomplete',
-      label: 'Incomplete',
-      value: incompleteCount,
-      accentClass: 'text-amber-700 dark:text-amber-300',
-      barClass: 'from-amber-400 to-orange-500',
-    },
-    {
-      id: 'error',
-      label: 'Errors',
-      value: errorCount,
-      accentClass: 'text-rose-600 dark:text-rose-300',
-      barClass: 'from-rose-400 to-pink-500',
-    },
-  ];
-
   const getDisplayName = (id: PlatformId) => {
     switch (id) {
       case 'adobe':
@@ -189,363 +152,418 @@ export function ActionSidebar({
     }
   };
 
+  const delimiter = platformCsvDelimiter(platform);
+  const csvHeaderLine =
+    includeAiColumn && allowAiCol
+      ? [...preset.csvHeaders, 'Generative AI'].join(delimiter === ';' ? '; ' : ', ')
+      : preset.csvHeaders.join(delimiter === ';' ? '; ' : ', ');
+
+  const statusMeta = [
+    {
+      id: 'all' as FilterMode,
+      label: 'Total',
+      value: totalCount,
+      valueClass: 'text-ink',
+      topBar: 'from-cyan-400 to-indigo-500',
+    },
+    {
+      id: 'ready' as FilterMode,
+      label: 'Ready',
+      value: readyCount,
+      valueClass: 'text-emerald-700 dark:text-emerald-300',
+      topBar: 'from-emerald-400 to-teal-500',
+    },
+    {
+      id: 'incomplete' as FilterMode,
+      label: 'Incomplete',
+      value: incompleteCount,
+      valueClass: 'text-amber-700 dark:text-amber-300',
+      topBar: 'from-amber-400 to-orange-500',
+    },
+    {
+      id: 'error' as FilterMode,
+      label: 'Errors',
+      value: errorCount,
+      valueClass: 'text-rose-600 dark:text-rose-300',
+      topBar: 'from-rose-400 to-pink-500',
+    },
+  ];
+
   return (
     <>
-      {/* Desktop Sticky Cosmic Right Sidebar */}
+      {/* Desktop Single-Panel Stylish Command Dock (zero clipping, full feature parity) */}
       <aside
         aria-label="Platform preset and export actions"
-        className="hidden lg:flex flex-col w-[320px] xl:w-[344px] shrink-0 p-4 xl:p-5 gap-3.5 sticky top-[68px] h-[calc(100vh-68px)] overflow-y-auto border-l border-line bg-surface/50 dark:bg-[#0d1226]/55 backdrop-blur-xl"
+        className="hidden lg:block w-[356px] xl:w-[392px] shrink-0 p-2.5 xl:p-3 sticky top-[68px] self-start max-h-[calc(100vh-68px)] overflow-y-auto"
       >
-        {/* Card 1: Platform Preset 2x3 Grid */}
-        <section className="surface-card rounded-2xl p-4">
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="text-[13px] font-semibold text-ink">Platform Preset</h2>
-            <span className="text-[11px] font-mono tabular-nums text-accent-text">
-              {preset.minKeywords}–{preset.maxKeywords} kw
-            </span>
-          </div>
+        <div className="surface-card rounded-2xl shrink-0 divide-y divide-line">
+          {/* Luminous Cyan -> Indigo -> Fuchsia Top Hairline */}
           <div
-            role="tablist"
-            aria-label="Stock platform preset"
-            className="grid grid-cols-2 gap-2"
-          >
-            {PLATFORM_ORDER.map((id) => {
-              const isActive = id === platform;
-              return (
-                <button
-                  key={id}
-                  role="tab"
-                  type="button"
-                  aria-selected={isActive}
-                  onClick={() => onPlatformChange(id)}
-                  className={`flex items-center gap-2 px-2.5 py-2 rounded-xl border text-left transition-all cursor-pointer ${
-                    isActive
-                      ? 'border-cyan-400/60 bg-gradient-to-br from-indigo-500/24 via-violet-500/18 to-cyan-500/14 text-ink shadow-[0_0_16px_rgba(99,102,241,0.22)]'
-                      : 'border-line bg-surface-subtle/60 text-ink-secondary hover:text-ink hover:border-violet-400/45'
-                  }`}
-                >
-                  <PlatformBadge id={id} />
-                  <span className="text-[11.5px] font-semibold leading-tight truncate">
-                    {getDisplayName(id)}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-          <p className="mt-3 text-[11.5px] text-ink-muted leading-relaxed">{preset.description}</p>
-        </section>
+            aria-hidden="true"
+            className="h-[2px] w-full rounded-t-2xl bg-gradient-to-r from-cyan-400 via-indigo-500 to-fuchsia-500"
+          />
 
-        {/* Card 2: Active Preset CSV Spec */}
-        <section className="surface-card rounded-2xl p-4">
-          <h3 className="text-[13px] font-semibold text-ink mb-2">
-            CSV Columns{platformCsvDelimiter(platform) === ';' ? ' (semicolon ;)' : ''}
-          </h3>
-          <p className="text-[11.5px] font-mono text-ink-secondary leading-relaxed break-words">
-            {includeAiColumn && allowAiCol
-              ? [...preset.csvHeaders, 'Generative AI'].join(', ')
-              : preset.csvHeaders.join(platformCsvDelimiter(platform) === ';' ? '; ' : ', ')}
-          </p>
-          <div className="mt-3 pt-2.5 border-t border-line flex items-center justify-between text-[11.5px] text-ink-muted">
-            <span>Title limit</span>
-            <span className="font-mono tabular-nums font-semibold text-ink">
-              {preset.titleMaxLength} chars
-            </span>
-          </div>
-          <div className="mt-1.5 flex items-center justify-between text-[11.5px] text-ink-muted">
-            <span>Optimal keywords</span>
-            <span className="font-mono tabular-nums font-semibold text-emerald-700 dark:text-emerald-300">
-              25–{Math.min(50, preset.maxKeywords)} tags
-            </span>
-          </div>
-        </section>
-
-        {/* Card 3: Global Generative AI Disclosure */}
-        <section className="surface-card rounded-2xl p-4">
-          <div className="flex items-center justify-between gap-2 mb-2.5">
-            <h3 className="text-[13px] font-semibold text-ink inline-flex items-center gap-1.5">
-              <Cpu className="w-3.5 h-3.5 text-violet-500 dark:text-violet-300" aria-hidden="true" />
-              Global AI Disclosure
-            </h3>
-            <span className="text-[11px] font-mono tabular-nums text-accent-text">
-              {aiCount}/{totalCount}
-            </span>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={allMarkedAi}
-            disabled={totalCount === 0}
-            onClick={() => onToggleAllAi(!allMarkedAi)}
-            className={`w-full flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-left transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-              allMarkedAi
-                ? 'border-cyan-400/55 bg-indigo-500/18 text-ink'
-                : someMarkedAi
-                ? 'border-violet-400/45 bg-violet-500/12 text-ink'
-                : 'border-line bg-surface-subtle/60 text-ink hover:border-cyan-400/45'
-            }`}
-          >
-            <div>
-              <span className="block text-xs font-semibold">Generative AI Asset</span>
-              <span className="block text-[11px] text-ink-muted">
-                {allMarkedAi
-                  ? 'All items marked Yes'
-                  : someMarkedAi
-                  ? `${aiCount} marked Yes (click to mark all)`
-                  : 'Apply Yes to all items'}
+          {/* Zone 1: Full-Name 2x3 Platform Selector + Spec Readout */}
+          <section className="px-3.5 py-2.5 space-y-2">
+            <div className="flex items-baseline justify-between gap-2">
+              <h2 className="text-[12.5px] font-bold tracking-tight text-ink whitespace-nowrap">
+                Export Platforms
+              </h2>
+              <span className="text-[11px] font-mono tabular-nums text-ink-muted whitespace-nowrap">
+                {preset.titleMaxLength}ch · {preset.minKeywords}–{preset.maxKeywords} tags
               </span>
             </div>
-            <span
-              aria-hidden="true"
-              className={`relative inline-flex h-5 w-10 shrink-0 rounded-full transition-all ${
-                allMarkedAi
-                  ? 'bg-gradient-to-r from-cyan-400 via-indigo-500 to-fuchsia-500 shadow-[0_0_12px_rgba(99,102,241,0.5)]'
-                  : someMarkedAi
-                  ? 'bg-indigo-500/55'
-                  : 'bg-slate-400/35 dark:bg-slate-700/80'
-              }`}
-            >
-              <span
-                className={`inline-block h-4 w-4 rounded-full bg-white shadow-sm transform transition-transform mt-0.5 ${
-                  allMarkedAi ? 'translate-x-5' : someMarkedAi ? 'translate-x-3' : 'translate-x-0.5'
-                }`}
-              />
-            </span>
-          </button>
-        </section>
 
-        {/* Card 4: Batch Status Summary */}
-        <section className="surface-card rounded-2xl p-4">
-          <div className="flex items-center justify-between mb-2.5">
-            <h3 className="text-[13px] font-semibold text-ink">Batch Summary</h3>
-            {selectedCount > 0 && (
-              <span className="text-[11px] font-mono tabular-nums text-accent-text">
-                {selectedCount} selected
+            <div
+              role="tablist"
+              aria-label="Stock platform preset"
+              className="grid grid-cols-2 gap-1.5"
+            >
+              {PLATFORM_ORDER.map((id) => {
+                const isActive = id === platform;
+                return (
+                  <button
+                    key={id}
+                    role="tab"
+                    type="button"
+                    aria-selected={isActive}
+                    title={getDisplayName(id)}
+                    onClick={() => onPlatformChange(id)}
+                    className={`h-8 flex items-center gap-2 px-2 rounded-xl border text-left transition-all duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-accent-sky ${
+                      isActive
+                        ? 'border-cyan-400/70 bg-gradient-to-r from-indigo-500/24 via-violet-500/18 to-cyan-500/14 text-ink shadow-[0_0_16px_rgba(56,189,248,0.2)]'
+                        : 'border-line bg-surface-subtle/55 text-ink-secondary hover:text-ink hover:bg-surface-hover hover:border-line-strong'
+                    }`}
+                  >
+                    <PlatformBadge id={id} />
+                    <span className="text-[11.5px] font-semibold leading-none whitespace-nowrap truncate">
+                      {getDisplayName(id)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <p
+              title={`${preset.description} — Columns: ${csvHeaderLine}`}
+              className="flex items-center gap-1.5 text-[10.5px] text-ink-muted min-w-0"
+            >
+              <span className="text-ink-muted shrink-0">CSV:</span>
+              <span className="font-mono text-ink-secondary truncate flex-1">
+                {csvHeaderLine}
               </span>
-            )}
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            {statItems.map((stat) => {
+              {delimiter === ';' && (
+                <span className="font-mono text-accent-text shrink-0">(;)</span>
+              )}
+            </p>
+          </section>
+
+          {/* Zone 2: 4-Column Interactive Batch Status Filter Strip */}
+          <section
+            aria-label="Filter batch by status"
+            className="grid grid-cols-4 divide-x divide-line bg-surface-subtle/35 dark:bg-[#0b1022]/45"
+          >
+            {statusMeta.map((stat) => {
               const active = activeFilter === stat.id;
               return (
                 <button
                   key={stat.id}
                   type="button"
                   onClick={() => onFilterChange(stat.id)}
-                  className={`relative overflow-hidden text-left px-3 py-2.5 rounded-xl border transition-all cursor-pointer ${
+                  className={`relative py-1.5 px-1 text-center transition-colors duration-150 cursor-pointer ${
                     active
-                      ? 'border-cyan-400/60 bg-indigo-500/18 shadow-[0_0_14px_rgba(56,189,248,0.18)]'
-                      : 'border-line bg-surface-subtle/55 hover:border-violet-400/40'
+                      ? 'bg-indigo-500/16 dark:bg-indigo-500/22'
+                      : 'hover:bg-surface-hover/70'
                   }`}
                 >
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      className={`absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r ${stat.topBar}`}
+                    />
+                  )}
                   <span
-                    aria-hidden="true"
-                    className={`absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r ${stat.barClass}`}
-                  />
-                  <span className={`block text-lg font-bold font-mono tabular-nums ${stat.accentClass}`}>
+                    className={`block text-[14.5px] font-bold font-mono tabular-nums leading-tight ${stat.valueClass}`}
+                  >
                     {stat.value}
                   </span>
-                  <span className="block text-[11px] text-ink-muted">{stat.label}</span>
+                  <span className="block text-[9.5px] font-medium text-ink-muted mt-0.5 leading-none truncate">
+                    {stat.label}
+                  </span>
                 </button>
               );
             })}
-          </div>
-        </section>
+          </section>
 
-        {/* Bulk & Export Controls */}
-        <section className="surface-card rounded-2xl p-4 flex flex-col gap-2.5 mt-auto">
-          <button
-            type="button"
-            disabled={totalCount === 0}
-            onClick={onOpenBulkEdit}
-            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-accent-soft border border-accent/40 text-xs font-semibold text-ink hover:bg-accent-soft-hover transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5 text-accent-text" aria-hidden="true" />
-            Full Bulk Edit Drawer {selectedCount > 0 ? `(${selectedCount})` : ''}
-          </button>
-
-          {canUndo && (
+          {/* Zone 3: Compact Settings Matrix (All Options Preserved) */}
+          <section className="px-3.5 py-2.5 space-y-2">
+            {/* Global AI Disclosure Switch */}
             <button
               type="button"
-              onClick={onUndo}
-              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-line text-xs font-medium text-ink-muted hover:text-ink hover:border-cyan-400/50 transition-colors cursor-pointer"
-            >
-              <Undo2 className="w-3.5 h-3.5" aria-hidden="true" />
-              Undo last bulk edit
-            </button>
-          )}
-
-          <div className="h-px bg-line my-0.5" />
-
-          <div className="flex items-center justify-between gap-2">
-            <label htmlFor="export-scope" className="text-xs font-medium text-ink-muted">
-              Export Scope
-            </label>
-            <select
-              id="export-scope"
-              value={exportScope}
-              onChange={(e) => onExportScopeChange(e.target.value as ExportScope)}
-              className="rounded-lg bg-surface-subtle border border-line px-2.5 py-1 text-xs text-ink focus:border-cyan-400 focus:outline-none cursor-pointer"
-            >
-              <option value="all">All files ({totalCount})</option>
-              <option value="selected">Selected ({selectedCount})</option>
-              <option value="ready">Ready only ({readyCount})</option>
-            </select>
-          </div>
-
-          <div className="flex items-center justify-between gap-2">
-            <label htmlFor="export-ext" className="text-xs font-medium text-ink-muted">
-              Filename Ext
-            </label>
-            <select
-              id="export-ext"
-              value={extensionMode}
-              onChange={(e) => onExtensionModeChange(e.target.value)}
-              className="rounded-lg bg-surface-subtle border border-line px-2.5 py-1 text-xs text-ink focus:border-cyan-400 focus:outline-none cursor-pointer"
-            >
-              <option value="keep">Keep Original</option>
-              <option value="jpg">Force .jpg</option>
-              <option value="eps">Force .eps</option>
-              <option value="ai">Force .ai</option>
-              <option value="svg">Force .svg</option>
-              <option value="mp4">Force .mp4</option>
-              <option value="mov">Force .mov</option>
-            </select>
-          </div>
-
-          <label
-            className={`inline-flex items-center gap-2 text-xs transition-colors ${
-              !allowAiCol
-                ? 'text-ink-muted/60 cursor-not-allowed'
-                : 'text-ink-muted cursor-pointer hover:text-ink'
-            }`}
-          >
-            <input
-              type="checkbox"
-              checked={allowAiCol ? includeAiColumn : false}
-              disabled={!allowAiCol}
-              onChange={(e) => onIncludeAiColumnChange(e.target.checked)}
-              className="w-3.5 h-3.5 accent-accent cursor-pointer disabled:cursor-not-allowed"
-            />
-            <span>
-              Include Generative AI column
-              {!allowAiCol ? ` (Auto off — ${preset.shortName} safe)` : ''}
-            </span>
-          </label>
-
-          <label
-            className={`inline-flex items-center gap-2 text-xs transition-colors ${
-              !allowBom
-                ? 'text-ink-muted/60 cursor-not-allowed'
-                : 'text-ink-muted cursor-pointer hover:text-ink'
-            }`}
-          >
-            <input
-              type="checkbox"
-              checked={allowBom ? includeBom : false}
-              disabled={!allowBom}
-              onChange={(e) => onIncludeBomChange(e.target.checked)}
-              className="w-3.5 h-3.5 accent-accent cursor-pointer disabled:cursor-not-allowed"
-            />
-            <span>
-              Include UTF-8 BOM (Excel safe)
-              {!allowBom ? ' (Auto off — no BOM)' : ''}
-            </span>
-          </label>
-
-          {exportableCount > 0 && (
-            <p
-              className={`rounded-xl border px-2.5 py-1.5 text-[11px] leading-snug ${
-                shutterstockIssueCount > 0
-                  ? 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200'
-                  : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+              role="switch"
+              aria-checked={allMarkedAi}
+              disabled={totalCount === 0}
+              onClick={() => onToggleAllAi(!allMarkedAi)}
+              className={`w-full flex items-center justify-between gap-2.5 rounded-xl border px-2.5 py-1.5 text-left transition-all duration-150 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                allMarkedAi
+                  ? 'border-cyan-400/55 bg-indigo-500/16 text-ink'
+                  : someMarkedAi
+                    ? 'border-violet-400/45 bg-violet-500/12 text-ink'
+                    : 'border-line bg-surface-subtle/50 text-ink hover:border-line-strong'
               }`}
             >
-              {shutterstockIssueCount > 0
-                ? `${shutterstockIssueCount}টি ফাইলে ${preset.shortName} সমস্যা আছে — Preview-তে নাম ও কারণ দেখুন।`
-                : `সব ${exportableCount}টি ফাইল ${preset.shortName} CSV-র জন্য প্রস্তুত${allowBom && includeBom ? '' : ' (UTF-8, no BOM)'}।`}
-            </p>
-          )}
-
-          <div className="grid grid-cols-2 gap-2 mt-0.5">
-            <button
-              type="button"
-              disabled={exportableCount === 0}
-              onClick={onExportCsv}
-              className="cosmic-cta inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-white transition-all whitespace-nowrap cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              Download CSV
+              <span className="inline-flex items-center gap-2 min-w-0">
+                <Cpu className="w-3.5 h-3.5 text-violet-600 dark:text-violet-300 shrink-0" aria-hidden="true" />
+                <span className="text-[11.5px] font-semibold truncate">
+                  Generative AI Asset
+                </span>
+              </span>
+              <span className="inline-flex items-center gap-2 shrink-0">
+                <span className="text-[11px] font-mono tabular-nums text-accent-text">
+                  {aiCount}/{totalCount}
+                </span>
+                <span
+                  aria-hidden="true"
+                  className={`relative inline-flex h-[18px] w-8 rounded-full transition-all ${
+                    allMarkedAi
+                      ? 'bg-gradient-to-r from-cyan-400 via-indigo-500 to-fuchsia-500'
+                      : someMarkedAi
+                        ? 'bg-indigo-500/55'
+                        : 'bg-slate-400/35 dark:bg-slate-700/80'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-xs transform transition-transform mt-[2px] ${
+                      allMarkedAi ? 'translate-x-[15px]' : someMarkedAi ? 'translate-x-[9px]' : 'translate-x-[2px]'
+                    }`}
+                  />
+                </span>
+              </span>
             </button>
-            <button
-              type="button"
-              disabled={exportableCount === 0}
-              onClick={onCopyCsv}
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-accent-soft border border-accent/50 text-xs font-semibold text-ink hover:bg-accent-soft-hover transition-colors whitespace-nowrap cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              {csvCopied ? (
-                <>
-                  <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-300 shrink-0" aria-hidden="true" />
-                  Copied
-                </>
-              ) : (
-                <>
-                  <Copy className="w-3.5 h-3.5 text-accent-text shrink-0" aria-hidden="true" />
-                  Copy CSV
-                </>
+
+            {/* Side-by-Side Export Scope & Filename Ext */}
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block space-y-1">
+                <span className="block text-[10.5px] font-medium text-ink-muted leading-none">
+                  Export Scope
+                </span>
+                <select
+                  id="export-scope"
+                  value={exportScope}
+                  onChange={(e) => onExportScopeChange(e.target.value as ExportScope)}
+                  className="cosmic-input w-full h-8 rounded-lg px-2 text-[11.5px] font-medium text-ink cursor-pointer"
+                >
+                  <option value="all">All ({totalCount})</option>
+                  <option value="selected">Selected ({selectedCount})</option>
+                  <option value="ready">Ready ({readyCount})</option>
+                </select>
+              </label>
+
+              <label className="block space-y-1">
+                <span className="block text-[10.5px] font-medium text-ink-muted leading-none">
+                  Filename Extension
+                </span>
+                <select
+                  id="export-ext"
+                  value={extensionMode}
+                  onChange={(e) => onExtensionModeChange(e.target.value)}
+                  className="cosmic-input w-full h-8 rounded-lg px-2 text-[11.5px] font-medium text-ink cursor-pointer"
+                >
+                  <option value="keep">Keep Original</option>
+                  <option value="jpg">Force .jpg</option>
+                  <option value="eps">Force .eps</option>
+                  <option value="ai">Force .ai</option>
+                  <option value="svg">Force .svg</option>
+                  <option value="mp4">Force .mp4</option>
+                  <option value="mov">Force .mov</option>
+                </select>
+              </label>
+            </div>
+
+            {/* Side-by-Side CSV Checkboxes */}
+            <div className="grid grid-cols-2 gap-2">
+              <label
+                title={
+                  allowAiCol
+                    ? 'Include Generative AI disclosure column in CSV'
+                    : `Auto off for ${preset.shortName} safety`
+                }
+                className={`inline-flex items-center gap-1.5 text-[11px] leading-none whitespace-nowrap ${
+                  !allowAiCol
+                    ? 'text-ink-muted/60 cursor-not-allowed'
+                    : 'text-ink-secondary cursor-pointer hover:text-ink'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={allowAiCol ? includeAiColumn : false}
+                  disabled={!allowAiCol}
+                  onChange={(e) => onIncludeAiColumnChange(e.target.checked)}
+                  className="w-3.5 h-3.5 accent-accent cursor-pointer disabled:cursor-not-allowed shrink-0"
+                />
+                <span className="truncate">AI Column{!allowAiCol ? ' (off)' : ''}</span>
+              </label>
+
+              <label
+                title={
+                  allowBom
+                    ? 'Include UTF-8 BOM for Excel compatibility'
+                    : 'Auto off (UTF-8 without BOM required)'
+                }
+                className={`inline-flex items-center gap-1.5 text-[11px] leading-none whitespace-nowrap ${
+                  !allowBom
+                    ? 'text-ink-muted/60 cursor-not-allowed'
+                    : 'text-ink-secondary cursor-pointer hover:text-ink'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={allowBom ? includeBom : false}
+                  disabled={!allowBom}
+                  onChange={(e) => onIncludeBomChange(e.target.checked)}
+                  className="w-3.5 h-3.5 accent-accent cursor-pointer disabled:cursor-not-allowed shrink-0"
+                />
+                <span className="truncate">UTF-8 BOM{!allowBom ? ' (off)' : ''}</span>
+              </label>
+            </div>
+
+            {/* Bulk Edit Drawer + Conditional Undo */}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={totalCount === 0}
+                onClick={onOpenBulkEdit}
+                className="flex-1 h-8 inline-flex items-center justify-center gap-1.5 px-3 rounded-lg bg-accent-soft border border-accent/35 text-[11.5px] font-semibold text-ink hover:bg-accent-soft-hover transition-colors whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 text-accent-text shrink-0" aria-hidden="true" />
+                <span>Bulk Edit{selectedCount > 0 ? ` (${selectedCount})` : ''}</span>
+              </button>
+              {canUndo && (
+                <button
+                  type="button"
+                  onClick={onUndo}
+                  title="Undo last bulk edit"
+                  className="h-8 inline-flex items-center justify-center gap-1 px-2.5 rounded-lg border border-line bg-surface-subtle/60 text-[11.5px] font-medium text-ink-muted hover:text-ink hover:border-line-strong transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Undo2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  Undo
+                </button>
               )}
-            </button>
-          </div>
+            </div>
+          </section>
 
-          <button
-            type="button"
-            disabled={exportableCount === 0 || zipBusy}
-            onClick={onExportZipBundle}
-            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-sky-500/15 border border-sky-400/45 text-xs font-semibold text-sky-700 dark:text-sky-300 hover:bg-sky-600 hover:text-white transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            <Archive className="w-3.5 h-3.5" aria-hidden="true" />
-            {zipBusy ? 'Creating ZIP...' : 'CSV + SEO JPGs (ZIP)'}
-          </button>
+          {/* Zone 4: Full Export Deck (Download CSV + CSV+ZIP Prominent Side-by-Side) */}
+          <section className="px-3.5 py-2.5 space-y-2 rounded-b-2xl bg-surface-subtle/25 dark:bg-[#090e1f]/45">
+            {exportableCount > 0 && (
+              <p
+                className={`text-[11px] leading-snug font-medium flex items-center justify-between gap-2 ${
+                  shutterstockIssueCount > 0
+                    ? 'text-amber-700 dark:text-amber-300'
+                    : 'text-emerald-700 dark:text-emerald-300'
+                }`}
+              >
+                <span className="truncate">
+                  {shutterstockIssueCount > 0
+                    ? `${shutterstockIssueCount}টি ফাইলে সমস্যা — Preview দেখুন`
+                    : `${exportableCount}টি ফাইল ${preset.shortName} CSV-র জন্য প্রস্তুত`}
+                </span>
+                <span className="font-mono text-[10px] text-ink-muted shrink-0">
+                  {allowBom && includeBom ? 'BOM' : 'UTF-8'}
+                </span>
+              </p>
+            )}
 
-          <button
-            type="button"
-            disabled={exportableCount === 0}
-            onClick={onOpenCsvPreview}
-            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl border border-line bg-surface-subtle/70 text-xs font-medium text-ink hover:border-cyan-400/50 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            <Eye className="w-3.5 h-3.5 text-ink-muted" aria-hidden="true" />
-            Preview CSV Output
-          </button>
+            {/* Primary Dual Export Buttons: Download CSV & CSV + ZIP */}
+            <div className="grid grid-cols-5 gap-1.5">
+              <button
+                type="button"
+                disabled={exportableCount === 0}
+                onClick={onExportCsv}
+                className="col-span-3 cosmic-cta h-10 inline-flex items-center justify-center gap-1.5 px-3 rounded-xl text-[12.5px] font-bold text-white transition-all whitespace-nowrap cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>
+                  Download CSV{exportableCount > 0 ? ` (${exportableCount})` : ''}
+                </span>
+              </button>
 
-          <div className="flex items-center justify-between gap-2 pt-0.5">
-            <button
-              type="button"
-              onClick={onDownloadStandalone}
-              title="Save a single self-contained offline HTML file to run Roy Metadata Pro anywhere"
-              className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-ink-muted hover:text-accent-text transition-colors whitespace-nowrap cursor-pointer"
-            >
-              <FileCode2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              Offline HTML
-            </button>
-            <button
-              type="button"
-              disabled={draftCount === 0}
-              onClick={onClearDrafts}
-              title="Clear saved localStorage metadata drafts without removing open files"
-              className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-ink-muted hover:text-rose-600 dark:hover:text-rose-300 transition-colors whitespace-nowrap cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              Clear Drafts{draftCount > 0 ? ` (${draftCount})` : ''}
-            </button>
-          </div>
-        </section>
+              <button
+                type="button"
+                disabled={exportableCount === 0 || zipBusy}
+                onClick={onExportZipBundle}
+                title="Download CSV + SEO-embedded JPGs as ZIP"
+                className="col-span-2 h-10 inline-flex items-center justify-center gap-1.5 px-2.5 rounded-xl border border-cyan-400/55 bg-sky-500/16 hover:bg-sky-600 hover:text-white hover:border-sky-500 text-[12px] font-bold text-sky-700 dark:text-cyan-200 shadow-[0_0_14px_rgba(56,189,248,0.14)] transition-all whitespace-nowrap cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <Archive className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{zipBusy ? 'Zipping...' : 'CSV + ZIP'}</span>
+              </button>
+            </div>
+
+            {/* Secondary Action Row: Copy CSV & Preview CSV */}
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                disabled={exportableCount === 0}
+                onClick={onCopyCsv}
+                className="h-8 inline-flex items-center justify-center gap-1.5 px-2.5 rounded-lg border border-line bg-surface-subtle/75 hover:bg-surface-hover hover:border-line-strong text-[11.5px] font-semibold text-ink transition-colors whitespace-nowrap cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                {csvCopied ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-300 shrink-0" aria-hidden="true" />
+                    Copied CSV
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5 text-accent-text shrink-0" aria-hidden="true" />
+                    Copy CSV
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                disabled={exportableCount === 0}
+                onClick={onOpenCsvPreview}
+                className="h-8 inline-flex items-center justify-center gap-1.5 px-2.5 rounded-lg border border-line bg-surface-subtle/75 hover:bg-surface-hover hover:border-line-strong text-[11.5px] font-semibold text-ink transition-colors whitespace-nowrap cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <Eye className="w-3.5 h-3.5 text-ink-muted shrink-0" aria-hidden="true" />
+                Preview CSV
+              </button>
+            </div>
+
+            {/* Footer Utility Row: Offline HTML & Clear Drafts */}
+            <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px] text-ink-muted">
+              <button
+                type="button"
+                onClick={onDownloadStandalone}
+                title="Save a single self-contained offline HTML file to run Roy Metadata Pro anywhere"
+                className="inline-flex items-center gap-1 hover:text-accent-text transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <FileCode2 className="w-3 h-3 shrink-0" aria-hidden="true" />
+                Offline HTML
+              </button>
+              <span aria-hidden="true" className="text-line-strong">·</span>
+              <button
+                type="button"
+                disabled={draftCount === 0}
+                onClick={onClearDrafts}
+                title="Clear saved localStorage metadata drafts without removing open files"
+                className="hover:text-rose-600 dark:hover:text-rose-300 transition-colors whitespace-nowrap cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                Clear Drafts{draftCount > 0 ? ` (${draftCount})` : ''}
+              </button>
+            </div>
+          </section>
+        </div>
       </aside>
 
       {/* Mobile Compact Bottom Action Bar */}
-      <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-surface/90 backdrop-blur-xl border-t border-line px-3 py-2.5 flex items-center justify-between gap-2">
+      <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-surface/90 backdrop-blur-xl border-t border-line px-2.5 py-2.5 flex items-center justify-between gap-1.5">
         <select
           aria-label="Platform preset"
           value={platform}
           onChange={(e) => onPlatformChange(e.target.value as PlatformId)}
-          className="h-10 rounded-xl bg-surface-subtle border border-line px-2 text-xs font-semibold text-ink focus:border-cyan-400 focus:outline-none max-w-[116px]"
+          className="h-10 rounded-xl bg-surface-subtle border border-line px-2 text-xs font-semibold text-ink focus:border-cyan-400 focus:outline-none max-w-[104px] shrink-0"
         >
           {PLATFORM_ORDER.map((id) => (
             <option key={id} value={id}>
@@ -562,34 +580,45 @@ export function ActionSidebar({
             disabled={totalCount === 0}
             onClick={() => onToggleAllAi(!allMarkedAi)}
             title="Toggle Generative AI Asset on all items"
-            className={`h-10 inline-flex items-center gap-1 px-2.5 rounded-xl border text-[11px] font-semibold disabled:opacity-40 whitespace-nowrap cursor-pointer ${
+            className={`h-10 inline-flex items-center gap-1 px-2 rounded-xl border text-[11px] font-semibold disabled:opacity-40 whitespace-nowrap cursor-pointer ${
               allMarkedAi
                 ? 'border-cyan-400/50 bg-indigo-500/20 text-accent-text'
                 : 'border-line bg-surface-subtle text-ink-muted'
             }`}
           >
             <Cpu className="w-3.5 h-3.5" aria-hidden="true" />
-            AI {aiCount}/{totalCount}
+            {aiCount}/{totalCount}
           </button>
           <button
             type="button"
             disabled={exportableCount === 0}
             onClick={onCopyCsv}
             aria-label="Copy CSV"
-            className="h-10 inline-flex items-center gap-1 px-2.5 rounded-xl bg-accent-soft border border-accent/45 text-xs font-semibold text-ink disabled:opacity-40 whitespace-nowrap cursor-pointer"
+            title="Copy CSV"
+            className="h-10 inline-flex items-center justify-center px-2.5 rounded-xl bg-accent-soft border border-accent/45 text-xs font-semibold text-ink disabled:opacity-40 whitespace-nowrap cursor-pointer"
           >
             {csvCopied ? (
               <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-300" aria-hidden="true" />
             ) : (
               <Copy className="w-3.5 h-3.5 text-accent-text" aria-hidden="true" />
             )}
-            Copy
+          </button>
+          <button
+            type="button"
+            disabled={exportableCount === 0 || zipBusy}
+            onClick={onExportZipBundle}
+            aria-label="Download CSV + ZIP"
+            title="CSV + ZIP"
+            className="h-10 inline-flex items-center gap-1 px-2.5 rounded-xl border border-cyan-400/50 bg-sky-500/15 text-[11px] font-semibold text-sky-700 dark:text-cyan-200 disabled:opacity-40 whitespace-nowrap cursor-pointer"
+          >
+            <Archive className="w-3.5 h-3.5" aria-hidden="true" />
+            {zipBusy ? '...' : 'ZIP'}
           </button>
           <button
             type="button"
             disabled={exportableCount === 0}
             onClick={onExportCsv}
-            className="cosmic-cta h-10 inline-flex items-center gap-1 px-3 rounded-xl text-xs font-semibold text-white disabled:opacity-40 whitespace-nowrap cursor-pointer"
+            className="cosmic-cta h-10 inline-flex items-center gap-1 px-2.5 rounded-xl text-xs font-semibold text-white disabled:opacity-40 whitespace-nowrap cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
             CSV
