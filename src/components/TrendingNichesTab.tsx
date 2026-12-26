@@ -2,6 +2,7 @@ import {
   Check,
   Copy,
   ExternalLink,
+  KeyRound,
   Loader2,
   RefreshCw,
   Search,
@@ -29,6 +30,7 @@ import type {
 interface TrendingNichesTabProps {
   userId?: string;
   userApiKey: string;
+  onOpenApiKeyModal?: () => void;
   onQuotaUpdate: (quota: QuotaUpdate) => void;
   onQuotaExceeded: (message: string) => void;
   onToast: (message: string, type?: 'success' | 'info' | 'error') => void;
@@ -153,6 +155,7 @@ function writeJsonCache<T>(storageKey: string, map: Record<string, T>): void {
 export function TrendingNichesTab({
   userId,
   userApiKey,
+  onOpenApiKeyModal,
   onQuotaUpdate,
   onQuotaExceeded,
   onToast,
@@ -222,6 +225,12 @@ export function TrendingNichesTab({
         }
       }
 
+      if (userApiKey.trim().length < 20) {
+        onToast('প্রম্পট তৈরি করতে প্রথমে আপনার ফ্রি Google API Key বসান!', 'info');
+        onOpenApiKeyModal?.();
+        return;
+      }
+
       promptAbortRef.current?.abort();
       const controller = new AbortController();
       promptAbortRef.current = controller;
@@ -280,7 +289,7 @@ export function TrendingNichesTab({
         }
       }
     },
-    [analysis?.windowDays, onQuotaExceeded, onQuotaUpdate, userApiKey, userScope, windowDays]
+    [analysis?.windowDays, onOpenApiKeyModal, onQuotaExceeded, onQuotaUpdate, onToast, userApiKey, userScope, windowDays]
   );
 
   const handleAnalyze = useCallback(
@@ -299,6 +308,12 @@ export function TrendingNichesTab({
           setPromptError('');
           return;
         }
+      }
+
+      if (userApiKey.trim().length < 20) {
+        onToast('ট্রেন্ডিং নিস আনতে প্রথমে আপনার ফ্রি Google API Key বসান!', 'info');
+        onOpenApiKeyModal?.();
+        return;
       }
 
       trendAbortRef.current?.abort();
@@ -451,16 +466,30 @@ export function TrendingNichesTab({
             </div>
           </div>
 
-          {hasContent && (
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-center shrink-0">
             <button
               type="button"
-              onClick={handleClearAll}
-              className="inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-lg border border-line bg-surface-subtle hover:bg-rose-50 dark:hover:bg-rose-500/15 hover:border-rose-300 dark:hover:border-rose-500/40 text-xs font-semibold text-ink-muted hover:text-rose-600 dark:hover:text-rose-300 transition-colors self-start sm:self-center shrink-0 cursor-pointer"
+              onClick={() => onOpenApiKeyModal?.()}
+              className={`inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full border text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                userApiKey.trim().length >= 20
+                  ? 'border-emerald-400/50 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20'
+                  : 'border-amber-400/70 bg-amber-400 hover:bg-amber-300 text-slate-950 shadow-[0_2px_12px_rgba(251,191,36,0.3)]'
+              }`}
             >
-              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-              সব ক্লিয়ার
+              <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+              {userApiKey.trim().length >= 20 ? 'API Ready ✓' : 'Set API'}
             </button>
-          )}
+            {hasContent && (
+              <button
+                type="button"
+                onClick={handleClearAll}
+                className="inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-lg border border-line bg-surface-subtle hover:bg-rose-50 dark:hover:bg-rose-500/15 hover:border-rose-300 dark:hover:border-rose-500/40 text-xs font-semibold text-ink-muted hover:text-rose-600 dark:hover:text-rose-300 transition-colors cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                সব ক্লিয়ার
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Time Window + Asset Filter + Focus Topic */}

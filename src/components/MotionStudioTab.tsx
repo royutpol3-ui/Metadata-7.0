@@ -87,6 +87,7 @@ import {
 
 interface MotionStudioTabProps {
   userApiKey: string;
+  onOpenApiKeyModal?: () => void;
   remainingFreeVideos?: number;
   monthlyFreeVideoLimit?: number;
   isUnlimited?: boolean;
@@ -207,6 +208,7 @@ function loadHtmlImage(src: string): Promise<HTMLImageElement> {
 
 export function MotionStudioTab({
   userApiKey,
+  onOpenApiKeyModal,
   remainingFreeVideos,
   monthlyFreeVideoLimit = 5,
   isUnlimited = false,
@@ -1187,16 +1189,18 @@ export function MotionStudioTab({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <span
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold ${
+          <button
+            type="button"
+            onClick={() => onOpenApiKeyModal?.()}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap ${
               hasOwnGeminiKey
-                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-300'
-                : 'bg-surface-subtle border-line text-ink-muted'
+                ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25'
+                : 'border-amber-400/70 bg-amber-400 hover:bg-amber-300 text-slate-950 shadow-[0_2px_10px_rgba(251,191,36,0.3)]'
             }`}
           >
-            <KeyRound className="w-3.5 h-3.5" />
-            {hasOwnGeminiKey ? 'Gemini (Own Key)' : 'Gemini (Server AI)'}
-          </span>
+            <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+            {hasOwnGeminiKey ? 'API Ready ✓' : 'Set API'}
+          </button>
           <button
             type="button"
             disabled={drafts.length === 0 || exporting}

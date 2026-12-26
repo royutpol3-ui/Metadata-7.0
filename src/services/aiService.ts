@@ -13,10 +13,7 @@ import type {
   TrendingNicheItem,
 } from '../utils/trendingNiches';
 import {
-  analyzeImageVisuals,
   buildLocalNichePrompts,
-  buildLocalReversePrompts,
-  buildLocalStockMetadata,
   buildLocalTrendingNiches,
 } from '../utils/localFallback';
 
@@ -539,18 +536,11 @@ export async function generateAiMetadata(params: {
   }
 
   if (!res.ok || !payload.metadata) {
-    if (isAiServerUnavailable(res, payload)) {
-      const visual = await analyzeImageVisuals(params.imageBlob);
-      const localMeta = buildLocalStockMetadata({
-        visual,
-        filename: params.filename,
-        assetType: params.assetType,
-        maxTitleLength: params.maxTitleLength,
-        keywordCount: params.keywordCount,
-        styleHint: params.styleHint,
-        bannedKeywords: params.bannedKeywords,
-      });
-      return { metadata: localMeta, quota: null };
+    if (payload.code === 'API_KEY_INVALID' || payload.code === 'SERVER_KEY_MISSING') {
+      throw new Error(
+        payload.message ||
+          'AI সার্ভারের Google API Key কাজ করছে না বা মেয়াদোত্তীর্ণ। উপরের "নিজের Google API Key" অপশনে সঠিক Key দিন অথবা Vercel/AI Studio-তে নতুন GEMINI_API_KEY সেট করুন।'
+      );
     }
     throw new Error(payload.message || 'AI মেটাডেটা তৈরি করা যায়নি। আবার চেষ্টা করুন।');
   }
@@ -649,23 +639,11 @@ export async function generateAiMetadataBatch(params: {
   }
 
   if (!res.ok || !Array.isArray(payload.results)) {
-    if (isAiServerUnavailable(res, payload)) {
-      const localResults: BatchMetadataItemResult[] = await Promise.all(
-        params.items.map(async (it) => {
-          const visual = await analyzeImageVisuals(it.imageBlob);
-          const metadata = buildLocalStockMetadata({
-            visual,
-            filename: it.filename,
-            assetType: it.assetType,
-            maxTitleLength: params.maxTitleLength,
-            keywordCount: params.keywordCount,
-            styleHint: params.styleHint,
-            bannedKeywords: params.bannedKeywords,
-          });
-          return { id: it.id, ok: true, metadata };
-        })
+    if (payload.code === 'API_KEY_INVALID' || payload.code === 'SERVER_KEY_MISSING') {
+      throw new Error(
+        payload.message ||
+          'AI সার্ভারের Google API Key কাজ করছে না বা মেয়াদোত্তীর্ণ। উপরের "নিজের Google API Key" অপশনে সঠিক Key দিন অথবা Vercel/AI Studio-তে নতুন GEMINI_API_KEY সেট করুন।'
       );
-      return { results: localResults, quota: null };
     }
     throw new Error(payload.message || 'ব্যাচ AI মেটাডেটা তৈরি করা যায়নি।');
   }
@@ -717,15 +695,11 @@ export async function generateAiPrompt(params: {
   }
 
   if (!res.ok || !payload.prompts) {
-    if (isAiServerUnavailable(res, payload)) {
-      const visual = await analyzeImageVisuals(params.imageBlob);
-      const localPrompts = buildLocalReversePrompts({
-        visual,
-        filename: params.filename,
-        aspectRatio: params.aspectRatio,
-        detailLevel: params.detailLevel,
-      });
-      return { prompts: localPrompts, quota: null };
+    if (payload.code === 'API_KEY_INVALID' || payload.code === 'SERVER_KEY_MISSING') {
+      throw new Error(
+        payload.message ||
+          'AI সার্ভারের Google API Key কাজ করছে না বা মেয়াদোত্তীর্ণ। তাই ভুল প্রম্পট না দিয়ে থামানো হয়েছে। উপরের "নিজের Google API Key" অপশনে সঠিক Key দিন অথবা Vercel/AI Studio-তে নতুন GEMINI_API_KEY সেট করুন।'
+      );
     }
     throw new Error(payload.message || 'প্রম্পট তৈরি করা যায়নি। আবার চেষ্টা করুন।');
   }

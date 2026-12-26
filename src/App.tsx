@@ -578,6 +578,13 @@ export default function App() {
     [platform, showToast]
   );
 
+  const requireUserApiKey = useCallback((): boolean => {
+    if (userApiKey.trim().length >= 20) return true;
+    showToast('কাজ শুরু করতে প্রথমে আপনার ফ্রি Google API Key বসান!', 'info');
+    setApiKeyModalOpen(true);
+    return false;
+  }, [userApiKey, showToast]);
+
   // Core AI Metadata Generator for a single item
   const runAiForSingleItem = useCallback(
     async (
@@ -585,6 +592,7 @@ export default function App() {
       opts?: { idToken?: string; signal?: AbortSignal }
     ): Promise<'ok' | 'quota' | 'error' | 'aborted'> => {
       if (opts?.signal?.aborted) return 'aborted';
+      if (!requireUserApiKey()) return 'aborted';
 
       setItems((prev) =>
         prev.map((x) =>
@@ -683,6 +691,7 @@ export default function App() {
       styleHint,
       bannedKeywords,
       userApiKey,
+      requireUserApiKey,
       handleQuotaUpdate,
       handleQuotaExceeded,
       persistDraftForItem,
@@ -697,6 +706,8 @@ export default function App() {
         showToast('সব ফাইলের AI মেটাডেটা ইতিমধ্যে তৈরি হয়ে আছে।', 'info');
         return;
       }
+
+      if (!requireUserApiKey()) return;
 
       let idToken: string | undefined;
       try {
@@ -861,10 +872,13 @@ export default function App() {
                 currentFile: batch[batch.length - 1]?.filename,
               });
               // Stop immediately on daily quota or invalid key errors so we don't spam failures
-              if (/আজকের ফ্রি AI লিমিট|আজকের ফ্রি লিমিট|API Key টি সঠিক নয়/i.test(message)) {
+              if (/আজকের ফ্রি AI লিমিট|আজকের ফ্রি লিমিট|API Key টি সঠিক নয়|কাজ করছে না|মেয়াদোত্তীর্ণ|GEMINI_API_KEY/i.test(message)) {
                 aiAbortRef.current = true;
                 controller.abort();
                 showToast(message, 'error');
+                if (/API Key|GEMINI_API_KEY|মেয়াদোত্তীর্ণ|কাজ করছে না/i.test(message)) {
+                  setApiKeyModalOpen(true);
+                }
                 return 'stop';
               }
               return 'error';
@@ -928,6 +942,7 @@ export default function App() {
     },
     [
       runAiForSingleItem,
+      requireUserApiKey,
       showToast,
       isProActive,
       isAdmin,
@@ -2242,6 +2257,7 @@ export default function App() {
           <PromptTab
             sourceItems={items}
             userApiKey={userApiKey}
+            onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
             onQuotaUpdate={handleQuotaUpdate}
             onQuotaExceeded={handleQuotaExceeded}
             onToast={(m, t) => showToast(m, t ?? 'success')}
@@ -2276,6 +2292,7 @@ export default function App() {
         <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-5">
           <MotionStudioTab
             userApiKey={userApiKey}
+            onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
             remainingFreeVideos={remainingFreeVideos}
             monthlyFreeVideoLimit={MONTHLY_FREE_VIDEO_LIMIT}
             isUnlimited={isAdmin || isVideoProActive || userApiKey.trim().length >= 20}
@@ -2298,6 +2315,7 @@ export default function App() {
           <TrendingNichesTab
             userId={authUser.uid}
             userApiKey={userApiKey}
+            onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
             onQuotaUpdate={handleQuotaUpdate}
             onQuotaExceeded={handleQuotaExceeded}
             onToast={(m, t) => showToast(m, t ?? 'success')}

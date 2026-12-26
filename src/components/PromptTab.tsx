@@ -4,6 +4,7 @@ import {
   Copy,
   Download,
   Import,
+  KeyRound,
   RotateCcw,
   Square,
   Trash2,
@@ -54,6 +55,7 @@ export interface PromptItem {
 interface PromptTabProps {
   sourceItems: MediaItem[];
   userApiKey?: string;
+  onOpenApiKeyModal?: () => void;
   onQuotaUpdate: (q: QuotaUpdate) => void;
   onQuotaExceeded: (msg: string) => void;
   onToast: (msg: string, type?: 'success' | 'error' | 'info') => void;
@@ -62,6 +64,7 @@ interface PromptTabProps {
 export function PromptTab({
   sourceItems,
   userApiKey,
+  onOpenApiKeyModal,
   onQuotaUpdate,
   onQuotaExceeded,
   onToast,
@@ -163,14 +166,21 @@ export function PromptTab({
     setItems((prev) => prev.filter((i) => i.id !== id));
   };
 
+  const hasOwnKey = Boolean(userApiKey && userApiKey.trim().length >= 20);
+
   const runBatch = async () => {
     const targets = items.filter((i) => i.status !== 'done');
     if (targets.length === 0) return;
 
+    if (!hasOwnKey) {
+      onToast('প্রম্পট তৈরি করতে প্রথমে আপনার ফ্রি Google API Key বসান!', 'info');
+      onOpenApiKeyModal?.();
+      return;
+    }
+
     setProcessing(true);
     abortRef.current = false;
     setProgress({ current: 0, total: targets.length });
-    const hasOwnKey = Boolean(userApiKey && userApiKey.trim().length >= 20);
 
     await runWithConcurrency({
       items: targets,
@@ -219,7 +229,7 @@ export function PromptTab({
               x.id === target.id ? { ...x, status: 'error', errorMsg: msg } : x
             )
           );
-          if (/আজকের ফ্রি AI লিমিট|আজকের ফ্রি লিমিট|API Key টি সঠিক নয়/i.test(msg)) {
+          if (/আজকের ফ্রি AI লিমিট|আজকের ফ্রি লিমিট|API Key টি সঠিক নয়|কাজ করছে না|মেয়াদোত্তীর্ণ|GEMINI_API_KEY/i.test(msg)) {
             abortRef.current = true;
             onToast(msg, 'error');
             return 'stop';
@@ -289,6 +299,18 @@ export function PromptTab({
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onOpenApiKeyModal?.()}
+              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-full border text-xs font-bold cursor-pointer transition-colors whitespace-nowrap ${
+                hasOwnKey
+                  ? 'border-emerald-400/50 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20'
+                  : 'border-amber-400/70 bg-amber-400 hover:bg-amber-300 text-slate-950 shadow-[0_2px_12px_rgba(251,191,36,0.3)]'
+              }`}
+            >
+              <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+              {hasOwnKey ? 'API Ready ✓' : 'Set API'}
+            </button>
             {importable.length > 0 && (
               <button
                 type="button"

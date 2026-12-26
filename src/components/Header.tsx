@@ -56,7 +56,6 @@ export function Header({
   dailyFreeLimit,
   remainingFreeVideos,
   monthlyFreeVideoLimit,
-  aiConfigured,
   priceBdt,
   whatsappUrl = null,
   theme,
@@ -171,16 +170,22 @@ export function Header({
               <span className="hidden xl:inline-flex items-center px-2.5 py-0.5 rounded-full border border-line bg-surface-subtle/80 text-[11px] font-semibold text-ink-secondary whitespace-nowrap shrink-0">
                 {planLabel}
               </span>
-              {aiConfigured !== null && (
-                <span
-                  className={`hidden md:inline-flex items-center px-2.5 py-0.5 rounded-full border text-[11px] font-semibold whitespace-nowrap shrink-0 ${
-                    aiConfigured
-                      ? 'border-emerald-400/40 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-                      : 'border-amber-400/40 bg-amber-500/12 text-amber-700 dark:text-amber-300'
-                  }`}
+              {hasOwnApiKey ? (
+                <button
+                  type="button"
+                  onClick={onOpenApiKeyModal}
+                  className="hidden md:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border border-emerald-400/45 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer hover:bg-emerald-500/20 transition-colors"
                 >
-                  {aiConfigured ? 'AI Ready' : 'AI Pending'}
-                </span>
+                  API Set ✓
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onOpenApiKeyModal}
+                  className="hidden md:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border border-amber-400/60 bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-200 text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                >
+                  Set Free API
+                </button>
               )}
             </div>
             <p className="hidden sm:flex items-center gap-1.5 text-[11px] text-ink-muted truncate leading-tight mt-1 tabular-nums">
@@ -220,16 +225,21 @@ export function Header({
           <button
             type="button"
             onClick={onOpenApiKeyModal}
-            title={hasOwnApiKey ? 'নিজের API Key চালু আছে' : 'নিজের Gemini API Key দিন'}
-            aria-label="API Key settings"
-            className={`inline-flex items-center gap-1.5 h-8 sm:h-9 px-2.5 sm:px-3 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            title={hasOwnApiKey ? 'আপনার Google API Key চালু আছে' : 'আপনার ফ্রি Google API Key বসান'}
+            aria-label="Set API Key"
+            className={`inline-flex items-center gap-1.5 h-8 sm:h-9 px-2.5 sm:px-3.5 rounded-xl border text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               hasOwnApiKey
-                ? 'border-cyan-400/50 bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 hover:bg-cyan-500/25'
-                : 'border-line/80 bg-surface/65 hover:bg-surface-hover text-ink'
+                ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25'
+                : 'border-amber-400/65 bg-amber-500/18 hover:bg-amber-500/30 text-amber-800 dark:text-amber-200'
             }`}
           >
-            <KeyRound className="w-3.5 h-3.5 text-accent-text" aria-hidden="true" />
-            <span className="hidden sm:inline">{hasOwnApiKey ? 'API Key ✓' : 'API Key'}</span>
+            <KeyRound
+              className={`w-3.5 h-3.5 ${
+                hasOwnApiKey ? 'text-emerald-600 dark:text-emerald-300' : 'text-amber-600 dark:text-amber-300'
+              }`}
+              aria-hidden="true"
+            />
+            <span className="hidden sm:inline">{hasOwnApiKey ? 'API Ready ✓' : 'Set API'}</span>
           </button>
 
           <button

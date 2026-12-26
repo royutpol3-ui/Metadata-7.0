@@ -1933,7 +1933,9 @@ app.post('/api/ai/prompt', requireAuth, async (req: AuthedRequest, res: Response
       '  - Do NOT use empty buzzwords or fluff ("masterpiece", "8k", "4k", "ultra realistic", "hyperdetailed", "trending on artstation", "award-winning", "stunning", "breathtaking", "photorealistic perfection").',
       '  - If the image has plain/minimal/clean background or negative space, state that explicitly (e.g., "isolated on a clean solid white background" or "soft uncluttered beige wall on the right").',
       '  - If text IS visible in the image, describe its placement/style accurately (and quote short non-brand text only if essential for layout fidelity).',
-      '  - Preserve exact object counts (e.g., "two ceramic mugs", "three smiling colleagues", "a single red apple").',
+      '  - IGNORE stock preview watermarks, diagonal logos, and ID overlays (e.g., "Adobe Stock", "Shutterstock", "iStock", file numbers) — never include watermarks in either prompt.',
+      '  - NEVER substitute vague generic phrases like "abstract editorial composition" when a concrete subject is visible; explicitly describe every visible garment/accessory, fabric texture, stripe/pattern color order, button/trim count, facial expression, and exact isolated or environmental background.',
+      '  - Preserve exact object counts (e.g., "two ceramic mugs", "three smiling colleagues", "a single red apple", "three white icing buttons").',
       styleGuidance,
       arInstruction,
     ]
