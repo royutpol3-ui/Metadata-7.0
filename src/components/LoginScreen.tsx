@@ -8,7 +8,6 @@ import {
   Loader2,
   Lock,
   Moon,
-  RotateCcw,
   ShieldCheck,
   Star,
   Sun,
@@ -41,8 +40,6 @@ import { PWAInstallButton } from './PWAInstallButton';
 
 interface LoginScreenProps {
   onSignIn: () => void;
-  onRedirectSignIn?: () => void;
-  onResetAuthSession?: () => void;
   signingIn: boolean;
   error: string | null;
   errorHint?: AuthErrorHint;
@@ -180,8 +177,6 @@ function PublicReviewAvatar({
 
 export function LoginScreen({
   onSignIn,
-  onRedirectSignIn,
-  onResetAuthSession,
   signingIn,
   error,
   errorHint = null,
@@ -455,43 +450,20 @@ export function LoginScreen({
                       <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" aria-hidden="true" />
                       <span>{error}</span>
                     </div>
-                    {(errorHint === 'copy_link' || errorHint === 'popup_blocked' || errorHint === 'reset_auth') && (
-                      <div className="flex flex-wrap items-center gap-2 pl-6">
-                        {errorHint === 'popup_blocked' && onRedirectSignIn && (
-                          <button
-                            type="button"
-                            onClick={onRedirectSignIn}
-                            disabled={signingIn}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/50 bg-white/85 dark:bg-rose-950/50 px-2.5 py-1.5 text-[11px] font-semibold text-rose-800 dark:text-rose-100 hover:bg-white dark:hover:bg-rose-900/60 transition-colors cursor-pointer disabled:opacity-60"
-                          >
-                            <span>Redirect দিয়ে চেষ্টা করুন</span>
-                          </button>
-                        )}
-                        {(errorHint === 'copy_link' || errorHint === 'popup_blocked') && (
-                          <button
-                            type="button"
-                            onClick={() => void handleCopyLink()}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/40 bg-white/80 dark:bg-rose-950/40 px-2.5 py-1.5 text-[11px] font-semibold text-rose-800 dark:text-rose-100 hover:bg-white dark:hover:bg-rose-900/50 transition-colors cursor-pointer"
-                          >
-                            {linkCopied ? (
-                              <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                            ) : (
-                              <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                            )}
-                            <span>{linkCopied ? 'লিংক কপি হয়েছে' : 'লিংক কপি করুন'}</span>
-                          </button>
-                        )}
-                        {onResetAuthSession && (errorHint === 'reset_auth' || errorHint === 'copy_link') && (
-                          <button
-                            type="button"
-                            onClick={onResetAuthSession}
-                            disabled={signingIn}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/40 bg-white/80 dark:bg-rose-950/40 px-2.5 py-1.5 text-[11px] font-semibold text-rose-800 dark:text-rose-100 hover:bg-white dark:hover:bg-rose-900/50 transition-colors cursor-pointer disabled:opacity-60"
-                          >
-                            <RotateCcw className="w-3 h-3" aria-hidden="true" />
-                            <span>সেশন রিসেট করুন</span>
-                          </button>
-                        )}
+                    {errorHint === 'copy_link' && (
+                      <div className="pl-6">
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyLink()}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/40 bg-white/80 dark:bg-rose-950/40 px-2.5 py-1.5 text-[11px] font-semibold text-rose-800 dark:text-rose-100 hover:bg-white dark:hover:bg-rose-900/50 transition-colors cursor-pointer"
+                        >
+                          {linkCopied ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                          )}
+                          <span>{linkCopied ? 'লিংক কপি হয়েছে' : 'লিংক কপি করুন'}</span>
+                        </button>
                       </div>
                     )}
                   </div>

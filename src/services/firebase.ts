@@ -1,72 +1,21 @@
 import { initializeApp } from 'firebase/app';
-import {
-  browserLocalPersistence,
-  browserPopupRedirectResolver,
-  browserSessionPersistence,
-  getAuth,
-  GoogleAuthProvider,
-  indexedDBLocalPersistence,
-  initializeAuth,
-  inMemoryPersistence,
-  type Auth,
-} from 'firebase/auth';
+import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-
-function createResilientAuth(): Auth {
-  try {
-    return initializeAuth(app, {
-      persistence: [
-        indexedDBLocalPersistence,
-        browserLocalPersistence,
-        browserSessionPersistence,
-        inMemoryPersistence,
-      ],
-      popupRedirectResolver: browserPopupRedirectResolver,
-    });
-  } catch {
-    return getAuth(app);
-  }
-}
-
-export const auth = createResilientAuth();
+export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
-export type AuthErrorHint = 'copy_link' | 'popup_blocked' | 'reset_auth' | null;
+export type AuthErrorHint = 'copy_link' | null;
 
-const REDIRECT_PENDING_KEY = 'roy-metadata-pro:auth-redirect-pending:v1';
-const REDIRECT_PENDING_TTL_MS = 10 * 60 * 1000;
+const LEGACY_REDIRECT_PENDING_KEY = 'roy-metadata-pro:auth-redirect-pending:v1';
 
-export function markAuthRedirectPending(): void {
+export function clearLegacyAuthRedirectFlag(): void {
   try {
-    window.sessionStorage.setItem(REDIRECT_PENDING_KEY, String(Date.now()));
-  } catch {
-    // Ignore storage errors in restricted WebViews
-  }
-}
-
-export function readAuthRedirectPendingTimestamp(): number | null {
-  try {
-    const raw = window.sessionStorage.getItem(REDIRECT_PENDING_KEY);
-    if (!raw) return null;
-    const ts = Number(raw);
-    if (!Number.isFinite(ts) || Date.now() - ts > REDIRECT_PENDING_TTL_MS) {
-      window.sessionStorage.removeItem(REDIRECT_PENDING_KEY);
-      return null;
-    }
-    return ts;
-  } catch {
-    return null;
-  }
-}
-
-export function clearAuthRedirectPending(): void {
-  try {
-    window.sessionStorage.removeItem(REDIRECT_PENDING_KEY);
+    window.sessionStorage.removeItem(LEGACY_REDIRECT_PENDING_KEY);
   } catch {
     // Ignore storage errors
   }
@@ -74,7 +23,7 @@ export function clearAuthRedirectPending(): void {
 
 /**
  * Detects embedded in-app browsers (Facebook, Messenger, WhatsApp, Instagram,
- * Telegram, TikTok, or generic Android WebView) where Google blocks or bounces OAuth.
+ * Telegram, TikTok, or generic Android WebView) where Google blocks OAuth.
  */
 export function detectInAppBrowser(): string | null {
   if (typeof navigator === 'undefined') return null;
@@ -88,14 +37,6 @@ export function detectInAppBrowser(): string | null {
   if (/Line\//i.test(ua)) return 'LINE';
   if (/; wv\)/i.test(ua)) return 'in-app browser';
   return null;
-}
-
-export function isTopLevelWindow(): boolean {
-  try {
-    return window.self === window.top;
-  } catch {
-    return false;
-  }
 }
 
 export function extractFirebaseAuthCode(err: unknown): string {
@@ -114,13 +55,13 @@ export function formatFirebaseAuthError(
 
   if (code === 'auth/popup-closed-by-user' || raw.includes('popup-closed')) {
     return {
-      message: 'লগইন উইন্ডো বন্ধ হয়ে গেছে বা বন্ধ করা হয়েছে। আবার চেষ্টা করুন।',
+      message: 'লগইন উইন্ডো বন্ধ হয়ে গেছে। আবার বাটনে ক্লিক করে Google অ্যাকাউন্ট সিলেক্ট করুন।',
       hint: null,
     };
   }
   if (code === 'auth/cancelled-popup-request') {
     return {
-      message: 'আগের লগইন চেষ্টা বাতিল হয়েছে। অনুগ্রহ করে আবার ক্লিক করুন।',
+      message: 'লগইনটি বাতিল হয়েছে। অনুগ্রহ করে আবার ক্লিক করুন।',
       hint: null,
     };
   }
@@ -131,20 +72,19 @@ export function formatFirebaseAuthError(
   ) {
     return {
       message:
-        'ব্রাউজার Google লগইন পপ-আপ ব্লক করেছে। পপ-আপ Allow করে আবার চেষ্টা করুন, অথবা নিচের Redirect অপশন ব্যবহার করুন।',
-      hint: isTopLevelWindow() && !detectInAppBrowser() ? 'popup_blocked' : 'copy_link',
+        'ব্রাউজার পপ-আপ ব্লক করেছে। অ্যাড্রেস বারের ডান পাশ থেকে Pop-up Allow করে আবার ক্লিক করুন।',
+      hint: detectInAppBrowser() ? 'copy_link' : null,
     };
   }
   if (code === 'auth/unauthorized-domain' || raw.includes('unauthorized-domain')) {
     return {
-      message: `এই ডোমেইনটি (${hostname}) Firebase Auth Authorized Domains-এ যুক্ত নেই। Firebase Console থেকে ডোমেইনটি অনুমোদন করুন।`,
+      message: `এই ডোমেইনটি (${hostname}) Firebase Auth Authorized Domains-এ যুক্ত নেই।`,
       hint: null,
     };
   }
   if (code === 'auth/missing-initial-state' || code === 'auth/web-storage-unsupported') {
     return {
-      message:
-        'ব্রাউজারের কুকি বা স্টোরেজ ব্লক থাকায় লগইন সম্পন্ন হয়নি। দয়া করে কুকি/স্টোরেজ Allow করুন অথবা সরাসরি Chrome ব্রাউজারে লিংকটি খুলুন।',
+      message: 'ব্রাউজারের কুকি/স্টোরেজ Allow করে অথবা Chrome ব্রাউজারে খুলে আবার চেষ্টা করুন।',
       hint: 'copy_link',
     };
   }
@@ -156,7 +96,7 @@ export function formatFirebaseAuthError(
   }
   if (code === 'auth/too-many-requests') {
     return {
-      message: 'অনেকবার চেষ্টা করা হয়েছে। কয়েক মিনিট অপেক্ষা করে আবার চেষ্টা করুন।',
+      message: 'অনেকবার চেষ্টা করা হয়েছে। কয়েক মিনিট পর আবার চেষ্টা করুন।',
       hint: null,
     };
   }
@@ -168,52 +108,14 @@ export function formatFirebaseAuthError(
   }
   if (code === 'auth/account-exists-with-different-credential') {
     return {
-      message: 'এই ইমেইলে অন্যভাবে অ্যাকাউন্ট খোলা আছে। একই Google অ্যাকাউন্ট দিয়ে চেষ্টা করুন।',
+      message: 'একই Google অ্যাকাউন্ট দিয়ে আবার চেষ্টা করুন।',
       hint: null,
     };
   }
-  if (code === 'auth/internal-error') {
-    return {
-      message:
-        'Google লগইনে সাময়িক সমস্যা হয়েছে। নিচের রিসেট বাটনে ক্লিক করে অথবা Chrome ব্রাউজারে খুলে আবার চেষ্টা করুন।',
-      hint: 'reset_auth',
-    };
-  }
-  if (code === 'auth/invalid-credential' || code === 'auth/credential-already-in-use') {
-    return {
-      message: 'লগইন সেশনটি মেয়াদোত্তীর্ণ হয়েছে। রিসেট করে আবার Google দিয়ে লগইন করুন।',
-      hint: 'reset_auth',
-    };
-  }
   return {
-    message: raw
-      ? `লগইন সম্পন্ন হয়নি (${raw})। আবার চেষ্টা করুন।`
-      : 'লগইন সম্পন্ন হয়নি। অনুগ্রহ করে আবার চেষ্টা করুন।',
-    hint: 'reset_auth',
+    message: 'লগইন সম্পন্ন হয়নি। দয়া করে আবার চেষ্টা করুন।',
+    hint: null,
   };
-}
-
-/**
- * Clears only Firebase auth state keys from local/session storage so user drafts
- * (roy-metadata-pro:*) remain untouched when recovering from a stuck login loop.
- */
-export function clearStaleFirebaseAuthStorage(): void {
-  try {
-    const cleanStorage = (store: Storage) => {
-      const toRemove: string[] = [];
-      for (let i = 0; i < store.length; i += 1) {
-        const key = store.key(i);
-        if (key && (key.startsWith('firebase:') || key === REDIRECT_PENDING_KEY)) {
-          toRemove.push(key);
-        }
-      }
-      toRemove.forEach((key) => store.removeItem(key));
-    };
-    cleanStorage(window.sessionStorage);
-    cleanStorage(window.localStorage);
-  } catch {
-    // Ignore storage access errors
-  }
 }
 
 export const ADMIN_EMAIL = 'royutpol3@gmail.com';

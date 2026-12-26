@@ -2,7 +2,6 @@ import {
   getRedirectResult,
   onAuthStateChanged,
   signInWithPopup,
-  signInWithRedirect,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -95,17 +94,13 @@ import {
 import { chunkArray, computeSafeConcurrency, runWithConcurrency } from './utils/batchUtils';
 import {
   auth,
-  clearAuthRedirectPending,
-  clearStaleFirebaseAuthStorage,
+  clearLegacyAuthRedirectFlag,
   DAILY_FREE_LIMIT,
   detectInAppBrowser,
   extractFirebaseAuthCode,
   formatFirebaseAuthError,
   googleProvider,
-  isTopLevelWindow,
-  markAuthRedirectPending,
   MONTHLY_FREE_VIDEO_LIMIT,
-  readAuthRedirectPendingTimestamp,
   type AuthErrorHint,
 } from './services/firebase';
 import {
@@ -296,62 +291,31 @@ export default function App() {
 
   const reviewSummary = useMemo(() => computeReviewsSummary(reviews), [reviews]);
 
-  // Auth listener, redirect fallback result & profile hydration
+  // Simple auth listener & silent redirect result check
   useEffect(() => {
     let active = true;
-    let redirectSettled = false;
-    let authStateSettled = false;
+    clearLegacyAuthRedirectFlag();
 
-    const maybeMarkReady = () => {
-      if (active && redirectSettled && authStateSettled) {
-        setAuthReady(true);
-      }
-    };
-
-    const pendingRedirectTs = readAuthRedirectPendingTimestamp();
-
-    const settleRedirectResult = async () => {
-      try {
-        const res = await getRedirectResult(auth);
+    void getRedirectResult(auth)
+      .then((res) => {
+        if (!active || !res?.user) return;
+        setAuthUser(res.user);
+        setAuthError(null);
+        setAuthHint(null);
+        showToast('সফলভাবে লগইন হয়েছে! প্রতিদিন ১০টি AI কাজ ও মাসে ৫টি ভিডিও ফ্রি।', 'success');
+      })
+      .catch((err) => {
         if (!active) return;
-        if (res?.user) {
-          clearAuthRedirectPending();
-          setAuthUser(res.user);
-          setAuthError(null);
-          setAuthHint(null);
-          showToast('সফলভাবে লগইন হয়েছে! প্রতিদিন ১০টি AI কাজ ও মাসে ৫টি ভিডিও ফ্রি।', 'success');
-        } else if (pendingRedirectTs && !auth.currentUser) {
-          // Cross-domain storage partitioning can drop redirect state silently
-          clearAuthRedirectPending();
-          setAuthError(
-            'ব্রাউজারের প্রাইভেসি বা থার্ড-পার্টি কুকি ব্লকের কারণে Redirect লগইন সম্পন্ন হয়নি। দয়া করে আবার "Google দিয়ে লগইন করুন" ক্লিক করে পপ-আপ Allow করুন অথবা Chrome ব্রাউজার ব্যবহার করুন।'
-          );
-          setAuthHint('copy_link');
-        } else {
-          clearAuthRedirectPending();
-        }
-      } catch (err) {
-        if (!active) return;
-        clearAuthRedirectPending();
         const code = extractFirebaseAuthCode(err);
-        if (code && code !== 'auth/popup-closed-by-user') {
+        if (code === 'auth/unauthorized-domain') {
           const formatted = formatFirebaseAuthError(err, window.location.hostname);
           setAuthError(formatted.message);
           setAuthHint(formatted.hint);
         }
-      } finally {
-        redirectSettled = true;
-        maybeMarkReady();
-      }
-    };
-
-    void settleRedirectResult();
+      });
 
     const unsub = onAuthStateChanged(auth, async (user) => {
       if (!active) return;
-      if (user) {
-        clearAuthRedirectPending();
-      }
       setAuthUser(user);
       if (user) {
         try {
@@ -378,18 +342,11 @@ export default function App() {
       } else {
         setProfile(null);
       }
-      authStateSettled = true;
-      maybeMarkReady();
+      setAuthReady(true);
     });
-
-    // Safety guard so a slow network never traps the user on the splash loader
-    const readyFallbackTimer = window.setTimeout(() => {
-      if (active) setAuthReady(true);
-    }, 6000);
 
     return () => {
       active = false;
-      window.clearTimeout(readyFallbackTimer);
       unsub();
     };
   }, [showToast]);
@@ -410,7 +367,7 @@ export default function App() {
     const webview = detectInAppBrowser();
     if (webview) {
       setAuthError(
-        `${webview}-এর ভেতরের ব্রাউজারে Google লগইন কাজ করে না। নিচের "লিংক কপি করুন" বাটনে ক্লিক করে সরাসরি Chrome বা Safari ব্রাউজারে খুলুন।`
+        `${webview}-এর ভেতরের ব্রাউজারে Google লগইন কাজ করে না। লিংক কপি করে Chrome বা Safari-তে খুলুন।`
       );
       setAuthHint('copy_link');
       return;
@@ -419,7 +376,7 @@ export default function App() {
     setSigningIn(true);
     setAuthError(null);
     setAuthHint(null);
-    clearAuthRedirectPending();
+    clearLegacyAuthRedirectFlag();
     try {
       const cred = await signInWithPopup(auth, googleProvider);
       if (cred?.user) {
@@ -430,44 +387,6 @@ export default function App() {
       const formatted = formatFirebaseAuthError(err, window.location.hostname);
       setAuthError(formatted.message);
       setAuthHint(formatted.hint);
-    } finally {
-      setSigningIn(false);
-    }
-  }, [showToast]);
-
-  const handleRedirectSignIn = useCallback(async () => {
-    const webview = detectInAppBrowser();
-    if (webview || !isTopLevelWindow()) {
-      setAuthError(
-        'এই ব্রাউজার/উইন্ডোতে Redirect লগইন সমর্থিত নয়। নিচের "লিংক কপি করুন" বাটনে ক্লিক করে Chrome ব্রাউজারে খুলুন।'
-      );
-      setAuthHint('copy_link');
-      return;
-    }
-    setSigningIn(true);
-    setAuthError(null);
-    setAuthHint(null);
-    markAuthRedirectPending();
-    try {
-      await signInWithRedirect(auth, googleProvider);
-    } catch (err) {
-      clearAuthRedirectPending();
-      const formatted = formatFirebaseAuthError(err, window.location.hostname);
-      setAuthError(formatted.message);
-      setAuthHint(formatted.hint);
-      setSigningIn(false);
-    }
-  }, []);
-
-  const handleResetAuthSession = useCallback(async () => {
-    setSigningIn(true);
-    try {
-      clearAuthRedirectPending();
-      clearStaleFirebaseAuthStorage();
-      await signOut(auth).catch(() => {});
-      setAuthError(null);
-      setAuthHint(null);
-      showToast('লগইন সেশন রিসেট হয়েছে। এখন আবার Google দিয়ে লগইন করুন।', 'info');
     } finally {
       setSigningIn(false);
     }
@@ -1698,8 +1617,6 @@ export default function App() {
     return (
       <LoginScreen
         onSignIn={handleSignIn}
-        onRedirectSignIn={handleRedirectSignIn}
-        onResetAuthSession={handleResetAuthSession}
         signingIn={signingIn}
         error={authError}
         errorHint={authHint}
