@@ -1338,6 +1338,10 @@ function formatGeminiErrorMessage(
 }
 
 const app = express();
+app.use((_req: Request, res: Response, next: NextFunction) => {
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+  next();
+});
 app.use(express.json({ limit: '16mb' }));
 app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
   if (err && typeof err === 'object') {

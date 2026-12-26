@@ -93,7 +93,21 @@ import {
   QuotaUpdate,
 } from './services/aiService';
 import { chunkArray, computeSafeConcurrency, runWithConcurrency } from './utils/batchUtils';
-import { auth, DAILY_FREE_LIMIT, googleProvider, MONTHLY_FREE_VIDEO_LIMIT } from './services/firebase';
+import {
+  auth,
+  clearAuthRedirectPending,
+  clearStaleFirebaseAuthStorage,
+  DAILY_FREE_LIMIT,
+  detectInAppBrowser,
+  extractFirebaseAuthCode,
+  formatFirebaseAuthError,
+  googleProvider,
+  isTopLevelWindow,
+  markAuthRedirectPending,
+  MONTHLY_FREE_VIDEO_LIMIT,
+  readAuthRedirectPendingTimestamp,
+  type AuthErrorHint,
+} from './services/firebase';
 import {
   BulkEditPayload,
   DraftRecord,
@@ -180,6 +194,8 @@ export default function App() {
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authHint, setAuthHint] = useState<AuthErrorHint>(null);
+  const inAppBrowserName = useMemo(() => detectInAppBrowser(), []);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [paymentSettings, setPaymentSettings] = useState<PaymentSettings>(
     DEFAULT_PAYMENT_SETTINGS
@@ -282,27 +298,60 @@ export default function App() {
 
   // Auth listener, redirect fallback result & profile hydration
   useEffect(() => {
-    void getRedirectResult(auth)
-      .then((res) => {
+    let active = true;
+    let redirectSettled = false;
+    let authStateSettled = false;
+
+    const maybeMarkReady = () => {
+      if (active && redirectSettled && authStateSettled) {
+        setAuthReady(true);
+      }
+    };
+
+    const pendingRedirectTs = readAuthRedirectPendingTimestamp();
+
+    const settleRedirectResult = async () => {
+      try {
+        const res = await getRedirectResult(auth);
+        if (!active) return;
         if (res?.user) {
+          clearAuthRedirectPending();
+          setAuthUser(res.user);
+          setAuthError(null);
+          setAuthHint(null);
           showToast('সফলভাবে লগইন হয়েছে! প্রতিদিন ১০টি AI কাজ ও মাসে ৫টি ভিডিও ফ্রি।', 'success');
-        }
-      })
-      .catch((err) => {
-        const code =
-          typeof err === 'object' && err !== null && 'code' in err
-            ? String((err as { code?: unknown }).code ?? '')
-            : '';
-        if (code === 'auth/unauthorized-domain') {
+        } else if (pendingRedirectTs && !auth.currentUser) {
+          // Cross-domain storage partitioning can drop redirect state silently
+          clearAuthRedirectPending();
           setAuthError(
-            `এই ডোমেইনটি (${window.location.hostname}) Firebase Auth Authorized Domains-এ যুক্ত নেই। Firebase Console থেকে ডোমেইনটি অনুমোদন করুন।`
+            'ব্রাউজারের প্রাইভেসি বা থার্ড-পার্টি কুকি ব্লকের কারণে Redirect লগইন সম্পন্ন হয়নি। দয়া করে আবার "Google দিয়ে লগইন করুন" ক্লিক করে পপ-আপ Allow করুন অথবা Chrome ব্রাউজার ব্যবহার করুন।'
           );
-        } else if (code && code !== 'auth/popup-closed-by-user') {
-          setAuthError('লগইন সম্পন্ন হয়নি। অনুগ্রহ করে আবার চেষ্টা করুন।');
+          setAuthHint('copy_link');
+        } else {
+          clearAuthRedirectPending();
         }
-      });
+      } catch (err) {
+        if (!active) return;
+        clearAuthRedirectPending();
+        const code = extractFirebaseAuthCode(err);
+        if (code && code !== 'auth/popup-closed-by-user') {
+          const formatted = formatFirebaseAuthError(err, window.location.hostname);
+          setAuthError(formatted.message);
+          setAuthHint(formatted.hint);
+        }
+      } finally {
+        redirectSettled = true;
+        maybeMarkReady();
+      }
+    };
+
+    void settleRedirectResult();
 
     const unsub = onAuthStateChanged(auth, async (user) => {
+      if (!active) return;
+      if (user) {
+        clearAuthRedirectPending();
+      }
       setAuthUser(user);
       if (user) {
         try {
@@ -310,10 +359,13 @@ export default function App() {
             ensureUserProfile(user),
             fetchPaymentSettings(),
           ]);
+          if (!active) return;
           setProfile(prof);
           setPaymentSettings(pay);
           setAuthError(null);
+          setAuthHint(null);
         } catch (err) {
+          if (!active) return;
           const raw = err instanceof Error ? err.message : 'প্রোফাইল লোড করা যায়নি।';
           const friendly = raw.includes('Missing or insufficient permissions')
             ? 'অ্যাকাউন্ট প্রোফাইলে অ্যাক্সেস পাওয়া যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।'
@@ -326,9 +378,20 @@ export default function App() {
       } else {
         setProfile(null);
       }
-      setAuthReady(true);
+      authStateSettled = true;
+      maybeMarkReady();
     });
-    return unsub;
+
+    // Safety guard so a slow network never traps the user on the splash loader
+    const readyFallbackTimer = window.setTimeout(() => {
+      if (active) setAuthReady(true);
+    }, 6000);
+
+    return () => {
+      active = false;
+      window.clearTimeout(readyFallbackTimer);
+      unsub();
+    };
   }, [showToast]);
 
   const isAdmin = isAdminEmail(authUser?.email, authUser?.emailVerified);
@@ -344,52 +407,67 @@ export default function App() {
   );
 
   const handleSignIn = useCallback(async () => {
+    const webview = detectInAppBrowser();
+    if (webview) {
+      setAuthError(
+        `${webview}-এর ভেতরের ব্রাউজারে Google লগইন কাজ করে না। নিচের "লিংক কপি করুন" বাটনে ক্লিক করে সরাসরি Chrome বা Safari ব্রাউজারে খুলুন।`
+      );
+      setAuthHint('copy_link');
+      return;
+    }
+
     setSigningIn(true);
     setAuthError(null);
+    setAuthHint(null);
+    clearAuthRedirectPending();
     try {
-      await signInWithPopup(auth, googleProvider);
+      const cred = await signInWithPopup(auth, googleProvider);
+      if (cred?.user) {
+        setAuthUser(cred.user);
+      }
       showToast('সফলভাবে লগইন হয়েছে! প্রতিদিন ১০টি AI কাজ ও মাসে ৫টি ভিডিও ফ্রি।', 'success');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'লগইন বাতিল বা ব্যর্থ হয়েছে।';
-      const code =
-        typeof err === 'object' && err !== null && 'code' in err
-          ? String((err as { code?: unknown }).code ?? '')
-          : '';
-      if (code === 'auth/popup-closed-by-user' || msg.includes('popup-closed')) {
-        setAuthError('লগইন উইন্ডো বন্ধ করা হয়েছে। আবার চেষ্টা করুন।');
-      } else if (
-        code === 'auth/popup-blocked' ||
-        msg.includes('popup-blocked') ||
-        code === 'auth/operation-not-supported-in-this-environment'
-      ) {
-        let isTopWindow = true;
-        try {
-          isTopWindow = window.self === window.top;
-        } catch {
-          isTopWindow = false;
-        }
-        if (isTopWindow) {
-          try {
-            await signInWithRedirect(auth, googleProvider);
-            return;
-          } catch {
-            // Fall through to helpful Bengali message if redirect is also blocked
-          }
-        }
-        setAuthError(
-          'ব্রাউজার লগইন পপ-আপ ব্লক করেছে। পপ-আপ Allow করুন অথবা Messenger/WhatsApp বাদ দিয়ে সরাসরি Chrome ব্রাউজারে লিংকটি খুলুন।'
-        );
-      } else if (code === 'auth/unauthorized-domain' || msg.includes('unauthorized-domain')) {
-        setAuthError(
-          `এই ডোমেইনটি (${window.location.hostname}) Firebase Auth Authorized Domains-এ যুক্ত নেই। Firebase Console থেকে ডোমেইনটি অনুমোদন করুন।`
-        );
-      } else if (code === 'auth/cancelled-popup-request') {
-        setAuthError('আগের লগইন চেষ্টা বাতিল হয়েছে। অনুগ্রহ করে আবার ক্লিক করুন।');
-      } else if (code === 'auth/network-request-failed') {
-        setAuthError('ইন্টারনেট সংযোগে সমস্যা হয়েছে। সংযোগ চেক করে আবার চেষ্টা করুন।');
-      } else {
-        setAuthError(msg);
-      }
+      const formatted = formatFirebaseAuthError(err, window.location.hostname);
+      setAuthError(formatted.message);
+      setAuthHint(formatted.hint);
+    } finally {
+      setSigningIn(false);
+    }
+  }, [showToast]);
+
+  const handleRedirectSignIn = useCallback(async () => {
+    const webview = detectInAppBrowser();
+    if (webview || !isTopLevelWindow()) {
+      setAuthError(
+        'এই ব্রাউজার/উইন্ডোতে Redirect লগইন সমর্থিত নয়। নিচের "লিংক কপি করুন" বাটনে ক্লিক করে Chrome ব্রাউজারে খুলুন।'
+      );
+      setAuthHint('copy_link');
+      return;
+    }
+    setSigningIn(true);
+    setAuthError(null);
+    setAuthHint(null);
+    markAuthRedirectPending();
+    try {
+      await signInWithRedirect(auth, googleProvider);
+    } catch (err) {
+      clearAuthRedirectPending();
+      const formatted = formatFirebaseAuthError(err, window.location.hostname);
+      setAuthError(formatted.message);
+      setAuthHint(formatted.hint);
+      setSigningIn(false);
+    }
+  }, []);
+
+  const handleResetAuthSession = useCallback(async () => {
+    setSigningIn(true);
+    try {
+      clearAuthRedirectPending();
+      clearStaleFirebaseAuthStorage();
+      await signOut(auth).catch(() => {});
+      setAuthError(null);
+      setAuthHint(null);
+      showToast('লগইন সেশন রিসেট হয়েছে। এখন আবার Google দিয়ে লগইন করুন।', 'info');
     } finally {
       setSigningIn(false);
     }
@@ -1620,8 +1698,12 @@ export default function App() {
     return (
       <LoginScreen
         onSignIn={handleSignIn}
+        onRedirectSignIn={handleRedirectSignIn}
+        onResetAuthSession={handleResetAuthSession}
         signingIn={signingIn}
         error={authError}
+        errorHint={authHint}
+        inAppBrowserName={inAppBrowserName}
         theme={theme}
         onToggleTheme={toggleTheme}
         paymentSettings={paymentSettings}

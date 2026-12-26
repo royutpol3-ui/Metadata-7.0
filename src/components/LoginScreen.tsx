@@ -1,11 +1,14 @@
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
+  Copy,
   Crown,
   Image as ImageIcon,
   Loader2,
   Lock,
   Moon,
+  RotateCcw,
   ShieldCheck,
   Star,
   Sun,
@@ -26,6 +29,7 @@ import {
   FREE_DAILY_TRACKER_LIMIT,
   FREE_DAILY_TRENDS_LIMIT,
   MONTHLY_FREE_VIDEO_LIMIT,
+  type AuthErrorHint,
 } from '../services/firebase';
 import {
   computeReviewsSummary,
@@ -37,8 +41,12 @@ import { PWAInstallButton } from './PWAInstallButton';
 
 interface LoginScreenProps {
   onSignIn: () => void;
+  onRedirectSignIn?: () => void;
+  onResetAuthSession?: () => void;
   signingIn: boolean;
   error: string | null;
+  errorHint?: AuthErrorHint;
+  inAppBrowserName?: string | null;
   theme: ThemeMode;
   onToggleTheme: () => void;
   paymentSettings?: PaymentSettings;
@@ -172,18 +180,44 @@ function PublicReviewAvatar({
 
 export function LoginScreen({
   onSignIn,
+  onRedirectSignIn,
+  onResetAuthSession,
   signingIn,
   error,
+  errorHint = null,
+  inAppBrowserName = null,
   theme,
   onToggleTheme,
   paymentSettings = DEFAULT_PAYMENT_SETTINGS,
   siteNotice,
   reviews = [],
 }: LoginScreenProps) {
+  const [linkCopied, setLinkCopied] = useState(false);
   const priceBdt = Number(paymentSettings.priceBdt) || 99;
   const durationDays = Number(paymentSettings.durationDays) || 30;
   const videoPriceBdt = resolveVideoPriceBdt(paymentSettings);
   const reviewSummary = useMemo(() => computeReviewsSummary(reviews), [reviews]);
+
+  const handleCopyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setLinkCopied(true);
+      window.setTimeout(() => setLinkCopied(false), 2400);
+    } catch {
+      // Fallback for older WebViews
+      const el = document.createElement('textarea');
+      el.value = window.location.href;
+      el.setAttribute('readonly', 'true');
+      el.style.position = 'fixed';
+      el.style.opacity = '0';
+      document.body.appendChild(el);
+      el.select();
+      document.execCommand('copy');
+      document.body.removeChild(el);
+      setLinkCopied(true);
+      window.setTimeout(() => setLinkCopied(false), 2400);
+    }
+  };
 
   return (
     <div className="cosmic-shell min-h-screen w-full text-ink relative overflow-x-clip flex flex-col">
@@ -386,13 +420,80 @@ export function LoginScreen({
                   </div>
                 </dl>
 
+                {inAppBrowserName && !error && (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/12 px-3.5 py-3 text-xs text-amber-800 dark:text-amber-200 leading-relaxed space-y-2.5"
+                  >
+                    <div className="flex items-start gap-2">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                      <span>
+                        আপনি {inAppBrowserName}-এর ভেতরের ব্রাউজারে আছেন। এখানে Google লগইন কাজ করে না — নিচের লিংক কপি করে Chrome বা Safari-তে খুলুন।
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyLink()}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/50 bg-white/80 dark:bg-amber-950/50 px-2.5 py-1.5 text-[11px] font-semibold text-amber-800 dark:text-amber-100 hover:bg-white dark:hover:bg-amber-900/50 transition-colors cursor-pointer"
+                    >
+                      {linkCopied ? (
+                        <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                      )}
+                      <span>{linkCopied ? 'লিংক কপি হয়েছে' : 'লিংক কপি করুন'}</span>
+                    </button>
+                  </div>
+                )}
+
                 {error && (
                   <div
                     role="alert"
-                    className="flex items-start gap-2.5 rounded-xl border border-rose-300 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-500/12 px-3.5 py-3 text-xs text-rose-700 dark:text-rose-200 leading-relaxed"
+                    className="rounded-xl border border-rose-300 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-500/12 px-3.5 py-3 text-xs text-rose-700 dark:text-rose-200 leading-relaxed space-y-2.5"
                   >
-                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" aria-hidden="true" />
-                    <span>{error}</span>
+                    <div className="flex items-start gap-2.5">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+                      <span>{error}</span>
+                    </div>
+                    {(errorHint === 'copy_link' || errorHint === 'popup_blocked' || errorHint === 'reset_auth') && (
+                      <div className="flex flex-wrap items-center gap-2 pl-6">
+                        {errorHint === 'popup_blocked' && onRedirectSignIn && (
+                          <button
+                            type="button"
+                            onClick={onRedirectSignIn}
+                            disabled={signingIn}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/50 bg-white/85 dark:bg-rose-950/50 px-2.5 py-1.5 text-[11px] font-semibold text-rose-800 dark:text-rose-100 hover:bg-white dark:hover:bg-rose-900/60 transition-colors cursor-pointer disabled:opacity-60"
+                          >
+                            <span>Redirect দিয়ে চেষ্টা করুন</span>
+                          </button>
+                        )}
+                        {(errorHint === 'copy_link' || errorHint === 'popup_blocked') && (
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyLink()}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/40 bg-white/80 dark:bg-rose-950/40 px-2.5 py-1.5 text-[11px] font-semibold text-rose-800 dark:text-rose-100 hover:bg-white dark:hover:bg-rose-900/50 transition-colors cursor-pointer"
+                          >
+                            {linkCopied ? (
+                              <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                            )}
+                            <span>{linkCopied ? 'লিংক কপি হয়েছে' : 'লিংক কপি করুন'}</span>
+                          </button>
+                        )}
+                        {onResetAuthSession && (errorHint === 'reset_auth' || errorHint === 'copy_link') && (
+                          <button
+                            type="button"
+                            onClick={onResetAuthSession}
+                            disabled={signingIn}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/40 bg-white/80 dark:bg-rose-950/40 px-2.5 py-1.5 text-[11px] font-semibold text-rose-800 dark:text-rose-100 hover:bg-white dark:hover:bg-rose-900/50 transition-colors cursor-pointer disabled:opacity-60"
+                          >
+                            <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                            <span>সেশন রিসেট করুন</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
 

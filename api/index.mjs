@@ -104559,6 +104559,10 @@ function formatGeminiErrorMessage(err, usingUserKey) {
   };
 }
 var app = (0, import_express.default)();
+app.use((_req, res, next) => {
+  res.setHeader("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
+  next();
+});
 app.use(import_express.default.json({ limit: "16mb" }));
 app.use((err, _req, res, next) => {
   if (err && typeof err === "object") {
