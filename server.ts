@@ -1479,9 +1479,9 @@ app.post('/api/ai/metadata', requireAuth, async (req: AuthedRequest, res: Respon
     const promptText = [
       `You are a senior Adobe Stock, Shutterstock & Freepik SEO Reviewer optimizing metadata to maximize buyer conversions and pass strict moderation with ZERO rejections. Analyze this ${assetLabel} carefully and produce accurate, commercial-grade English metadata.`,
       hasImage
-        ? 'STRICT PIXEL GROUNDING: Base EVERY word of title, description, and keywords ONLY on what is clearly visible in the pixels. Do NOT guess brands, logos, trademarks, celebrities, exact cities/countries/nationalities/ages (unless unmistakably identifiable landmarks/flags), fake seasons, unseen off-frame objects, or random filenames. If uncertain about a specific species, dish, or place, use the accurate broader term.'
+        ? 'STRICT PIXEL GROUNDING: First fill "visibleSubject" with a short, literal inventory of what you clearly see (subject count, objects, action/pose, setting, dominant colors, medium). Base EVERY word of title, description, and keywords ONLY on what is clearly visible in the pixels. Do NOT guess brands, logos, trademarks, celebrities, exact ages/genders/professions/species/dishes/cities/countries/nationalities (unless unmistakably identifiable), fake seasons, unseen off-frame objects, "copy space" when cluttered, or random filenames. When uncertain, always choose the accurate broader term.'
         : useFilenameHint
-          ? `No image pixels provided. Use only this meaningful filename hint conservatively without inventing unseen details: "${cleanFileHint}".`
+          ? `No image pixels provided. First summarize the asset in "visibleSubject", using only this meaningful filename hint conservatively without inventing unseen details: "${cleanFileHint}".`
           : 'No image pixels provided and filename is generic. Output safe, neutral descriptive metadata based strictly on asset type.',
       mediumRule,
       styleHint ? `Creator context hint (use only if visibly consistent with the pixels): ${styleHint}` : '',
@@ -1520,15 +1520,20 @@ app.post('/api/ai/metadata', requireAuth, async (req: AuthedRequest, res: Respon
         model: GEMINI_MODEL,
         input: inputContent,
         store: false,
-        generation_config: { temperature: 0.15 },
+        generation_config: { temperature: 0.1 },
         system_instruction:
-          'You are a strict commercial microstock metadata auditor. Precision beats quantity: output ONLY literally accurate, high-converting English titles in sentence case and zero-spam buyer-search keywords strictly grounded in visible pixels. Never output unwanted fillers, duplicate variations, brands, subjective fluff, AI/tool terms, or mismatched medium tags.',
+          'You are a strict commercial microstock metadata auditor. Precision beats quantity: first inventory only literally visible pixels in visibleSubject, then output ONLY accurate, high-converting English titles in sentence case and zero-spam buyer-search keywords strictly grounded in those pixels. Never hallucinate unseen objects, guess uncertain details, or output unwanted fillers, duplicate variations, brands, subjective fluff, AI/tool terms, or mismatched medium tags.',
         response_format: {
           type: 'text',
           mime_type: 'application/json',
           schema: {
             type: 'object',
             properties: {
+              visibleSubject: {
+                type: 'string',
+                description:
+                  'Concise literal inventory of only what is visibly present in the pixels (subject count, action, key props, setting, dominant colors, medium).',
+              },
               title: { type: 'string' },
               description: { type: 'string' },
               topKeywords: {
@@ -1549,6 +1554,7 @@ app.post('/api/ai/metadata', requireAuth, async (req: AuthedRequest, res: Respon
               isIllustration: { type: 'boolean' },
             },
             required: [
+              'visibleSubject',
               'title',
               'description',
               'topKeywords',
@@ -1692,7 +1698,7 @@ app.post('/api/ai/metadata-batch', requireAuth, async (req: AuthedRequest, res: 
         text: [
           `You are a senior Adobe Stock, Shutterstock & Freepik SEO Reviewer optimizing commercial metadata to maximize sales with ZERO rejections. Analyze ALL ${normalizedInputs.length} assets below INDEPENDENTLY and return a JSON array with EXACTLY ${normalizedInputs.length} objects matching "index" 0..${normalizedInputs.length - 1}.`,
           'ISOLATION RULE: NEVER copy or bleed titles, subjects, colors, or keywords from one asset index into another asset index.',
-          'STRICT PIXEL GROUNDING: For every asset with an image/video frame, describe ONLY what is visibly present in THAT specific frame. Do NOT guess brands, logos, celebrities, exact cities/countries/ages/seasons (unless unmistakable), unseen objects, or filenames.',
+          'STRICT PIXEL GROUNDING: For every asset with an image/video frame, FIRST fill "visibleSubject" with a literal pixel inventory of THAT specific asset, then describe ONLY what is visibly present in that frame. Do NOT guess brands, logos, celebrities, exact ages/genders/professions/species/cities/countries/seasons (unless unmistakable), unseen objects, "copy space" when cluttered, or filenames. When uncertain, use the accurate broader term.',
           styleHint ? `Creator context hint (use only where visually true): ${styleHint}` : '',
           bannedList.length ? `Strictly exclude these banned terms and phrases containing them: ${bannedList.join(', ')}` : '',
           `TITLE RULES: Natural, grammatical, buyer-ready English sentence-case title (NO ALL CAPS, NO colons/pipes, NO trailing dot, NO fluff like beautiful/stunning/4K/HD/free/stock/AI generated/brands). Format: [Subject] + [Action/Trait] + [Setting/Lighting]. Target <= ${maxTitleLength} chars.`,
@@ -1731,9 +1737,9 @@ app.post('/api/ai/metadata-batch', requireAuth, async (req: AuthedRequest, res: 
         model: GEMINI_MODEL,
         input: contentParts,
         store: false,
-        generation_config: { temperature: 0.15 },
+        generation_config: { temperature: 0.1 },
         system_instruction:
-          'Output ONLY a JSON array matching every asset index in order. Strictly isolate each asset — zero cross-image leakage, zero hallucinations, zero unwanted/spam/duplicate tags. Output clean sentence-case commercial titles and rank the 5 most exact visible buyer-search keywords in topKeywords.',
+          'Output ONLY a JSON array matching every asset index in order. Strictly isolate each asset — zero cross-image leakage, zero hallucinations, zero unwanted/spam/duplicate tags. First inventory visible pixels in visibleSubject for each asset, then output clean sentence-case commercial titles and rank the 5 most exact visible buyer-search keywords in topKeywords.',
         response_format: {
           type: 'text',
           mime_type: 'application/json',
@@ -1743,6 +1749,11 @@ app.post('/api/ai/metadata-batch', requireAuth, async (req: AuthedRequest, res: 
               type: 'object',
               properties: {
                 index: { type: 'integer' },
+                visibleSubject: {
+                  type: 'string',
+                  description:
+                    'Concise literal inventory of only what is visibly present in THIS specific asset index.',
+                },
                 title: { type: 'string' },
                 description: { type: 'string' },
                 topKeywords: {
@@ -1764,6 +1775,7 @@ app.post('/api/ai/metadata-batch', requireAuth, async (req: AuthedRequest, res: 
               },
               required: [
                 'index',
+                'visibleSubject',
                 'title',
                 'description',
                 'topKeywords',
@@ -1785,11 +1797,20 @@ app.post('/api/ai/metadata-batch', requireAuth, async (req: AuthedRequest, res: 
       throw new Error('Batch AI returned empty array');
     }
 
+    const parseRowIndex = (val: unknown): number | null => {
+      if (val === undefined || val === null || val === '') return null;
+      const n = Number(val);
+      return Number.isFinite(n) ? Math.round(n) : null;
+    };
+
+    const hasExplicitIndices = parsedList.some((r) => parseRowIndex(r?.index) !== null);
+
     const results = normalizedInputs.map((inp) => {
-      const match =
-        parsedList.find((r) => Math.round(Number(r.index)) === inp.index) ?? parsedList[inp.index];
+      const match = hasExplicitIndices
+        ? parsedList.find((r) => parseRowIndex(r?.index) === inp.index)
+        : parsedList[inp.index];
       if (!match) {
-        return { id: inp.id, ok: false as const, message: 'এই ফাইলের উত্তর আসেনি।' };
+        return { id: inp.id, ok: false as const, message: 'এই ফাইলের সঠিক উত্তর আসেনি — আবার চেষ্টা করুন।' };
       }
       return {
         id: inp.id,
@@ -1849,6 +1870,8 @@ app.post('/api/ai/prompt', requireAuth, async (req: AuthedRequest, res: Response
     const body = req.body as {
       imageBase64?: unknown;
       mimeType?: unknown;
+      imageWidth?: unknown;
+      imageHeight?: unknown;
       aspectRatio?: unknown;
       detailLevel?: unknown;
     };
@@ -1873,15 +1896,49 @@ app.post('/api/ai/prompt', requireAuth, async (req: AuthedRequest, res: Response
         ? body.detailLevel
         : 'detailed';
 
+    const imgW = Number(body.imageWidth);
+    const imgH = Number(body.imageHeight);
+    let detectedOrientation = '';
+    if (Number.isFinite(imgW) && Number.isFinite(imgH) && imgW > 0 && imgH > 0) {
+      const r = imgW / imgH;
+      if (r >= 1.6) detectedOrientation = 'wide horizontal 16:9 composition';
+      else if (r >= 1.2) detectedOrientation = 'horizontal 3:2/4:3 landscape framing';
+      else if (r <= 0.65) detectedOrientation = 'tall vertical 9:16 portrait framing';
+      else if (r <= 0.85) detectedOrientation = 'vertical 4:5/2:3 portrait framing';
+      else detectedOrientation = 'balanced 1:1 square framing';
+    }
+
     const styleGuidance =
       detailLevel === 'vector'
-        ? 'Focus on flat vector illustration styling, clean shapes, solid colors, isolated composition, commercial icon/graphic feel.'
+        ? 'VECTOR / ILLUSTRATION LOCK: Describe exact flat/vector shapes, line weights, stroke vs fill style, layer hierarchy, exact hex-like color names, isolated background color, and clean commercial layout so the recreated vector matches ~85%+ of the reference layout and style. Target 75-120 words per prompt.'
         : detailLevel === 'concise'
-          ? 'Keep both prompts crisp, focused, and concise (25-45 words each).'
-          : 'Write rich, commercial, high-detail prompts covering subject, action, lighting, color palette, lens/composition, mood, and texture.';
+          ? 'CONCISE FIDELITY LOCK: Keep each prompt tightly structured (40-65 words) while locking the EXACT primary subject, count, pose/expression/clothing, left/center/right placement, background, lighting, colors, and medium.'
+          : 'HIGH-FIDELITY LOCK (90-150 words per prompt): Recreate ~85%+ visual similarity with the reference image. Write one cohesive, natural descriptive paragraph covering EVERY visible lock in order: (1) Exact medium & visual style (photo vs 3D render vs watercolor vs vector vs cinematic still), (2) Subject identity/count/pose/expression/action/clothing/material details, (3) Spatial layout (foreground, midground, background, left/center/right placement, negative space), (4) Camera framing, angle, shot distance, and depth of field, (5) Exact lighting direction, softness/hardness, shadows, highlights, and time/atmosphere, (6) Exact dominant & accent color palette and surface textures, (7) Exact background objects and environment.';
 
     const arInstruction =
-      aspectRatio !== 'auto' ? `Target aspect ratio hint: ${aspectRatio}.` : '';
+      aspectRatio !== 'auto'
+        ? `Explicitly include aspect ratio framing (${aspectRatio}) naturally in the composition description.`
+        : detectedOrientation
+          ? `Match the reference image's natural framing: ${detectedOrientation}.`
+          : '';
+
+    const promptText = [
+      'Your task is HIGH-FIDELITY reverse-engineering (~85%+ visual match to the uploaded reference image) so regenerating the image in Google Flow (Imagen) or Adobe Firefly reproduces the SAME subject, layout, framing, lighting, colors, background, and medium — NOT a loose reinterpretation.',
+      'STEP 1 — Fill "visualAudit" with a strictly literal pixel-by-pixel inventory BEFORE writing prompts. Never skip visible details or guess unseen elements.',
+      'STEP 2 — Write two ready-to-paste, faithful prompts based STRICTLY on your visualAudit:',
+      '  - "googleFlow": Natural-language, ultra-faithful descriptive paragraph optimized for Google Flow / Imagen 3. Lead with exact medium and main subject, then exact pose/clothing/materials, spatial left/center/right & foreground/background arrangement, camera angle/shot size, lighting direction & quality, exact color tones, and textures.',
+      '  - "adobeFirefly": Clean commercial stock phrasing optimized for Adobe Firefly with the SAME ~85%+ layout, subject, color, lighting, and style fidelity (NO brand names, NO copyrighted characters, NO celebrity names, NO artist names).',
+      'STRICT ANTI-HALLUCINATION RULES:',
+      '  - Do NOT invent extra people, animals, logos, readable text, weather, neon lights, dramatic clouds, flowers, props, or backgrounds that are not clearly in the image.',
+      '  - Do NOT use empty buzzwords or fluff ("masterpiece", "8k", "4k", "ultra realistic", "hyperdetailed", "trending on artstation", "award-winning", "stunning", "breathtaking", "photorealistic perfection").',
+      '  - If the image has plain/minimal/clean background or negative space, state that explicitly (e.g., "isolated on a clean solid white background" or "soft uncluttered beige wall on the right").',
+      '  - If text IS visible in the image, describe its placement/style accurately (and quote short non-brand text only if essential for layout fidelity).',
+      '  - Preserve exact object counts (e.g., "two ceramic mugs", "three smiling colleagues", "a single red apple").',
+      styleGuidance,
+      arInstruction,
+    ]
+      .filter(Boolean)
+      .join('\n');
 
     const ai = getGeminiClientForKey(userKey);
     const interaction = await callGeminiWithRetry(() =>
@@ -1895,22 +1952,44 @@ app.post('/api/ai/prompt', requireAuth, async (req: AuthedRequest, res: Response
           },
           {
             type: 'text',
-            text: `Reverse-engineer this image into two clean, ready-to-paste commercial AI image generation prompts:\n- "googleFlow": optimized for Google Flow / Imagen 3.\n- "adobeFirefly": optimized for Adobe Firefly commercial stock generation (avoid brand names and celebrity names).\n${styleGuidance}\n${arInstruction}`,
+            text: promptText,
           },
         ],
         store: false,
+        generation_config: { temperature: 0.1 },
         system_instruction:
-          'You are an expert prompt engineer who accurately reverse-engineers visual assets for commercial stock generation.',
+          'You are a precision visual reverse-engineer for Google Flow (Imagen) and Adobe Firefly. Your #1 goal is faithful pixel-accurate recreation (~85%+ similarity to the reference image), never creative drift or hallucination. First record every visible detail in visualAudit, then write cohesive, natural, fluff-free prompts that lock subject count, pose, clothing, spatial layout, camera framing, lighting, color palette, background, and medium exactly as seen.',
         response_format: {
           type: 'text',
           mime_type: 'application/json',
           schema: {
             type: 'object',
             properties: {
+              visualAudit: {
+                type: 'object',
+                properties: {
+                  subjectAndCount: { type: 'string' },
+                  poseExpressionClothing: { type: 'string' },
+                  layoutAndCamera: { type: 'string' },
+                  lightingAndAtmosphere: { type: 'string' },
+                  backgroundAndProps: { type: 'string' },
+                  colorPalette: { type: 'string' },
+                  mediumAndStyle: { type: 'string' },
+                },
+                required: [
+                  'subjectAndCount',
+                  'poseExpressionClothing',
+                  'layoutAndCamera',
+                  'lightingAndAtmosphere',
+                  'backgroundAndProps',
+                  'colorPalette',
+                  'mediumAndStyle',
+                ],
+              },
               googleFlow: { type: 'string' },
               adobeFirefly: { type: 'string' },
             },
-            required: ['googleFlow', 'adobeFirefly'],
+            required: ['visualAudit', 'googleFlow', 'adobeFirefly'],
           },
         },
       })

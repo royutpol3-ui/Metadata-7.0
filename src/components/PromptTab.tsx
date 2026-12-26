@@ -576,7 +576,7 @@ export function PromptTab({
                     </button>
                   </div>
                   <textarea
-                    rows={2}
+                    rows={4}
                     readOnly
                     value={item.googleFlow}
                     placeholder="প্রম্পট তৈরি করতে Generate চাপুন..."
@@ -645,7 +645,7 @@ export function PromptTab({
                     </button>
                   </div>
                   <textarea
-                    rows={2}
+                    rows={4}
                     readOnly
                     value={item.adobeFirefly}
                     placeholder="প্রম্পট তৈরি করতে Generate চাপুন..."

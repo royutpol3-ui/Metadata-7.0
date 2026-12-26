@@ -197,7 +197,7 @@ export async function compressImageBlobToBase64(
   blob: Blob,
   maxDim = 512,
   quality = 0.7
-): Promise<{ base64: string; mimeType: 'image/jpeg' }> {
+): Promise<{ base64: string; mimeType: 'image/jpeg'; width: number; height: number }> {
   const objectUrl = URL.createObjectURL(blob);
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
@@ -207,8 +207,10 @@ export async function compressImageBlobToBase64(
       el.src = objectUrl;
     });
 
-    let w = img.naturalWidth || 512;
-    let h = img.naturalHeight || 384;
+    const naturalWidth = img.naturalWidth || 512;
+    const naturalHeight = img.naturalHeight || 384;
+    let w = naturalWidth;
+    let h = naturalHeight;
     if (w > maxDim || h > maxDim) {
       if (w > h) {
         h = Math.max(1, Math.round((h * maxDim) / w));
@@ -233,10 +235,15 @@ export async function compressImageBlobToBase64(
     );
     if (!jpegBlob) {
       const fallback = canvas.toDataURL('image/jpeg', quality);
-      return { base64: fallback.split(',')[1] || '', mimeType: 'image/jpeg' };
+      return {
+        base64: fallback.split(',')[1] || '',
+        mimeType: 'image/jpeg',
+        width: naturalWidth,
+        height: naturalHeight,
+      };
     }
     const base64 = await blobToBase64(jpegBlob);
-    return { base64, mimeType: 'image/jpeg' };
+    return { base64, mimeType: 'image/jpeg', width: naturalWidth, height: naturalHeight };
   } finally {
     URL.revokeObjectURL(objectUrl);
   }
@@ -475,7 +482,7 @@ export async function generateAiMetadata(params: {
   let mimeType: string | undefined;
   if (params.imageBlob) {
     try {
-      const compressed = await compressImageBlobToBase64(params.imageBlob, 768, 0.8);
+      const compressed = await compressImageBlobToBase64(params.imageBlob, 1024, 0.86);
       if (compressed.base64.length < 3_800_000) {
         imageBase64 = compressed.base64;
         mimeType = compressed.mimeType;
@@ -577,14 +584,14 @@ export async function generateAiMetadataBatch(params: {
 }): Promise<{ results: BatchMetadataItemResult[]; quota: QuotaUpdate | null }> {
   const token = params.idToken || (await getAuthBearerToken());
 
-  // Compress all items in the batch concurrently to crisp 720px JPEGs for accurate tagging
+  // Compress all items in the batch concurrently to crisp 896px JPEGs for accurate tagging
   const prepared = await Promise.all(
     params.items.map(async (it) => {
       let imageBase64: string | undefined;
       let mimeType: string | undefined;
       if (it.imageBlob) {
         try {
-          const compressed = await compressImageBlobToBase64(it.imageBlob, 720, 0.76);
+          const compressed = await compressImageBlobToBase64(it.imageBlob, 896, 0.82);
           if (compressed.base64.length < 3_500_000) {
             imageBase64 = compressed.base64;
             mimeType = compressed.mimeType;
@@ -677,7 +684,7 @@ export async function generateAiPrompt(params: {
   quota: QuotaUpdate | null;
 }> {
   const token = await getAuthBearerToken();
-  const compressed = await compressImageBlobToBase64(params.imageBlob, 640, 0.76);
+  const compressed = await compressImageBlobToBase64(params.imageBlob, 1024, 0.88);
 
   const { res, text } = await fetchJsonWithRetry(
     '/api/ai/prompt',
@@ -687,11 +694,13 @@ export async function generateAiPrompt(params: {
       body: JSON.stringify({
         imageBase64: compressed.base64,
         mimeType: compressed.mimeType,
+        imageWidth: compressed.width,
+        imageHeight: compressed.height,
         aspectRatio: params.aspectRatio,
         detailLevel: params.detailLevel,
       }),
     },
-    { maxAttempts: 2, timeoutMs: 32_000 }
+    { maxAttempts: 2, timeoutMs: 36_000 }
   );
 
   const payload = parseJsonPayload<{

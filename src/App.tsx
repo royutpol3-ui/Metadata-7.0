@@ -130,7 +130,12 @@ import {
   validateItem,
 } from './utils/fileParser';
 import { downloadBlob, inspectJpegFile } from './utils/jpegMetadata';
-import { embedFullSeoIntoFile, isOfflineSeoFormat } from './utils/seoEmbedder';
+import {
+  buildXmpSidecarBlob,
+  embedFullSeoIntoFile,
+  getSidecarFilename,
+  isOfflineSeoFormat,
+} from './utils/seoEmbedder';
 import { downloadStandaloneHtml } from './utils/standaloneBuilder';
 
 const DRAFTS_STORAGE_KEY = 'roy-metadata-pro:drafts:v1';
@@ -589,7 +594,7 @@ export default function App() {
 
       const imageBlob = item.isVideo
         ? item.frameBlob
-        : item.isVector
+        : item.format === 'EPS' || item.format === 'AI'
           ? null
           : item.sourceFile ?? null;
 
@@ -743,7 +748,11 @@ export default function App() {
               const res = await generateAiMetadataBatch({
                 items: batch.map((it) => ({
                   id: it.id,
-                  imageBlob: it.isVideo ? it.frameBlob : it.isVector ? null : it.sourceFile ?? null,
+                  imageBlob: it.isVideo
+                    ? it.frameBlob
+                    : it.format === 'EPS' || it.format === 'AI'
+                      ? null
+                      : it.sourceFile ?? null,
                   filename: it.filename,
                   assetType: it.isVideo ? 'video' : it.isVector ? 'vector' : assetMode,
                 })),
@@ -1365,7 +1374,7 @@ export default function App() {
 
   const handleExportZipBundle = useCallback(async () => {
     if (exportItems.length === 0) {
-      showToast('No files match the current export scope.', 'info');
+      showToast('বর্তমান এক্সপোর্ট স্কোপে কোনো ফাইল নেই।', 'info');
       return;
     }
     setZipBusy(true);
@@ -1380,46 +1389,109 @@ export default function App() {
       );
       zip.file(getCsvFilename(platform), csv);
 
+      const usedNames = new Set<string>([getCsvFilename(platform).toLowerCase()]);
+      const getUniqueZipName = (rawName: string): string => {
+        const clean = rawName.trim() || 'asset';
+        if (!usedNames.has(clean.toLowerCase())) {
+          usedNames.add(clean.toLowerCase());
+          return clean;
+        }
+        const dot = clean.lastIndexOf('.');
+        const base = dot > 0 ? clean.slice(0, dot) : clean;
+        const ext = dot > 0 ? clean.slice(dot) : '';
+        let n = 2;
+        let candidate = `${base}-${n}${ext}`;
+        while (usedNames.has(candidate.toLowerCase())) {
+          n += 1;
+          candidate = `${base}-${n}${ext}`;
+        }
+        usedNames.add(candidate.toLowerCase());
+        return candidate;
+      };
+
       let embeddedCount = 0;
+      let originalCount = 0;
       let sidecarCount = 0;
-      let skippedCount = 0;
+      let missingSourceCount = 0;
+
       for (const item of exportItems) {
-        if (isOfflineSeoFormat(item.format) && item.sourceFile) {
+        if (!item.sourceFile) {
+          missingSourceCount += 1;
+          continue;
+        }
+        const kwList = parseKeywords(item.keywords).uniqueList;
+        const seoOpts = {
+          title: item.title,
+          description: item.description,
+          keywords: kwList,
+          rating: 5,
+          generativeAi: item.generativeAi,
+        };
+        const safeAssetName = getUniqueZipName(item.filename);
+
+        if (isOfflineSeoFormat(item.format)) {
           try {
-            const kwList = parseKeywords(item.keywords).uniqueList;
             const res = await embedFullSeoIntoFile(
               item.sourceFile,
-              item.filename,
-              {
-                title: item.title,
-                description: item.description,
-                keywords: kwList,
-                rating: 5,
-                generativeAi: item.generativeAi,
-              },
+              safeAssetName,
+              seoOpts,
               item.format
             );
-            zip.file(item.filename, res.blob, { compression: 'STORE' });
+            const assetBytes = new Uint8Array(await res.blob.arrayBuffer());
+            zip.file(safeAssetName, assetBytes, { compression: 'STORE' });
             embeddedCount += 1;
-            if (res.sidecarRequired && res.sidecarBlob && res.sidecarFilename) {
-              zip.file(res.sidecarFilename, res.sidecarBlob, { compression: 'STORE' });
+            if (res.sidecarBlob) {
+              const sidecarName = getUniqueZipName(
+                res.sidecarFilename || getSidecarFilename(safeAssetName)
+              );
+              const sidecarBytes = new Uint8Array(await res.sidecarBlob.arrayBuffer());
+              zip.file(sidecarName, sidecarBytes, { compression: 'STORE' });
               sidecarCount += 1;
             }
           } catch {
-            skippedCount += 1;
+            // Fallback: never drop the image if binary SEO embedding fails
+            const origBytes = new Uint8Array(await item.sourceFile.arrayBuffer());
+            zip.file(safeAssetName, origBytes, { compression: 'STORE' });
+            originalCount += 1;
+            const sidecarBlob = buildXmpSidecarBlob(seoOpts);
+            const sidecarName = getUniqueZipName(getSidecarFilename(safeAssetName));
+            const sidecarBytes = new Uint8Array(await sidecarBlob.arrayBuffer());
+            zip.file(sidecarName, sidecarBytes, { compression: 'STORE' });
+            sidecarCount += 1;
           }
-          await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+        } else {
+          // PNG, WEBP, VIDEO, or other formats: pack original file + XMP sidecar
+          const origBytes = new Uint8Array(await item.sourceFile.arrayBuffer());
+          zip.file(safeAssetName, origBytes, { compression: 'STORE' });
+          originalCount += 1;
+          const sidecarBlob = buildXmpSidecarBlob(seoOpts);
+          const sidecarName = getUniqueZipName(getSidecarFilename(safeAssetName));
+          const sidecarBytes = new Uint8Array(await sidecarBlob.arrayBuffer());
+          zip.file(sidecarName, sidecarBytes, { compression: 'STORE' });
+          sidecarCount += 1;
         }
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
       }
+
       const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
       downloadBlob(blob, `roy-metadata-bundle-${new Date().toISOString().slice(0, 10)}.zip`);
-      const sidecarNote = sidecarCount > 0 ? ` + ${sidecarCount} XMP` : '';
-      showToast(
-        skippedCount > 0
-          ? `ZIP downloaded: CSV + ${embeddedCount} SEO files${sidecarNote} (${skippedCount} skipped)`
-          : `ZIP downloaded: CSV + ${embeddedCount} SEO-embedded files${sidecarNote}`,
-        'success'
-      );
+
+      const totalFilesAdded = embeddedCount + originalCount;
+      if (totalFilesAdded === 0) {
+        showToast(
+          'ZIP-এ শুধু CSV যুক্ত হয়েছে কারণ এই ফাইলগুলোর মূল ইমেজ ব্রাউজারে লোড নেই। ইমেজগুলো আবার আপলোড করে CSV + ZIP দিন।',
+          'info'
+        );
+        return;
+      }
+
+      const parts: string[] = ['CSV'];
+      if (embeddedCount > 0) parts.push(`${embeddedCount}টি SEO ইমেজ`);
+      if (originalCount > 0) parts.push(`${originalCount}টি মূল ইমেজ`);
+      if (sidecarCount > 0) parts.push(`${sidecarCount}টি XMP`);
+      const missingNote =
+        missingSourceCount > 0 ? ` (${missingSourceCount}টি ফাইল আপলোড ছাড়া ছিল)` : '';
+      showToast(`ZIP ডাউনলোড সম্পন্ন: ${parts.join(' + ')}${missingNote}`, 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'ZIP তৈরি করা যায়নি।', 'error');
     } finally {

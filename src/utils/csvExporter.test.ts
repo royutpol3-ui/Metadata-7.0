@@ -246,12 +246,20 @@ test('checkShutterstockCsvReadiness reports exact filenames for low keywords, sh
   assert.equal(cleanReport.rowIssues.length, 0);
 });
 
-test('Adobe Stock CSV still supports optional BOM and Generative AI column', () => {
-  const item = makeItem({ category: '11', generativeAi: true });
+test('Adobe Stock CSV emits exact official 5 headers (with Releases), blocks unknown Generative AI column, and sanitizes placeholder releases', () => {
+  const item = makeItem({ category: '11', generativeAi: true, releases: 'None' });
   const csv = generateCsvString([item], 'adobe', true, true, 'keep');
   assert.equal(csv.startsWith('\uFEFF'), true);
-  assert.match(csv, /Filename,Title,Keywords,Category,Generative AI/);
-  assert.match(csv, /,11,yes$/);
+  assert.equal(platformAllowsAiColumn('adobe'), false);
+  const lines = csv.replace(/^\uFEFF/, '').split('\n');
+  assert.equal(lines[0], 'Filename,Title,Keywords,Category,Releases');
+  assert.ok(!lines[0].includes('Generative AI'));
+  assert.ok(lines[1].endsWith(',11,'), 'Placeholder "None" release must become blank');
+
+  const withRelease = makeItem({ category: '3', releases: 'model-release-john.jpg' });
+  const rows = buildCsvRows([withRelease], 'adobe', true, 'keep');
+  assert.equal(rows[0].length, 5);
+  assert.equal(rows[1][4], 'model-release-john.jpg');
 });
 
 test('Vecteezy CSV regression: NEVER includes UTF-8 BOM or extra columns so Filename header parses cleanly for JPG, PNG, EPS, and Video', () => {
@@ -319,8 +327,9 @@ test('Freepik CSV omits BOM & extra column, caps title at 100 chars, strips file
   const csv = generateCsvString(batch, 'freepik', true, true, 'keep');
   assert.equal(csv.startsWith('\uFEFF'), false, 'Freepik must omit BOM');
   assert.equal(csv.includes('\r'), false);
+  assert.equal(platformCsvDelimiter('freepik'), ';');
   const lines = csv.split('\n');
-  assert.equal(lines[0], 'File name,Title,Keywords,Prompt');
+  assert.equal(lines[0], 'File name;Title;Keywords;Prompt');
 
   const rows = buildCsvRows(batch, 'freepik', true, 'keep');
   assert.ok(rows[1][1].length <= 100);
@@ -361,7 +370,7 @@ test('Adobe Stock auto-maps text categories to numeric IDs (1-21) and accepts JP
   assert.equal(checkPlatformCsvReadiness(batch, 'adobe').rowIssues.length, 0);
 });
 
-test('Dreamstime CSV enforces 7-keyword minimum, omits extra Generative AI column, uses LF, and accepts JPG/PNG/EPS/Video', () => {
+test('Dreamstime CSV enforces 7-keyword minimum, emits official 15-column template, omits extra Generative AI column, uses LF, and accepts JPG/PNG/EPS/Video', () => {
   const lowKw = makeItem({
     filename: 'few-tags.png',
     format: 'PNG',
@@ -371,6 +380,9 @@ test('Dreamstime CSV enforces 7-keyword minimum, omits extra Generative AI colum
     filename: 'city-night.mov',
     format: 'VIDEO',
     isVideo: true,
+    category: 'Business',
+    editorial: true,
+    releases: 'N/A',
   });
   const report = checkPlatformCsvReadiness([lowKw, goodVideo], 'dreamstime');
   assert.equal(report.lowKeywordCount, 1);
@@ -380,7 +392,21 @@ test('Dreamstime CSV enforces 7-keyword minimum, omits extra Generative AI colum
   const csv = generateCsvString([goodVideo], 'dreamstime', false, true, 'keep');
   assert.equal(csv.startsWith('\uFEFF'), false);
   assert.equal(csv.includes('\r'), false);
-  assert.equal(csv.split('\n')[0], 'Filename,Image Name,Description,Keywords');
+  assert.equal(
+    csv.split('\n')[0],
+    'Filename,Image Name,Description,Category 1,Category 2,Category 3,Keywords,Free,W-EL,P-EL,SR-EL,SR-Price,Editorial,MR doc Ids,Pr Docs'
+  );
+  const rows = buildCsvRows([goodVideo], 'dreamstime', true, 'keep');
+  assert.equal(rows[0].length, 15);
+  assert.equal(rows[1][3], '', 'Non-numeric category text must not break numeric Category 1');
+  assert.equal(rows[1][4], '0');
+  assert.equal(rows[1][5], '0');
+  assert.equal(rows[1][7], '0');
+  assert.equal(rows[1][8], '1');
+  assert.equal(rows[1][9], '1');
+  assert.equal(rows[1][12], '1');
+  assert.equal(rows[1][13], '', 'Placeholder "N/A" release must become blank');
+  assert.equal(rows[1][14], '0');
   assert.equal(platformAllowsAiColumn('dreamstime'), false);
   assert.equal(platformAllowsBom('dreamstime'), true);
 });

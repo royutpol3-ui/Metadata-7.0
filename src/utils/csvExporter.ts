@@ -135,19 +135,38 @@ export function platformAllowsBom(platform: PlatformId): boolean {
 }
 
 /**
- * Only Adobe Stock optionally supports a trailing extra column; other portals
- * strictly reject unknown headers like "Generative AI".
+ * None of the supported stock portals accept an unknown trailing column such as
+ * "Generative AI" in CSV uploads — Adobe Stock rejects any extra/renamed header.
  */
-export function platformAllowsAiColumn(platform: PlatformId): boolean {
-  return platform === 'adobe';
+export function platformAllowsAiColumn(_platform: PlatformId): boolean {
+  return false;
 }
 
 /**
- * Official Magnific contributor CSV uses semicolon (`;`) as the column delimiter
- * so commas inside Keywords, Title, or Prompt never break column alignment.
+ * Official Freepik & Magnific contributor CSVs use semicolon (`;`) as the column
+ * delimiter so commas inside Keywords, Title, or Prompt never break column alignment.
  */
 export function platformCsvDelimiter(platform: PlatformId): string {
-  return platform === 'magnific' ? ';' : ',';
+  return platform === 'magnific' || platform === 'freepik' ? ';' : ',';
+}
+
+function sanitizeReleasesField(raw?: string): string {
+  const cleaned = stripControlAndNewlines(String(raw ?? ''))
+    .replace(/"+/g, '')
+    .trim();
+  if (!cleaned) return '';
+  const lower = cleaned.toLowerCase();
+  if (lower === 'none' || lower === 'n/a' || lower === 'na' || lower === 'no' || lower === 'nil' || lower === '-') {
+    return '';
+  }
+  return cleaned.slice(0, 120);
+}
+
+function normalizeDreamstimeCategoryId(raw?: string): string {
+  const cleaned = stripControlAndNewlines(String(raw ?? ''));
+  if (!cleaned) return '';
+  const match = cleaned.match(/^\d+$/);
+  return match && Number(match[0]) > 0 ? match[0] : '';
 }
 
 export function normalizeAdobeCategory(raw: string): string {
@@ -587,6 +606,9 @@ export function checkPlatformCsvReadiness(
       if (/[^\x20-\x7E]/.test(fname)) {
         reasons.push('ফাইলের নামে নন-ইংরেজি অক্ষর আছে');
       }
+      if ((platform === 'shutterstock' || platform === 'vecteezy') && /\s/.test(fname)) {
+        reasons.push('ফাইলের নামে স্পেস আছে (ড্যাশ বা আন্ডারস্কোর ব্যবহার করুন)');
+      }
 
       const ext = getExtLower(fname);
       if (ext && !supportedExts.has(ext)) {
@@ -695,6 +717,7 @@ export function buildCsvRows(
         sanitizeCleanText(item.title, preset.titleMaxLength),
         cleanKeywords,
         normalizeAdobeCategory(item.category),
+        sanitizeReleasesField(item.releases),
       ];
     } else if (platform === 'shutterstock') {
       const description = sanitizeShutterstockDescription(
@@ -752,8 +775,37 @@ export function buildCsvRows(
         sanitizeCleanText(item.prompt ?? '', 500),
         sanitizeCleanText(item.aiModel ?? '', 80),
       ];
+    } else if (platform === 'dreamstime') {
+      // Official 15-column Dreamstime FTP CSV format:
+      // Filename,Image Name,Description,Category 1,Category 2,Category 3,Keywords,Free,W-EL,P-EL,SR-EL,SR-Price,Editorial,MR doc Ids,Pr Docs
+      const rawTitle = sanitizeCleanText(item.title, preset.titleMaxLength);
+      const rawDesc =
+        sanitizeCleanText(item.description, preset.descriptionMaxLength) ||
+        sanitizeCleanText(item.title, preset.descriptionMaxLength);
+      const cleanKeywords = sanitizePlatformKeywordList(
+        item.keywords,
+        preset.maxKeywords,
+        'dreamstime'
+      ).join(', ');
+      row = [
+        filename,
+        rawTitle,
+        rawDesc,
+        normalizeDreamstimeCategoryId(item.category),
+        '0',
+        '0',
+        cleanKeywords,
+        '0',
+        '1',
+        '1',
+        '0',
+        '0',
+        item.editorial ? '1' : '0',
+        sanitizeReleasesField(item.releases),
+        '0',
+      ];
     } else {
-      // Vecteezy & Dreamstime: Filename, Title/Image Name, Description, Keywords
+      // Vecteezy: Filename, Title, Description, Keywords
       const rawTitle = sanitizeCleanText(item.title, preset.titleMaxLength);
       const rawDesc =
         sanitizeCleanText(item.description, preset.descriptionMaxLength) ||
@@ -799,7 +851,8 @@ export function generateCsvString(
           const forceQuote =
             rowIdx > 0 &&
             ((isShutterstock && colIdx >= 1 && colIdx <= 3) ||
-              (platform === 'vecteezy' && colIdx >= 1 && colIdx <= 3));
+              (platform === 'vecteezy' && colIdx >= 1 && colIdx <= 3) ||
+              (platform === 'adobe' && (colIdx === 1 || colIdx === 2)));
           return quoteCsvCell(cell, forceQuote, delimiter);
         })
         .join(delimiter)
