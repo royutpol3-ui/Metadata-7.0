@@ -206,6 +206,24 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidUserReview(data) {
+      return data.keys().hasAll([
+          'uid', 'authorName', 'rating', 'comment', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'authorName', 'authorPhotoUrl', 'rating', 'comment', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && (!('authorPhotoUrl' in data)
+          || data.authorPhotoUrl == null
+          || (data.authorPhotoUrl is string && data.authorPhotoUrl.size() <= 500 && data.authorPhotoUrl.matches('^https://.*$')))
+        && data.rating is int && data.rating >= 1 && data.rating <= 5
+        && data.comment is string && data.comment.size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidProExpiryForKey(proExpiresAt, keyDurationDays) {
       return keyDurationDays is int
         && keyDurationDays >= 1
@@ -506,6 +524,34 @@ service cloud.firestore {
         );
 
       allow delete: if false;
+    }
+
+    // Public non-PII user reviews & 1-5 star ratings (visible on Login screen & inside Reviews modal)
+    match /reviews/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if request.query.limit != null && request.query.limit <= 60;
+
+      allow create: if isValidId(userId)
+        && isVerified()
+        && isOwner(userId)
+        && isValidUserReview(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(userId));
+
+      allow update: if isValidId(userId)
+        && isVerified()
+        && isOwner(userId)
+        && isValidUserReview(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'authorName', 'authorPhotoUrl', 'rating', 'comment', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(userId) && isVerified() && (isOwner(userId) || isAdmin());
     }
   }
 }

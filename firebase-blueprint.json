@@ -390,6 +390,54 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "UserReview": {
+      "title": "UserReview",
+      "description": "Public non-PII user review and 1-5 star rating displayed in the Reviews modal and on the Login screen.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the review author (matches document ID)."
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Public display name shown beside the review (no email or PII)."
+        },
+        "authorPhotoUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500,
+          "pattern": "^https://.*$",
+          "description": "Optional HTTPS avatar URL from Google sign-in, or null."
+        },
+        "rating": {
+          "type": "integer",
+          "description": "Star rating from 1 to 5 inclusive."
+        },
+        "comment": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500,
+          "description": "Optional written feedback text (may be empty)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when review was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when review was last updated."
+        }
+      },
+      "required": ["uid", "authorName", "rating", "comment", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -408,6 +456,10 @@
     "/settings/{settingId}": {
       "schema": { "$ref": "PaymentSettings" },
       "description": "Global configuration documents at /settings/payment (signed-in read, admin write) and /settings/notice (public non-PII live announcement, admin write)."
+    },
+    "/reviews/{userId}": {
+      "schema": { "$ref": "UserReview" },
+      "description": "Public non-PII user ratings (1-5 stars) and optional reviews; one document per verified user, readable by everyone including visitors on the login screen."
     }
   }
 }

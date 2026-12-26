@@ -7,9 +7,11 @@ import {
   Lock,
   Moon,
   ShieldCheck,
+  Star,
   Sun,
   Wand2,
 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ThemeMode } from '../hooks/useTheme';
 import {
   DEFAULT_PAYMENT_SETTINGS,
@@ -25,6 +27,11 @@ import {
   FREE_DAILY_TRENDS_LIMIT,
   MONTHLY_FREE_VIDEO_LIMIT,
 } from '../services/firebase';
+import {
+  computeReviewsSummary,
+  formatReviewDate,
+  type UserReview,
+} from '../services/reviewsService';
 import { LiveNoticeBar } from './LiveNoticeBar';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -36,6 +43,7 @@ interface LoginScreenProps {
   onToggleTheme: () => void;
   paymentSettings?: PaymentSettings;
   siteNotice?: SiteNotice;
+  reviews?: UserReview[];
 }
 
 function BrandKnotMark({ size = 36 }: { size?: number }) {
@@ -131,6 +139,37 @@ function GoogleMark() {
   );
 }
 
+function PublicReviewAvatar({
+  name,
+  photoUrl,
+}: {
+  name: string;
+  photoUrl: string | null;
+}) {
+  const [failed, setFailed] = useState(false);
+  const initial = (name.trim()[0] || 'U').toUpperCase();
+
+  useEffect(() => {
+    setFailed(false);
+  }, [photoUrl]);
+
+  return (
+    <div className="w-8 h-8 rounded-full overflow-hidden ring-1 ring-violet-400/45 bg-gradient-to-br from-cyan-500 via-indigo-500 to-fuchsia-500 flex items-center justify-center shrink-0">
+      {photoUrl && !failed ? (
+        <img
+          src={photoUrl}
+          alt={name}
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+          className="w-full h-full object-cover"
+        />
+      ) : (
+        <span className="text-[11px] font-bold text-white">{initial}</span>
+      )}
+    </div>
+  );
+}
+
 export function LoginScreen({
   onSignIn,
   signingIn,
@@ -139,10 +178,12 @@ export function LoginScreen({
   onToggleTheme,
   paymentSettings = DEFAULT_PAYMENT_SETTINGS,
   siteNotice,
+  reviews = [],
 }: LoginScreenProps) {
   const priceBdt = Number(paymentSettings.priceBdt) || 99;
   const durationDays = Number(paymentSettings.durationDays) || 30;
   const videoPriceBdt = resolveVideoPriceBdt(paymentSettings);
+  const reviewSummary = useMemo(() => computeReviewsSummary(reviews), [reviews]);
 
   return (
     <div className="cosmic-shell min-h-screen w-full text-ink relative overflow-x-clip flex flex-col">
@@ -389,6 +430,78 @@ export function LoginScreen({
           </section>
         </div>
       </main>
+
+      {/* Public User Reviews Section (Visible Before Login) */}
+      {reviews.length > 0 && (
+        <section
+          aria-label="User reviews"
+          className="relative z-10 w-full max-w-6xl mx-auto px-5 sm:px-8 pb-12 space-y-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-8">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h2 className="text-lg sm:text-xl font-bold tracking-tight text-ink">
+                ইউজারদের রিভিউ
+              </h2>
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border border-amber-400/45 bg-amber-500/14 text-xs font-bold text-amber-700 dark:text-amber-200 tabular-nums">
+                <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" aria-hidden="true" />
+                {reviewSummary.average.toFixed(1)} / 5.0
+              </span>
+              <span className="text-xs text-ink-muted tabular-nums">
+                ({reviewSummary.total}টি রিভিউ)
+              </span>
+            </div>
+            <p className="text-[11.5px] text-ink-muted">
+              ভেরিফাইড কন্ট্রিবিউটরদের আসল মতামত
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+            {reviews.slice(0, 6).map((rev) => (
+              <article
+                key={rev.uid}
+                className="surface-card rounded-2xl p-4 flex flex-col gap-2.5"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <PublicReviewAvatar name={rev.authorName} photoUrl={rev.authorPhotoUrl} />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[13px] font-bold text-ink truncate">
+                      {rev.authorName}
+                    </p>
+                    <div className="flex items-center gap-2 mt-0.5">
+                      <div className="flex items-center gap-0.5">
+                        {[1, 2, 3, 4, 5].map((n) => (
+                          <Star
+                            key={n}
+                            className={`w-3 h-3 ${
+                              n <= rev.rating
+                                ? 'text-amber-400 fill-amber-400'
+                                : 'text-slate-400/35 dark:text-slate-700'
+                            }`}
+                            aria-hidden="true"
+                          />
+                        ))}
+                      </div>
+                      <span className="text-[10.5px] text-ink-muted truncate">
+                        {formatReviewDate(rev.updatedAt ?? rev.createdAt)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {rev.comment.trim() ? (
+                  <p className="text-[12.5px] text-ink-secondary leading-relaxed line-clamp-4 break-words">
+                    “{rev.comment}”
+                  </p>
+                ) : (
+                  <p className="text-[11.5px] italic text-ink-muted">
+                    {rev.rating} স্টার রেটিং দিয়েছেন
+                  </p>
+                )}
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

@@ -7,6 +7,7 @@ import {
   Moon,
   RotateCcw,
   ShieldCheck,
+  Star,
   Sun,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -37,6 +38,9 @@ interface HeaderProps {
   onClearAll: () => void;
   hasOwnApiKey: boolean;
   onOpenApiKeyModal: () => void;
+  onOpenReviewsModal: () => void;
+  reviewCount?: number;
+  reviewAverage?: number;
 }
 
 export function Header({
@@ -63,6 +67,9 @@ export function Header({
   onClearAll,
   hasOwnApiKey,
   onOpenApiKeyModal,
+  onOpenReviewsModal,
+  reviewCount = 0,
+  reviewAverage = 0,
 }: HeaderProps) {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
@@ -223,6 +230,22 @@ export function Header({
           >
             <KeyRound className="w-3.5 h-3.5 text-accent-text" aria-hidden="true" />
             <span className="hidden sm:inline">{hasOwnApiKey ? 'API Key ✓' : 'API Key'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenReviewsModal}
+            title="ইউজার রিভিউ দেখুন ও ৫ স্টার দিন"
+            aria-label="Reviews"
+            className="inline-flex items-center gap-1.5 h-8 sm:h-9 px-2.5 sm:px-3 rounded-xl border border-amber-400/40 bg-amber-500/12 hover:bg-amber-500/22 text-xs font-semibold text-ink transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Star className="w-3.5 h-3.5 text-amber-500 dark:text-amber-300 fill-amber-400 shrink-0" aria-hidden="true" />
+            <span className="hidden md:inline">Reviews</span>
+            {reviewCount > 0 && (
+              <span className="hidden lg:inline font-mono text-[11px] font-bold text-amber-700 dark:text-amber-200 tabular-nums">
+                {reviewAverage.toFixed(1)}
+              </span>
+            )}
           </button>
 
           {isAdmin && (

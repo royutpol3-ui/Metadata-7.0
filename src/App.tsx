@@ -10,6 +10,7 @@ import JSZip from 'jszip';
 import {
   AlertCircle,
   BarChart3,
+  CalendarDays,
   CheckCircle2,
   FileImage,
   Film,
@@ -35,6 +36,7 @@ import { BatchProgressBar } from './components/BatchProgressBar';
 import { BulkApplyPanel } from './components/BulkApplyPanel';
 import { BulkEditDrawer } from './components/BulkEditDrawer';
 import { CsvPreviewModal } from './components/CsvPreviewModal';
+import { EventCalendarTab } from './components/EventCalendarTab';
 import { Header } from './components/Header';
 import { InspectMetadataModal } from './components/InspectMetadataModal';
 import { LiveNoticeBar } from './components/LiveNoticeBar';
@@ -46,12 +48,18 @@ import { PreviewModal } from './components/PreviewModal';
 import { PricingLandingPage } from './components/PricingLandingPage';
 import { ProModal } from './components/ProModal';
 import { PromptTab } from './components/PromptTab';
+import { ReviewsModal } from './components/ReviewsModal';
 import { SeoEmbedTab } from './components/SeoEmbedTab';
 import { TrendingNichesTab } from './components/TrendingNichesTab';
 import { UploadZone } from './components/UploadZone';
 import { UpscaleTab } from './components/UpscaleTab';
 import { UserApiKeyPanel } from './components/UserApiKeyPanel';
 import { ApiKeyModal } from './components/ApiKeyModal';
+import {
+  computeReviewsSummary,
+  subscribePublicReviews,
+  type UserReview,
+} from './services/reviewsService';
 import { useTheme } from './hooks/useTheme';
 import { mapCategoryBetweenPlatforms, PLATFORM_PRESETS } from './data/presets';
 import {
@@ -119,7 +127,7 @@ import { downloadStandaloneHtml } from './utils/standaloneBuilder';
 const DRAFTS_STORAGE_KEY = 'roy-metadata-pro:drafts:v1';
 const PLATFORM_STORAGE_KEY = 'roy-metadata-pro:platform:v1';
 
-type WorkstationTab = 'metadata' | 'prompt' | 'seo' | 'tracker' | 'motion' | 'upscale' | 'trends';
+type WorkstationTab = 'metadata' | 'prompt' | 'seo' | 'tracker' | 'motion' | 'upscale' | 'trends' | 'calendar';
 type AssetMode = 'photo' | 'vector' | 'video';
 
 function loadDrafts(): Record<string, DraftRecord> {
@@ -181,6 +189,8 @@ export default function App() {
   const [proModalOpen, setProModalOpen] = useState(false);
   const [proInitialPlan, setProInitialPlan] = useState<'1m' | '6m' | 'video'>('1m');
   const [adminModalOpen, setAdminModalOpen] = useState(false);
+  const [reviewsModalOpen, setReviewsModalOpen] = useState(false);
+  const [reviews, setReviews] = useState<UserReview[]>([]);
   const [apiKeyModalOpen, setApiKeyModalOpen] = useState(false);
   const [showPricing, setShowPricing] = useState(false);
   const [retryingProfile, setRetryingProfile] = useState(false);
@@ -261,6 +271,14 @@ export default function App() {
     const unsub = subscribeSiteNotice(setSiteNotice);
     return () => unsub();
   }, []);
+
+  // Subscribe to public non-PII user reviews (visible on LoginScreen & Header ReviewsModal)
+  useEffect(() => {
+    const unsub = subscribePublicReviews(setReviews);
+    return () => unsub();
+  }, []);
+
+  const reviewSummary = useMemo(() => computeReviewsSummary(reviews), [reviews]);
 
   // Auth listener, redirect fallback result & profile hydration
   useEffect(() => {
@@ -1541,6 +1559,7 @@ export default function App() {
           inspectId ||
           proModalOpen ||
           adminModalOpen ||
+          reviewsModalOpen ||
           showPricing
         ) {
           return;
@@ -1565,6 +1584,7 @@ export default function App() {
     inspectId,
     proModalOpen,
     adminModalOpen,
+    reviewsModalOpen,
     showPricing,
     showToast,
   ]);
@@ -1606,6 +1626,7 @@ export default function App() {
         onToggleTheme={toggleTheme}
         paymentSettings={paymentSettings}
         siteNotice={siteNotice}
+        reviews={reviews}
       />
     );
   }
@@ -1670,6 +1691,9 @@ export default function App() {
         onClearAll={handleClearAll}
         hasOwnApiKey={userApiKey.trim().length >= 20}
         onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
+        onOpenReviewsModal={() => setReviewsModalOpen(true)}
+        reviewCount={reviewSummary.total}
+        reviewAverage={reviewSummary.average}
       />
       <ApiKeyModal
         open={apiKeyModalOpen}
@@ -1725,17 +1749,18 @@ export default function App() {
       {/* Cosmic Horizontal Numbered Navigation Tab Strip */}
       <nav
         aria-label="Workstation tabs"
-        className="bg-surface/45 dark:bg-[#0e1327]/72 backdrop-blur-lg border-b border-line px-3 sm:px-5 lg:px-6 overflow-x-auto"
+        className="bg-surface/45 dark:bg-[#0e1327]/72 backdrop-blur-lg border-b border-line px-2 sm:px-3 lg:px-4 overflow-x-auto lg:overflow-x-visible"
       >
-        <div className="flex items-center gap-1 min-w-max">
+        <div className="flex items-center gap-0.5 xl:gap-1 min-w-max lg:min-w-0 lg:justify-between">
           {[
-            { id: 'metadata' as const, label: '01. AI Metadata & CSV', icon: Wand2 },
-            { id: 'prompt' as const, label: '02. Image to Prompt', icon: Sparkles },
-            { id: 'seo' as const, label: '03. Offline SEO', icon: FileImage },
-            { id: 'tracker' as const, label: '04. Adobe Tracker', icon: BarChart3 },
-            { id: 'motion' as const, label: '05. 4K Motion Studio', icon: Film },
-            { id: 'upscale' as const, label: '06. AI Upscale', icon: Maximize2 },
-            { id: 'trends' as const, label: '07. Trending Niches', icon: TrendingUp },
+            { id: 'metadata' as const, label: '01. AI Metadata & CSV', shortLabel: '01. Metadata', icon: Wand2 },
+            { id: 'prompt' as const, label: '02. Image to Prompt', shortLabel: '02. Prompt', icon: Sparkles },
+            { id: 'seo' as const, label: '03. Offline SEO', shortLabel: '03. Offline SEO', icon: FileImage },
+            { id: 'tracker' as const, label: '04. Adobe Tracker', shortLabel: '04. Tracker', icon: BarChart3 },
+            { id: 'motion' as const, label: '05. 4K Motion Studio', shortLabel: '05. Motion', icon: Film },
+            { id: 'upscale' as const, label: '06. AI Upscale', shortLabel: '06. Upscale', icon: Maximize2 },
+            { id: 'trends' as const, label: '07. Trending Niches', shortLabel: '07. Trends', icon: TrendingUp },
+            { id: 'calendar' as const, label: '08. Event Calendar', shortLabel: '08. Calendar', icon: CalendarDays },
           ].map((t) => {
             const Icon = t.icon;
             const active = activeTab === t.id;
@@ -1743,24 +1768,26 @@ export default function App() {
               <button
                 key={t.id}
                 type="button"
+                title={t.label}
                 onClick={() => setActiveTab(t.id)}
-                className={`relative inline-flex items-center gap-2 px-3 xl:px-4 py-3 text-[12px] xl:text-[12.5px] whitespace-nowrap shrink-0 transition-all cursor-pointer rounded-t-xl border border-b-0 ${
+                className={`relative inline-flex items-center justify-center gap-1 xl:gap-1.5 px-2 xl:px-2.5 2xl:px-3.5 py-2.5 text-[11px] 2xl:text-[12px] whitespace-nowrap shrink-0 transition-all cursor-pointer rounded-t-xl border border-b-0 ${
                   active
-                    ? 'text-ink font-semibold bg-gradient-to-b from-cyan-500/14 via-indigo-500/14 to-violet-500/18 border-cyan-400/45 shadow-[0_0_18px_rgba(56,189,248,0.16)]'
+                    ? 'text-ink font-semibold bg-gradient-to-b from-cyan-500/14 via-indigo-500/14 to-violet-500/18 border-cyan-400/45 shadow-[0_0_16px_rgba(56,189,248,0.16)]'
                     : 'text-ink-muted hover:text-ink font-medium border-transparent hover:bg-surface-subtle/40'
                 }`}
               >
                 <Icon
-                  className={`w-3.5 h-3.5 ${
+                  className={`w-3 h-3 xl:w-3.5 xl:h-3.5 shrink-0 ${
                     active ? 'text-cyan-600 dark:text-cyan-300' : 'opacity-75'
                   }`}
                   aria-hidden="true"
                 />
-                {t.label}
+                <span className="xl:hidden">{t.shortLabel}</span>
+                <span className="hidden xl:inline">{t.label}</span>
                 {active && (
                   <span
                     aria-hidden="true"
-                    className="absolute inset-x-0 bottom-0 h-[2.5px] rounded-full bg-gradient-to-r from-cyan-400 via-indigo-400 to-fuchsia-400 shadow-[0_0_14px_rgba(56,189,248,0.75)]"
+                    className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-gradient-to-r from-cyan-400 via-indigo-400 to-fuchsia-400 shadow-[0_0_14px_rgba(56,189,248,0.75)]"
                   />
                 )}
               </button>
@@ -2207,6 +2234,14 @@ export default function App() {
         </main>
       )}
 
+      {activeTab === 'calendar' && (
+        <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6">
+          <EventCalendarTab
+            onToast={(m, t) => showToast(m, t ?? 'success')}
+          />
+        </main>
+      )}
+
       {/* Pro Subscription & Pass-Key Modal */}
       <ProModal
         open={proModalOpen}
@@ -2238,6 +2273,23 @@ export default function App() {
           onToast={(msg, type) => showToast(msg, type ?? 'success')}
         />
       )}
+
+      {/* Public User Reviews & 5-Star Rating Modal */}
+      <ReviewsModal
+        open={reviewsModalOpen}
+        onClose={() => setReviewsModalOpen(false)}
+        reviews={reviews}
+        currentUserUid={authUser.uid}
+        currentUserName={
+          profile?.displayName ||
+          authUser.displayName ||
+          authUser.email?.split('@')[0] ||
+          'Contributor'
+        }
+        currentUserPhotoUrl={authUser.photoURL}
+        isAdmin={isAdmin}
+        onToast={(msg, type) => showToast(msg, type ?? 'success')}
+      />
 
       <BulkEditDrawer
         open={bulkOpen}
