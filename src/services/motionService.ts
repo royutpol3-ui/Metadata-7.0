@@ -1,5 +1,10 @@
 import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
-import { getAuthBearerToken, QuotaExceededError, type QuotaUpdate } from './aiService';
+import {
+  getAuthBearerToken,
+  getUserGeminiApiKeys,
+  QuotaExceededError,
+  type QuotaUpdate,
+} from './aiService';
 import {
   type CopySpaceSide,
   enrichMotionSceneFromPrompt,
@@ -18,6 +23,7 @@ import {
   RESOLUTION_MAP,
   sanitizeMotionScene,
 } from '../utils/motionEngine';
+import type { MotionArtStyle } from '../utils/vectorSceneRenderer';
 import type { MotionFingerprintRecord } from '../utils/stockUniqueness';
 
 const MOTION_DRAFTS_STORAGE_KEY = 'roy-metadata-pro:motion-drafts:v1';
@@ -40,6 +46,7 @@ export interface GenerateMotionSceneParams {
   imageBase64?: string;
   mimeType?: string;
   variationHint?: string;
+  artStyle?: MotionArtStyle;
   userApiKey?: string;
 }
 
@@ -62,8 +69,20 @@ export async function generateMotionScene(
     'Content-Type': 'application/json',
     Authorization: `Bearer ${token}`,
   };
-  if (params.userApiKey && params.userApiKey.trim().length >= 20) {
-    headers['x-user-gemini-key'] = params.userApiKey.trim();
+  const stored = getUserGeminiApiKeys();
+  const explicitPrimary = (params.userApiKey ?? '').trim();
+  const primary = explicitPrimary.length >= 20 ? explicitPrimary : stored.activeKeys[0] || '';
+  const backup =
+    stored.backup.length >= 20 && stored.backup !== primary
+      ? stored.backup
+      : stored.primary.length >= 20 && stored.primary !== primary
+        ? stored.primary
+        : '';
+  if (primary.length >= 20) {
+    headers['x-user-gemini-key'] = primary;
+  }
+  if (backup.length >= 20 && backup !== primary) {
+    headers['x-user-gemini-key-backup'] = backup;
   }
 
   const explicitArchetype =
@@ -95,6 +114,7 @@ export async function generateMotionScene(
       imageBase64: params.imageBase64,
       mimeType: params.mimeType,
       variationHint: params.variationHint,
+      artStyle: params.artStyle,
     }),
   });
 

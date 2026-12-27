@@ -71,7 +71,7 @@ export function UpscaleTab() {
       <section className="surface-card rounded-2xl p-6 sm:p-8">
         <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-6">
           <div className="max-w-2xl space-y-2.5">
-            <p className="text-[11.5px] font-semibold tracking-[0.14em] uppercase text-cyan-600 dark:text-cyan-300">
+            <p className="text-[11.5px] font-semibold tracking-[0.1em] uppercase text-ink-muted">
               Desktop AI Upscaler · Free &amp; Open Source
             </p>
             <h1 className="font-sans font-extrabold tracking-tight text-ink leading-[1.16] text-[clamp(1.65rem,3vw,2.3rem)]">
@@ -84,7 +84,7 @@ export function UpscaleTab() {
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0 text-xs text-ink-secondary">
             <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-line bg-surface-subtle">
-              <Monitor className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-300" aria-hidden="true" />
+              <Monitor className="w-3.5 h-3.5 text-ink-secondary" aria-hidden="true" />
               Windows · macOS · Linux
             </span>
             <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">
@@ -100,11 +100,11 @@ export function UpscaleTab() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
           <div className="lg:col-span-7 space-y-4">
             <div className="flex items-center gap-3">
-              <div className="cosmic-icon-glow w-11 h-11 rounded-xl text-cyan-600 dark:text-cyan-200 flex items-center justify-center shrink-0">
+              <div className="cosmic-icon-glow w-11 h-11 rounded-lg text-ink-secondary flex items-center justify-center shrink-0">
                 <Sparkles className="w-5 h-5" aria-hidden="true" />
               </div>
               <div>
-                <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-cyan-600 dark:text-cyan-300">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.1em] text-ink-muted">
                   সবচেয়ে সহজ ও রেকমেন্ডেড
                 </p>
                 <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-ink">
@@ -114,7 +114,7 @@ export function UpscaleTab() {
             </div>
 
             <p className="text-sm text-ink-secondary leading-relaxed">
-              স্টক কন্ট্রিবিউটরদের জন্য সবচেয়ে জনপ্রিয় ফ্রি ওপেন-সোর্স AI আপস্কেলার। ইনস্টল করলেই কোনো API Key, লগইন বা ক্রেডিট লিমিট ছাড়া আনলিমিটেড ছবি 4x ও ডাবল আপস্কেল করতে পারবেন।
+              স্টক কন্ট্রিবিউটরদের জন্য সবচেয়ে জনপ্রিয় ফ্রি ওপেন-সোর্স AI আপস্কেলার। ইনস্টল করলেই কোনো লগইন বা ক্রেডিট লিমিট ছাড়া আনলিমিটেড ছবি 4x ও ডাবল আপস্কেল করতে পারবেন।
             </p>
 
             <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2.5 text-[13px] text-ink-secondary">

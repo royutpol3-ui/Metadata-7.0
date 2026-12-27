@@ -1,3 +1,11 @@
+import {
+  getVectorSceneLayers,
+  isValidVectorScene,
+  type MotionVectorScene,
+  renderVectorSceneFrame,
+  sanitizeVectorScene,
+} from './vectorSceneRenderer';
+
 export type MotionMode = 'image' | 'text';
 export type MotionVisualMatch = 'exact' | 'remix';
 export type MotionStyle = 'auto' | 'smooth' | 'pulse' | 'parallax' | 'ambient';
@@ -260,6 +268,7 @@ export interface MotionScene {
   waves: MotionWaveLayer[];
   ribbons: MotionRibbonLayer[];
   particles: MotionParticleSystem[];
+  vectorScene?: MotionVectorScene | null;
 }
 
 export type MotionLayerKey =
@@ -293,6 +302,7 @@ export interface MotionRenderOverrides {
   vignetteOverride?: number | null;
   zoomBoost?: number;
   hiddenLayers?: MotionLayerKey[];
+  hiddenVectorLayers?: string[];
   reversePlayback?: boolean;
   flipX?: boolean;
   flipY?: boolean;
@@ -646,6 +656,15 @@ export function getToggleableSceneLayers(
 }
 
 export function countActiveSceneLayers(scene: MotionScene): Array<{ label: string; count?: number }> {
+  if (isValidVectorScene(scene.vectorScene)) {
+    const names = getVectorSceneLayers(scene.vectorScene);
+    if (names.length > 0) {
+      return names.map((label) => ({
+        label,
+        count: scene.vectorScene!.elements.filter((e) => (e.layer || '') === label).length || undefined,
+      }));
+    }
+  }
   const out: Array<{ label: string; count?: number }> = [
     { label: ARCHETYPE_LABELS[scene.archetype] || scene.archetype },
   ];
@@ -1201,6 +1220,7 @@ export function sanitizeMotionScene(raw: unknown, fallbackStyle: MotionStyle = '
     waves,
     ribbons,
     particles,
+    vectorScene: sanitizeVectorScene(obj.vectorScene),
   };
 }
 
@@ -1223,6 +1243,11 @@ export function enrichMotionSceneFromPrompt(
     ribbons: [...base.ribbons],
     particles: [...base.particles],
   };
+
+  // Custom prompt-matched 4K vector scenes must NEVER be polluted with generic preset waves/blobs
+  if (!exactImageOverlay && isValidVectorScene(scene.vectorScene)) {
+    return scene;
+  }
 
   if (exactImageOverlay) {
     if (scene.particles.length === 0) {
@@ -2997,6 +3022,53 @@ export function renderMotionFrame(
   if (overrides?.flipX || overrides?.flipY) {
     ctx.translate(overrides.flipX ? width : 0, overrides.flipY ? height : 0);
     ctx.scale(overrides.flipX ? -1 : 1, overrides.flipY ? -1 : 1);
+  }
+
+  // Custom prompt-faithful 4K vector scene path (matches exact user prompt with zero irrelevant preset blobs)
+  if (!(referenceImage && visualMatch === 'exact') && isValidVectorScene(scene.vectorScene)) {
+    renderVectorSceneFrame(ctx, scene.vectorScene, width, height, t, {
+      zoomBoost,
+      glowBoost,
+      showBackground: isVisible('background'),
+      hiddenLayers: overrides?.hiddenVectorLayers,
+    });
+    if (isVisible('grain_vignette')) {
+      const effectiveGrain = clamp((scene.filmGrain ?? 0.025) * grainBoost * 0.55, 0, 0.14);
+      if (effectiveGrain > 0.004) {
+        const tile = getGrainTileCanvas(scene.seed);
+        if (tile) {
+          const pattern = ctx.createPattern(tile, 'repeat');
+          if (pattern) {
+            ctx.save();
+            ctx.globalAlpha = effectiveGrain;
+            ctx.globalCompositeOperation = 'overlay';
+            const shiftX = Math.floor(Math.sin(phase * 7 + (scene.seed % 19)) * 107);
+            const shiftY = Math.floor(Math.cos(phase * 5 + (scene.seed % 23)) * 97);
+            ctx.translate(shiftX, shiftY);
+            ctx.fillStyle = pattern;
+            ctx.fillRect(-shiftX, -shiftY, width, height);
+            ctx.restore();
+          }
+        }
+      }
+      if (vigOpacity > 0.01) {
+        const vigBase = scene.vectorScene.bgColors[0] || scene.palette[0] || '#020610';
+        const vig = ctx.createRadialGradient(
+          width * 0.5,
+          height * 0.5,
+          Math.min(width, height) * 0.36,
+          width * 0.5,
+          height * 0.5,
+          Math.hypot(width, height) * 0.62
+        );
+        vig.addColorStop(0, 'rgba(0,0,0,0)');
+        vig.addColorStop(1, hexToRgba(vigBase, Math.min(0.45, vigOpacity)));
+        ctx.fillStyle = vig;
+        ctx.fillRect(0, 0, width, height);
+      }
+    }
+    ctx.restore();
+    return;
   }
 
   // 1. Background gradient (or Cinema Exact-Match animated reference image)

@@ -8,38 +8,37 @@ import {
 import JSZip from 'jszip';
 import {
   AlertCircle,
+  Archive,
+  ArrowUp,
   BarChart3,
   CalendarDays,
   CheckCircle2,
+  Download,
   FileImage,
   Film,
-  Filter,
-  Image as ImageIcon,
   Info,
   Maximize2,
-  PenTool,
   Search,
-  Sparkles,
   Square,
   Trash2,
   TrendingUp,
-  Video,
   Wand2,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActionSidebar } from './components/ActionSidebar';
 import { AdobeTrackerTab } from './components/AdobeTrackerTab';
-import { AssetCard } from './components/AssetCard';
 import { BatchProgressBar } from './components/BatchProgressBar';
 import { BulkApplyPanel } from './components/BulkApplyPanel';
 import { BulkEditDrawer } from './components/BulkEditDrawer';
+import { CompactAssetCard } from './components/CompactAssetCard';
 import { CsvPreviewModal } from './components/CsvPreviewModal';
 import { EventCalendarTab } from './components/EventCalendarTab';
+import { GenerationCompleteModal } from './components/GenerationCompleteModal';
 import { Header } from './components/Header';
 import { InspectMetadataModal } from './components/InspectMetadataModal';
 import { LiveNoticeBar } from './components/LiveNoticeBar';
 import { LoginScreen } from './components/LoginScreen';
+import { MetadataControlsPanel } from './components/MetadataControlsPanel';
 import { MotionStudioTab } from './components/MotionStudioTab';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { OwnerAdminModal } from './components/OwnerAdminModal';
@@ -52,7 +51,6 @@ import { SeoEmbedTab } from './components/SeoEmbedTab';
 import { TrendingNichesTab } from './components/TrendingNichesTab';
 import { UploadZone } from './components/UploadZone';
 import { UpscaleTab } from './components/UpscaleTab';
-import { UserApiKeyPanel } from './components/UserApiKeyPanel';
 import { ApiKeyModal } from './components/ApiKeyModal';
 import {
   computeReviewsSummary,
@@ -60,7 +58,7 @@ import {
   type UserReview,
 } from './services/reviewsService';
 import { useTheme } from './hooks/useTheme';
-import { mapCategoryBetweenPlatforms, PLATFORM_PRESETS } from './data/presets';
+import { mapCategoryBetweenPlatforms, PLATFORM_ORDER, PLATFORM_PRESETS } from './data/presets';
 import {
   DEFAULT_PAYMENT_SETTINGS,
   DEFAULT_SITE_NOTICE,
@@ -87,7 +85,8 @@ import {
   generateAiMetadata,
   generateAiMetadataBatch,
   getAuthBearerToken,
-  getUserGeminiApiKey,
+  getUserGeminiBackupApiKey,
+  getUserPrimaryGeminiApiKey,
   QuotaExceededError,
   QuotaUpdate,
 } from './services/aiService';
@@ -131,9 +130,7 @@ import {
 } from './utils/fileParser';
 import { downloadBlob, inspectJpegFile } from './utils/jpegMetadata';
 import {
-  buildXmpSidecarBlob,
   embedFullSeoIntoFile,
-  getSidecarFilename,
   isOfflineSeoFormat,
 } from './utils/seoEmbedder';
 import { downloadStandaloneHtml } from './utils/standaloneBuilder';
@@ -219,13 +216,37 @@ export default function App() {
   const [assetMode, setAssetMode] = useState<AssetMode>('photo');
   const [maxTitleLength, setMaxTitleLength] = useState(75);
   const [keywordCount, setKeywordCount] = useState(40);
+  const [singleWordKeywords, setSingleWordKeywords] = useState(false);
   const [styleHint, setStyleHint] = useState('');
   const [bannedKeywords, setBannedKeywords] = useState('');
   const [autoGenerateOnDrop, setAutoGenerateOnDrop] = useState(false);
-  const [userApiKey, setUserApiKey] = useState<string>(() => getUserGeminiApiKey());
+  const [metaCompleteModalOpen, setMetaCompleteModalOpen] = useState(false);
+  const [userPrimaryApiKey, setUserPrimaryApiKey] = useState<string>(() =>
+    getUserPrimaryGeminiApiKey()
+  );
+  const [userBackupApiKey, setUserBackupApiKey] = useState<string>(() =>
+    getUserGeminiBackupApiKey()
+  );
+  const userApiKey = useMemo(() => {
+    const p = userPrimaryApiKey.trim();
+    const b = userBackupApiKey.trim();
+    return p.length >= 20 ? p : b.length >= 20 ? b : '';
+  }, [userPrimaryApiKey, userBackupApiKey]);
+  const activeApiKeyCount = useMemo(() => {
+    const p = userPrimaryApiKey.trim();
+    const b = userBackupApiKey.trim();
+    return (p.length >= 20 ? 1 : 0) + (b.length >= 20 && b !== p ? 1 : 0);
+  }, [userPrimaryApiKey, userBackupApiKey]);
   const [isAiRunning, setIsAiRunning] = useState(false);
   const aiAbortRef = useRef(false);
   const aiAbortControllerRef = useRef<AbortController | null>(null);
+
+  const effectiveStyleHint = useMemo(() => {
+    const trimmed = styleHint.trim();
+    if (!singleWordKeywords) return trimmed;
+    const rule = 'use single-word keywords only (no multi-word phrases)';
+    return trimmed ? `${trimmed}, ${rule}` : rule;
+  }, [styleHint, singleWordKeywords]);
 
   // Workspace State
   const [items, setItems] = useState<MediaItem[]>([]);
@@ -614,7 +635,7 @@ export default function App() {
           maxTitleLength,
           keywordCount,
           platform,
-          styleHint,
+          styleHint: effectiveStyleHint,
           bannedKeywords,
           idToken: opts?.idToken,
           userApiKey,
@@ -688,7 +709,7 @@ export default function App() {
       maxTitleLength,
       keywordCount,
       platform,
-      styleHint,
+      effectiveStyleHint,
       bannedKeywords,
       userApiKey,
       requireUserApiKey,
@@ -744,6 +765,8 @@ export default function App() {
       if (canBatch && targets.length > 1) {
         // Pack up to 5 tiny 512px images per single Gemini call, running 2 batches concurrently (~10 images in flight!)
         const batches = chunkArray(targets, 5);
+        const retryQueue: MediaItem[] = [];
+        let stopRetry = false;
         await runWithConcurrency({
           items: batches,
           concurrency: Math.min(2, batches.length),
@@ -769,7 +792,7 @@ export default function App() {
                 })),
                 maxTitleLength,
                 keywordCount,
-                styleHint,
+                styleHint: effectiveStyleHint,
                 bannedKeywords,
                 idToken,
                 userApiKey,
@@ -781,13 +804,21 @@ export default function App() {
               const resultMap = new Map(res.results.map((r) => [r.id, r]));
               let batchOk = 0;
               let batchFail = 0;
+              for (const bItem of batch) {
+                const entry = resultMap.get(bItem.id);
+                if (!entry || !entry.ok || !entry.metadata) {
+                  batchFail += 1;
+                  retryQueue.push(bItem);
+                } else {
+                  batchOk += 1;
+                }
+              }
 
               setItems((prev) =>
                 prev.map((x) => {
                   if (!batchIds.has(x.id)) return x;
                   const entry = resultMap.get(x.id);
                   if (!entry || !entry.ok || !entry.metadata) {
-                    batchFail += 1;
                     return {
                       ...x,
                       aiStatus: 'error',
@@ -820,7 +851,6 @@ export default function App() {
                     aiError: undefined,
                   };
                   persistDraftForItem(updated);
-                  batchOk += 1;
                   return updated;
                 })
               );
@@ -852,6 +882,7 @@ export default function App() {
                     batchIds.has(x.id) ? { ...x, aiStatus: 'idle', aiError: undefined } : x
                   )
                 );
+                stopRetry = true;
                 aiAbortRef.current = true;
                 controller.abort();
                 handleQuotaExceeded(err.message);
@@ -873,6 +904,7 @@ export default function App() {
               });
               // Stop immediately on daily quota or invalid key errors so we don't spam failures
               if (/আজকের ফ্রি AI লিমিট|আজকের ফ্রি লিমিট|API Key টি সঠিক নয়|কাজ করছে না|মেয়াদোত্তীর্ণ|GEMINI_API_KEY/i.test(message)) {
+                stopRetry = true;
                 aiAbortRef.current = true;
                 controller.abort();
                 showToast(message, 'error');
@@ -881,10 +913,60 @@ export default function App() {
                 }
                 return 'stop';
               }
+              retryQueue.push(...batch);
               return 'error';
             }
           },
         });
+
+        // Automatic 1-by-1 retry pass for any image that missed or failed inside a batch
+        if (!stopRetry && !aiAbortRef.current && !controller.signal.aborted && retryQueue.length > 0) {
+          const seenRetryIds = new Set<string>();
+          const uniqueRetry = retryQueue.filter((item) => {
+            if (seenRetryIds.has(item.id)) return false;
+            seenRetryIds.add(item.id);
+            return true;
+          });
+          setBatchProgress({
+            label: `মিস হওয়া ${uniqueRetry.length}টি ফাইল আবার চেষ্টা করা হচ্ছে...`,
+            current: 0,
+            total: uniqueRetry.length,
+            currentFile: uniqueRetry[0]?.filename,
+          });
+          await runWithConcurrency({
+            items: uniqueRetry,
+            concurrency: 1,
+            shouldStop: () => aiAbortRef.current || controller.signal.aborted,
+            onProgress: (completed, total, lastItem) => {
+              setBatchProgress({
+                label: `মিস হওয়া ${uniqueRetry.length}টি ফাইল আবার চেষ্টা করা হচ্ছে...`,
+                current: completed,
+                total,
+                currentFile: lastItem.filename,
+              });
+            },
+            worker: async (target) => {
+              const outcome = await runAiForSingleItem(target, {
+                idToken,
+                signal: controller.signal,
+              });
+              if (outcome === 'ok') {
+                totalSucceeded += 1;
+                totalFailed = Math.max(0, totalFailed - 1);
+                return 'ok';
+              }
+              if (outcome === 'quota') {
+                aiAbortRef.current = true;
+                controller.abort();
+                return 'stop';
+              }
+              if (outcome === 'aborted') {
+                return 'stop';
+              }
+              return outcome;
+            },
+          });
+        }
       } else {
         const concurrency = computeSafeConcurrency(canBatch, remainingFreeToday, 3);
         const summary = await runWithConcurrency({
@@ -928,11 +1010,13 @@ export default function App() {
 
       if (totalSucceeded > 0 && totalFailed === 0) {
         showToast(`${totalSucceeded}টি ফাইলের SEO টাইটেল ও কিওয়ার্ড তৈরি হয়েছে!`, 'success');
+        setMetaCompleteModalOpen(true);
       } else if (totalSucceeded > 0 && totalFailed > 0) {
         showToast(
           `${totalSucceeded}টি সফল, ${totalFailed}টি ব্যর্থ হয়েছে। ব্যর্থ কার্ডে আবার Generate চাপুন।`,
           'info'
         );
+        setMetaCompleteModalOpen(true);
       } else if (totalFailed > 0) {
         showToast(
           `${totalFailed}টি ফাইলে সমস্যা হয়েছে। নিজের Google API Key ব্যবহার করে দেখুন।`,
@@ -952,7 +1036,7 @@ export default function App() {
       assetMode,
       maxTitleLength,
       keywordCount,
-      styleHint,
+      effectiveStyleHint,
       bannedKeywords,
       platform,
       handleQuotaUpdate,
@@ -1395,16 +1479,8 @@ export default function App() {
     setZipBusy(true);
     try {
       const zip = new JSZip();
-      const csv = generateCsvString(
-        exportItems,
-        platform,
-        includeBom,
-        includeAiColumn,
-        extensionMode
-      );
-      zip.file(getCsvFilename(platform), csv);
-
-      const usedNames = new Set<string>([getCsvFilename(platform).toLowerCase()]);
+      const csvFilename = getCsvFilename(platform);
+      const usedNames = new Set<string>([csvFilename.toLowerCase()]);
       const getUniqueZipName = (rawName: string): string => {
         const clean = rawName.trim() || 'asset';
         if (!usedNames.has(clean.toLowerCase())) {
@@ -1424,12 +1500,25 @@ export default function App() {
         return candidate;
       };
 
+      // Pre-compute deduplicated ZIP filenames BEFORE building the CSV so both match 100% byte-for-byte
+      const safeNames = exportItems.map((it) => getUniqueZipName(it.filename));
+      const csvItems = exportItems.map((it, idx) => ({ ...it, filename: safeNames[idx] }));
+      const csv = generateCsvString(
+        csvItems,
+        platform,
+        includeBom,
+        includeAiColumn,
+        extensionMode
+      );
+      zip.file(csvFilename, csv);
+
       let embeddedCount = 0;
       let originalCount = 0;
-      let sidecarCount = 0;
       let missingSourceCount = 0;
 
-      for (const item of exportItems) {
+      for (let idx = 0; idx < exportItems.length; idx += 1) {
+        const item = exportItems[idx];
+        const safeAssetName = safeNames[idx];
         if (!item.sourceFile) {
           missingSourceCount += 1;
           continue;
@@ -1442,7 +1531,6 @@ export default function App() {
           rating: 5,
           generativeAi: item.generativeAi,
         };
-        const safeAssetName = getUniqueZipName(item.filename);
 
         if (isOfflineSeoFormat(item.format)) {
           try {
@@ -1455,35 +1543,17 @@ export default function App() {
             const assetBytes = new Uint8Array(await res.blob.arrayBuffer());
             zip.file(safeAssetName, assetBytes, { compression: 'STORE' });
             embeddedCount += 1;
-            if (res.sidecarBlob) {
-              const sidecarName = getUniqueZipName(
-                res.sidecarFilename || getSidecarFilename(safeAssetName)
-              );
-              const sidecarBytes = new Uint8Array(await res.sidecarBlob.arrayBuffer());
-              zip.file(sidecarName, sidecarBytes, { compression: 'STORE' });
-              sidecarCount += 1;
-            }
           } catch {
-            // Fallback: never drop the image if binary SEO embedding fails
+            // Fallback: keep original image if binary SEO embedding fails (no extra .xmp sidecar)
             const origBytes = new Uint8Array(await item.sourceFile.arrayBuffer());
             zip.file(safeAssetName, origBytes, { compression: 'STORE' });
             originalCount += 1;
-            const sidecarBlob = buildXmpSidecarBlob(seoOpts);
-            const sidecarName = getUniqueZipName(getSidecarFilename(safeAssetName));
-            const sidecarBytes = new Uint8Array(await sidecarBlob.arrayBuffer());
-            zip.file(sidecarName, sidecarBytes, { compression: 'STORE' });
-            sidecarCount += 1;
           }
         } else {
-          // PNG, WEBP, VIDEO, or other formats: pack original file + XMP sidecar
+          // PNG, WEBP, VIDEO, or other formats: pack original image cleanly (no .xmp sidecar)
           const origBytes = new Uint8Array(await item.sourceFile.arrayBuffer());
           zip.file(safeAssetName, origBytes, { compression: 'STORE' });
           originalCount += 1;
-          const sidecarBlob = buildXmpSidecarBlob(seoOpts);
-          const sidecarName = getUniqueZipName(getSidecarFilename(safeAssetName));
-          const sidecarBytes = new Uint8Array(await sidecarBlob.arrayBuffer());
-          zip.file(sidecarName, sidecarBytes, { compression: 'STORE' });
-          sidecarCount += 1;
         }
         await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
       }
@@ -1500,10 +1570,8 @@ export default function App() {
         return;
       }
 
-      const parts: string[] = ['CSV'];
-      if (embeddedCount > 0) parts.push(`${embeddedCount}টি SEO ইমেজ`);
-      if (originalCount > 0) parts.push(`${originalCount}টি মূল ইমেজ`);
-      if (sidecarCount > 0) parts.push(`${sidecarCount}টি XMP`);
+      const parts: string[] = ['1টি CSV'];
+      if (totalFilesAdded > 0) parts.push(`${totalFilesAdded}টি ইমেজ`);
       const missingNote =
         missingSourceCount > 0 ? ` (${missingSourceCount}টি ফাইল আপলোড ছাড়া ছিল)` : '';
       showToast(`ZIP ডাউনলোড সম্পন্ন: ${parts.join(' + ')}${missingNote}`, 'success');
@@ -1690,9 +1758,7 @@ export default function App() {
     return (
       <div className="min-h-screen bg-canvas text-ink flex items-center justify-center">
         <div className="text-center space-y-3">
-          <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-indigo-600 via-violet-500 to-sky-400 p-[2.5px] animate-spin mx-auto">
-            <div className="w-full h-full rounded-full bg-canvas" />
-          </div>
+          <div className="w-7 h-7 rounded-full border-2 border-line-strong border-t-[#1c1c1e] dark:border-t-[#f4f4f5] animate-spin mx-auto" />
           <p className="text-xs text-ink-muted">Roy Metadata Pro লোড হচ্ছে...</p>
         </div>
       </div>
@@ -1775,7 +1841,8 @@ export default function App() {
         onOpenAdminModal={() => setAdminModalOpen(true)}
         onSignOut={handleSignOut}
         onClearAll={handleClearAll}
-        hasOwnApiKey={userApiKey.trim().length >= 20}
+        hasOwnApiKey={activeApiKeyCount > 0}
+        activeKeyCount={activeApiKeyCount}
         onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
         onOpenReviewsModal={() => setReviewsModalOpen(true)}
         reviewCount={reviewSummary.total}
@@ -1783,9 +1850,11 @@ export default function App() {
       />
       <ApiKeyModal
         open={apiKeyModalOpen}
-        activeKey={userApiKey}
+        activeKey={userPrimaryApiKey}
+        backupKey={userBackupApiKey}
         onClose={() => setApiKeyModalOpen(false)}
-        onKeyChange={setUserApiKey}
+        onKeyChange={setUserPrimaryApiKey}
+        onBackupKeyChange={setUserBackupApiKey}
         onToast={showToast}
       />
 
@@ -1832,39 +1901,38 @@ export default function App() {
         </div>
       )}
 
-      {/* Cosmic Horizontal Numbered Navigation Tab Strip */}
+      {/* Clean Lightweight Horizontal Numbered Navigation Tab Strip */}
       <nav
         aria-label="Workstation tabs"
-        className="bg-surface/45 dark:bg-[#0e1327]/72 backdrop-blur-lg border-b border-line px-2 sm:px-3 lg:px-4 overflow-x-auto lg:overflow-x-visible"
+        className="bg-surface border-b border-line px-2 sm:px-4 lg:px-6 overflow-x-auto lg:overflow-x-visible"
       >
-        <div className="flex items-center gap-0.5 xl:gap-1 min-w-max lg:min-w-0 lg:justify-between">
+        <div className="flex items-center gap-1 min-w-max lg:min-w-0 lg:justify-between">
           {[
-            { id: 'metadata' as const, label: '01. AI Metadata & CSV', shortLabel: '01. Metadata', icon: Wand2 },
-            { id: 'prompt' as const, label: '02. Image to Prompt', shortLabel: '02. Prompt', icon: Sparkles },
-            { id: 'seo' as const, label: '03. Offline SEO', shortLabel: '03. Offline SEO', icon: FileImage },
-            { id: 'tracker' as const, label: '04. Adobe Tracker', shortLabel: '04. Tracker', icon: BarChart3 },
-            { id: 'motion' as const, label: '05. 4K Motion Studio', shortLabel: '05. Motion', icon: Film },
-            { id: 'upscale' as const, label: '06. AI Upscale', shortLabel: '06. Upscale', icon: Maximize2 },
-            { id: 'trends' as const, label: '07. Trending Niches', shortLabel: '07. Trends', icon: TrendingUp },
-            { id: 'calendar' as const, label: '08. Event Calendar', shortLabel: '08. Calendar', icon: CalendarDays },
+            { id: 'metadata' as const, label: '01. Metadata & Prompt', shortLabel: '01. Metadata & Prompt', icon: Wand2 },
+            { id: 'seo' as const, label: '02. Offline SEO', shortLabel: '02. Offline SEO', icon: FileImage },
+            { id: 'tracker' as const, label: '03. Adobe Tracker', shortLabel: '03. Tracker', icon: BarChart3 },
+            { id: 'motion' as const, label: '04. 4K Motion Studio', shortLabel: '04. Motion', icon: Film },
+            { id: 'upscale' as const, label: '05. AI Upscale', shortLabel: '05. Upscale', icon: Maximize2 },
+            { id: 'trends' as const, label: '06. Trending Niches', shortLabel: '06. Trends', icon: TrendingUp },
+            { id: 'calendar' as const, label: '07. Event Calendar', shortLabel: '07. Calendar', icon: CalendarDays },
           ].map((t) => {
             const Icon = t.icon;
-            const active = activeTab === t.id;
+            const active = t.id === 'metadata' ? activeTab === 'metadata' || activeTab === 'prompt' : activeTab === t.id;
             return (
               <button
                 key={t.id}
                 type="button"
                 title={t.label}
                 onClick={() => setActiveTab(t.id)}
-                className={`relative inline-flex items-center justify-center gap-1 xl:gap-1.5 px-2 xl:px-2.5 2xl:px-3.5 py-2.5 text-[11px] 2xl:text-[12px] whitespace-nowrap shrink-0 transition-all cursor-pointer rounded-t-xl border border-b-0 ${
+                className={`relative inline-flex items-center justify-center gap-1.5 px-2.5 xl:px-3 2xl:px-4 py-2.5 text-[11.5px] 2xl:text-[12.5px] whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   active
-                    ? 'text-ink font-semibold bg-gradient-to-b from-cyan-500/14 via-indigo-500/14 to-violet-500/18 border-cyan-400/45 shadow-[0_0_16px_rgba(56,189,248,0.16)]'
-                    : 'text-ink-muted hover:text-ink font-medium border-transparent hover:bg-surface-subtle/40'
+                    ? 'text-ink font-semibold'
+                    : 'text-ink-muted hover:text-ink font-medium'
                 }`}
               >
                 <Icon
-                  className={`w-3 h-3 xl:w-3.5 xl:h-3.5 shrink-0 ${
-                    active ? 'text-cyan-600 dark:text-cyan-300' : 'opacity-75'
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    active ? 'text-ink' : 'opacity-70'
                   }`}
                   aria-hidden="true"
                 />
@@ -1873,7 +1941,7 @@ export default function App() {
                 {active && (
                   <span
                     aria-hidden="true"
-                    className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-gradient-to-r from-cyan-400 via-indigo-400 to-fuchsia-400 shadow-[0_0_14px_rgba(56,189,248,0.75)]"
+                    className="absolute inset-x-1 bottom-0 h-[2px] rounded-full bg-[#1c1c1e] dark:bg-[#f4f4f5]"
                   />
                 )}
               </button>
@@ -1883,98 +1951,115 @@ export default function App() {
       </nav>
 
       {activeTab === 'metadata' && (
-        <div className="flex-1 flex flex-col lg:flex-row min-w-0">
-          <main className="flex-1 min-w-0 px-4 sm:px-6 py-5 pb-24 lg:pb-8 flex flex-col gap-5">
-            {/* Cosmic Glass AI Controls Panel */}
-            <section className="surface-card rounded-2xl p-4 sm:p-5 space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-12 gap-4 items-end">
-                <div className="xl:col-span-3">
-                  <label className="block text-[11.5px] font-medium text-ink-secondary mb-2">
-                    Asset Mode
-                  </label>
-                  <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-canvas-deep/55 dark:bg-[#0d1226]/75 border border-line">
-                    {(
-                      [
-                        { id: 'photo', label: 'Photo / AI', icon: ImageIcon },
-                        { id: 'vector', label: 'Vector', icon: PenTool },
-                        { id: 'video', label: 'Video', icon: Video },
-                      ] as const
-                    ).map((m) => {
-                      const MIcon = m.icon;
-                      const isActive = assetMode === m.id;
-                      return (
-                        <button
-                          key={m.id}
-                          type="button"
-                          onClick={() => setAssetMode(m.id)}
-                          className={`flex flex-col items-center justify-center gap-0.5 rounded-lg py-1.5 px-1 text-[10.5px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
-                            isActive
-                              ? 'bg-gradient-to-br from-sky-400/90 via-indigo-500/90 to-violet-600/90 text-white shadow-[0_4px_14px_rgba(99,102,241,0.4)] border border-cyan-300/50'
-                              : 'text-ink-muted hover:text-ink border border-transparent'
-                          }`}
-                        >
-                          <MIcon className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>{m.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+        <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-5 pb-24">
+          <div className="flex flex-col lg:flex-row gap-5 items-start">
+            {/* Left Sticky Lightweight Controls Panel */}
+            <MetadataControlsPanel
+              platform={platform}
+              onPlatformChange={handlePlatformChange}
+              assetMode={assetMode}
+              onAssetModeChange={setAssetMode}
+              maxTitleLength={maxTitleLength}
+              onMaxTitleLengthChange={setMaxTitleLength}
+              keywordCount={keywordCount}
+              onKeywordCountChange={setKeywordCount}
+              singleWordKeywords={singleWordKeywords}
+              onSingleWordKeywordsChange={setSingleWordKeywords}
+              styleHint={styleHint}
+              onStyleHintChange={setStyleHint}
+              bannedKeywords={bannedKeywords}
+              onBannedKeywordsChange={setBannedKeywords}
+              autoGenerateOnDrop={autoGenerateOnDrop}
+              onAutoGenerateOnDropChange={setAutoGenerateOnDrop}
+              hasOwnApiKey={activeApiKeyCount > 0}
+              activeKeyCount={activeApiKeyCount}
+              onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
+              onSwitchToPrompts={() => setActiveTab('prompt')}
+              onResetControls={() => {
+                setAssetMode('photo');
+                setMaxTitleLength(75);
+                setKeywordCount(40);
+                setSingleWordKeywords(false);
+                setStyleHint('');
+                setBannedKeywords('');
+                setAutoGenerateOnDrop(false);
+                showToast('Controls রিসেট হয়েছে।', 'info');
+              }}
+              totalCount={stats.total}
+              selectedCount={stats.selected}
+              readyCount={stats.ready}
+              aiCount={stats.aiCount}
+              onToggleAllAi={handleToggleAllAi}
+              exportScope={exportScope}
+              onExportScopeChange={setExportScope}
+              extensionMode={extensionMode}
+              onExtensionModeChange={setExtensionMode}
+              includeAiColumn={includeAiColumn}
+              onIncludeAiColumnChange={setIncludeAiColumn}
+              includeBom={includeBom}
+              onIncludeBomChange={setIncludeBom}
+              canUndo={undoSnapshot !== null}
+              onUndo={handleUndo}
+              onOpenBulkEdit={() => setBulkOpen(true)}
+              onOpenCsvPreview={() => setCsvPreviewOpen(true)}
+              onCopyCsv={handleCopyCsv}
+              csvCopied={csvCopied}
+              draftCount={draftCount}
+              onClearDrafts={handleClearDrafts}
+              onDownloadStandalone={handleDownloadStandalone}
+            />
 
-                <div className="xl:col-span-3 pb-1.5">
-                  <div className="flex items-center justify-between mb-2.5">
-                    <label htmlFor="ai-max-title" className="text-[11.5px] font-medium text-ink-secondary">
-                      Max Title Length
-                    </label>
-                    <span className="text-[12px] font-mono tabular-nums font-bold text-ink">
-                      {maxTitleLength} chars
+            {/* Right Main Upload + Action Bar + Lightweight List */}
+            <div className="flex-1 min-w-0 w-full space-y-4">
+              <section className="surface-card rounded-2xl p-4 sm:p-5 space-y-3">
+                <div>
+                  <h2 className="text-base font-bold text-ink">Upload Files</h2>
+                  <p className="text-xs text-ink-muted mt-0.5">
+                    JPG, PNG, WebP, EPS, AI, SVG বা MP4 ফাইল আপলোড করুন — SEO টাইটেল, কিওয়ার্ড ও স্টক CSV/ZIP রেডি।
+                  </p>
+                </div>
+                <UploadZone
+                  compact={items.length > 0}
+                  isProcessing={isProcessing}
+                  onFilesSelected={handleFilesSelected}
+                  onLoadSampleBatch={handleLoadSampleBatch}
+                />
+              </section>
+
+              {/* Single Compact Action Bar (matching reference video!) */}
+              <div className="surface-card rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                <span className="text-xs font-medium text-ink-secondary">
+                  {items.length === 0 ? 'No files uploaded yet.' : `${items.length} file(s) loaded.`}
+                </span>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface-subtle/80 pl-3 pr-1.5 py-1">
+                    <span className="text-[10.5px] font-bold uppercase tracking-wide text-ink-muted whitespace-nowrap">
+                      CSV Export As:
                     </span>
+                    <select
+                      aria-label="CSV Export Platform"
+                      value={platform}
+                      onChange={(e) => handlePlatformChange(e.target.value as PlatformId)}
+                      className="rounded-full bg-surface border border-line px-2 py-0.5 text-[11.5px] font-semibold text-ink focus:outline-none cursor-pointer"
+                    >
+                      {PLATFORM_ORDER.map((id) => (
+                        <option key={id} value={id}>
+                          {PLATFORM_PRESETS[id].shortName}
+                        </option>
+                      ))}
+                    </select>
                   </div>
-                  <input
-                    id="ai-max-title"
-                    type="range"
-                    min={40}
-                    max={200}
-                    step={5}
-                    value={maxTitleLength}
-                    onChange={(e) => setMaxTitleLength(Number(e.target.value))}
-                    className="cosmic-slider w-full cursor-pointer"
-                  />
-                </div>
 
-                <div className="xl:col-span-3 pb-1.5">
-                  <div className="flex items-center justify-between mb-2.5">
-                    <label htmlFor="ai-kw-count" className="text-[11.5px] font-medium text-ink-secondary">
-                      Keywords Count
-                    </label>
-                    <span className="text-[12px] font-mono tabular-nums font-bold text-ink">
-                      {keywordCount} tags
-                    </span>
-                  </div>
-                  <input
-                    id="ai-kw-count"
-                    type="range"
-                    min={15}
-                    max={50}
-                    step={1}
-                    value={keywordCount}
-                    onChange={(e) => setKeywordCount(Number(e.target.value))}
-                    className="cosmic-slider w-full cursor-pointer"
-                  />
-                </div>
-
-                <div className="xl:col-span-3 flex items-end gap-2">
                   <button
                     type="button"
-                    disabled={isAiRunning || pendingAiCount === 0}
-                    onClick={() => void handleGenerateAllAi()}
-                    className="cosmic-cta flex-1 inline-flex items-center justify-center gap-1.5 h-[42px] px-4 rounded-xl disabled:opacity-45 text-white text-xs sm:text-[13px] font-semibold cursor-pointer whitespace-nowrap transition-all"
+                    disabled={items.length === 0 || isProcessing}
+                    onClick={handleClearAll}
+                    className="h-9 px-3.5 rounded-full border border-rose-400/40 bg-rose-500/10 hover:bg-rose-500/20 disabled:opacity-40 text-xs font-semibold text-rose-700 dark:text-rose-300 cursor-pointer transition-colors"
                   >
-                    <Wand2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    {isAiRunning
-                      ? 'তৈরি হচ্ছে...'
-                      : `Generate All AI (${pendingAiCount})`}
+                    Clear All
                   </button>
+
                   {isAiRunning && (
                     <button
                       type="button"
@@ -1982,282 +2067,239 @@ export default function App() {
                         aiAbortRef.current = true;
                         aiAbortControllerRef.current?.abort();
                       }}
-                      className="inline-flex items-center gap-1 h-[42px] px-3 rounded-xl bg-rose-600 text-white text-xs font-semibold cursor-pointer"
+                      className="inline-flex items-center gap-1 h-9 px-3.5 rounded-full bg-rose-600 text-white text-xs font-bold cursor-pointer"
                     >
-                      <Square className="w-3.5 h-3.5" aria-hidden="true" />
+                      <Square className="w-3 h-3" aria-hidden="true" />
                       Stop
                     </button>
                   )}
-                  {(items.length > 0 || styleHint || bannedKeywords) && !isProcessing && (
+
+                  {items.length > 0 && pendingAiCount === 0 ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={exportItems.length === 0}
+                        onClick={handleExportCsv}
+                        className="cosmic-cta inline-flex items-center gap-1.5 h-9 px-4 rounded-lg disabled:opacity-45 text-white text-xs font-semibold cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                        Download CSV
+                      </button>
+                      <button
+                        type="button"
+                        disabled={exportItems.length === 0 || zipBusy}
+                        onClick={() => void handleExportZipBundle()}
+                        className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-line-strong bg-surface hover:bg-surface-hover disabled:opacity-45 text-xs font-semibold text-ink cursor-pointer"
+                      >
+                        <Archive className="w-3.5 h-3.5" aria-hidden="true" />
+                        {zipBusy ? 'ZIP...' : 'CSV + ZIP'}
+                      </button>
+                    </>
+                  ) : (
                     <button
                       type="button"
-                      onClick={handleClearAll}
-                      title="সব ক্লিয়ার"
-                      className="inline-flex items-center gap-1.5 h-[42px] px-3 rounded-xl border border-rose-500/35 bg-rose-500/10 hover:bg-rose-600 hover:text-white text-rose-700 dark:text-rose-300 text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap"
+                      disabled={isAiRunning || pendingAiCount === 0}
+                      onClick={() => void handleGenerateAllAi()}
+                      className="cosmic-cta inline-flex items-center gap-1.5 h-9 px-5 rounded-lg disabled:opacity-45 text-white text-xs font-semibold cursor-pointer transition-colors"
                     >
-                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span className="hidden 2xl:inline">সব ক্লিয়ার</span>
+                      <Wand2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      {isAiRunning ? 'Generating...' : 'Generate Metadata'}
                     </button>
                   )}
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-                <div className="relative">
-                  <input
-                    type="text"
-                    value={styleHint}
-                    onChange={(e) => setStyleHint(e.target.value)}
-                    placeholder="Optional style hint (যেমন: minimalist flat vector, isolated on white)..."
-                    className="w-full rounded-xl border border-line bg-canvas-deep/45 dark:bg-[#0d1226]/70 pl-3.5 pr-9 py-2.5 text-xs text-ink placeholder:text-ink-muted/80 focus:border-cyan-400/60 focus:outline-none transition-colors"
-                  />
-                  <Wand2
-                    className="w-3.5 h-3.5 text-ink-muted absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                    aria-hidden="true"
-                  />
-                </div>
-                <div className="flex items-center gap-3">
-                  <div className="relative flex-1 min-w-0">
-                    <input
-                      type="text"
-                      value={bannedKeywords}
-                      onChange={(e) => setBannedKeywords(e.target.value)}
-                      placeholder="Banned words (comma separated: nike, apple, free)..."
-                      className="w-full rounded-xl border border-line bg-canvas-deep/45 dark:bg-[#0d1226]/70 pl-3.5 pr-9 py-2.5 text-xs text-ink placeholder:text-ink-muted/80 focus:border-cyan-400/60 focus:outline-none transition-colors"
-                    />
-                    <Filter
-                      className="w-3.5 h-3.5 text-ink-muted absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                      aria-hidden="true"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={autoGenerateOnDrop}
-                    onClick={() => setAutoGenerateOnDrop(!autoGenerateOnDrop)}
-                    className="inline-flex items-center gap-2 text-[11.5px] font-medium text-ink-secondary whitespace-nowrap cursor-pointer shrink-0"
-                  >
-                    <span
-                      aria-hidden="true"
-                      className={`relative inline-flex h-5 w-10 rounded-full transition-all ${
-                        autoGenerateOnDrop
-                          ? 'bg-gradient-to-r from-cyan-400 via-indigo-500 to-fuchsia-500 shadow-[0_0_12px_rgba(99,102,241,0.5)]'
-                          : 'bg-slate-400/35 dark:bg-slate-700/80'
-                      }`}
-                    >
-                      <span
-                        className={`inline-block h-4 w-4 rounded-full bg-white shadow-sm transform transition-transform mt-0.5 ${
-                          autoGenerateOnDrop ? 'translate-x-5' : 'translate-x-0.5'
-                        }`}
-                      />
-                    </span>
-                    Auto-AI
-                  </button>
-                </div>
-              </div>
-
-              <UserApiKeyPanel
-                activeKey={userApiKey}
-                onKeyChange={setUserApiKey}
-                onToast={showToast}
-              />
-            </section>
-
-            <UploadZone
-              compact={items.length > 0}
-              isProcessing={isProcessing}
-              onFilesSelected={handleFilesSelected}
-              onLoadSampleBatch={handleLoadSampleBatch}
-            />
-
-            {batchProgress && (
-              <BatchProgressBar
-                label={batchProgress.label}
-                current={batchProgress.current}
-                total={batchProgress.total}
-                currentFile={batchProgress.currentFile}
-              />
-            )}
-
-            {items.length > 0 && (
-              <>
-                {/* Workspace Filter & Selection Toolbar */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
-                    <div className="relative flex-1 min-w-[200px] max-w-xs">
-                      <Search
-                        className="w-4 h-4 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                        aria-hidden="true"
-                      />
-                      <input
-                        type="text"
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder="Search filename, title, keywords..."
-                        className="w-full rounded-lg bg-surface border border-line pl-9 pr-8 py-2 text-[13px] text-ink placeholder:text-ink-muted focus:border-accent focus:outline-none"
-                      />
-                      {searchQuery && (
-                        <button
-                          type="button"
-                          onClick={() => setSearchQuery('')}
-                          aria-label="Clear search"
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-muted hover:text-ink cursor-pointer"
-                        >
-                          <X className="w-3.5 h-3.5" aria-hidden="true" />
-                        </button>
-                      )}
-                    </div>
-
-                    <div
-                      role="group"
-                      aria-label="Filter by status"
-                      className="flex items-center gap-1 p-1 rounded-lg bg-surface border border-line"
-                    >
-                      {(
-                        [
-                          { id: 'all', label: 'All', count: stats.total },
-                          { id: 'ready', label: 'Ready', count: stats.ready },
-                          { id: 'incomplete', label: 'Incomplete', count: stats.incomplete },
-                          { id: 'error', label: 'Errors', count: stats.error },
-                        ] as Array<{ id: FilterMode; label: string; count: number }>
-                      ).map((tab) => {
-                        const active = filterMode === tab.id;
-                        return (
-                          <button
-                            key={tab.id}
-                            type="button"
-                            onClick={() => setFilterMode(tab.id)}
-                            className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                              active
-                                ? 'bg-accent-soft text-accent-text font-semibold'
-                                : 'text-ink-muted hover:text-ink'
-                            }`}
-                          >
-                            {tab.label}{' '}
-                            <span className="font-mono tabular-nums opacity-80">{tab.count}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2 shrink-0">
-                    <select
-                      aria-label="Sort files"
-                      value={sortMode}
-                      onChange={(e) => setSortMode(e.target.value as SortMode)}
-                      className="rounded-lg bg-surface border border-line px-2.5 py-2 text-xs font-medium text-ink focus:border-accent focus:outline-none cursor-pointer"
-                    >
-                      <option value="added">Sort: Added</option>
-                      <option value="filename">Sort: Filename</option>
-                      <option value="status">Sort: Needs attention</option>
-                      <option value="keywords">Sort: Keyword count</option>
-                    </select>
-                    <button
-                      type="button"
-                      onClick={toggleSelectAllVisible}
-                      className="px-3 py-2 rounded-lg bg-surface border border-line text-xs font-medium text-ink hover:border-accent transition-colors whitespace-nowrap cursor-pointer"
-                    >
-                      {allVisibleSelected ? 'Deselect All' : 'Select All'}
-                    </button>
-                  </div>
-                </div>
-
-                <BulkApplyPanel
-                  platform={platform}
-                  totalCount={stats.total}
-                  selectedCount={stats.selected}
-                  canUndo={undoSnapshot !== null}
-                  onUndo={handleUndo}
-                  onApply={handleApplyBulkEdit}
+              {batchProgress && (
+                <BatchProgressBar
+                  label={batchProgress.label}
+                  current={batchProgress.current}
+                  total={batchProgress.total}
+                  currentFile={batchProgress.currentFile}
                 />
+              )}
 
-                {visibleItems.length > 0 ? (
-                  <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-4">
-                    {visibleItems.map((item) => (
-                      <AssetCard
-                        key={item.id}
-                        item={item}
-                        platform={platform}
-                        validation={validations.get(item.id)}
-                        onUpdate={handleUpdateItem}
-                        onRemove={handleRemoveItem}
-                        onPreview={handlePreviewItem}
-                        onAttachEpsPreview={handleAttachEpsPreview}
-                        onCleanKeywords={handleCleanKeywordsFeedback}
-                        onInspectMetadata={handleInspectItem}
-                        onEmbedJpg={handleEmbedAndDownloadJpeg}
-                        onGenerateAi={handleGenerateSingleAiItem}
-                      />
-                    ))}
-                  </div>
-                ) : (
-                  <div className="surface-card rounded-xl py-12 px-6 text-center">
-                    <p className="text-sm font-medium text-ink">
-                      No files match the current search or filter.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSearchQuery('');
-                        setFilterMode('all');
-                      }}
-                      className="mt-3 px-4 py-2 rounded-lg border border-line bg-surface-subtle text-xs font-medium text-accent-text hover:border-accent transition-colors cursor-pointer"
-                    >
-                      Reset filters
-                    </button>
-                  </div>
-                )}
-              </>
-            )}
-          </main>
+              {items.length > 0 && (
+                <>
+                  {/* Lightweight Summary + Search/Filter Strip */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-1">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-ink-secondary">
+                      <span className="font-semibold">Summary:</span>
+                      <button
+                        type="button"
+                        onClick={() => setFilterMode(filterMode === 'ready' ? 'all' : 'ready')}
+                        className={`px-2 py-0.5 rounded-full font-semibold cursor-pointer ${
+                          filterMode === 'ready'
+                            ? 'bg-emerald-500 text-white'
+                            : 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                        }`}
+                      >
+                        {stats.ready} done
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFilterMode(filterMode === 'incomplete' ? 'all' : 'incomplete')}
+                        className={`px-2 py-0.5 rounded-full font-semibold cursor-pointer ${
+                          filterMode === 'incomplete'
+                            ? 'bg-amber-500 text-slate-950'
+                            : 'bg-amber-500/12 text-amber-800 dark:text-amber-200'
+                        }`}
+                      >
+                        {stats.incomplete} pending
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFilterMode(filterMode === 'error' ? 'all' : 'error')}
+                        className={`px-2 py-0.5 rounded-full font-semibold cursor-pointer ${
+                          filterMode === 'error'
+                            ? 'bg-rose-600 text-white'
+                            : 'bg-rose-500/12 text-rose-700 dark:text-rose-300'
+                        }`}
+                      >
+                        {stats.error} error
+                      </button>
+                    </div>
 
-          <ActionSidebar
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="relative">
+                        <Search
+                          className="w-3.5 h-3.5 text-ink-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                          aria-hidden="true"
+                        />
+                        <input
+                          type="text"
+                          value={searchQuery}
+                          onChange={(e) => setSearchQuery(e.target.value)}
+                          placeholder="Search..."
+                          className="w-40 sm:w-48 rounded-lg bg-surface border border-line pl-8 pr-7 py-1.5 text-xs text-ink placeholder:text-ink-muted focus:border-accent focus:outline-none"
+                        />
+                        {searchQuery && (
+                          <button
+                            type="button"
+                            onClick={() => setSearchQuery('')}
+                            aria-label="Clear search"
+                            className="absolute right-2 top-1/2 -translate-y-1/2 text-ink-muted hover:text-ink cursor-pointer"
+                          >
+                            <X className="w-3 h-3" aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
+
+                      <select
+                        aria-label="Sort files"
+                        value={sortMode}
+                        onChange={(e) => setSortMode(e.target.value as SortMode)}
+                        className="rounded-lg bg-surface border border-line px-2 py-1.5 text-xs font-medium text-ink focus:outline-none cursor-pointer"
+                      >
+                        <option value="added">Added</option>
+                        <option value="filename">Filename</option>
+                        <option value="status">Status</option>
+                        <option value="keywords">Keywords</option>
+                      </select>
+
+                      <button
+                        type="button"
+                        onClick={toggleSelectAllVisible}
+                        className="px-2.5 py-1.5 rounded-lg bg-surface border border-line text-xs font-medium text-ink hover:border-accent whitespace-nowrap cursor-pointer"
+                      >
+                        {allVisibleSelected ? 'Deselect' : 'Select All'}
+                      </button>
+                    </div>
+                  </div>
+
+                  <BulkApplyPanel
+                    platform={platform}
+                    totalCount={stats.total}
+                    selectedCount={stats.selected}
+                    canUndo={undoSnapshot !== null}
+                    onUndo={handleUndo}
+                    onApply={handleApplyBulkEdit}
+                  />
+
+                  {visibleItems.length > 0 ? (
+                    <div className="space-y-3">
+                      {visibleItems.map((item) => (
+                        <CompactAssetCard
+                          key={item.id}
+                          item={item}
+                          platform={platform}
+                          validation={validations.get(item.id)}
+                          onUpdate={handleUpdateItem}
+                          onRemove={handleRemoveItem}
+                          onPreview={handlePreviewItem}
+                          onAttachEpsPreview={handleAttachEpsPreview}
+                          onCleanKeywords={handleCleanKeywordsFeedback}
+                          onInspectMetadata={handleInspectItem}
+                          onEmbedJpg={handleEmbedAndDownloadJpeg}
+                          onGenerateAi={handleGenerateSingleAiItem}
+                          onToast={showToast}
+                        />
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="surface-card rounded-2xl py-10 px-6 text-center">
+                      <p className="text-sm font-medium text-ink">
+                        No files match the current search or filter.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchQuery('');
+                          setFilterMode('all');
+                        }}
+                        className="mt-3 px-4 py-1.5 rounded-lg border border-line bg-surface-subtle text-xs font-medium text-accent-text hover:border-accent cursor-pointer"
+                      >
+                        Reset filters
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Floating Bottom-Center Export / Download Pill */}
+          {items.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setMetaCompleteModalOpen(true)}
+              className="cosmic-cta fixed bottom-5 left-1/2 -translate-x-1/2 z-40 inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-white text-xs font-semibold shadow-md cursor-pointer transition-colors"
+            >
+              <ArrowUp className="w-3.5 h-3.5" aria-hidden="true" />
+              Export / Download
+            </button>
+          )}
+
+          <GenerationCompleteModal
+            mode="metadata"
+            open={metaCompleteModalOpen}
+            doneCount={stats.ready}
+            pendingCount={stats.incomplete}
+            errorCount={stats.error}
             platform={platform}
             onPlatformChange={handlePlatformChange}
-            totalCount={stats.total}
-            readyCount={stats.ready}
-            incompleteCount={stats.incomplete}
-            errorCount={stats.error}
-            selectedCount={stats.selected}
-            aiCount={stats.aiCount}
-            onToggleAllAi={handleToggleAllAi}
-            activeFilter={filterMode}
-            onFilterChange={setFilterMode}
-            exportScope={exportScope}
-            onExportScopeChange={setExportScope}
-            includeBom={includeBom}
-            onIncludeBomChange={setIncludeBom}
-            includeAiColumn={includeAiColumn}
-            onIncludeAiColumnChange={setIncludeAiColumn}
             exportableCount={exportItems.length}
-            canUndo={undoSnapshot !== null}
-            onUndo={handleUndo}
-            onOpenBulkEdit={() => setBulkOpen(true)}
-            onOpenCsvPreview={() => setCsvPreviewOpen(true)}
-            onExportCsv={handleExportCsv}
-            onExportZipBundle={() => void handleExportZipBundle()}
+            rowIssues={checkPlatformCsvReadiness(exportItems, platform, extensionMode).rowIssues}
             zipBusy={zipBusy}
-            extensionMode={extensionMode}
-            onExtensionModeChange={setExtensionMode}
+            onDownloadCsv={handleExportCsv}
+            onDownloadZip={() => void handleExportZipBundle()}
+            onPreviewCsv={() => {
+              setMetaCompleteModalOpen(false);
+              setCsvPreviewOpen(true);
+            }}
             onCopyCsv={handleCopyCsv}
-            csvCopied={csvCopied}
-            draftCount={draftCount}
-            onClearDrafts={handleClearDrafts}
-            onDownloadStandalone={handleDownloadStandalone}
-            shutterstockIssueCount={
-              checkPlatformCsvReadiness(exportItems, platform, extensionMode).rowIssues.length
-            }
+            onOpenBulkEdit={() => setBulkOpen(true)}
+            onClose={() => setMetaCompleteModalOpen(false)}
           />
-        </div>
+        </main>
       )}
 
       {activeTab === 'prompt' && (
-        <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6">
+        <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-5">
           <PromptTab
             sourceItems={items}
             userApiKey={userApiKey}
             onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
+            onSwitchToMetadata={() => setActiveTab('metadata')}
             onQuotaUpdate={handleQuotaUpdate}
             onQuotaExceeded={handleQuotaExceeded}
             onToast={(m, t) => showToast(m, t ?? 'success')}

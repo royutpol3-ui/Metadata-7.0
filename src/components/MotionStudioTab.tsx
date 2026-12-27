@@ -2,6 +2,8 @@ import {
   AlertTriangle,
   ChevronDown,
   ChevronUp,
+  Code2,
+  Copy,
   Download,
   Eye,
   EyeOff,
@@ -31,7 +33,7 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { QuotaExceededError, type QuotaUpdate } from '../services/aiService';
+import { getUserGeminiApiKeys, QuotaExceededError, type QuotaUpdate } from '../services/aiService';
 import {
   exportMotionStillPng,
   exportMotionVideo,
@@ -46,6 +48,12 @@ import {
 } from '../services/motionService';
 import { downloadBlob } from '../utils/jpegMetadata';
 import { analyzeImageVisuals } from '../utils/localFallback';
+import {
+  getVectorSceneLayers,
+  isValidVectorScene,
+  MOTION_ART_STYLES,
+  type MotionArtStyle,
+} from '../utils/vectorSceneRenderer';
 import {
   ALL_HERO_SUBJECTS,
   ALL_MOTION_ARCHETYPES,
@@ -221,6 +229,7 @@ export function MotionStudioTab({
   const [mode, setMode] = useState<MotionMode>('text');
   const [visualMatch, setVisualMatch] = useState<MotionVisualMatch>('remix');
   const [motionStyle, setMotionStyle] = useState<MotionStyle>('auto');
+  const [artStyle, setArtStyle] = useState<MotionArtStyle>('2d_vector');
   const [archetypePreference, setArchetypePreference] = useState<MotionArchetype | 'auto'>('auto');
   const [heroSubjectPreference, setHeroSubjectPreference] = useState<MotionHeroSubject | 'auto'>('auto');
   const [copySpacePreference, setCopySpacePreference] = useState<CopySpaceSide | 'auto'>('auto');
@@ -241,6 +250,8 @@ export function MotionStudioTab({
   const [showTuning, setShowTuning] = useState(false);
   const [editorTab, setEditorTab] = useState<'layers' | 'motion' | 'color'>('layers');
   const [hiddenLayers, setHiddenLayers] = useState<MotionLayerKey[]>([]);
+  const [hiddenVectorLayers, setHiddenVectorLayers] = useState<string[]>([]);
+  const [showScriptModal, setShowScriptModal] = useState(false);
   const [reversePlayback, setReversePlayback] = useState(false);
   const [flipX, setFlipX] = useState(false);
   const [flipY, setFlipY] = useState(false);
@@ -308,6 +319,7 @@ export function MotionStudioTab({
       vignetteOverride,
       zoomBoost,
       hiddenLayers,
+      hiddenVectorLayers,
       reversePlayback,
       flipX,
       flipY,
@@ -322,6 +334,7 @@ export function MotionStudioTab({
       vignetteOverride,
       zoomBoost,
       hiddenLayers,
+      hiddenVectorLayers,
       reversePlayback,
       flipX,
       flipY,
@@ -330,6 +343,14 @@ export function MotionStudioTab({
       brightnessBoost,
       contrastBoost,
     ]
+  );
+
+  const customVectorLayers = useMemo(
+    () =>
+      activeScene && !(activeRefImage && activeVisualMatch === 'exact') && isValidVectorScene(activeScene.vectorScene)
+        ? getVectorSceneLayers(activeScene.vectorScene)
+        : [],
+    [activeScene, activeRefImage, activeVisualMatch]
   );
 
   const toggleableLayers = useMemo(
@@ -341,13 +362,25 @@ export function MotionStudioTab({
   );
 
   const visibleLayerCount = useMemo(
-    () => toggleableLayers.filter((l) => !hiddenLayers.includes(l.key)).length,
-    [toggleableLayers, hiddenLayers]
+    () =>
+      customVectorLayers.length > 0
+        ? customVectorLayers.filter((name) => !hiddenVectorLayers.includes(name)).length
+        : toggleableLayers.filter((l) => !hiddenLayers.includes(l.key)).length,
+    [customVectorLayers, hiddenVectorLayers, toggleableLayers, hiddenLayers]
   );
+
+  const totalLayerCount =
+    customVectorLayers.length > 0 ? customVectorLayers.length : toggleableLayers.length;
 
   const handleToggleLayer = useCallback((key: MotionLayerKey) => {
     setHiddenLayers((prev) =>
       prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+    );
+  }, []);
+
+  const handleToggleVectorLayer = useCallback((name: string) => {
+    setHiddenVectorLayers((prev) =>
+      prev.includes(name) ? prev.filter((k) => k !== name) : [...prev, name]
     );
   }, []);
 
@@ -535,6 +568,7 @@ export function MotionStudioTab({
     setVignetteOverride(null);
     setZoomBoost(1.0);
     setHiddenLayers([]);
+    setHiddenVectorLayers([]);
     setReversePlayback(false);
     setFlipX(false);
     setFlipY(false);
@@ -713,6 +747,8 @@ export function MotionStudioTab({
         extraHistory: MotionFingerprintRecord[] = []
       ): MotionScene => {
         if (vm === 'exact') return candidate;
+        // Preserve prompt-faithful custom 4K vector scenes intact — never swap them for generic preset waves!
+        if (isValidVectorScene(candidate.vectorScene)) return candidate;
         const comparisonPool = [...extraHistory, ...fingerprints];
         if (comparisonPool.length === 0) return candidate;
         const baseHash = computeSceneDHash(candidate, useRefImg, vm, renderOverrides);
@@ -769,6 +805,7 @@ export function MotionStudioTab({
             notes: notes.trim(),
             imageBase64: mode === 'image' ? refFileInfo?.base64 : undefined,
             mimeType: mode === 'image' ? refFileInfo?.mimeType : undefined,
+            artStyle,
             userApiKey,
           });
           scene = result.scene;
@@ -783,7 +820,10 @@ export function MotionStudioTab({
           ) {
             throw aiErr;
           }
-          // Seamlessly fall back to built-in 4K local motion engine (no scary API Key / INVALID_IMAGE error!)
+          if (hasOwnGeminiKey) {
+            throw aiErr;
+          }
+          // Only fall back to local motion engine when user has no API key configured
           if (!isUnlimited && onConsumeLocalVideo) {
             const ok = await onConsumeLocalVideo();
             if (!ok) {
@@ -816,7 +856,7 @@ export function MotionStudioTab({
         setActiveDraftId(draft.id);
         onToast(
           usedLocalFallback
-            ? `"${scene.title}" লোকাল 4K ইঞ্জিনে তৈরি হয়েছে (API ছাড়াই চালু)!`
+            ? `"${scene.title}" লোকাল 4K ইঞ্জিনে তৈরি হয়েছে!`
             : `"${scene.title}" (${ARCHETYPE_LABELS[scene.archetype]}) তৈরি হয়েছে!`,
           usedLocalFallback ? 'info' : 'success'
         );
@@ -885,6 +925,7 @@ export function MotionStudioTab({
                 imageBase64: mode === 'image' ? refFileInfo?.base64 : undefined,
                 mimeType: mode === 'image' ? refFileInfo?.mimeType : undefined,
                 variationHint: tasks[i].variationHint,
+                artStyle,
                 userApiKey,
               });
               scene = result.scene;
@@ -894,6 +935,9 @@ export function MotionStudioTab({
                 throw aiErr;
               }
               if (aiErr instanceof MotionApiError && aiErr.code === 'EMPTY_PROMPT') {
+                throw aiErr;
+              }
+              if (hasOwnGeminiKey) {
                 throw aiErr;
               }
               if (!isUnlimited && onConsumeLocalVideo) {
@@ -1161,20 +1205,27 @@ export function MotionStudioTab({
   };
 
   const combinedDraftCount = drafts.length + STARTER_MOTION_SCENES.length;
-  const hasOwnGeminiKey = useMemo(() => userApiKey.trim().length >= 20, [userApiKey]);
+  const hasOwnGeminiKey = useMemo(() => {
+    if (userApiKey.trim().length >= 20) return true;
+    try {
+      return getUserGeminiApiKeys().activeKeys.length > 0;
+    } catch {
+      return false;
+    }
+  }, [userApiKey]);
 
   return (
     <div className="space-y-4">
       {/* Studio Top Bar */}
       <div className="surface-card rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-cyan-400 via-indigo-500 to-fuchsia-500 flex items-center justify-center text-white font-black text-sm shadow-[0_0_16px_rgba(99,102,241,0.45)]">
+          <div className="w-8 h-8 rounded-lg bg-[#1c1c1e] dark:bg-[#f4f4f5] flex items-center justify-center text-white dark:text-[#141416] font-bold text-sm">
             M
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-sm font-extrabold tracking-tight text-ink">MotionGen</span>
-            <span className="px-1.5 py-0.5 rounded bg-gradient-to-r from-indigo-500 to-violet-500 text-white text-[10px] font-black shadow-[0_0_10px_rgba(139,92,246,0.4)]">
-              PRO
+            <span className="text-sm font-bold tracking-tight text-ink">Motion Studio</span>
+            <span className="px-1.5 py-0.5 rounded bg-[#1c1c1e] dark:bg-[#f4f4f5] text-white dark:text-[#141416] text-[10px] font-bold">
+              4K
             </span>
             <span
               className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold ${
@@ -1192,10 +1243,10 @@ export function MotionStudioTab({
           <button
             type="button"
             onClick={() => onOpenApiKeyModal?.()}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap ${
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors whitespace-nowrap ${
               hasOwnGeminiKey
-                ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25'
-                : 'border-amber-400/70 bg-amber-400 hover:bg-amber-300 text-slate-950 shadow-[0_2px_10px_rgba(251,191,36,0.3)]'
+                ? 'bg-emerald-500/8 border-emerald-600/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15'
+                : 'border-amber-600/35 bg-amber-500/10 hover:bg-amber-500/18 text-amber-800 dark:text-amber-200'
             }`}
           >
             <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1205,9 +1256,9 @@ export function MotionStudioTab({
             type="button"
             disabled={drafts.length === 0 || exporting}
             onClick={() => void handleBulkExport()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface-subtle hover:bg-surface-hover disabled:opacity-45 border border-line hover:border-violet-400/50 text-xs font-semibold text-ink cursor-pointer transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface hover:bg-surface-hover disabled:opacity-45 border border-line text-xs font-medium text-ink cursor-pointer transition-colors"
           >
-            <Layers className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-300" />
+            <Layers className="w-3.5 h-3.5 text-ink-secondary" />
             Bulk Export ({Math.min(drafts.length, 5)})
           </button>
           <button
@@ -1229,13 +1280,13 @@ export function MotionStudioTab({
         <aside className="xl:col-span-3 space-y-3.5">
           <div className="surface-card rounded-2xl p-4 space-y-3.5">
             {/* Single / Bulk Switch */}
-            <div className="grid grid-cols-2 rounded-xl bg-canvas-deep/55 dark:bg-[#0d1226]/80 p-1 border border-line">
+            <div className="grid grid-cols-2 rounded-lg bg-surface-subtle p-1 border border-line">
               {(['single', 'bulk'] as const).map((bm) => (
                 <button
                   key={bm}
                   type="button"
                   onClick={() => setBatchMode(bm)}
-                  className={`py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  className={`py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
                     batchMode === bm
                       ? 'cosmic-pill-violet'
                       : 'text-ink-muted hover:text-ink'
@@ -1247,13 +1298,13 @@ export function MotionStudioTab({
             </div>
 
             {/* Image to Motion / Text to Motion */}
-            <div className="grid grid-cols-2 rounded-xl bg-canvas-deep/55 dark:bg-[#0d1226]/80 p-1 border border-line gap-1">
+            <div className="grid grid-cols-2 rounded-lg bg-surface-subtle p-1 border border-line gap-1">
               <button
                 type="button"
                 onClick={() => setMode('image')}
-                className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-[11px] font-bold cursor-pointer transition-all ${
+                className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${
                   mode === 'image'
-                    ? 'bg-gradient-to-r from-cyan-500/18 to-violet-500/22 text-ink border border-cyan-400/45 shadow-[0_0_12px_rgba(56,189,248,0.16)]'
+                    ? 'bg-surface text-ink border border-line-strong shadow-xs'
                     : 'text-ink-muted hover:text-ink border border-transparent'
                 }`}
               >
@@ -1263,9 +1314,9 @@ export function MotionStudioTab({
               <button
                 type="button"
                 onClick={() => setMode('text')}
-                className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-[11px] font-bold cursor-pointer transition-all ${
+                className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${
                   mode === 'text'
-                    ? 'bg-gradient-to-r from-cyan-500/18 to-violet-500/22 text-ink border border-cyan-400/45 shadow-[0_0_12px_rgba(56,189,248,0.16)]'
+                    ? 'bg-surface text-ink border border-line-strong shadow-xs'
                     : 'text-ink-muted hover:text-ink border border-transparent'
                 }`}
               >
@@ -1437,7 +1488,34 @@ export function MotionStudioTab({
 
             {/* Text Prompt */}
             {mode === 'text' && (
-              <div className="space-y-2">
+              <div className="space-y-2.5">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="block text-[11px] font-semibold text-ink-muted">
+                      Motion Style
+                    </span>
+                    <span className="text-[10px] text-ink-muted">প্রম্পট অনুযায়ী কাস্টম ভেক্টর</span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {MOTION_ART_STYLES.map((st) => {
+                      const active = artStyle === st.id;
+                      return (
+                        <button
+                          key={st.id}
+                          type="button"
+                          onClick={() => setArtStyle(st.id)}
+                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-all cursor-pointer ${
+                            active
+                              ? 'bg-gradient-to-r from-sky-600 to-indigo-600 border-sky-400/60 text-white shadow-sm'
+                              : 'bg-surface-subtle border-line text-ink-secondary hover:text-ink hover:border-accent/50'
+                          }`}
+                        >
+                          {st.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
                 <div className="flex items-center justify-between gap-2">
                   <label className="block text-[11px] font-semibold text-ink-muted">
                     {batchMode === 'bulk' ? 'Prompts (প্রতি লাইনে ১টি, সর্বোচ্চ ৬টি)' : 'Motion Prompt'}
@@ -1845,6 +1923,17 @@ export function MotionStudioTab({
                         <Download className="w-3.5 h-3.5" />
                         Still PNG
                       </button>
+                      {activeScene && (
+                        <button
+                          type="button"
+                          onClick={() => setShowScriptModal(true)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-surface-subtle hover:bg-surface-hover border border-line text-[11px] font-semibold text-ink cursor-pointer"
+                          title="সিন ব্লুপ্রিন্ট JSON দেখুন ও কপি করুন"
+                        >
+                          <Code2 className="w-3.5 h-3.5" />
+                          Script
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -1891,7 +1980,7 @@ export function MotionStudioTab({
                         }`}
                       >
                         <Layers className="w-3.5 h-3.5" />
-                        Layers ({visibleLayerCount}/{toggleableLayers.length})
+                        Layers ({visibleLayerCount}/{totalLayerCount})
                       </button>
                       <button
                         type="button"
@@ -1991,34 +2080,62 @@ export function MotionStudioTab({
                   {editorTab === 'layers' && (
                     <div className="space-y-1.5 pt-0.5">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        {toggleableLayers.map((layer) => {
-                          const isHidden = hiddenLayers.includes(layer.key);
-                          return (
-                            <button
-                              key={layer.key}
-                              type="button"
-                              aria-pressed={!isHidden}
-                              onClick={() => handleToggleLayer(layer.key)}
-                              title={isHidden ? `${layer.label} দেখান` : `${layer.label} লুকান`}
-                              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${
-                                isHidden
-                                  ? 'bg-surface border-line text-ink-muted line-through opacity-70 hover:opacity-100'
-                                  : 'bg-accent border-accent text-accent-ink hover:bg-accent-hover'
-                              }`}
-                            >
-                              {isHidden ? (
-                                <EyeOff className="w-3.5 h-3.5 shrink-0" />
-                              ) : (
-                                <Eye className="w-3.5 h-3.5 shrink-0" />
-                              )}
-                              <span>{layer.label}</span>
-                            </button>
-                          );
-                        })}
-                        {hiddenLayers.length > 0 && (
+                        {customVectorLayers.length > 0
+                          ? customVectorLayers.map((name) => {
+                              const isHidden = hiddenVectorLayers.includes(name);
+                              return (
+                                <button
+                                  key={name}
+                                  type="button"
+                                  aria-pressed={!isHidden}
+                                  onClick={() => handleToggleVectorLayer(name)}
+                                  title={isHidden ? `${name} দেখান` : `${name} লুকান`}
+                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${
+                                    isHidden
+                                      ? 'bg-surface border-line text-ink-muted line-through opacity-70 hover:opacity-100'
+                                      : 'bg-accent border-accent text-accent-ink hover:bg-accent-hover'
+                                  }`}
+                                >
+                                  {isHidden ? (
+                                    <EyeOff className="w-3.5 h-3.5 shrink-0" />
+                                  ) : (
+                                    <Eye className="w-3.5 h-3.5 shrink-0" />
+                                  )}
+                                  <span>{name}</span>
+                                </button>
+                              );
+                            })
+                          : toggleableLayers.map((layer) => {
+                              const isHidden = hiddenLayers.includes(layer.key);
+                              return (
+                                <button
+                                  key={layer.key}
+                                  type="button"
+                                  aria-pressed={!isHidden}
+                                  onClick={() => handleToggleLayer(layer.key)}
+                                  title={isHidden ? `${layer.label} দেখান` : `${layer.label} লুকান`}
+                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${
+                                    isHidden
+                                      ? 'bg-surface border-line text-ink-muted line-through opacity-70 hover:opacity-100'
+                                      : 'bg-accent border-accent text-accent-ink hover:bg-accent-hover'
+                                  }`}
+                                >
+                                  {isHidden ? (
+                                    <EyeOff className="w-3.5 h-3.5 shrink-0" />
+                                  ) : (
+                                    <Eye className="w-3.5 h-3.5 shrink-0" />
+                                  )}
+                                  <span>{layer.label}</span>
+                                </button>
+                              );
+                            })}
+                        {(hiddenLayers.length > 0 || hiddenVectorLayers.length > 0) && (
                           <button
                             type="button"
-                            onClick={() => setHiddenLayers([])}
+                            onClick={() => {
+                              setHiddenLayers([]);
+                              setHiddenVectorLayers([]);
+                            }}
                             className="px-2 py-1.5 rounded-lg border border-accent/35 bg-accent-soft text-[10px] font-bold text-accent-text hover:underline cursor-pointer"
                           >
                             সব দেখান
@@ -2603,6 +2720,58 @@ export function MotionStudioTab({
           </div>
         </aside>
       </div>
+
+      {/* Scene Blueprint Script Modal */}
+      {showScriptModal && activeScene && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-4"
+          onClick={() => setShowScriptModal(false)}
+        >
+          <div
+            className="w-full max-w-2xl max-h-[82vh] flex flex-col rounded-2xl border border-line bg-surface shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-line bg-surface-subtle">
+              <div className="flex items-center gap-2">
+                <Code2 className="w-4 h-4 text-accent" />
+                <span className="text-sm font-bold text-ink">
+                  Scene Blueprint — {activeScene.title}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const text = JSON.stringify(
+                      activeScene.vectorScene ?? activeScene,
+                      null,
+                      2
+                    );
+                    void navigator.clipboard.writeText(text).then(() => {
+                      onToast('সিন স্ক্রিপ্ট কপি হয়েছে!', 'success');
+                    });
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-accent text-accent-ink text-[11px] font-bold cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  Copy JSON
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowScriptModal(false)}
+                  aria-label="Close script viewer"
+                  className="p-1.5 rounded-md hover:bg-surface-hover text-ink-muted hover:text-ink cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+            <pre className="flex-1 overflow-auto p-4 text-[11px] leading-relaxed font-mono text-ink bg-surface-subtle/40 whitespace-pre-wrap break-words">
+              {JSON.stringify(activeScene.vectorScene ?? activeScene, null, 2)}
+            </pre>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

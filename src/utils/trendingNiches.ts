@@ -1,4 +1,4 @@
-export type TrendWindowDays = 30 | 60 | 180;
+export type TrendWindowDays = 30 | 60;
 export type TrendAssetFilter = 'all' | 'photo' | 'vector' | 'video';
 export type NicheAssetType = 'photo' | 'vector' | 'video';
 export type NicheDemandLevel = 'high' | 'rising' | 'steady';
@@ -33,7 +33,6 @@ export interface NichePromptItem {
 export function parseTrendWindow(raw: unknown): TrendWindowDays {
   const n = Number(raw);
   if (n === 60) return 60;
-  if (n === 180) return 180;
   return 30;
 }
 
@@ -156,7 +155,7 @@ function sanitizeCompetition(raw: unknown): NicheCompetitionLevel {
   return 'medium';
 }
 
-export function sanitizeTrendingNiches(raw: unknown, maxCount = 12): TrendingNicheItem[] {
+export function sanitizeTrendingNiches(raw: unknown, maxCount = 5): TrendingNicheItem[] {
   const arr = Array.isArray(raw) ? raw : [];
   const seenNames = new Set<string>();
   const out: TrendingNicheItem[] = [];

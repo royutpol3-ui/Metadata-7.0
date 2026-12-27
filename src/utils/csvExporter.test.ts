@@ -464,3 +464,122 @@ test('Magnific CSV uses semicolon delimiter, exact 5 columns, pure UTF-8 (no BOM
   assert.equal(checkPlatformCsvReadiness([aiItem, vectorItem, videoItem], 'magnific').rowIssues.length, 0);
 });
 
+test('Preserves exact Unicode filenames byte-for-byte across all 6 stock portals', () => {
+  const unicodeNames = [
+    'Minimalist_abstract_editorial_co…_9be303ea.jpg',
+    'Autumn_forest—misty_morning–v2.jpg',
+    'Café_“latte”_art_’26.jpg',
+  ];
+  const items = unicodeNames.map((filename, idx) =>
+    makeItem({
+      id: `uni-${idx}`,
+      filename,
+      prompt: 'Minimalist studio ceramic vase in warm daylight',
+      aiModel: 'Magnific AI',
+      generativeAi: idx === 0,
+    })
+  );
+
+  const platforms = ['adobe', 'shutterstock', 'freepik', 'magnific', 'vecteezy', 'dreamstime'] as const;
+  for (const platform of platforms) {
+    const rows = buildCsvRows(items, platform, false, 'keep');
+    assert.equal(rows.length, items.length + 1, `${platform} must emit one row per uploaded file`);
+    for (let i = 0; i < unicodeNames.length; i += 1) {
+      assert.equal(
+        rows[i + 1][0],
+        unicodeNames[i],
+        `${platform} must not alter Unicode filename characters`
+      );
+    }
+  }
+});
+
+test('Shutterstock falls back to fuller title when description has fewer than 5 words and flags too-short descriptions', () => {
+  const shortDescGoodTitle = makeItem({
+    id: 'ss-fallback',
+    filename: 'vase-studio.jpg',
+    title: 'Minimalist ceramic vase resting on warm travertine console table',
+    description: 'Ceramic vase',
+  });
+  const rows = buildCsvRows([shortDescGoodTitle], 'shutterstock', false, 'keep');
+  assert.equal(rows[1][1], 'Minimalist ceramic vase resting on warm travertine console table');
+
+  const bothTooShort = makeItem({
+    id: 'ss-short',
+    filename: 'tiny-icon.jpg',
+    title: 'Red icon',
+    description: 'Red dot',
+  });
+  const readiness = checkPlatformCsvReadiness([bothTooShort], 'shutterstock');
+  assert.ok(
+    readiness.rowIssues.length === 1 &&
+      readiness.rowIssues[0].reasons.some((r) => r.includes('৫') || r.includes('5')),
+    'Shutterstock readiness must flag descriptions shorter than 5 words'
+  );
+});
+
+test('Truncates overly long keywords at word boundary instead of silently dropping below minimum count', () => {
+  const longKeywords = [
+    'minimalist modern scandinavian living room interior architecture photography design',
+    'bright warm morning sunlight streaming through sheer linen curtains onto floor',
+    'ceramic handmade vase with eucalyptus branches on natural travertine table',
+    'clean editorial composition with generous negative space copy background',
+    'calm neutral beige cream color palette aesthetic home decor inspiration',
+    'sustainable organic lifestyle interior styling contemporary residential space',
+    'soft diffused natural shadow patterns cast across textured plaster wall',
+  ].join(', ');
+
+  const item = makeItem({
+    id: 'long-kw',
+    filename: 'long-kw.jpg',
+    keywords: longKeywords,
+  });
+
+  const ssRows = buildCsvRows([item], 'shutterstock', false, 'keep');
+  const ssKws = ssRows[1][2].split(/,\s*/).filter(Boolean);
+  assert.equal(ssKws.length, 7, 'Shutterstock must keep all 7 keywords via truncation');
+  assert.ok(ssKws.every((kw) => kw.length <= 40), 'Shutterstock keywords must stay <= 40 chars');
+
+  const adobeRows = buildCsvRows([item], 'adobe', false, 'keep');
+  const adobeKws = adobeRows[1][2].split(', ').filter(Boolean);
+  assert.equal(adobeKws.length, 7, 'Adobe must keep all 7 keywords via truncation');
+  assert.ok(adobeKws.every((kw) => kw.length <= 50), 'Adobe keywords must stay <= 50 chars');
+});
+
+test('Force-quotes Title & Keywords on Freepik/Magnific and text columns on Dreamstime while leaving Magnific Model unquoted', () => {
+  const item = makeItem({
+    id: 'quote-check',
+    filename: 'simple.jpg',
+    title: 'Simple clean studio apple',
+    description: 'Simple clean red apple photographed on white studio background',
+    keywords: 'apple, red, fruit, food, studio, fresh, healthy, clean',
+    prompt: 'Red apple studio photo',
+    aiModel: 'Magnific AI',
+    generativeAi: true,
+  });
+
+  const freepikLine = generateCsvString([item], 'freepik', false, false, 'keep').split('\n')[1];
+  assert.ok(
+    freepikLine.startsWith('simple.jpg;"Simple clean studio apple";"apple, red, fruit, food, studio, fresh, healthy, clean"'),
+    'Freepik must force-quote Title and Keywords'
+  );
+
+  const magnificLine = generateCsvString([item], 'magnific', false, false, 'keep').split('\n')[1];
+  assert.ok(
+    magnificLine.startsWith('simple.jpg;"Simple clean studio apple";"apple, red, fruit, food, studio, fresh, healthy, clean'),
+    'Magnific must force-quote Title and Keywords'
+  );
+  assert.ok(magnificLine.endsWith(';Magnific AI'), 'Magnific Model column must remain unquoted');
+
+  const dreamstimeLine = generateCsvString([item], 'dreamstime', false, false, 'keep').split('\n')[1];
+  assert.ok(
+    dreamstimeLine.startsWith(
+      'simple.jpg,"Simple clean studio apple","Simple clean red apple photographed on white studio background"'
+    ),
+    'Dreamstime must force-quote Image Name and Description'
+  );
+  assert.ok(
+    dreamstimeLine.includes('"apple, red, fruit, food, studio, fresh, healthy, clean"'),
+    'Dreamstime must force-quote Keywords'
+  );
+});

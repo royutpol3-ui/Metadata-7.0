@@ -102,11 +102,11 @@ export function LiveNoticeBar({
         <div
           role="region"
           aria-label="Live site notice"
-          className="relative z-40 w-full border-b border-cyan-500/25 dark:border-cyan-400/25 bg-gradient-to-r from-indigo-50 via-violet-50 to-sky-50 dark:from-[#0f1730] dark:via-[#181739] dark:to-[#0f1e35]"
+          className="relative z-40 w-full border-b border-[#e8decb] dark:border-[#362f26] bg-[#f5efe4] dark:bg-[#211d18]"
         >
-          <div className="max-w-[1600px] mx-auto px-3 sm:px-5 lg:px-6 py-2 flex items-center justify-between gap-3">
+          <div className="max-w-[1600px] mx-auto px-3 sm:px-5 lg:px-6 py-1.5 flex items-center justify-between gap-3">
             <div className="flex-1 min-w-0 flex flex-wrap sm:flex-nowrap items-center justify-center gap-x-2.5 gap-y-1 text-center sm:text-left">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-amber-400 via-amber-500 to-orange-400 text-slate-950 text-[10.5px] font-extrabold tracking-wide whitespace-nowrap shrink-0 shadow-[0_0_12px_rgba(251,191,36,0.35)]">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#1c1c1e] dark:bg-[#e4e4e7] text-white dark:text-[#141416] text-[10.5px] font-semibold tracking-wide whitespace-nowrap shrink-0">
                 <Megaphone className="w-3 h-3 shrink-0" aria-hidden="true" />
                 <span>{notice.badgeLabel || DEFAULT_SITE_NOTICE.badgeLabel}</span>
               </span>
@@ -115,12 +115,12 @@ export function LiveNoticeBar({
                 <button
                   type="button"
                   onClick={onOpenOffer}
-                  className="text-[12px] sm:text-[13px] font-semibold text-indigo-950 dark:text-slate-100 hover:text-indigo-700 dark:hover:text-cyan-300 transition-colors cursor-pointer leading-snug"
+                  className="text-[12px] sm:text-[12.5px] font-medium text-[#3d352a] dark:text-[#e7dfd3] hover:text-[#18181a] dark:hover:text-white transition-colors cursor-pointer leading-snug"
                 >
                   {trimmedText}
                 </button>
               ) : (
-                <p className="text-[12px] sm:text-[13px] font-semibold text-indigo-950 dark:text-slate-100 leading-snug">
+                <p className="text-[12px] sm:text-[12.5px] font-medium text-[#3d352a] dark:text-[#e7dfd3] leading-snug">
                   {trimmedText}
                 </p>
               )}
@@ -130,7 +130,7 @@ export function LiveNoticeBar({
               <button
                 type="button"
                 onClick={() => setEditorOpen(true)}
-                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border border-cyan-500/40 bg-white/80 dark:bg-white/10 hover:bg-white dark:hover:bg-white/18 text-[11px] font-semibold text-indigo-900 dark:text-cyan-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border border-[#d8ccb7] dark:border-[#493f32] bg-white/85 dark:bg-white/8 hover:bg-white dark:hover:bg-white/14 text-[11px] font-medium text-[#3d352a] dark:text-[#e7dfd3] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 title="লাইভ নোটিশ ইডিট করুন"
               >
                 <Pencil className="w-3 h-3 shrink-0" aria-hidden="true" />
@@ -140,13 +140,13 @@ export function LiveNoticeBar({
           </div>
         </div>
       ) : (
-        <div className="relative z-40 w-full border-b border-line bg-surface-subtle/75 px-3 sm:px-5 lg:px-6 py-1.5 flex items-center justify-center gap-2.5 text-[11px] text-ink-muted">
+        <div className="relative z-40 w-full border-b border-line bg-surface-subtle px-3 sm:px-5 lg:px-6 py-1.5 flex items-center justify-center gap-2.5 text-[11px] text-ink-muted">
           <EyeOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
           <span>লাইভ নোটিশ এখন সবার জন্য বন্ধ আছে</span>
           <button
             type="button"
             onClick={() => setEditorOpen(true)}
-            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md border border-cyan-400/40 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-700 dark:text-cyan-300 font-semibold cursor-pointer transition-colors"
+            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md border border-line-strong bg-surface hover:bg-surface-hover text-ink font-medium cursor-pointer transition-colors"
           >
             <Pencil className="w-2.5 h-2.5" aria-hidden="true" />
             <span>নোটিশ লিখুন / চালু করুন</span>
@@ -170,15 +170,11 @@ export function LiveNoticeBar({
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-lg surface-card rounded-2xl overflow-hidden shadow-2xl animate-scale-in"
           >
-            <div
-              aria-hidden="true"
-              className="h-[2px] w-full bg-gradient-to-r from-cyan-400 via-indigo-500 to-fuchsia-500"
-            />
             <div className="p-5 sm:p-6 space-y-4">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-2.5">
-                  <div className="cosmic-icon-glow w-9 h-9 rounded-xl flex items-center justify-center shrink-0">
-                    <Megaphone className="w-4 h-4 text-cyan-600 dark:text-cyan-300" aria-hidden="true" />
+                  <div className="cosmic-icon-glow w-9 h-9 rounded-lg flex items-center justify-center shrink-0">
+                    <Megaphone className="w-4 h-4 text-ink-secondary" aria-hidden="true" />
                   </div>
                   <div>
                     <h2
@@ -220,8 +216,8 @@ export function LiveNoticeBar({
                   onClick={() => setDraftEnabled((v) => !v)}
                   className={`relative w-11 h-6 rounded-full transition-colors cursor-pointer shrink-0 ${
                     draftEnabled
-                      ? 'bg-gradient-to-r from-cyan-500 to-indigo-500'
-                      : 'bg-slate-300 dark:bg-slate-700'
+                      ? 'bg-[#1c1c1e] dark:bg-[#e4e4e7]'
+                      : 'bg-zinc-300 dark:bg-zinc-700'
                   }`}
                 >
                   <span
@@ -280,7 +276,7 @@ export function LiveNoticeBar({
                     setDraftText(EXAMPLE_NOTICE);
                     setDraftEnabled(true);
                   }}
-                  className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-cyan-700 dark:text-cyan-300 hover:underline cursor-pointer"
+                  className="inline-flex items-center gap-1.5 text-[11px] font-medium text-ink-secondary hover:text-ink hover:underline cursor-pointer"
                 >
                   <Sparkles className="w-3 h-3" aria-hidden="true" />
                   <span>৪০% ছাড়ের উদাহরণ লেখা বসান</span>
@@ -292,12 +288,12 @@ export function LiveNoticeBar({
                 <span className="block text-[11px] font-semibold text-ink-muted">
                   লাইভ প্রিভিউ
                 </span>
-                <div className="rounded-xl border border-cyan-500/25 bg-gradient-to-r from-indigo-50 via-violet-50 to-sky-50 dark:from-[#0f1730] dark:via-[#181739] dark:to-[#0f1e35] px-3 py-2 flex flex-wrap items-center justify-center gap-2 text-center">
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-gradient-to-r from-amber-400 via-amber-500 to-orange-400 text-slate-950 text-[10px] font-extrabold whitespace-nowrap">
+                <div className="rounded-lg border border-[#e8decb] dark:border-[#362f26] bg-[#f5efe4] dark:bg-[#211d18] px-3 py-2 flex flex-wrap items-center justify-center gap-2 text-center">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#1c1c1e] dark:bg-[#e4e4e7] text-white dark:text-[#141416] text-[10px] font-semibold whitespace-nowrap">
                     <Megaphone className="w-2.5 h-2.5" aria-hidden="true" />
                     {draftBadge.trim() || DEFAULT_SITE_NOTICE.badgeLabel}
                   </span>
-                  <span className="text-xs font-semibold text-indigo-950 dark:text-slate-100">
+                  <span className="text-xs font-medium text-[#3d352a] dark:text-[#e7dfd3]">
                     {draftText.trim() || 'আপনার নোটিশ এখানে দেখাবে...'}
                   </span>
                 </div>

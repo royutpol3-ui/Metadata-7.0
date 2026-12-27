@@ -172,7 +172,7 @@ export function ProModal({
               <p className="text-[11px] text-ink-muted">
                 {selectedPlan === 'video'
                   ? 'আনলিমিটেড মেটাডেটা + আনলিমিটেড 4K Motion Studio ভিডিও'
-                  : 'আনলিমিটেড AI মেটাডেটা + প্রম্পট + কোনো API ঝামেলা নেই'}
+                  : 'আনলিমিটেড AI মেটাডেটা + প্রম্পট + ডুয়াল API সাপোর্ট'}
               </p>
             </div>
           </div>

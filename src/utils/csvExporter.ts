@@ -359,18 +359,27 @@ function sanitizeCleanText(value: string, maxLength: number): string {
 }
 
 function sanitizeShutterstockDescription(description: string, title: string, maxLength: number): string {
-  const source = stripControlAndNewlines(description) || stripControlAndNewlines(title);
-  const cleaned = source
-    .replace(/[^\x20-\x7E]/g, ' ')
-    .replace(/"+/g, ' ')
-    .replace(/[#@*$%<>\\|[\]{}^~`]/g, ' ')
-    .replace(/\s*,\s*,+/g, ',')
-    .replace(/\.{4,}/g, '...')
-    .replace(/\s{2,}/g, ' ')
-    .replace(/^[,;:\-\s]+|[,;:\-\s]+$/g, '')
-    .trim();
+  const cleanField = (val: string) =>
+    stripControlAndNewlines(val)
+      .replace(/[^\x20-\x7E]/g, ' ')
+      .replace(/"+/g, ' ')
+      .replace(/[#@*$%<>\\|[\]{}^~`]/g, ' ')
+      .replace(/\s*,\s*,+/g, ',')
+      .replace(/\.{4,}/g, '...')
+      .replace(/\s{2,}/g, ' ')
+      .replace(/^[,;:\-\s]+|[,;:\-\s]+$/g, '')
+      .trim();
 
-  return truncateCleanly(cleaned, maxLength);
+  const descCleaned = cleanField(description);
+  const titleCleaned = cleanField(title);
+  const descWords = descCleaned ? descCleaned.split(/\s+/).filter(Boolean).length : 0;
+  const titleWords = titleCleaned ? titleCleaned.split(/\s+/).filter(Boolean).length : 0;
+
+  // Shutterstock requires natural-language descriptions >= 5 words; prefer the fuller title if description is too short
+  const chosen =
+    descCleaned && (descWords >= 5 || descWords >= titleWords) ? descCleaned : titleCleaned || descCleaned;
+
+  return truncateCleanly(chosen, maxLength);
 }
 
 function sanitizeShutterstockKeywordList(raw: string, maxKeywords: number): string[] {
@@ -379,17 +388,19 @@ function sanitizeShutterstockKeywordList(raw: string, maxKeywords: number): stri
   const cleaned: string[] = [];
 
   for (const part of parts) {
-    // Strip leading bullets / list numbers like "1. sky" or "- ocean"
-    const stripped = part
-      .replace(/^\s*(?:\d+[.)]\s+|[-*•]\s+)/, '')
-      .replace(/[^a-zA-Z0-9\s-]/g, ' ')
-      .replace(/\s+/g, ' ')
-      .replace(/-{2,}/g, '-')
-      .replace(/^[- ]+|[- ]+$/g, '')
-      .toLowerCase()
-      .trim();
+    const stripped = truncateCleanly(
+      part
+        .replace(/^\s*(?:\d+[.)]\s+|[-*•]\s+)/, '')
+        .replace(/[^a-zA-Z0-9\s-]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .replace(/-{2,}/g, '-')
+        .replace(/^[- ]+|[- ]+$/g, '')
+        .toLowerCase()
+        .trim(),
+      40
+    );
 
-    if (stripped.length < 2 || stripped.length > 40) continue;
+    if (stripped.length < 2) continue;
     // Skip pure-number junk tokens
     if (/^\d+$/.test(stripped)) continue;
     if (seen.has(stripped)) continue;
@@ -415,16 +426,19 @@ function sanitizePlatformKeywordList(
   const cleaned: string[] = [];
 
   for (const part of parts) {
-    const stripped = stripControlAndNewlines(part)
-      .replace(/^\s*(?:\d+[.)]\s+|[-*•]\s+)/, '')
-      .replace(/[^\x20-\x7E]/g, ' ')
-      .replace(/["\\]/g, '')
-      .replace(/\s+/g, ' ')
-      .replace(/^[,;:\-\s]+|[,;:\-\s]+$/g, '')
-      .toLowerCase()
-      .trim();
+    const stripped = truncateCleanly(
+      stripControlAndNewlines(part)
+        .replace(/^\s*(?:\d+[.)]\s+|[-*•]\s+)/, '')
+        .replace(/[^\x20-\x7E]/g, ' ')
+        .replace(/["\\]/g, '')
+        .replace(/\s+/g, ' ')
+        .replace(/^[,;:\-\s]+|[,;:\-\s]+$/g, '')
+        .toLowerCase()
+        .trim(),
+      50
+    );
 
-    if (stripped.length < 2 || stripped.length > 50) continue;
+    if (stripped.length < 2) continue;
     if (
       (platform === 'freepik' || platform === 'magnific') &&
       FREEPIK_JUNK_EXTENSION_TAGS.has(stripped)
@@ -442,10 +456,14 @@ function sanitizePlatformKeywordList(
 }
 
 function sanitizeFilename(filename: string): string {
-  const cleaned = stripControlAndNewlines(filename);
+  // CRITICAL: Preserve exact filename characters (including Unicode like …, –, —, smart quotes, etc.)
+  // so CSV rows match the REAL uploaded files byte-for-byte on every stock portal.
+  const withoutControls = String(filename ?? '')
+    .replace(/[\r\n\t\x00-\x1F\x7F]+/g, '')
+    .trim();
   // Remove accidental directory paths (e.g., C:\folder\clip.mp4 or dir/clip.mp4)
-  const parts = cleaned.split(/[\\/]/);
-  return (parts[parts.length - 1] ?? cleaned).trim();
+  const parts = withoutControls.split(/[\\/]/);
+  return (parts[parts.length - 1] ?? withoutControls).trim();
 }
 
 function getExtLower(filename: string): string {
@@ -620,9 +638,9 @@ export function checkPlatformCsvReadiness(
     if (platform === 'shutterstock') {
       const desc = sanitizeShutterstockDescription(item.description, item.title, preset.descriptionMaxLength);
       const wordCount = desc ? desc.split(/\s+/).filter(Boolean).length : 0;
-      if (desc.length < 5 || wordCount < 3) {
+      if (desc.length < 5 || wordCount < 5) {
         emptyDescriptionCount += 1;
-        reasons.push('Description খুব ছোট (পূর্ণ ইংরেজি বাক্য দিন)');
+        reasons.push('Description খুব ছোট (কমপক্ষে ৫ শব্দের ইংরেজি বাক্য দিন)');
       }
     } else {
       const title = sanitizeCleanText(item.title, preset.titleMaxLength);
@@ -852,7 +870,9 @@ export function generateCsvString(
             rowIdx > 0 &&
             ((isShutterstock && colIdx >= 1 && colIdx <= 3) ||
               (platform === 'vecteezy' && colIdx >= 1 && colIdx <= 3) ||
-              (platform === 'adobe' && (colIdx === 1 || colIdx === 2)));
+              (platform === 'adobe' && (colIdx === 1 || colIdx === 2)) ||
+              ((platform === 'freepik' || platform === 'magnific') && (colIdx === 1 || colIdx === 2)) ||
+              (platform === 'dreamstime' && (colIdx === 1 || colIdx === 2 || colIdx === 6)));
           return quoteCsvCell(cell, forceQuote, delimiter);
         })
         .join(delimiter)

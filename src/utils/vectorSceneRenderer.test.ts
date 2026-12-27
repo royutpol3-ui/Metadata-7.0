@@ -1,0 +1,107 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  enrichMotionSceneFromPrompt,
+  sanitizeMotionScene,
+} from './motionEngine';
+import {
+  getVectorSceneLayers,
+  isValidVectorScene,
+  sanitizeVectorScene,
+} from './vectorSceneRenderer';
+
+test('sanitizeVectorScene preserves diverse procedural 4K elements, named layers, blend modes, and strips unsafe SVG paths', () => {
+  const raw = {
+    artStyle: '2d_vector',
+    bgType: 'linear',
+    bgAngleDeg: 180,
+    bgColors: ['#060812', '#12182b', '#1e1b4b'],
+    cameraDriftX: 16,
+    cameraDriftY: 4,
+    cameraZoom: 0.025,
+    layers: ['Sky & Far City', 'Rain Slicked Road', 'Buildings & Pedestrians', 'Rain & Steam'],
+    elements: [
+      { type: 'cityRow', layer: 'Sky & Far City', x: -40, y: 760, w: 2000, h: 480, count: 10, fill: '#111827', accentColor: '#f59e0b' },
+      { type: 'wetRoad', layer: 'Rain Slicked Road', x: 0, y: 760, w: 1920, h: 320, fill: '#0b101b', colors: ['#ec4899', '#a855f7', '#06b6d4'] },
+      { type: 'neonSign', layer: 'Buildings & Pedestrians', x: 420, y: 420, w: 160, h: 64, stroke: '#ec4899', glow: 1 },
+      { type: 'umbrellaPerson', layer: 'Buildings & Pedestrians', cx: 680, y: 780, h: 120, accentColor: '#a855f7', direction: 1, speed: 1 },
+      { type: 'rain', layer: 'Rain & Steam', count: 120, angleDeg: 18, speed: 2, fill: '#cbd5e1' },
+      { type: 'steam', layer: 'Rain & Steam', cx: 920, cy: 790, r: 52, h: 240, count: 7, fill: '#e2e8f0' },
+      { type: 'bokeh', layer: 'Rain & Steam', count: 16, blendMode: 'screen', colors: ['#ec4899', '#38bdf8'] },
+      { type: 'polygon', layer: 'Sky & Far City', pts: '0,600 400,300 800,600', fill: '#334155' },
+      { type: 'path', layer: 'Rain & Steam', d: 'M 0 0 L 10 10" onload="alert(1)', fill: '#fff' }, // must be dropped
+    ],
+  };
+
+  const vs = sanitizeVectorScene(raw);
+  assert.ok(vs);
+  assert.equal(vs.elements.length, 8);
+  assert.equal(isValidVectorScene(vs), true);
+  assert.deepEqual(getVectorSceneLayers(vs), [
+    'Sky & Far City',
+    'Rain Slicked Road',
+    'Buildings & Pedestrians',
+    'Rain & Steam',
+  ]);
+  const poly = vs.elements.find((e) => e.type === 'polygon');
+  assert.deepEqual(poly?.points, [[0, 600], [400, 300], [800, 600]]);
+  const road = vs.elements.find((e) => e.type === 'wetRoad');
+  assert.deepEqual(road?.colors, ['#ec4899', '#a855f7', '#06b6d4']);
+  assert.equal(vs.elements.some((e) => e.type === 'path'), false);
+});
+
+test('sanitizeVectorScene supports diverse non-urban genres (forest sunburst, frosted glass waves, biotech helix)', () => {
+  const forest = sanitizeVectorScene({
+    bgColors: ['#fbcfe8', '#fde68a'],
+    elements: [
+      { type: 'rays', layer: 'Sunburst', cx: 960, cy: 720, r: 1400, count: 18, blendMode: 'screen', fill: '#fb923c' },
+      { type: 'mountainRange', layer: 'Peaks', y: 740, h: 280, count: 7, fill: '#64748b', accentColor: '#f8fafc' },
+      { type: 'pineRow', layer: 'Forest', y: 880, h: 220, count: 24, fill: '#1e3a2f' },
+      { type: 'fogBand', layer: 'Mist', y: 680, h: 200, fill: '#fef3c7' },
+      { type: 'waveRibbon', layer: 'Ribbons', y: 540, h: 72, amp: 80, freq: 2, fill: '#06b6d4', accentColor: '#67e8f9' },
+      { type: 'helix', layer: 'Bio', cx: 960, cy: 540, w: 1200, amp: 130, count: 22, fill: '#22d3ee', accentColor: '#a855f7' },
+      { type: 'ringOrbit', layer: 'Orbit', cx: 960, cy: 540, rx: 320, ry: 110, count: 3, stroke: '#38bdf8' },
+      { type: 'lanterns', layer: 'Lanterns', count: 16, fill: '#f59e0b' },
+      { type: 'particles', layer: 'FX', count: 50, shape: 'petal', colors: ['#fbcfe8', '#fda4af'] },
+      { type: 'repeat', layer: 'Pattern', x: 100, y: 500, dx: 90, count: 10, shape: 'rect', size: 28, h: 80 },
+    ],
+  });
+  assert.ok(forest);
+  assert.equal(forest.elements.length, 10);
+  assert.equal(getVectorSceneLayers(forest).length, 10);
+});
+
+test('enrichMotionSceneFromPrompt preserves valid custom vectorScene without adding preset waves or blobs', () => {
+  const scene = sanitizeMotionScene(
+    {
+      title: 'Neon Rain Tracking Shot',
+      description: 'Rain-slicked neon city night with umbrella pedestrians and steam.',
+      archetype: 'rain',
+      palette: ['#060812', '#ec4899', '#a855f7', '#06b6d4'],
+      vectorScene: {
+        artStyle: '2d_vector',
+        bgColors: ['#060812', '#12182b'],
+        layers: ['Sky & Far City', 'Rain Slicked Road', 'Buildings & Pedestrians', 'Rain & Steam'],
+        elements: [
+          { type: 'cityRow', layer: 'Sky & Far City', y: 760, h: 460, count: 9 },
+          { type: 'wetRoad', layer: 'Rain Slicked Road', y: 760, h: 320, colors: ['#ec4899', '#06b6d4'] },
+          { type: 'neonSign', layer: 'Buildings & Pedestrians', x: 520, y: 420, w: 140, h: 60, stroke: '#ec4899' },
+          { type: 'umbrellaPerson', layer: 'Buildings & Pedestrians', cx: 640, y: 780, h: 118, accentColor: '#a855f7' },
+          { type: 'rain', layer: 'Rain & Steam', count: 100 },
+          { type: 'steam', layer: 'Rain & Steam', cx: 960, cy: 790, r: 48 },
+        ],
+      },
+    },
+    'auto'
+  );
+
+  const enriched = enrichMotionSceneFromPrompt(
+    scene,
+    'rainy neon street at night with umbrellas and manhole steam',
+    false
+  );
+  assert.equal(isValidVectorScene(enriched.vectorScene), true);
+  assert.equal(enriched.vectorScene?.elements.length, 6);
+  assert.equal(enriched.waves.length, 0);
+  assert.equal(enriched.mountains.length, 0);
+});

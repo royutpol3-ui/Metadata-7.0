@@ -278,7 +278,7 @@ export function LoginScreen({
               </h1>
 
               <p className="text-[15px] sm:text-[17px] text-ink-secondary leading-[1.7] max-w-[54ch]">
-                প্রতিটি ইমেজ দেখে নিখুঁত SEO টাইটেল, কিওয়ার্ড, প্রম্পট ও অফলাইন EXIF/XMP মেটাডেটা তৈরি করুন — কোনো API Key ছাড়াই।
+                প্রতিটি ইমেজ দেখে নিখুঁত SEO টাইটেল, কিওয়ার্ড, প্রম্পট ও অফলাইন EXIF/XMP মেটাডেটা তৈরি করুন — নিজের Gemini API Key দিয়ে।
               </p>
             </div>
 
@@ -344,9 +344,9 @@ export function LoginScreen({
                   <Wand2 className="w-[18px] h-[18px]" aria-hidden="true" />
                 </span>
                 <div className="min-w-0 space-y-0.5">
-                  <p className="text-sm font-semibold text-ink">কোনো API ঝামেলা নেই</p>
+                  <p className="text-sm font-semibold text-ink">ডুয়াল API সাপোর্ট</p>
                   <p className="text-[13.5px] text-ink-secondary leading-relaxed">
-                    লগইন করলেই সাথে সাথে কাজ শুরু
+                    নিজের ১টি বা ২টি Gemini API Key সেট করে নির্বিঘ্নে কাজ করুন
                   </p>
                 </div>
               </li>
@@ -388,7 +388,7 @@ export function LoginScreen({
                       অ্যাকাউন্টে লগইন করুন
                     </h2>
                     <p className="text-[13px] text-ink-muted leading-relaxed">
-                      লগইন করলেই সাথে সাথে কাজ শুরু
+                      লগইন করে আপনার API Key সেট করুন
                     </p>
                   </div>
                 </div>
@@ -495,7 +495,7 @@ export function LoginScreen({
                   <span aria-hidden="true" className="hidden sm:inline text-line-strong">·</span>
                   <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
                     <Lock className="w-3 h-3 text-violet-600 dark:text-violet-400 shrink-0" aria-hidden="true" />
-                    <span>কোনো API Key ছাড়াই</span>
+                    <span>নিজের API Key সাপোর্ট</span>
                   </span>
                 </div>
               </div>

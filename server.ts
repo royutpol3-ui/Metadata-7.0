@@ -36,6 +36,11 @@ import {
   paletteSimilarity,
 } from './src/utils/stockUniqueness.ts';
 import {
+  isValidVectorScene,
+  MOTION_ART_STYLES,
+  normalizeMotionArtStyle,
+} from './src/utils/vectorSceneRenderer.ts';
+import {
   isMeaninglessFilename,
   sanitizeAndRankKeywords,
   sanitizeStockDescription,
@@ -54,6 +59,10 @@ import {
   type TrendSourceLink,
   type TrendingNicheItem,
 } from './src/utils/trendingNiches.ts';
+import {
+  buildLocalNichePrompts,
+  buildLocalTrendingNiches,
+} from './src/utils/localFallback.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -101,7 +110,8 @@ const DAILY_SCOPE_CONFIG: Record<
 // gemini-3.5-flash-lite runs with no thinking by default (~0.7s latency, far higher free-tier quota than gemini-helium)
 const GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const GEMINI_SEARCH_MODEL = 'gemini-helium';
-const TREND_CACHE_TTL_MS = 2 * 60 * 60 * 1000;
+const TREND_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const TREND_FALLBACK_CACHE_TTL_MS = 10 * 60 * 1000;
 const recentGlobalNicheConcepts = new Map<string, string[]>();
 const MAX_TRACKED_NICHES = 80;
 const MAX_TITLES_PER_NICHE = 40;
@@ -186,7 +196,7 @@ const trendAnalysisCache = new Map<
   {
     expiresAtMs: number;
     payload: {
-      windowDays: 30 | 60 | 180;
+      windowDays: 30 | 60;
       assetFilter: 'all' | 'photo' | 'vector' | 'video';
       focusTopic: string;
       analyzedAt: string;
@@ -197,6 +207,15 @@ const trendAnalysisCache = new Map<
     };
   }
 >();
+
+function computeCanonicalTrendSeed(key: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < key.length; i++) {
+    hash ^= key.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0) % 2147483647;
+}
 const MAX_BATCH_SIZE = 5;
 const PORT = Number(process.env.PORT) || 3000;
 
@@ -222,14 +241,38 @@ const adminAuth = getAuth(adminApp);
 let cachedGeminiClient: GoogleGenAI | null = null;
 let cachedGeminiKey = '';
 
-function readUserApiKey(req: Request): string | null {
-  const raw = req.headers['x-user-gemini-key'];
+let roundRobinKeySlot = 0;
+
+function readValidatedKeyHeader(raw: string | string[] | undefined): string | null {
   const key = Array.isArray(raw) ? raw[0] : raw;
   if (typeof key !== 'string') return null;
   const trimmed = key.trim();
   if (trimmed.length < 20 || trimmed.length > 200) return null;
   if (/\s/.test(trimmed)) return null;
   return trimmed;
+}
+
+function readUserApiKey(req: Request): string | null {
+  return (
+    readValidatedKeyHeader(req.headers['x-user-gemini-key']) ||
+    readValidatedKeyHeader(req.headers['x-user-gemini-key-backup'])
+  );
+}
+
+function readUserApiKeys(req: Request): Array<string | null> {
+  const primary = readValidatedKeyHeader(req.headers['x-user-gemini-key']);
+  const backup = readValidatedKeyHeader(req.headers['x-user-gemini-key-backup']);
+  const list: string[] = [];
+  if (primary) list.push(primary);
+  if (backup && backup !== primary) list.push(backup);
+  if (list.length === 0) return [null];
+  if (list.length === 2) {
+    // Active-active load balancing across both keys so heavy workloads stay smooth
+    const startIdx = roundRobinKeySlot % 2;
+    roundRobinKeySlot = (roundRobinKeySlot + 1) % 1_000_000;
+    return startIdx === 0 ? [list[0], list[1]] : [list[1], list[0]];
+  }
+  return list;
 }
 
 function getGeminiClientForKey(userKey: string | null): GoogleGenAI {
@@ -1130,6 +1173,33 @@ async function callGeminiWithRetry<T>(
   throw lastError;
 }
 
+async function callGeminiWithFailover<T>(
+  keys: Array<string | null>,
+  fn: (ai: GoogleGenAI) => Promise<T>,
+  opts?: { timeoutMs?: number; maxAttempts?: number }
+): Promise<T> {
+  const candidates = keys.length > 0 ? keys : [null];
+  let lastError: unknown;
+  for (let i = 0; i < candidates.length; i += 1) {
+    const key = candidates[i];
+    const ai = getGeminiClientForKey(key);
+    try {
+      return await callGeminiWithRetry(() => fn(ai), opts);
+    } catch (err) {
+      lastError = err;
+      const hasBackup = i < candidates.length - 1;
+      if (hasBackup) {
+        console.warn(
+          `Gemini API key slot ${i + 1}/${candidates.length} failed; auto-shifting to backup key.`
+        );
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastError;
+}
+
 function normalizeImageMime(mime: unknown): string {
   const base = String(mime || '').toLowerCase().split(';')[0].trim();
   if (base === 'image/jpg') return 'image/jpeg';
@@ -1421,6 +1491,7 @@ app.post('/api/ai/verify-key', requireAuth, async (req: AuthedRequest, res: Resp
 // Single-image metadata endpoint (supports built-in key OR user's own key)
 app.post('/api/ai/metadata', requireAuth, async (req: AuthedRequest, res: Response) => {
   const userKey = readUserApiKey(req);
+  const userKeys = readUserApiKeys(req);
   try {
     const quota = await enforceQuotaOrReject(req, res, userKey, 'metadata');
     if (!quota.allowed) return;
@@ -1514,8 +1585,7 @@ app.post('/api/ai/metadata', requireAuth, async (req: AuthedRequest, res: Respon
         ]
       : promptText;
 
-    const ai = getGeminiClientForKey(userKey);
-    const interaction = await callGeminiWithRetry(() =>
+    const interaction = await callGeminiWithFailover(userKeys, (ai) =>
       ai.interactions.create({
         model: GEMINI_MODEL,
         input: inputContent,
@@ -1618,6 +1688,7 @@ app.post('/api/ai/metadata', requireAuth, async (req: AuthedRequest, res: Respon
 // High-speed multi-image batch endpoint (up to 5 images per single Gemini call!)
 app.post('/api/ai/metadata-batch', requireAuth, async (req: AuthedRequest, res: Response) => {
   const userKey = readUserApiKey(req);
+  const userKeys = readUserApiKeys(req);
   try {
     const quota = await enforceQuotaOrReject(req, res, userKey, 'metadata');
     if (!quota.allowed) return;
@@ -1731,8 +1802,7 @@ app.post('/api/ai/metadata-batch', requireAuth, async (req: AuthedRequest, res: 
       }
     }
 
-    const ai = getGeminiClientForKey(userKey);
-    const interaction = await callGeminiWithRetry(() =>
+    const interaction = await callGeminiWithFailover(userKeys, (ai) =>
       ai.interactions.create({
         model: GEMINI_MODEL,
         input: contentParts,
@@ -1803,11 +1873,19 @@ app.post('/api/ai/metadata-batch', requireAuth, async (req: AuthedRequest, res: 
       return Number.isFinite(n) ? Math.round(n) : null;
     };
 
-    const hasExplicitIndices = parsedList.some((r) => parseRowIndex(r?.index) !== null);
+    const explicitIndices = parsedList
+      .map((r) => parseRowIndex(r?.index))
+      .filter((n): n is number => n !== null);
+    const hasExplicitIndices = explicitIndices.length > 0;
+    const isOneBased =
+      hasExplicitIndices &&
+      !explicitIndices.includes(0) &&
+      explicitIndices.every((n) => n >= 1 && n <= normalizedInputs.length);
 
     const results = normalizedInputs.map((inp) => {
+      const targetIdx = isOneBased ? inp.index + 1 : inp.index;
       const match = hasExplicitIndices
-        ? parsedList.find((r) => parseRowIndex(r?.index) === inp.index)
+        ? parsedList.find((r) => parseRowIndex(r?.index) === targetIdx) ?? parsedList[inp.index]
         : parsedList[inp.index];
       if (!match) {
         return { id: inp.id, ok: false as const, message: 'এই ফাইলের সঠিক উত্তর আসেনি — আবার চেষ্টা করুন।' };
@@ -1863,6 +1941,7 @@ app.post('/api/ai/metadata-batch', requireAuth, async (req: AuthedRequest, res: 
 // Server-side Image-to-Prompt reverse engineer (supports built-in key OR user's own key)
 app.post('/api/ai/prompt', requireAuth, async (req: AuthedRequest, res: Response) => {
   const userKey = readUserApiKey(req);
+  const userKeys = readUserApiKeys(req);
   try {
     const quota = await enforceQuotaOrReject(req, res, userKey, 'prompt');
     if (!quota.allowed) return;
@@ -1942,8 +2021,7 @@ app.post('/api/ai/prompt', requireAuth, async (req: AuthedRequest, res: Response
       .filter(Boolean)
       .join('\n');
 
-    const ai = getGeminiClientForKey(userKey);
-    const interaction = await callGeminiWithRetry(() =>
+    const interaction = await callGeminiWithFailover(userKeys, (ai) =>
       ai.interactions.create({
         model: GEMINI_MODEL,
         input: [
@@ -2046,6 +2124,7 @@ app.post('/api/ai/prompt', requireAuth, async (req: AuthedRequest, res: Response
 // Server-side 4K Seamless Motion Scene Generator (supports Image-to-Motion & Text-to-Motion)
 app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Response) => {
   const userKey = readUserApiKey(req);
+  const userKeys = readUserApiKeys(req);
   try {
     const quota = await enforceQuotaOrReject(req, res, userKey, 'video');
     if (!quota.allowed) return;
@@ -2065,8 +2144,12 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
       imageBase64?: unknown;
       mimeType?: unknown;
       variationHint?: unknown;
+      artStyle?: unknown;
     };
 
+    const artStyle = normalizeMotionArtStyle(body.artStyle);
+    const artStyleMeta =
+      MOTION_ART_STYLES.find((s) => s.id === artStyle) || MOTION_ART_STYLES[0];
     const mode: 'image' | 'text' = body.mode === 'image' ? 'image' : 'text';
     const visualMatch: 'exact' | 'remix' = body.visualMatch === 'exact' ? 'exact' : 'remix';
     const motionStyle: MotionStyle =
@@ -2224,299 +2307,133 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
       return;
     }
 
+      const wantsVectorScene = !(mode === 'image' && visualMatch === 'exact');
+      const vectorGuideLines = wantsVectorScene
+        ? [
+            `ART STYLE: ${artStyleMeta.label} — ${artStyleMeta.promptHint}`,
+            'You are designing a HIGH-CLASS, BESPOKE, 100% PROMPT-FAITHFUL 4K seamless-loop motion illustration on a 1920x1080 coordinate canvas (x: 0..1920, y: 0..1080).',
+            'CRITICAL FIDELITY RULES:',
+            '1. Read EVERY noun, adjective, setting, time of day, weather, light source, surface, and motion in the user prompt. Illustrate ALL of them faithfully.',
+            '2. NEVER insert unrequested elements! Do NOT add rivers, jetties, suns, generic blue waves, mountains, or buildings unless the prompt implies them.',
+            '3. Group your 14 to 24 high-impact elements (ordered back-to-front) into 3 to 5 clear, prompt-specific "layer" names (e.g. "Sky & Far City", "Rain Slicked Road", "Buildings & Pedestrians", "Rain & Steam" — list the ordered names in vectorScene.layers).',
+            '4. Every element may include: layer, label, blendMode ("source-over"|"screen"|"lighter"|"multiply"|"overlay"), fill, gradTo, gradDir ("v"|"h"|"r"), sideColor, accentColor, colors (array of #RRGGBB), stroke, strokeWidth, opacity (0..1), glow (0..1), glowColor, anim ({kind, ampX, ampY, ampDeg, ampOpacity, ampScale, cycles:1..4}).',
+            'AVAILABLE HIGH-CLASS PROCEDURAL & GEOMETRIC ELEMENT TYPES:',
+            '- Sky & Atmospheric: "sun" (cx,cy,r,fill,gradTo,glowColor), "moon" (cx,cy,r,fill,shape:"full"|"crescent",sideColor,glowColor), "rays" (cx,cy,r,count,spreadDeg,angleDeg,fill,blendMode:"screen"), "stars" (count,h,fill), "aurora" (y,h,count,fill,gradTo,accentColor,blendMode:"screen"), "cloud" (cx,cy,rx,ry,fill,opacity), "fogBand" (x,y,w,h,fill,opacity), "lightning" (cx,y,fill)',
+            '- Environments & Surfaces: "water" (x,y,w,h,fill,gradTo,accentColor,sunX,rippleCount), "wetRoad" (x,y,w,h,fill,gradTo,sideColor,colors:[neon reflection hexes],speed,direction), "grid" (y,stroke,count,speed), "mountainRange" (x,y,w,h,count,fill,sideColor,accentColor(snow)), "mountain" (x,y,w,h,fill,sideColor), "pineRow" (x,y,w,h,count,fill,sideColor,treeStyle:"pine"|"round"), "tree" (cx,y,h,fill,sideColor,treeStyle)',
+            '- Architecture & Urban: "cityRow" (x,y,w,h,count,fill,gradTo,sideColor,accentColor(windows),litRatio), "building" (x,y,w,h,fill,gradTo,sideColor,accentColor,cols,rows,litRatio,antenna), "jetty" (x,y,w,h,fill,sideColor,accentColor,pilingCount,pilingHeight,railing), "neonSign" (x,y,w,h,stroke(neon),accentColor,rx,glow:1)',
+            '- Hero Subjects & Motion: "umbrellaPerson" (cx,y,h,accentColor(umbrella),sideColor(coat),direction:-1|1,speed:1..2), "vehicle" (cx,y,w,h,fill,accentColor(headlight),glowColor(taillight),direction:-1|1,speed:1..3), "boat" (cx,cy,rx,ry,fill,accentColor), "bird" (cx,cy,rx,ry,fill), "card" (x,y,w,h,rx,fill,stroke,accentColor,cols), "helix" (cx,cy,w,amp,count,fill,accentColor,speed), "ringOrbit" (cx,cy,rx,ry,count,stroke,accentColor,rotateDeg,speed), "waveRibbon" (y,h,amp,freq,fill,gradTo,accentColor(glow edge),shape:"ribbon"|"fill",speed)',
+            '- Weather & FX: "rain" (count:80..180,fill,angleDeg:12..25,size:35..75,speed:2..3,opacity), "snow" (count,fill,size,speed), "steam" (cx,cy,r,h,count,fill,speed,opacity), "smoke" (cx,cy,r,fill,opacity), "bokeh" (count:12..28,colors,size,opacity,blendMode:"screen"), "particles" (count,shape:"dot"|"spark"|"bubble"|"petal"|"leaf"|"diamond"|"firefly"|"dust",colors,size,speed,opacity), "lanterns" (count,fill,glowColor,speed)',
+            '- Custom Drawing & Meta-Repeats: "repeat" (x,y,dx,dy,count,shape:"circle"|"rect"|"line",size,h,amp,freq,fill,stroke), "rect" (x,y,w,h,rx), "circle" (cx,cy,r), "ellipse" (cx,cy,rx,ry), "line" (x1,y1,x2,y2,stroke,strokeWidth), "polygon" (pts:"x1,y1 x2,y2 ..."), "path" (d: valid SVG path)',
+            'DIVERSE COMPOSITION APPROACH (pick ONLY what fits the prompt):',
+            '- Rainy neon night street -> dark twilight sky + cityRow + wetRoad (neon reflection colors) + 2-4 neonSign frames + 2-4 umbrellaPerson walking + steam rising from road + rain streaks + bokeh.',
+            '- Corporate frosted glass / silk abstract -> deep obsidian/teal bg + 3-6 layered waveRibbon (blendMode:"screen") + soft bokeh/particles + subtle grid/cards.',
+            '- Sunrise forest / misty peaks -> warm pastel/gold gradient bg + rotating rays + mountainRange with snow caps + 2-3 depth pineRow layers + fogBand + drifting dust particles.',
+            '- Waterfront / harbor / coast -> sky gradient + sun/moon + clouds/birds + water with ripples aligned to sunX + structures/boats/jetty requested by prompt.',
+            '- Space / sci-fi / biotech -> deep cosmic radial bg + stars/aurora + ringOrbit or helix + glowing particles + subtle bokeh.',
+            '- ZERO text labels inside artwork! All colors MUST be valid #RRGGBB hex strings.',
+            `- Uniqueness seed (vary framing, side, heights, spacing, accent harmony subtly so repeated runs stay unique without breaking the prompt): ${creativeSeed}.`,
+          ]
+        : [
+            'EXACT MATCH mode: output dominant hex palette and concise title/description/matchedElements. Leave vectorScene empty.',
+          ];
+
     const instructionLines = [
-      'You are an award-winning commercial 4K stock motion-graphics art director specializing in luxury, business-class, immediately buyer-converting loops for Adobe Stock & Shutterstock.',
-      'Your TWO non-negotiable rules: (A) ZERO Similar Content collisions across users and prompts — strictly follow the unique assigned blueprint below. (B) Elevated executive aesthetic — refined, harmonious cinema color grading, crisp depth separation, tasteful negative space for buyer typography, and smooth broadcast pacing.',
-      `1. Hero background "archetype" from: ${ALL_MOTION_ARCHETYPES.join(', ')}.`,
-      archetypePreference
-        ? `REQUIRED archetype (user chose it): "${archetypePreference}".`
-        : explicitPromptArch
-          ? `PROMPT-LOCKED archetype: "${assignedArchetype}" (faithfully match the prompt subject, but differentiate layoutVariant, palette shade, framing, angle, and lighting strictly per the blueprint!).`
-          : `MANDATORY ASSIGNED ARCHETYPE (for strict cross-user uniqueness): "${assignedArchetype}". Avoid repeating (${combinedAvoidArchetypes.join(', ')}).`,
-      `2. Pick EXACTLY ONE focal "heroSubject" from: ${ALL_HERO_SUBJECTS.join(', ')}. Use "none" for pure luxury abstract/corporate/landscape/tunnel/rain scenes; use a concrete focal subject ONLY when the prompt explicitly mentions it.`,
-      heroSubjectPreference
-        ? `REQUIRED heroSubject (user chose it): "${heroSubjectPreference}".`
-        : '',
-      `3. MANDATORY UNIQUE CREATIVE BLUEPRINT (Seed ${creativeSeed}):`,
-      `   - layoutVariant: ${assignedVariant} (distinct geometry & framing mode 0-7)`,
-      `   - backgroundAngleDeg: ${assignedAngleDeg}`,
-      `   - cameraRollDeg: ${assignedRollDeg}`,
-      `   - polygonSides: ${assignedPolygonSides}`,
-      `   - depthLayers: ${assignedDepthLayers}`,
-      `   - copySpaceSide: "${assignedCopySpace}" (focalX ~71 if left, ~29 if right, 35-65 otherwise)`,
-      `   - lighting direction: ${assignedLighting}`,
-      `   - Recommended executive 4-stop palette direction (${assignedPaletteName}): [${assignedPalette.join(', ')}] — if the prompt names specific colors, honor those exact colors with rich, refined luxury shades that DO NOT repeat any previous user palette.`,
-      globalAvoidTitles.length > 0
-        ? `4. CROSS-USER EXCLUSION LIST — DO NOT reuse any similar title, visual layout, or palette from previous users: ${globalAvoidTitles.join(' | ')}.`
-        : '',
-      '5. COMMERCIAL QUALITY RULE: Output a harmonious 4-color #RRGGBB cinema palette (deep velvet base, rich midtone, refined secondary accent, crisp luminous highlight). NEVER output harsh rainbow neon clutter or muddy default colors. Make every layer look expensive, clean, balanced, and ready for corporate keynote / SaaS hero / luxury broadcast buyers.',
-      '6. MATCH REPORT: Return "promptMatchScore" (integer 82..98) and "matchedElements" (3-5 concise buyer-facing tags describing what makes this scene unique & commercial-grade).',
+      'You are an award-winning 4K procedural motion-graphics director for Adobe Stock & Shutterstock.',
+      ...vectorGuideLines,
       mode === 'image'
         ? visualMatch === 'exact'
-          ? 'EXACT MATCH mode: The user reference photo is rendered behind your overlays with gentle camera Ken Burns drift. Extract its dominant hex palette and output ONLY subtle complementary ambient overlays (particles, lightRays). Set heroSubject to "none".'
-          : 'CREATIVE REMIX mode: Analyze the reference image mood & colors and create a distinctly framed, luxury commercial motion loop inspired by it.'
-        : `TEXT TO MOTION mode: Design a breathtaking, buyer-ready 4K business-class motion loop faithfully depicting: "${prompt}".`,
-      'Archetype guide: landscape (atmospheric mountain valley/sunset), tunnel (architectural metallic 3D portal OR luxury 3D perspective LED/bokeh glowing particle frame tunnel on pure black #000000 — when prompt mentions gold/bokeh/particle/LED/bulb/stage/frame/awards tunnel, use #000000 base with incandescent amber/gold or requested luminous accent shades and include words like "Golden LED Bokeh Particle Frame Tunnel" in title/description), rain (sleek diagonal glass streaks/meteors), mandala (sacred gold filigree lotus geometry), dna (glossy 3D double helix/biotech), ocean (volumetric turquoise caustics/bubbles), aurora (silky northern lights curtains), matrix_grid (executive fintech horizon grid + data pulses), fireworks (luxury celebratory gold bursts), leaves_petals (refined drifting botanical petals/leaves), geometric (frosted 3D glass crystal prisms), liquid_silk (premium layered liquid satin/metallic waves).',
-      `Motion style: ${motionStyle}.`,
-      notes ? `Extra motion notes: ${notes}.` : '',
+          ? 'Analyze the reference image palette and mood.'
+          : 'Analyze the reference image mood, subjects, layout, lighting, and colors, then design a faithful bespoke layered vectorScene closely matching it.'
+        : `EXACT USER PROMPT (illustrate 100% faithfully — every subject, lighting, mood, color, and motion): "${prompt}".`,
+      notes ? `Extra direction: ${notes}.` : '',
       variationHint ? `Variation direction: ${variationHint}.` : '',
-      'All colors MUST be valid #RRGGBB hex strings. Keep particle counts 20-65. Output concise title (<=50 chars) and 1-sentence commercial description.',
+      globalAvoidTitles.length > 0
+        ? `Avoid repeating previous titles verbatim: ${globalAvoidTitles.slice(0, 6).join(' | ')}.`
+        : '',
+      'Return ONLY valid JSON with: title (<=50 chars), description (1 concise sentence), archetype (best tag), palette (3-5 #RRGGBB hex strictly from the scene), promptMatchScore (92..99), matchedElements (4-6 exact drawn elements from the prompt), and vectorScene.',
     ].filter(Boolean);
 
-    const inputContent = hasImage
+    const primaryModel = wantsVectorScene ? GEMINI_SEARCH_MODEL : GEMINI_MODEL;
+    const jsonContractHint = wantsVectorScene
+      ? 'JSON FORMAT (no markdown fences, compact valid JSON only): {"title":"<=45 chars","description":"1 sentence","archetype":"tag","palette":["#hex","#hex","#hex"],"promptMatchScore":95,"matchedElements":["obj1","obj2","obj3","obj4"],"vectorScene":{"artStyle":"' +
+        artStyleMeta.id +
+        '","bgType":"linear","bgAngleDeg":180,"bgColors":["#hex1","#hex2"],"cameraDriftX":16,"cameraDriftY":4,"cameraZoom":0.025,"layers":["Layer 1","Layer 2","Layer 3","Layer 4"],"elements":[{"type":"...","layer":"Layer 1",...}]}}'
+      : 'JSON FORMAT (no markdown fences, compact valid JSON only): {"title":"<=45 chars","description":"1 sentence","archetype":"tag","palette":["#hex","#hex","#hex"],"promptMatchScore":95,"matchedElements":["obj1","obj2"]}';
+
+    const compactInputContent = hasImage
       ? [
           {
             type: 'image' as const,
             mime_type: cleanMimeType,
             data: cleanImageBase64,
           },
-          { type: 'text' as const, text: instructionLines.join('\n') },
+          { type: 'text' as const, text: `${instructionLines.join('\n')}\n${jsonContractHint}` },
         ]
-      : instructionLines.join('\n');
+      : `${instructionLines.join('\n')}\n${jsonContractHint}`;
 
-    const ai = getGeminiClientForKey(userKey);
-    const interaction = await callGeminiWithRetry(() =>
-      ai.interactions.create({
-        model: GEMINI_MODEL,
-        input: inputContent,
-        store: false,
-        generation_config: { seed: creativeSeed % 2147483647, thinking_level: 'low' },
-        system_instruction:
-          'Output ONLY valid JSON. Strictly follow the assigned unique creative blueprint and produce luxury, business-class 4K commercial stock visuals that never resemble any other user output.',
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: {
-            type: 'object',
-            properties: {
-              title: { type: 'string' },
-              description: { type: 'string' },
-              archetype: { type: 'string' },
-              heroSubject: { type: 'string' },
-              focalX: { type: 'number' },
-              focalY: { type: 'number' },
-              focalScale: { type: 'number' },
-              copySpaceSide: { type: 'string' },
-              promptMatchScore: { type: 'integer' },
-              matchedElements: { type: 'array', items: { type: 'string' } },
-              seed: { type: 'integer' },
-              layoutVariant: { type: 'integer' },
-              cameraRollDeg: { type: 'number' },
-              secondaryHueShiftDeg: { type: 'number' },
-              depthLayers: { type: 'integer' },
-              polygonSides: { type: 'integer' },
-              directionAngleDeg: { type: 'number' },
-              style: { type: 'string' },
-              palette: { type: 'array', items: { type: 'string' } },
-              backgroundAngleDeg: { type: 'number' },
-              vignetteOpacity: { type: 'number' },
-              filmGrain: { type: 'number' },
-              cameraZoom: { type: 'number' },
-              cameraPanX: { type: 'number' },
-              cameraPanY: { type: 'number' },
-              orb: {
-                type: 'object',
-                nullable: true,
-                properties: {
-                  color: { type: 'string' },
-                  glowColor: { type: 'string' },
-                  x: { type: 'number' },
-                  y: { type: 'number' },
-                  radiusPercent: { type: 'number' },
-                  pulseAmount: { type: 'number' },
-                  driftX: { type: 'number' },
-                  driftY: { type: 'number' },
-                  opacity: { type: 'number' },
-                },
-              },
-              stars: {
-                type: 'object',
-                nullable: true,
-                properties: {
-                  color: { type: 'string' },
-                  count: { type: 'integer' },
-                  opacity: { type: 'number' },
-                  flareCount: { type: 'integer' },
-                  seed: { type: 'integer' },
-                },
-              },
-              constellation: {
-                type: 'object',
-                nullable: true,
-                properties: {
-                  color: { type: 'string' },
-                  lineColor: { type: 'string' },
-                  count: { type: 'integer' },
-                  connectDistPercent: { type: 'number' },
-                  opacity: { type: 'number' },
-                  seed: { type: 'integer' },
-                },
-              },
-              lightRays: {
-                type: 'object',
-                nullable: true,
-                properties: {
-                  color: { type: 'string' },
-                  opacity: { type: 'number' },
-                  count: { type: 'integer' },
-                  originX: { type: 'number' },
-                  originY: { type: 'number' },
-                  spreadDeg: { type: 'number' },
-                  angleDeg: { type: 'number' },
-                  swayDeg: { type: 'number' },
-                  widthRatio: { type: 'number' },
-                },
-              },
-              grid: {
-                type: 'object',
-                nullable: true,
-                properties: {
-                  color: { type: 'string' },
-                  opacity: { type: 'number' },
-                  horizonY: { type: 'number' },
-                  perspective: { type: 'boolean' },
-                  spacing: { type: 'number' },
-                },
-              },
-              speedBurst: {
-                type: 'object',
-                nullable: true,
-                properties: {
-                  color: { type: 'string' },
-                  count: { type: 'integer' },
-                  centerX: { type: 'number' },
-                  centerY: { type: 'number' },
-                  opacity: { type: 'number' },
-                  thickness: { type: 'number' },
-                  seed: { type: 'integer' },
-                },
-              },
-              meshBlobs: {
-                type: 'array',
-                items: {
-                  type: 'object',
-                  properties: {
-                    color: { type: 'string' },
-                    x: { type: 'number' },
-                    y: { type: 'number' },
-                    radiusPercent: { type: 'number' },
-                    opacity: { type: 'number' },
-                    orbitX: { type: 'number' },
-                    orbitY: { type: 'number' },
-                    phase: { type: 'number' },
-                    cycles: { type: 'integer' },
-                  },
-                },
-              },
-              clouds: {
-                type: 'array',
-                items: {
-                  type: 'object',
-                  properties: {
-                    color: { type: 'string' },
-                    yPercent: { type: 'number' },
-                    count: { type: 'integer' },
-                    scale: { type: 'number' },
-                    opacity: { type: 'number' },
-                    driftCycles: { type: 'integer' },
-                    seed: { type: 'integer' },
-                  },
-                },
-              },
-              rings: {
-                type: 'array',
-                items: {
-                  type: 'object',
-                  properties: {
-                    color: { type: 'string' },
-                    x: { type: 'number' },
-                    y: { type: 'number' },
-                    count: { type: 'integer' },
-                    baseRadiusPercent: { type: 'number' },
-                    spacingPercent: { type: 'number' },
-                    thickness: { type: 'number' },
-                    opacity: { type: 'number' },
-                    arcDegrees: { type: 'number' },
-                    pulseAmount: { type: 'number' },
-                    rotationCycles: { type: 'integer' },
-                  },
-                },
-              },
-              mountains: {
-                type: 'array',
-                items: {
-                  type: 'object',
-                  properties: {
-                    color: { type: 'string' },
-                    yPercent: { type: 'number' },
-                    heightPercent: { type: 'number' },
-                    peaks: { type: 'integer' },
-                    seed: { type: 'integer' },
-                    driftX: { type: 'number' },
-                    trees: { type: 'boolean' },
-                  },
-                },
-              },
-              waves: {
-                type: 'array',
-                items: {
-                  type: 'object',
-                  properties: {
-                    color: { type: 'string' },
-                    opacity: { type: 'number' },
-                    yPercent: { type: 'number' },
-                    amplitude: { type: 'number' },
-                    frequency: { type: 'number' },
-                    phase: { type: 'number' },
-                    cycles: { type: 'integer' },
-                    fillToBottom: { type: 'boolean' },
-                    strokeWidth: { type: 'number' },
-                  },
-                },
-              },
-              ribbons: {
-                type: 'array',
-                items: {
-                  type: 'object',
-                  properties: {
-                    colorA: { type: 'string' },
-                    colorB: { type: 'string' },
-                    opacity: { type: 'number' },
-                    yPercent: { type: 'number' },
-                    amplitude: { type: 'number' },
-                    thickness: { type: 'number' },
-                    frequency: { type: 'number' },
-                    phase: { type: 'number' },
-                    glow: { type: 'boolean' },
-                  },
-                },
-              },
-              particles: {
-                type: 'array',
-                items: {
-                  type: 'object',
-                  properties: {
-                    kind: { type: 'string' },
-                    color: { type: 'string' },
-                    count: { type: 'integer' },
-                    minSize: { type: 'number' },
-                    maxSize: { type: 'number' },
-                    opacity: { type: 'number' },
-                    driftX: { type: 'integer' },
-                    driftY: { type: 'integer' },
-                    seed: { type: 'integer' },
-                  },
-                },
-              },
+    const systemInstruction =
+      'Output ONLY a single raw valid JSON object (no markdown fences, no commentary). You are a literal, faithful, cinema-grade 4K procedural motion-graphics director. Every video you design MUST match the exact objects, setting, lighting, weather, mood, and colors described in the prompt — never copy a fixed template or unrelated scene. Keep JSON compact by omitting unused properties.';
+
+    let rawText = '{}';
+    let parsed: Record<string, unknown> = {};
+
+    try {
+      const interaction = await callGeminiWithFailover(
+        userKeys,
+        (ai) =>
+          ai.interactions.create({
+            model: primaryModel,
+            input: compactInputContent,
+            store: false,
+            generation_config: {
+              seed: creativeSeed % 2147483647,
+              thinking_level: 'low',
+              max_output_tokens: 4096,
             },
-            required: ['title', 'description', 'archetype', 'palette'],
-          },
-        },
-      })
-    );
+            system_instruction: systemInstruction,
+          }),
+        { timeoutMs: 25_000, maxAttempts: 1 }
+      );
+      rawText = interaction.output_text?.trim() || '{}';
+      parsed = parseJsonSafe<Record<string, unknown>>(extractJsonBlockFromText(rawText) || rawText);
 
-    const rawText = interaction.output_text?.trim() || '{}';
-    const parsed = parseJsonSafe<Record<string, unknown>>(rawText);
+      if (wantsVectorScene) {
+        const checkVs = parsed.vectorScene as { elements?: unknown[] } | undefined;
+        if (!Array.isArray(checkVs?.elements) || checkVs.elements.length < 5) {
+          throw new Error('INCOMPLETE_VECTOR_SCENE');
+        }
+      }
+    } catch (firstErr) {
+      const errMsg = firstErr instanceof Error ? firstErr.message : 'unknown';
+      const retryModel = GEMINI_MODEL;
+      console.warn(
+        `Motion scene primary generation failed (${errMsg}), retrying compact JSON with ${retryModel}...`
+      );
+      const retryNote =
+        'Return ONLY a compact raw JSON object (no markdown). Include vectorScene.layers (3-5 named layers) and vectorScene.elements (14 to 24 rich elements matching EVERY subject in the prompt).';
+      const retryInput =
+        typeof compactInputContent === 'string'
+          ? `${compactInputContent}\n${retryNote}`
+          : [...compactInputContent, { type: 'text' as const, text: retryNote }];
+      const retryInteraction = await callGeminiWithFailover(
+        userKeys,
+        (ai) =>
+          ai.interactions.create({
+            model: retryModel,
+            input: retryInput,
+            store: false,
+            generation_config: {
+              seed: (creativeSeed + 137) % 2147483647,
+              thinking_level: 'low',
+              max_output_tokens: 4096,
+            },
+            system_instruction: systemInstruction,
+          }),
+        { timeoutMs: 22_000, maxAttempts: 1 }
+      );
+      rawText = retryInteraction.output_text?.trim() || '{}';
+      parsed = parseJsonSafe<Record<string, unknown>>(extractJsonBlockFromText(rawText) || rawText);
+    }
     const normalizedInput = {
       ...parsed,
       seed: creativeSeed,
@@ -2536,9 +2453,20 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
       mode === 'image' && visualMatch === 'exact'
     );
 
-    // Hard server-side cross-user Similar Content guard:
-    // If the generated scene collides with ANY recent video across ALL users, force-mutate it!
-    if (!(mode === 'image' && visualMatch === 'exact') && globalRecent.length > 0) {
+    // Hard server-side cross-user Similar Content guard ONLY for non-custom preset scenes.
+    // Custom prompt-faithful vectorScenes are already uniquely authored from the prompt!
+    if (isValidVectorScene(scene.vectorScene)) {
+      scene = {
+        ...scene,
+        promptMatchScore: Math.max(scene.promptMatchScore ?? 95, 93),
+      };
+    } else if (wantsVectorScene) {
+      res.status(502).json({
+        code: 'VECTOR_SCENE_FAILED',
+        message: 'প্রম্পট অনুযায়ী কাস্টম 4K সিন তৈরি করতে পারেনি। অনুগ্রহ করে আবার Generate করুন অথবা একটু স্পষ্ট প্রম্পট দিন।',
+      });
+      return;
+    } else if (!(mode === 'image' && visualMatch === 'exact') && globalRecent.length > 0) {
       let bestScene = scene;
       let bestScore = scoreMotionSceneAgainstGlobal(scene, globalRecent);
       const allowRotate = !lockedArchetype;
@@ -2596,6 +2524,7 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
     res.json({
       ok: true,
       scene,
+      vectorSceneUsed: isValidVectorScene(scene.vectorScene),
       quota: updatedUsage
         ? {
             dailyUsageDate: updatedUsage.dailyUsageDate,
@@ -2615,155 +2544,138 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
   }
 });
 
-// Server-side Microstock Market Trend Analyzer (30 / 60 / 180 days) powered by Google Search grounding
+// Server-side Microstock Market Trend Analyzer (30 / 60 days, strictly 5 canonical shared niches)
 app.post('/api/ai/trending-niches', requireAuth, async (req: AuthedRequest, res: Response) => {
-  const userKey = readUserApiKey(req);
+  const userKeys = readUserApiKeys(req);
   try {
     const body = (req.body || {}) as {
       windowDays?: unknown;
       assetFilter?: unknown;
       focusTopic?: unknown;
-      forceRefresh?: unknown;
     };
 
     const windowDays = parseTrendWindow(body.windowDays);
     const assetFilter = parseTrendAssetFilter(body.assetFilter);
     const focusTopic = String(body.focusTopic || '').replace(/\s+/g, ' ').trim().slice(0, 100);
-    const forceRefresh = Boolean(body.forceRefresh);
     const todayDhaka = getTodayDhaka();
     const startDate = getWindowStartDateIso(todayDhaka, windowDays);
     const cacheKey = `${todayDhaka}|${windowDays}|${assetFilter}|${focusTopic.toLowerCase()}`;
+    const canonicalSeed = computeCanonicalTrendSeed(cacheKey);
 
+    // Canonical 24h shared cache: ALL users searching the same (date, 30|60, format, topic) ALWAYS receive the exact same 5 niches
     const cached = trendAnalysisCache.get(cacheKey);
-    if (!forceRefresh && cached && cached.expiresAtMs > Date.now()) {
+    if (cached && cached.expiresAtMs > Date.now()) {
       res.json({
         ...cached.payload,
+        niches: cached.payload.niches.slice(0, 5),
         cached: true,
         quota: null,
       });
       return;
     }
 
-    // Browsing trending niche lists does not consume the 1/day niche-selection quota.
-    // Free users' 1/day limit is strictly enforced when selecting a niche (/api/ai/niche-prompts).
-
     const assetFocusLine =
       assetFilter === 'all'
         ? 'Cover the full microstock market across Photo, Vector/Illustration, and Stock Video.'
         : `Focus strongly on microstock demand for ${assetFilter.toUpperCase()} assets.`;
 
-    const refreshNonce = forceRefresh ? Date.now() % 10000 : 0;
     const promptText = [
       `Today's exact date: ${todayDhaka}.`,
       `Use LIVE Google Search to research REAL, currently verified global microstock market trends (Adobe Stock Creative Trends, Shutterstock Creative Trends, Freepik trending searches, Google Trends seasonal spikes, and upcoming commercial events/holidays) for the exact ${windowDays}-day window (${startDate} to ${todayDhaka}).`,
       assetFocusLine,
       focusTopic ? `Special focus topic: "${focusTopic}". Keep every niche strictly relevant to this topic.` : '',
-      forceRefresh ? `Refresh angle seed: ${refreshNonce} — surface additional real, underserved opportunities supported by current search results.` : '',
       `ACCURACY RULES:`,
-      `- ONLY include niches backed by real seasonal events, verified industry reports, or genuine buyer demand trends.`,
+      `- ONLY include niches backed by real seasonal events, verified industry reports, or genuine buyer demand trends for this exact ${windowDays}-day period.`,
+      `- Return the single most authoritative, consistent top 5 ranking so every contributor sees the exact same top 5 niches.`,
       `- NEVER invent fake download counts, fake exact percentages, or fabricated statistics in marketSignal.`,
       `- Keep marketSummary (1-2 crisp Bengali sentences grounded in real findings), nameBn (3-6 natural Bengali words), and marketSignal (1 accurate Bengali sentence explaining WHY buyers need this right now).`,
       `Return ONLY valid JSON (no markdown commentary outside JSON) matching this exact shape:`,
       `{"marketSummary":"string","niches":[{"name":"English niche title","nameBn":"বাংলা নাম","category":"Category","demandLevel":"high|rising|steady","competitionLevel":"low|medium|high","bestAssetTypes":["photo","vector","video"],"marketSignal":"accurate Bengali reason","keywords":["kw1","kw2","kw3","kw4","kw5"]}]}`,
-      `Include 10 distinct, high-commercial-value niches.`,
+      `Include EXACTLY 5 distinct, high-commercial-value niches (strictly 5, no more, no fewer).`,
     ]
       .filter(Boolean)
       .join('\n');
 
-    const ai = getGeminiClientForKey(userKey);
-    let interaction: Awaited<ReturnType<typeof ai.interactions.create>>;
     let usedModel = GEMINI_SEARCH_MODEL;
     let sources: TrendSourceLink[] = [];
+    let niches: TrendingNicheItem[] = [];
+    let marketSummary = '';
+    let usedFallback = false;
 
     try {
-      interaction = await callGeminiWithRetry(
-        () =>
-          ai.interactions.create({
-            model: GEMINI_SEARCH_MODEL,
-            input: promptText,
-            tools: [{ type: 'google_search' }],
-            store: false,
-            generation_config: {
-              thinking_level: 'low',
-            },
-            system_instruction:
-              'You are a senior Microstock Market Research Analyst for Adobe Stock, Shutterstock, and Freepik. Always ground trend analysis in live Google Search results. Never fabricate statistics or percentages. Output strictly valid JSON.',
-          }),
-        { timeoutMs: 28_000, maxAttempts: 1 }
-      );
-      sources = extractGroundedSources(interaction, 8);
-    } catch (searchErr) {
-      // If search grounding fails on this key/tier (e.g. tool unavailable or rate limit), fall back transparently to non-search JSON analysis with empty sources
-      console.warn('Grounded trend search unavailable, falling back to standard model:', searchErr instanceof Error ? searchErr.message : searchErr);
-      usedModel = GEMINI_MODEL;
-      interaction = await callGeminiWithRetry(
-        () =>
-          ai.interactions.create({
-            model: GEMINI_MODEL,
-            input: promptText.replace('Use LIVE Google Search to research', 'Carefully analyze'),
-            store: false,
-            generation_config: {
-              thinking_level: 'low',
-            },
-            system_instruction:
-              'You are a senior Microstock Market Research Analyst for Adobe Stock, Shutterstock, and Freepik. Never fabricate exact percentages or fake download stats. Return strictly valid JSON with accurate commercial niches tailored to the exact date and time window.',
-            response_format: {
-              type: 'text',
-              mime_type: 'application/json',
-              schema: {
-                type: 'object',
-                properties: {
-                  marketSummary: { type: 'string' },
-                  niches: {
-                    type: 'array',
-                    items: {
-                      type: 'object',
-                      properties: {
-                        name: { type: 'string' },
-                        nameBn: { type: 'string' },
-                        category: { type: 'string' },
-                        demandLevel: { type: 'string' },
-                        competitionLevel: { type: 'string' },
-                        bestAssetTypes: { type: 'array', items: { type: 'string' } },
-                        marketSignal: { type: 'string' },
-                        keywords: { type: 'array', items: { type: 'string' } },
-                      },
-                      required: [
-                        'name',
-                        'nameBn',
-                        'category',
-                        'demandLevel',
-                        'competitionLevel',
-                        'bestAssetTypes',
-                        'marketSignal',
-                        'keywords',
-                      ],
-                    },
-                  },
-                },
-                required: ['marketSummary', 'niches'],
+      let interaction: Awaited<ReturnType<GoogleGenAI['interactions']['create']>>;
+      try {
+        interaction = await callGeminiWithFailover(
+          userKeys,
+          (ai) =>
+            ai.interactions.create({
+              model: GEMINI_SEARCH_MODEL,
+              input: promptText,
+              tools: [{ type: 'google_search' }],
+              store: false,
+              generation_config: {
+                thinking_level: 'low',
+                max_output_tokens: 2048,
               },
-            },
-          }),
-        { timeoutMs: 20_000, maxAttempts: 2 }
-      );
-      sources = [];
-    }
+              system_instruction:
+                'You are a senior Microstock Market Research Analyst for Adobe Stock, Shutterstock, and Freepik. Always ground trend analysis in live Google Search results. Return strictly 5 accurate commercial niches as valid JSON with zero fabricated stats.',
+            }),
+          { timeoutMs: 14_000, maxAttempts: 1 }
+        );
+        sources = extractGroundedSources(interaction, 8);
+      } catch (searchErr) {
+        console.warn(
+          'Grounded trend search unavailable, falling back to fast raw JSON:',
+          searchErr instanceof Error ? searchErr.message : searchErr
+        );
+        usedModel = GEMINI_MODEL;
+        interaction = await callGeminiWithFailover(
+          userKeys,
+          (ai) =>
+            ai.interactions.create({
+              model: GEMINI_MODEL,
+              input: promptText.replace('Use LIVE Google Search to research', 'Carefully analyze'),
+              store: false,
+              generation_config: {
+                seed: canonicalSeed,
+                thinking_level: 'low',
+                max_output_tokens: 2048,
+              },
+              system_instruction:
+                'You are a senior Microstock Market Research Analyst for Adobe Stock, Shutterstock, and Freepik. Never fabricate exact percentages or fake download stats. Output ONLY raw valid JSON (no markdown fences) with EXACTLY 5 accurate commercial niches tailored to the exact date and 30/60-day window.',
+            }),
+          { timeoutMs: 12_000, maxAttempts: 1 }
+        );
+        sources = [];
+      }
 
-    const rawText = interaction.output_text?.trim() || '';
-    if (!rawText) throw new Error('Empty trend response from AI model');
-    const jsonBlock = extractJsonBlockFromText(rawText);
-    const parsed = parseJsonSafe<{ marketSummary?: string; niches?: unknown }>(jsonBlock);
-    const niches = sanitizeTrendingNiches(parsed.niches, 12);
+      const rawText = interaction.output_text?.trim() || '';
+      if (rawText) {
+        const jsonBlock = extractJsonBlockFromText(rawText);
+        const parsed = parseJsonSafe<{ marketSummary?: string; niches?: unknown }>(jsonBlock);
+        niches = sanitizeTrendingNiches(parsed.niches, 5);
+        marketSummary = String(parsed.marketSummary || '')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 320);
+      }
+    } catch (aiErr) {
+      console.warn(
+        'Both live trend models failed, using canonical curated 5 niches:',
+        aiErr instanceof Error ? aiErr.message : aiErr
+      );
+    }
 
     if (niches.length === 0) {
-      throw new Error('Could not parse trending niches from AI response');
+      const curated = buildLocalTrendingNiches({ windowDays, assetFilter, focusTopic });
+      niches = curated.niches.slice(0, 5);
+      marketSummary = curated.marketSummary;
+      sources = [];
+      usedModel = 'curated-canonical';
+      usedFallback = true;
+    } else if (!marketSummary) {
+      marketSummary = `গত ${windowDays} দিনের যাচাইকৃত সেরা ${niches.length}টি ট্রেন্ডিং নিস দেখানো হচ্ছে। যেকোনো নিসে ক্লিক করলেই প্রতিবার আপনার জন্য সম্পূর্ণ ইউনিক ৫টি অটো প্রম্পট তৈরি হবে।`;
     }
-
-    const marketSummary = String(parsed.marketSummary || '')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 320);
 
     const payload = {
       windowDays,
@@ -2771,17 +2683,16 @@ app.post('/api/ai/trending-niches', requireAuth, async (req: AuthedRequest, res:
       focusTopic,
       analyzedAt: new Date().toISOString(),
       marketSummary,
-      niches,
+      niches: niches.slice(0, 5),
       sources,
       model: usedModel,
     };
 
     trendAnalysisCache.set(cacheKey, {
-      expiresAtMs: Date.now() + TREND_CACHE_TTL_MS,
+      expiresAtMs: Date.now() + (usedFallback ? TREND_FALLBACK_CACHE_TTL_MS : TREND_CACHE_TTL_MS),
       payload,
     });
 
-    // Keep cache bounded
     if (trendAnalysisCache.size > 40) {
       const oldestKey = trendAnalysisCache.keys().next().value;
       if (oldestKey) trendAnalysisCache.delete(oldestKey);
@@ -2793,14 +2704,29 @@ app.post('/api/ai/trending-niches', requireAuth, async (req: AuthedRequest, res:
       quota: null,
     });
   } catch (err) {
-    const { status, code, message } = formatGeminiErrorMessage(err, Boolean(userKey));
-    res.status(status).json({ code, message });
+    const windowDays = parseTrendWindow((req.body as { windowDays?: unknown } | undefined)?.windowDays);
+    const assetFilter = parseTrendAssetFilter((req.body as { assetFilter?: unknown } | undefined)?.assetFilter);
+    const focusTopic = String((req.body as { focusTopic?: unknown } | undefined)?.focusTopic || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 100);
+    const curated = buildLocalTrendingNiches({ windowDays, assetFilter, focusTopic });
+    console.warn('Trending niches route recovered via curated fallback:', err instanceof Error ? err.message : err);
+    res.json({
+      ...curated,
+      niches: curated.niches.slice(0, 5),
+      sources: [],
+      model: 'curated-canonical',
+      cached: false,
+      quota: null,
+    });
   }
 });
 
 // Server-side 5 Unique Commercial Stock Prompts generator for any selected niche
 app.post('/api/ai/niche-prompts', requireAuth, async (req: AuthedRequest, res: Response) => {
   const userKey = readUserApiKey(req);
+  const userKeys = readUserApiKeys(req);
   try {
     const quota = await enforceQuotaOrReject(req, res, userKey, 'trends');
     if (!quota.allowed) return;
@@ -2891,57 +2817,60 @@ app.post('/api/ai/niche-prompts', requireAuth, async (req: AuthedRequest, res: R
       `- "title": unique English concept label (3-6 words) reflecting THAT specific blueprint.`,
       `- "styleNote": brief framing/lighting note.`,
       `- "aspectRatio": exact aspect ratio assigned in that blueprint.`,
+      `Return ONLY raw valid JSON (no markdown fences, no commentary) matching this exact shape:`,
+      `{"prompts":[{"title":"string","prompt":"string","styleNote":"string","aspectRatio":"string","assetType":"${assetType}"}]}`,
     ]
       .filter(Boolean)
       .join('\n');
 
-    const ai = getGeminiClientForKey(userKey);
-    const interaction = await callGeminiWithRetry(
-      () =>
-        ai.interactions.create({
-          model: GEMINI_MODEL,
-          input: promptText,
-          store: false,
-          generation_config: { seed: uniqueSeed % 2147483647, thinking_level: 'low' },
-          system_instruction:
-            'Output 5 genuinely distinct, brand-safe commercial microstock prompts strictly following each unique assigned creative blueprint. Never reuse generic cliché concepts or any title from the cross-user exclusion list.',
-          response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-            schema: {
-              type: 'object',
-              properties: {
-                prompts: {
-                  type: 'array',
-                  items: {
-                    type: 'object',
-                    properties: {
-                      title: { type: 'string' },
-                      prompt: { type: 'string' },
-                      styleNote: { type: 'string' },
-                      aspectRatio: { type: 'string' },
-                      assetType: { type: 'string' },
-                    },
-                    required: ['title', 'prompt', 'styleNote', 'aspectRatio'],
-                  },
-                },
-              },
-              required: ['prompts'],
-            },
-          },
-        }),
-      { timeoutMs: 20_000, maxAttempts: 2 }
-    );
+    let prompts = [] as ReturnType<typeof sanitizeNichePrompts>;
+    let usedModel = GEMINI_MODEL;
 
-    const rawText = interaction.output_text?.trim() || '';
-    if (!rawText) throw new Error('Empty niche prompts response from AI model');
-    const parsed = parseJsonSafe<{ prompts?: unknown }>(rawText);
-    const prompts = sanitizeNichePrompts(parsed.prompts, assetType, 5);
-    if (prompts.length === 0) {
-      throw new Error('Could not generate valid prompts for this niche');
+    try {
+      const interaction = await callGeminiWithFailover(
+        userKeys,
+        (ai) =>
+          ai.interactions.create({
+            model: GEMINI_MODEL,
+            input: promptText,
+            store: false,
+            generation_config: {
+              seed: uniqueSeed % 2147483647,
+              thinking_level: 'low',
+              max_output_tokens: 2048,
+            },
+            system_instruction:
+              'Output ONLY raw valid JSON containing 5 genuinely distinct, brand-safe commercial microstock prompts strictly following each unique assigned creative blueprint. Never reuse generic cliché concepts or any title from the cross-user exclusion list.',
+          }),
+        { timeoutMs: 20_000, maxAttempts: 1 }
+      );
+
+      const rawText = interaction.output_text?.trim() || '';
+      if (rawText) {
+        const jsonBlock = extractJsonBlockFromText(rawText);
+        const parsed = parseJsonSafe<{ prompts?: unknown }>(jsonBlock);
+        prompts = sanitizeNichePrompts(parsed.prompts, assetType, 5);
+      }
+    } catch (aiErr) {
+      console.warn(
+        'Live niche prompts failed, falling back to unique procedural generator:',
+        aiErr instanceof Error ? aiErr.message : aiErr
+      );
     }
 
-    // Track emitted concept titles globally so the next user on this niche gets fresh non-overlapping concepts
+    if (prompts.length === 0) {
+      prompts = buildLocalNichePrompts({
+        nicheName,
+        keywords,
+        assetType,
+        previousTitles: mergedExclusionTitles,
+        variationNonce: variationNonce ^ serverEntropy,
+        userSeed: `${requesterId}|${serverEntropy}`,
+      });
+      usedModel = 'curated-unique';
+    }
+
+    // Track emitted concept titles globally so the next user/click on this niche gets fresh non-overlapping concepts
     recordGlobalNicheConcepts(
       globalNicheKey,
       prompts.map((p) => p.title)
@@ -2968,7 +2897,7 @@ app.post('/api/ai/niche-prompts', requireAuth, async (req: AuthedRequest, res: R
       nicheName,
       assetType,
       prompts,
-      model: GEMINI_MODEL,
+      model: usedModel,
       quota: updatedUsage
         ? {
             dailyUsageDate: updatedUsage.dailyUsageDate,

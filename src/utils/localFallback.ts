@@ -956,7 +956,7 @@ const CURATED_TREND_CATALOG: Array<
     bestAssetTypes: ['photo', 'vector'],
     marketSignal: 'Strong global demand from e-commerce, skincare, and organic food brands seeking eco-friendly mockups.',
     keywords: ['eco packaging', 'kraft paper', 'zero waste', 'biodegradable', 'minimal mockup', 'sustainable brand'],
-    windows: [30, 60, 180],
+    windows: [30, 60],
   },
   {
     id: 'local-ai-human-collab',
@@ -968,7 +968,7 @@ const CURATED_TREND_CATALOG: Array<
     bestAssetTypes: ['photo', 'video'],
     marketSignal: 'Consistent corporate buyer demand for warm, authentic human + digital workflow imagery rather than sci-fi robots.',
     keywords: ['ai workspace', 'digital workflow', 'smart office', 'laptop analytics', 'modern team', 'productivity'],
-    windows: [30, 60, 180],
+    windows: [30, 60],
   },
   {
     id: 'local-botanical-wall-art',
@@ -980,7 +980,7 @@ const CURATED_TREND_CATALOG: Array<
     bestAssetTypes: ['photo', 'vector'],
     marketSignal: 'Interior designers and print-on-demand sellers consistently download neutral sage, beige, and olive leaf compositions.',
     keywords: ['botanical art', 'sage leaves', 'minimal canvas', 'beige interior', 'organic lines', 'wall decor'],
-    windows: [30, 60, 180],
+    windows: [30, 60],
   },
   {
     id: 'local-liquid-gold-loops',
@@ -992,7 +992,7 @@ const CURATED_TREND_CATALOG: Array<
     bestAssetTypes: ['video'],
     marketSignal: 'High repeat purchases from YouTube editors, award shows, corporate openers, and wedding title makers.',
     keywords: ['gold silk', 'luxury wave', 'abstract loop', 'bokeh light', 'elegant backdrop', 'seamless motion'],
-    windows: [30, 60, 180],
+    windows: [30, 60],
   },
   {
     id: 'local-ramadan-eid-geometric',
@@ -1004,7 +1004,7 @@ const CURATED_TREND_CATALOG: Array<
     bestAssetTypes: ['vector', 'video'],
     marketSignal: 'Clean emerald, cream, and gold geometric frames with left/right copy space outperform crowded templates.',
     keywords: ['islamic pattern', 'emerald gold', 'crescent lantern', 'arabesque frame', 'festive banner', 'greeting card'],
-    windows: [60, 180],
+    windows: [60],
   },
   {
     id: 'local-mental-wellness-calm',
@@ -1016,7 +1016,7 @@ const CURATED_TREND_CATALOG: Array<
     bestAssetTypes: ['photo', 'video'],
     marketSignal: 'Health apps and lifestyle blogs constantly need warm sunlit tea, journaling, and mindfulness copy-space scenes.',
     keywords: ['morning ritual', 'mindfulness', 'herbal tea', 'warm sunlight', 'journal desk', 'calm lifestyle'],
-    windows: [30, 60, 180],
+    windows: [30, 60],
   },
   {
     id: 'local-clean-energy-solar',
@@ -1028,7 +1028,7 @@ const CURATED_TREND_CATALOG: Array<
     bestAssetTypes: ['photo', 'vector', 'video'],
     marketSignal: 'ESG reports, annual decks, and climate startups generate reliable year-round sales for solar and wind visuals.',
     keywords: ['solar panel', 'green energy', 'wind turbine', 'clean power', 'eco grid', 'climate report'],
-    windows: [60, 180],
+    windows: [60],
   },
   {
     id: 'local-small-business-fintech',
@@ -1040,7 +1040,7 @@ const CURATED_TREND_CATALOG: Array<
     bestAssetTypes: ['photo', 'vector'],
     marketSignal: 'Strong demand for contactless payment, café checkout, and clean infographic card designs.',
     keywords: ['mobile payment', 'contactless', 'small business', 'fintech app', 'digital wallet', 'checkout'],
-    windows: [30, 60, 180],
+    windows: [30, 60],
   },
   {
     id: 'local-data-mesh-motion',
@@ -1052,7 +1052,7 @@ const CURATED_TREND_CATALOG: Array<
     bestAssetTypes: ['video', 'vector'],
     marketSignal: 'SaaS landing pages and pitch decks favor dark navy, teal, and indigo minimal looping backgrounds.',
     keywords: ['tech grid', 'data network', 'glowing nodes', 'dark backdrop', 'cyber loop', 'blue particles'],
-    windows: [30, 60, 180],
+    windows: [30, 60],
   },
   {
     id: 'local-artisan-food-overhead',
@@ -1064,7 +1064,7 @@ const CURATED_TREND_CATALOG: Array<
     bestAssetTypes: ['photo'],
     marketSignal: 'Restaurants and nutrition blogs prefer bright natural overhead ingredient scenes with clear text space.',
     keywords: ['artisan food', 'flat lay', 'fresh ingredients', 'overhead table', 'healthy meal', 'natural light'],
-    windows: [60, 180],
+    windows: [60],
   },
 ];
 
@@ -1106,9 +1106,9 @@ export function buildLocalTrendingNiches(params: {
             params.assetFilter === 'all' ? ['photo', 'vector', 'video'] : [params.assetFilter],
           marketSignal: `Curated evergreen stock angles focused on "${topicTitle}" with clean copy space and commercial lighting.`,
           keywords: [topicTitle.toLowerCase(), 'commercial', 'copy space', 'minimal', 'modern', 'concept'],
-          windows: [30, 60, 180],
+          windows: [30, 60],
         },
-        ...filtered.slice(0, 5),
+        ...filtered.slice(0, 4),
       ];
     }
   }
@@ -1119,8 +1119,8 @@ export function buildLocalTrendingNiches(params: {
     focusTopic: params.focusTopic || '',
     analyzedAt: new Date().toISOString(),
     marketSummary:
-      'কিউরেটেড লোকাল নিস লাইব্রেরি চালু আছে (API Key ছাড়াই ব্যবহারযোগ্য)। প্রতিটি নিসের জন্য নিচের বাটনে ক্লিক করে সরাসরি ৫টি ইউনিক প্রম্পট তৈরি করুন।',
-    niches: filtered.map(({ windows: _w, ...rest }) => rest),
+      `গত ${params.windowDays} দিনের যাচাইকৃত সেরা ৫টি ট্রেন্ডিং নিস দেখানো হচ্ছে। যেকোনো নিসে ক্লিক করলেই প্রতিবার আপনার জন্য সম্পূর্ণ ইউনিক ৫টি অটো প্রম্পট তৈরি হবে।`,
+    niches: filtered.slice(0, 5).map(({ windows: _w, ...rest }) => rest),
     model: 'local-curated',
   };
 }

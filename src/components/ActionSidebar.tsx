@@ -197,11 +197,6 @@ export function ActionSidebar({
         className="hidden lg:block w-[356px] xl:w-[392px] shrink-0 p-2.5 xl:p-3 sticky top-[68px] self-start max-h-[calc(100vh-68px)] overflow-y-auto"
       >
         <div className="surface-card rounded-2xl shrink-0 divide-y divide-line">
-          {/* Luminous Cyan -> Indigo -> Fuchsia Top Hairline */}
-          <div
-            aria-hidden="true"
-            className="h-[2px] w-full rounded-t-2xl bg-gradient-to-r from-cyan-400 via-indigo-500 to-fuchsia-500"
-          />
 
           {/* Zone 1: Full-Name 2x3 Platform Selector + Spec Readout */}
           <section className="px-3.5 py-2.5 space-y-2">
@@ -229,10 +224,10 @@ export function ActionSidebar({
                     aria-selected={isActive}
                     title={getDisplayName(id)}
                     onClick={() => onPlatformChange(id)}
-                    className={`h-8 flex items-center gap-2 px-2 rounded-xl border text-left transition-all duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-accent-sky ${
+                    className={`h-8 flex items-center gap-2 px-2 rounded-lg border text-left transition-colors duration-150 cursor-pointer ${
                       isActive
-                        ? 'border-cyan-400/70 bg-gradient-to-r from-indigo-500/24 via-violet-500/18 to-cyan-500/14 text-ink shadow-[0_0_16px_rgba(56,189,248,0.2)]'
-                        : 'border-line bg-surface-subtle/55 text-ink-secondary hover:text-ink hover:bg-surface-hover hover:border-line-strong'
+                        ? 'border-[#1c1c1e] dark:border-zinc-300 bg-surface-subtle text-ink'
+                        : 'border-line bg-surface text-ink-secondary hover:text-ink hover:bg-surface-hover hover:border-line-strong'
                     }`}
                   >
                     <PlatformBadge id={id} />
@@ -272,14 +267,14 @@ export function ActionSidebar({
                   onClick={() => onFilterChange(stat.id)}
                   className={`relative py-1.5 px-1 text-center transition-colors duration-150 cursor-pointer ${
                     active
-                      ? 'bg-indigo-500/16 dark:bg-indigo-500/22'
-                      : 'hover:bg-surface-hover/70'
+                      ? 'bg-surface-subtle'
+                      : 'hover:bg-surface-hover/60'
                   }`}
                 >
                   {active && (
                     <span
                       aria-hidden="true"
-                      className={`absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r ${stat.topBar}`}
+                      className="absolute inset-x-0 top-0 h-[2px] bg-[#1c1c1e] dark:bg-[#f4f4f5]"
                     />
                   )}
                   <span
@@ -304,32 +299,32 @@ export function ActionSidebar({
               aria-checked={allMarkedAi}
               disabled={totalCount === 0}
               onClick={() => onToggleAllAi(!allMarkedAi)}
-              className={`w-full flex items-center justify-between gap-2.5 rounded-xl border px-2.5 py-1.5 text-left transition-all duration-150 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+              className={`w-full flex items-center justify-between gap-2.5 rounded-lg border px-2.5 py-1.5 text-left transition-colors duration-150 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                 allMarkedAi
-                  ? 'border-cyan-400/55 bg-indigo-500/16 text-ink'
+                  ? 'border-[#1c1c1e]/40 dark:border-zinc-400/50 bg-surface-subtle text-ink'
                   : someMarkedAi
-                    ? 'border-violet-400/45 bg-violet-500/12 text-ink'
-                    : 'border-line bg-surface-subtle/50 text-ink hover:border-line-strong'
+                    ? 'border-line-strong bg-surface-subtle/70 text-ink'
+                    : 'border-line bg-surface text-ink hover:border-line-strong'
               }`}
             >
               <span className="inline-flex items-center gap-2 min-w-0">
-                <Cpu className="w-3.5 h-3.5 text-violet-600 dark:text-violet-300 shrink-0" aria-hidden="true" />
+                <Cpu className="w-3.5 h-3.5 text-ink-secondary shrink-0" aria-hidden="true" />
                 <span className="text-[11.5px] font-semibold truncate">
                   Generative AI Asset
                 </span>
               </span>
               <span className="inline-flex items-center gap-2 shrink-0">
-                <span className="text-[11px] font-mono tabular-nums text-accent-text">
+                <span className="text-[11px] font-mono tabular-nums text-ink-secondary">
                   {aiCount}/{totalCount}
                 </span>
                 <span
                   aria-hidden="true"
-                  className={`relative inline-flex h-[18px] w-8 rounded-full transition-all ${
+                  className={`relative inline-flex h-[18px] w-8 rounded-full transition-colors ${
                     allMarkedAi
-                      ? 'bg-gradient-to-r from-cyan-400 via-indigo-500 to-fuchsia-500'
+                      ? 'bg-[#1c1c1e] dark:bg-[#f4f4f5]'
                       : someMarkedAi
-                        ? 'bg-indigo-500/55'
-                        : 'bg-slate-400/35 dark:bg-slate-700/80'
+                        ? 'bg-zinc-500'
+                        : 'bg-zinc-300 dark:bg-zinc-700'
                   }`}
                 >
                   <span
@@ -492,7 +487,7 @@ export function ActionSidebar({
                 disabled={exportableCount === 0 || zipBusy}
                 onClick={onExportZipBundle}
                 title="Download CSV + SEO-embedded JPGs as ZIP"
-                className="col-span-2 h-10 inline-flex items-center justify-center gap-1.5 px-2.5 rounded-xl border border-cyan-400/55 bg-sky-500/16 hover:bg-sky-600 hover:text-white hover:border-sky-500 text-[12px] font-bold text-sky-700 dark:text-cyan-200 shadow-[0_0_14px_rgba(56,189,248,0.14)] transition-all whitespace-nowrap cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                className="col-span-2 h-10 inline-flex items-center justify-center gap-1.5 px-2.5 rounded-xl border border-line-strong bg-surface hover:bg-surface-hover text-[12px] font-semibold text-ink transition-colors whitespace-nowrap cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 <Archive className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 <span>{zipBusy ? 'Zipping...' : 'CSV + ZIP'}</span>
@@ -558,7 +553,7 @@ export function ActionSidebar({
       </aside>
 
       {/* Mobile Compact Bottom Action Bar */}
-      <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-surface/90 backdrop-blur-xl border-t border-line px-2.5 py-2.5 flex items-center justify-between gap-1.5">
+      <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-surface border-t border-line px-2.5 py-2.5 flex items-center justify-between gap-1.5">
         <select
           aria-label="Platform preset"
           value={platform}
@@ -609,7 +604,7 @@ export function ActionSidebar({
             onClick={onExportZipBundle}
             aria-label="Download CSV + ZIP"
             title="CSV + ZIP"
-            className="h-10 inline-flex items-center gap-1 px-2.5 rounded-xl border border-cyan-400/50 bg-sky-500/15 text-[11px] font-semibold text-sky-700 dark:text-cyan-200 disabled:opacity-40 whitespace-nowrap cursor-pointer"
+            className="h-10 inline-flex items-center gap-1 px-2.5 rounded-xl border border-line-strong bg-surface text-[11px] font-semibold text-ink disabled:opacity-40 whitespace-nowrap cursor-pointer"
           >
             <Archive className="w-3.5 h-3.5" aria-hidden="true" />
             {zipBusy ? '...' : 'ZIP'}

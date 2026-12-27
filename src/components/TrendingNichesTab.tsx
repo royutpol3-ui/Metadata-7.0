@@ -15,6 +15,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   fetchTrendingStockNiches,
   generateNichePrompts,
+  getUserGeminiApiKeys,
   QuotaExceededError,
   type QuotaUpdate,
   type TrendingNichesResponse,
@@ -39,7 +40,6 @@ interface TrendingNichesTabProps {
 const WINDOW_OPTIONS: Array<{ value: TrendWindowDays; label: string; sub: string }> = [
   { value: 30, label: '৩০ দিন', sub: 'Last 30d' },
   { value: 60, label: '৬০ দিন', sub: 'Last 60d' },
-  { value: 180, label: '১৮০ দিন', sub: 'Last 180d' },
 ];
 
 const ASSET_FILTER_OPTIONS: Array<{ value: TrendAssetFilter; label: string }> = [
@@ -93,9 +93,9 @@ const COMP_BADGE: Record<
   },
 };
 
-const TREND_CLIENT_CACHE_KEY = 'roy-metadata-pro:trending-niches-cache:v2';
-const PROMPT_CLIENT_CACHE_KEY = 'roy-metadata-pro:niche-prompts-cache:v2';
-const CLIENT_CACHE_TTL_MS = 2 * 60 * 60 * 1000;
+const TREND_CLIENT_CACHE_KEY = 'roy-metadata-pro:trending-niches-cache:v3';
+const PROMPT_CLIENT_CACHE_KEY = 'roy-metadata-pro:niche-prompts-cache:v3';
+const CLIENT_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
 interface CachedTrendEntry {
   savedAt: number;
@@ -168,7 +168,10 @@ export function TrendingNichesTab({
   const [analysis, setAnalysis] = useState<TrendingNichesResponse | null>(() => {
     const all = readJsonCache<CachedTrendEntry>(TREND_CLIENT_CACHE_KEY);
     const hit = all[makeTrendCacheKey(30, 'all', '')];
-    return hit && Date.now() - hit.savedAt < CLIENT_CACHE_TTL_MS ? hit.data : null;
+    if (!hit || Date.now() - hit.savedAt >= CLIENT_CACHE_TTL_MS || !hit.data?.niches?.length) {
+      return null;
+    }
+    return { ...hit.data, niches: hit.data.niches.slice(0, 5) };
   });
   const [loadingTrends, setLoadingTrends] = useState(false);
   const [trendError, setTrendError] = useState('');
@@ -207,6 +210,9 @@ export function TrendingNichesTab({
     };
   }, [userScope]);
 
+  const hasOwnGeminiKey =
+    userApiKey.trim().length >= 20 || getUserGeminiApiKeys().activeKeys.length > 0;
+
   const loadPromptsForNiche = useCallback(
     async (
       niche: TrendingNicheItem,
@@ -215,7 +221,8 @@ export function TrendingNichesTab({
     ) => {
       const cacheKey = `${userScope}|${niche.id}|${medium}`;
       const historyKey = `${userScope}|${niche.name.toLowerCase()}|${medium}`;
-      if (!options?.forceNew) {
+      const shouldForceNew = options?.forceNew !== false;
+      if (!shouldForceNew) {
         const hit = promptCacheRef.current.get(cacheKey);
         if (hit && hit.length > 0) {
           setPromptError('');
@@ -225,7 +232,7 @@ export function TrendingNichesTab({
         }
       }
 
-      if (userApiKey.trim().length < 20) {
+      if (!hasOwnGeminiKey) {
         onToast('প্রম্পট তৈরি করতে প্রথমে আপনার ফ্রি Google API Key বসান!', 'info');
         onOpenApiKeyModal?.();
         return;
@@ -289,7 +296,7 @@ export function TrendingNichesTab({
         }
       }
     },
-    [analysis?.windowDays, onOpenApiKeyModal, onQuotaExceeded, onQuotaUpdate, onToast, userApiKey, userScope, windowDays]
+    [analysis?.windowDays, hasOwnGeminiKey, onOpenApiKeyModal, onQuotaExceeded, onQuotaUpdate, onToast, userApiKey, userScope, windowDays]
   );
 
   const handleAnalyze = useCallback(
@@ -302,7 +309,7 @@ export function TrendingNichesTab({
         const memHit = trendCacheRef.current.get(cacheKey);
         if (memHit && memHit.niches.length > 0) {
           setTrendError('');
-          setAnalysis({ ...memHit, cached: true });
+          setAnalysis({ ...memHit, niches: memHit.niches.slice(0, 5), cached: true });
           setSelectedNiche(null);
           setPrompts([]);
           setPromptError('');
@@ -310,7 +317,7 @@ export function TrendingNichesTab({
         }
       }
 
-      if (userApiKey.trim().length < 20) {
+      if (!hasOwnGeminiKey) {
         onToast('ট্রেন্ডিং নিস আনতে প্রথমে আপনার ফ্রি Google API Key বসান!', 'info');
         onOpenApiKeyModal?.();
         return;
@@ -333,19 +340,23 @@ export function TrendingNichesTab({
           signal: controller.signal,
         });
         if (controller.signal.aborted) return;
-        trendCacheRef.current.set(cacheKey, res);
+        const normalizedRes: TrendingNichesResponse = {
+          ...res,
+          niches: res.niches.slice(0, 5),
+        };
+        trendCacheRef.current.set(cacheKey, normalizedRes);
         const trendStore = readJsonCache<CachedTrendEntry>(TREND_CLIENT_CACHE_KEY);
-        trendStore[cacheKey] = { savedAt: Date.now(), data: res };
+        trendStore[cacheKey] = { savedAt: Date.now(), data: normalizedRes };
         const tKeys = Object.keys(trendStore);
         if (tKeys.length > 20) delete trendStore[tKeys[0]];
         writeJsonCache(TREND_CLIENT_CACHE_KEY, trendStore);
-        setAnalysis(res);
+        setAnalysis(normalizedRes);
         setSelectedNiche(null);
         setPrompts([]);
         setPromptError('');
         if (res.quota) onQuotaUpdate(res.quota);
         onToast(
-          `${targetWindow} দিনের ${res.niches.length}টি ট্রেন্ডিং নিস পাওয়া গেছে — যেকোনো নিসে ক্লিক করুন।`,
+          `${targetWindow} দিনের সেরা ${normalizedRes.niches.length}টি ট্রেন্ডিং নিস পাওয়া গেছে — যেকোনো নিসে ক্লিক করলেই ইউনিক প্রম্পট তৈরি হবে।`,
           'success'
         );
       } catch (err) {
@@ -364,7 +375,7 @@ export function TrendingNichesTab({
         }
       }
     },
-    [assetFilter, focusTopic, onQuotaExceeded, onQuotaUpdate, onToast, userApiKey, windowDays]
+    [assetFilter, focusTopic, hasOwnGeminiKey, onOpenApiKeyModal, onQuotaExceeded, onQuotaUpdate, onToast, userApiKey, windowDays]
   );
 
   const handleSelectNiche = (niche: TrendingNicheItem) => {
@@ -374,13 +385,19 @@ export function TrendingNichesTab({
         ? assetFilter
         : niche.bestAssetTypes[0] ?? 'photo';
     setPromptMedium(defaultMedium);
-    void loadPromptsForNiche(niche, defaultMedium);
+    void loadPromptsForNiche(niche, defaultMedium, {
+      forceNew: true,
+      previousTitles: prompts.map((p) => p.title),
+    });
   };
 
   const handleSwitchPromptMedium = (medium: NicheAssetType) => {
     setPromptMedium(medium);
     if (selectedNiche) {
-      void loadPromptsForNiche(selectedNiche, medium);
+      void loadPromptsForNiche(selectedNiche, medium, {
+        forceNew: true,
+        previousTitles: prompts.map((p) => p.title),
+      });
     }
   };
 
@@ -453,15 +470,15 @@ export function TrendingNichesTab({
       <section className="surface-card rounded-2xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-start gap-3">
-            <div className="cosmic-icon-glow w-10 h-10 rounded-xl flex items-center justify-center shrink-0">
-              <TrendingUp className="w-5 h-5 text-cyan-600 dark:text-cyan-300" aria-hidden="true" />
+            <div className="cosmic-icon-glow w-10 h-10 rounded-lg flex items-center justify-center shrink-0">
+              <TrendingUp className="w-5 h-5 text-ink-secondary" aria-hidden="true" />
             </div>
             <div>
               <h2 className="text-[16px] font-bold text-ink leading-tight">
                 স্টক মার্কেট ট্রেন্ডিং নিস ও অটো প্রম্পট
               </h2>
               <p className="text-[12.5px] text-ink-muted mt-0.5">
-                গত ৩০ / ৬০ / ১৮০ দিনের Adobe Stock, Shutterstock ও Freepik ট্রেন্ড বিশ্লেষণ করুন — যেকোনো নিসে ক্লিক করলেই ৫টি ইউনিক প্রম্পট রেডি।
+                গত ৩০ ও ৬০ দিনের Adobe Stock, Shutterstock ও Freepik ট্রেন্ড — সবার জন্য একই সেরা ৫টি নিস, আর যেকোনো নিসে ক্লিক করলেই প্রতিবার সম্পূর্ণ ইউনিক ৫টি অটো প্রম্পট!
               </p>
             </div>
           </div>
@@ -470,14 +487,14 @@ export function TrendingNichesTab({
             <button
               type="button"
               onClick={() => onOpenApiKeyModal?.()}
-              className={`inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full border text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
-                userApiKey.trim().length >= 20
-                  ? 'border-emerald-400/50 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20'
-                  : 'border-amber-400/70 bg-amber-400 hover:bg-amber-300 text-slate-950 shadow-[0_2px_12px_rgba(251,191,36,0.3)]'
+              className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                hasOwnGeminiKey
+                  ? 'border-emerald-600/30 bg-emerald-500/8 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15'
+                  : 'border-amber-600/35 bg-amber-500/10 hover:bg-amber-500/18 text-amber-800 dark:text-amber-200'
               }`}
             >
               <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
-              {userApiKey.trim().length >= 20 ? 'API Ready ✓' : 'Set API'}
+              {hasOwnGeminiKey ? 'API Ready ✓' : 'Set API'}
             </button>
             {hasContent && (
               <button
@@ -494,12 +511,12 @@ export function TrendingNichesTab({
 
         {/* Time Window + Asset Filter + Focus Topic */}
         <div className="grid grid-cols-1 lg:grid-cols-[auto_auto_minmax(0,1fr)_auto] gap-3 items-end">
-          {/* 30 / 60 / 180 day toggle */}
+          {/* 30 / 60 day toggle */}
           <div className="space-y-1.5">
             <span className="block text-[11px] font-semibold text-ink-secondary">
               সময়কাল (Days)
             </span>
-            <div className="inline-flex rounded-xl border border-line bg-canvas-deep/55 dark:bg-[#0d1226]/75 p-1 gap-1">
+            <div className="inline-flex rounded-lg border border-line bg-surface-subtle p-1 gap-1">
               {WINDOW_OPTIONS.map((opt) => {
                 const active = windowDays === opt.value;
                 return (
@@ -517,7 +534,7 @@ export function TrendingNichesTab({
                         setPrompts([]);
                       }
                     }}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                       active
                         ? 'cosmic-pill-cyan'
                         : 'text-ink-muted hover:text-ink'
@@ -535,7 +552,7 @@ export function TrendingNichesTab({
             <span className="block text-[11px] font-semibold text-ink-secondary">
               ফরম্যাট ফিল্টার
             </span>
-            <div className="inline-flex rounded-xl border border-line bg-canvas-deep/55 dark:bg-[#0d1226]/75 p-1 gap-1 flex-wrap">
+            <div className="inline-flex rounded-lg border border-line bg-surface-subtle p-1 gap-1 flex-wrap">
               {ASSET_FILTER_OPTIONS.map((opt) => {
                 const active = assetFilter === opt.value;
                 return (
@@ -553,10 +570,10 @@ export function TrendingNichesTab({
                         setPrompts([]);
                       }
                     }}
-                    className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
+                    className={`px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                       active
-                        ? 'cosmic-pill-violet border border-cyan-300/35'
-                        : 'text-ink-muted hover:text-ink border border-transparent'
+                        ? 'cosmic-pill-violet'
+                        : 'text-ink-muted hover:text-ink'
                     }`}
                   >
                     {opt.label}
@@ -626,8 +643,8 @@ export function TrendingNichesTab({
               <button
                 type="button"
                 onClick={() => void handleAnalyze({ forceRefresh: true })}
-                title="নতুন করে লাইভ মার্কেট রিফ্রেশ করুন"
-                aria-label="Refresh trends"
+                title="সর্বশেষ যাচাইকৃত ডাটা রিলোড করুন"
+                aria-label="Reload trends"
                 className="h-10 w-10 rounded-xl border border-line bg-surface-subtle hover:border-cyan-400/50 text-ink-muted hover:text-cyan-600 dark:hover:text-cyan-300 inline-flex items-center justify-center transition-colors shrink-0 cursor-pointer"
               >
                 <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
@@ -656,7 +673,7 @@ export function TrendingNichesTab({
                     : ' · AI Market Analysis'}
               </span>
               <span className="text-[11px] text-ink-muted font-mono tabular-nums">
-                {analysis.niches.length}টি ট্রেন্ডিং নিস
+                সেরা {analysis.niches.slice(0, 5).length}টি ট্রেন্ডিং নিস
               </span>
             </div>
             {analysis.marketSummary && (
@@ -698,14 +715,14 @@ export function TrendingNichesTab({
       {/* Main Two-Column Workspace */}
       {!analysis && !loadingTrends ? (
         <section className="surface-card rounded-2xl p-10 sm:p-14 text-center space-y-4">
-          <div className="cosmic-icon-glow w-14 h-14 rounded-2xl flex items-center justify-center mx-auto">
-            <TrendingUp className="w-6 h-6 text-cyan-600 dark:text-cyan-300" aria-hidden="true" />
+          <div className="cosmic-icon-glow w-12 h-12 rounded-xl flex items-center justify-center mx-auto">
+            <TrendingUp className="w-6 h-6 text-ink-secondary" aria-hidden="true" />
           </div>
           <h3 className="text-[16px] font-bold text-ink">
-            রিসেন্ট ৩০, ৬০ বা ১৮০ দিনের ট্রেন্ডিং নিস বের করুন
+            রিসেন্ট ৩০ বা ৬০ দিনের সেরা ৫টি ট্রেন্ডিং নিস বের করুন
           </h3>
           <p className="text-[13px] text-ink-muted max-w-xl mx-auto leading-relaxed">
-            উপর থেকে সময়কাল (৩০ / ৬০ / ১৮০ দিন) ও ফরম্যাট সিলেক্ট করে <strong className="text-ink">“ট্রেন্ড দেখুন”</strong> বাটনে ক্লিক করুন। পুরো স্টক মার্কেট রিসার্চ করে সেরা নিস লিস্ট চলে আসবে এবং যেকোনো নিসে ক্লিক করলেই সাথে সাথে ৫টি ইউনিক প্রম্পট তৈরি হয়ে যাবে।
+            উপর থেকে সময়কাল (৩০ / ৬০ দিন) ও ফরম্যাট সিলেক্ট করে <strong className="text-ink">“ট্রেন্ড দেখুন”</strong> বাটনে ক্লিক করুন। সবার জন্য একই একুরেট সেরা ৫টি নিস চলে আসবে এবং যেকোনো নিসে ক্লিক করলেই প্রতিবার ভিন্ন ভিন্ন ইউনিক ৫টি অটো প্রম্পট তৈরি হয়ে যাবে।
           </p>
         </section>
       ) : (
@@ -737,7 +754,7 @@ export function TrendingNichesTab({
                 ))}
               </div>
             ) : (
-              analysis?.niches.map((niche, index) => {
+              analysis?.niches.slice(0, 5).map((niche, index) => {
                 const isSelected = selectedNiche?.id === niche.id;
                 const demand = DEMAND_BADGE[niche.demandLevel];
                 const comp = COMP_BADGE[niche.competitionLevel];
@@ -746,10 +763,10 @@ export function TrendingNichesTab({
                     key={niche.id}
                     type="button"
                     onClick={() => handleSelectNiche(niche)}
-                    className={`w-full text-left rounded-2xl border p-4 transition-all cursor-pointer space-y-2.5 ${
+                    className={`w-full text-left rounded-xl border p-4 transition-colors cursor-pointer space-y-2.5 ${
                       isSelected
-                        ? 'bg-gradient-to-br from-cyan-500/10 via-indigo-500/10 to-violet-500/12 border-cyan-400/55 ring-1 ring-cyan-400/35 shadow-[0_0_20px_rgba(56,189,248,0.12)]'
-                        : 'surface-card hover:border-cyan-400/45'
+                        ? 'bg-surface border-[#1c1c1e] dark:border-zinc-300 ring-1 ring-[#1c1c1e]/15 dark:ring-zinc-300/20'
+                        : 'surface-card hover:border-line-strong'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-3">
@@ -775,7 +792,7 @@ export function TrendingNichesTab({
                         </div>
                       </div>
 
-                      <span className="inline-flex items-center gap-1 rounded border border-violet-500/30 bg-violet-500/10 px-2 py-0.5 text-[10.5px] font-semibold text-violet-700 dark:text-violet-300 whitespace-nowrap shrink-0">
+                      <span className="inline-flex items-center gap-1 rounded-md border border-line bg-surface-subtle px-2 py-0.5 text-[10.5px] font-medium text-ink-secondary whitespace-nowrap shrink-0">
                         <Sparkles className="w-3 h-3" aria-hidden="true" />
                         ৫টি প্রম্পট
                       </span>
@@ -799,7 +816,7 @@ export function TrendingNichesTab({
                       {niche.bestAssetTypes.map((t) => (
                         <span
                           key={t}
-                          className="rounded border border-indigo-400/35 bg-indigo-500/8 px-1.5 py-0.5 text-[10px] font-mono uppercase text-indigo-700 dark:text-indigo-300"
+                          className="rounded border border-line bg-surface-subtle px-1.5 py-0.5 text-[10px] font-mono uppercase text-ink-secondary"
                         >
                           {t}
                         </span>
@@ -835,7 +852,7 @@ export function TrendingNichesTab({
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <h3 className="text-[14.5px] font-bold text-ink flex items-center gap-1.5">
-                  <Sparkles className="w-4 h-4 text-violet-600 dark:text-violet-400 shrink-0" aria-hidden="true" />
+                  <Sparkles className="w-4 h-4 text-ink-secondary shrink-0" aria-hidden="true" />
                   <span>অটো ৫টি ইউনিক প্রম্পট</span>
                 </h3>
                 <p className="text-[12px] text-ink-muted mt-0.5 truncate">
@@ -871,7 +888,7 @@ export function TrendingNichesTab({
                           onClick={() => handleSwitchPromptMedium(opt.value)}
                           className={`px-2.5 py-1 rounded-md text-[11.5px] font-semibold transition-colors cursor-pointer disabled:opacity-60 ${
                             active
-                              ? 'bg-violet-600 text-white'
+                              ? 'bg-[#1c1c1e] dark:bg-[#f4f4f5] text-white dark:text-[#141416]'
                               : 'text-ink-muted hover:text-ink'
                           }`}
                         >
@@ -886,7 +903,7 @@ export function TrendingNichesTab({
                       type="button"
                       disabled={loadingPrompts}
                       onClick={handleRegeneratePrompts}
-                      className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-line bg-surface-subtle hover:border-violet-500 text-[11.5px] font-semibold text-ink transition-colors cursor-pointer disabled:opacity-60"
+                      className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-line bg-surface hover:bg-surface-hover text-[11.5px] font-semibold text-ink transition-colors cursor-pointer disabled:opacity-60"
                     >
                       <RefreshCw
                         className={`w-3 h-3 ${loadingPrompts ? 'animate-spin' : ''}`}
@@ -898,7 +915,7 @@ export function TrendingNichesTab({
                       <button
                         type="button"
                         onClick={() => void handleCopyAllPrompts()}
-                        className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-[11.5px] font-semibold transition-colors cursor-pointer"
+                        className="cosmic-cta inline-flex items-center gap-1 h-8 px-2.5 rounded-lg text-white text-[11.5px] font-semibold transition-colors cursor-pointer"
                       >
                         {copiedId === '__all__' ? (
                           <>

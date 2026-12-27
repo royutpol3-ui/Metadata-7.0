@@ -14,10 +14,10 @@ import {
 import { buildLocalNichePrompts } from './localFallback.ts';
 
 describe('trend parameter parsers', () => {
-  it('accepts only 30, 60, or 180 day windows and defaults safely to 30', () => {
+  it('accepts only 30 or 60 day windows and defaults safely to 30', () => {
     assert.equal(parseTrendWindow(30), 30);
     assert.equal(parseTrendWindow('60'), 60);
-    assert.equal(parseTrendWindow(180), 180);
+    assert.equal(parseTrendWindow(180), 30);
     assert.equal(parseTrendWindow(90), 30);
     assert.equal(parseTrendWindow(undefined), 30);
   });
@@ -30,10 +30,9 @@ describe('trend parameter parsers', () => {
     assert.equal(parseNicheAssetType('unknown'), 'photo');
   });
 
-  it('computes accurate ISO start dates for 30, 60, and 180 days', () => {
+  it('computes accurate ISO start dates for 30 and 60 days', () => {
     assert.equal(getWindowStartDateIso('2026-12-23', 30), '2026-11-23');
     assert.equal(getWindowStartDateIso('2026-12-23', 60), '2026-10-24');
-    assert.equal(getWindowStartDateIso('2026-12-23', 180), '2026-06-26');
   });
 });
 
@@ -75,6 +74,15 @@ describe('sanitizeTrendingNiches', () => {
     assert.deepEqual(niches[0].bestAssetTypes, ['photo', 'video', 'vector']);
     assert.equal(niches[0].keywords.length, 6);
     assert.equal(niches[0].keywords[0], 'ai workspace');
+  });
+
+  it('strictly caps sanitized niches to 5 by default', () => {
+    const many = Array.from({ length: 10 }, (_, i) => ({
+      name: `Trending Stock Concept ${i + 1}`,
+      category: 'Business',
+    }));
+    const niches = sanitizeTrendingNiches(many);
+    assert.equal(niches.length, 5);
   });
 });
 

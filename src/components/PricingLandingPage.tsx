@@ -366,7 +366,7 @@ export function PricingLandingPage({
                   <span className="text-4xl font-bold tracking-tight text-ink">Free</span>
                 </div>
                 <p className="mt-1 text-xs text-ink-muted">
-                  লগইন করলেই সাথে সাথে কাজ শুরু করুন
+                  লগইন করে আপনার Gemini API Key সেট করুন
                 </p>
 
                 <ul className="mt-4 space-y-2 text-[13px] leading-snug text-ink-secondary">
@@ -463,7 +463,7 @@ export function PricingLandingPage({
                     'ইমেজ ও প্রম্পট থেকে সিমলেস লুপ MP4',
                     'নিচে লেয়ার এডিটর ও স্টক-সেফ ইউনিকনেস',
                     `মেটাডেটা ও প্রম্পট দৈনিক ${FREE_DAILY_METADATA_LIMIT}টি করে ফ্রি`,
-                    'কোনো API Key ঝামেলা নেই',
+                    'নিজের ডুয়াল Gemini API Key সাপোর্ট',
                   ].map((line) => (
                     <li key={line} className="flex items-start gap-2.5">
                       <Check className="w-4 h-4 text-amber-200 shrink-0 mt-0.5" aria-hidden="true" />

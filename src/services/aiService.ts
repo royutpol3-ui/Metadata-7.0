@@ -27,6 +27,7 @@ function isAiServerUnavailable(res: Response, payload: { code?: string }): boole
 }
 
 const USER_GEMINI_KEY_STORAGE = 'roy-metadata-pro:user-gemini-key:v1';
+const USER_GEMINI_BACKUP_KEY_STORAGE = 'roy-metadata-pro:user-gemini-key-backup:v1';
 
 export interface AiServerStatus {
   ok: boolean;
@@ -80,21 +81,21 @@ export class QuotaExceededError extends Error {
   }
 }
 
-export function getUserGeminiApiKey(): string {
+function readStorageKey(storageKey: string): string {
   try {
-    return (window.localStorage.getItem(USER_GEMINI_KEY_STORAGE) || '').trim();
+    return (window.localStorage.getItem(storageKey) || '').trim();
   } catch {
     return '';
   }
 }
 
-export function setUserGeminiApiKey(rawKey: string): string {
+function writeStorageKey(storageKey: string, rawKey: string): string {
   const cleaned = rawKey.trim();
   try {
     if (cleaned) {
-      window.localStorage.setItem(USER_GEMINI_KEY_STORAGE, cleaned);
+      window.localStorage.setItem(storageKey, cleaned);
     } else {
-      window.localStorage.removeItem(USER_GEMINI_KEY_STORAGE);
+      window.localStorage.removeItem(storageKey);
     }
   } catch {
     // Ignore private-mode storage errors
@@ -102,22 +103,82 @@ export function setUserGeminiApiKey(rawKey: string): string {
   return cleaned;
 }
 
-export function clearUserGeminiApiKey(): void {
-  try {
-    window.localStorage.removeItem(USER_GEMINI_KEY_STORAGE);
-  } catch {
-    // Ignore
-  }
+export function getUserPrimaryGeminiApiKey(): string {
+  return readStorageKey(USER_GEMINI_KEY_STORAGE);
 }
 
-function buildAiHeaders(token: string, userApiKey?: string): Record<string, string> {
+export function getUserGeminiBackupApiKey(): string {
+  return readStorageKey(USER_GEMINI_BACKUP_KEY_STORAGE);
+}
+
+/** Returns the active primary key, or falls back to the backup key if primary is empty. */
+export function getUserGeminiApiKey(): string {
+  const primary = getUserPrimaryGeminiApiKey();
+  if (primary.length >= 20) return primary;
+  const backup = getUserGeminiBackupApiKey();
+  if (backup.length >= 20) return backup;
+  return primary || backup;
+}
+
+export function getUserGeminiApiKeys(): {
+  primary: string;
+  backup: string;
+  activeKeys: string[];
+} {
+  const primary = getUserPrimaryGeminiApiKey();
+  const backup = getUserGeminiBackupApiKey();
+  const activeKeys: string[] = [];
+  if (primary.length >= 20) activeKeys.push(primary);
+  if (backup.length >= 20 && backup !== primary) activeKeys.push(backup);
+  return { primary, backup, activeKeys };
+}
+
+export function setUserGeminiApiKey(rawKey: string): string {
+  return writeStorageKey(USER_GEMINI_KEY_STORAGE, rawKey);
+}
+
+export function setUserGeminiBackupApiKey(rawKey: string): string {
+  return writeStorageKey(USER_GEMINI_BACKUP_KEY_STORAGE, rawKey);
+}
+
+export function clearUserGeminiApiKey(): void {
+  writeStorageKey(USER_GEMINI_KEY_STORAGE, '');
+}
+
+export function clearUserGeminiBackupApiKey(): void {
+  writeStorageKey(USER_GEMINI_BACKUP_KEY_STORAGE, '');
+}
+
+function buildAiHeaders(
+  token: string,
+  userApiKey?: string,
+  opts?: { singleKeyOnly?: boolean }
+): Record<string, string> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     Authorization: `Bearer ${token}`,
   };
-  const key = (userApiKey ?? getUserGeminiApiKey()).trim();
-  if (key) {
-    headers['x-user-gemini-key'] = key;
+  if (opts?.singleKeyOnly) {
+    const key = (userApiKey ?? '').trim();
+    if (key) {
+      headers['x-user-gemini-key'] = key;
+    }
+    return headers;
+  }
+  const stored = getUserGeminiApiKeys();
+  const explicitPrimary = (userApiKey ?? '').trim();
+  const primary = explicitPrimary.length >= 20 ? explicitPrimary : stored.activeKeys[0] || '';
+  const backup =
+    stored.backup.length >= 20 && stored.backup !== primary
+      ? stored.backup
+      : stored.primary.length >= 20 && stored.primary !== primary
+        ? stored.primary
+        : '';
+  if (primary) {
+    headers['x-user-gemini-key'] = primary;
+  }
+  if (backup) {
+    headers['x-user-gemini-key-backup'] = backup;
   }
   return headers;
 }
@@ -154,7 +215,7 @@ export async function verifyUserGeminiApiKey(
   const token = await getAuthBearerToken();
   const res = await fetch('/api/ai/verify-key', {
     method: 'POST',
-    headers: buildAiHeaders(token, cleaned),
+    headers: buildAiHeaders(token, cleaned, { singleKeyOnly: true }),
   });
   const payload = (await res.json().catch(() => ({}))) as {
     ok?: boolean;
@@ -741,7 +802,7 @@ export async function fetchTrendingStockNiches(params: {
         forceRefresh: Boolean(params.forceRefresh),
       }),
     },
-    { maxAttempts: 1, timeoutMs: 30_000, externalSignal: params.signal }
+    { maxAttempts: 1, timeoutMs: 38_000, externalSignal: params.signal }
   );
 
   const payload = parseJsonPayload<
@@ -763,6 +824,7 @@ export async function fetchTrendingStockNiches(params: {
       });
       return {
         ...local,
+        niches: local.niches.slice(0, 5),
         sources: [],
         cached: false,
         quota: null,
@@ -777,7 +839,7 @@ export async function fetchTrendingStockNiches(params: {
     focusTopic: payload.focusTopic ?? (params.focusTopic || ''),
     analyzedAt: payload.analyzedAt ?? new Date().toISOString(),
     marketSummary: payload.marketSummary ?? '',
-    niches: payload.niches,
+    niches: payload.niches.slice(0, 5),
     sources: Array.isArray(payload.sources) ? payload.sources : [],
     model: payload.model,
     cached: payload.cached,

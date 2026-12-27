@@ -37,6 +37,7 @@ interface HeaderProps {
   onSignOut: () => void;
   onClearAll: () => void;
   hasOwnApiKey: boolean;
+  activeKeyCount?: number;
   onOpenApiKeyModal: () => void;
   onOpenReviewsModal: () => void;
   reviewCount?: number;
@@ -65,6 +66,7 @@ export function Header({
   onSignOut,
   onClearAll,
   hasOwnApiKey,
+  activeKeyCount,
   onOpenApiKeyModal,
   onOpenReviewsModal,
   reviewCount = 0,
@@ -110,64 +112,33 @@ export function Header({
 
   return (
     <>
-      <header className="sticky top-0 z-30 h-[68px] bg-surface/75 backdrop-blur-xl border-b border-line px-3 sm:px-5 lg:px-6 flex items-center justify-between gap-3">
-        {/* Left: Glowing infinity/knot mark + gradient wordmark + compact status pills */}
+      <header className="sticky top-0 z-30 h-[64px] bg-surface border-b border-line px-3 sm:px-5 lg:px-6 flex items-center justify-between gap-3">
+        {/* Left: Crisp minimal charcoal code mark + clean wordmark */}
         <div className="flex items-center gap-3 min-w-0">
-          <div className="relative w-10 h-10 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center shrink-0">
-            <div
-              aria-hidden="true"
-              className="absolute inset-0 rounded-xl bg-gradient-to-tr from-cyan-400/35 via-indigo-500/35 to-fuchsia-500/35 blur-md opacity-80"
-            />
+          <div className="w-9 h-9 rounded-lg bg-[#1c1c1e] dark:bg-[#f4f4f5] text-white dark:text-[#141416] flex items-center justify-center shrink-0">
             <svg
-              width="40"
-              height="40"
-              viewBox="0 0 48 48"
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
               fill="none"
+              stroke="currentColor"
+              strokeWidth="2.1"
+              strokeLinecap="round"
+              strokeLinejoin="round"
               aria-hidden="true"
-              className="relative drop-shadow-[0_0_10px_rgba(56,189,248,0.45)]"
             >
-              <defs>
-                <linearGradient id="roy-knot-a" x1="4" y1="6" x2="44" y2="42" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" stopColor="#22d3ee" />
-                  <stop offset="50%" stopColor="#6366f1" />
-                  <stop offset="100%" stopColor="#d946ef" />
-                </linearGradient>
-                <linearGradient id="roy-knot-b" x1="44" y1="8" x2="4" y2="40" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" stopColor="#c084fc" />
-                  <stop offset="55%" stopColor="#38bdf8" />
-                  <stop offset="100%" stopColor="#34d399" />
-                </linearGradient>
-              </defs>
-              <path
-                d="M14 14C19.5 8.5 28.5 8.5 34 14C39.5 19.5 39.5 28.5 34 34C28.5 39.5 19.5 39.5 14 34C8.5 28.5 8.5 19.5 14 14Z"
-                stroke="url(#roy-knot-a)"
-                strokeWidth="4.2"
-                strokeLinecap="round"
-                opacity="0.92"
-              />
-              <path
-                d="M12 24C12 15 24 9 32 16C40 23 36 37 24 37C15 37 12 31 12 24Z"
-                stroke="url(#roy-knot-b)"
-                strokeWidth="3.2"
-                strokeLinecap="round"
-                opacity="0.88"
-              />
-              <path
-                d="M16 17C22 21 26 27 32 31M32 17C26 21 22 27 16 31"
-                stroke="white"
-                strokeWidth="2.4"
-                strokeLinecap="round"
-                opacity="0.72"
-              />
+              <polyline points="8 7 3 12 8 17" />
+              <polyline points="16 7 21 12 16 17" />
+              <line x1="14" y1="4" x2="10" y2="20" />
             </svg>
           </div>
 
           <div className="min-w-0">
             <div className="flex items-center gap-2 min-w-0">
-              <h1 className="text-[15px] sm:text-[18px] lg:text-[20px] font-extrabold tracking-tight uppercase whitespace-nowrap truncate leading-none bg-gradient-to-r from-indigo-700 via-violet-700 to-fuchsia-600 dark:from-amber-200 dark:via-fuchsia-200 dark:to-violet-300 bg-clip-text text-transparent">
+              <h1 className="text-[15px] sm:text-[17px] font-bold tracking-tight whitespace-nowrap truncate leading-none text-ink">
                 Roy Metadata Pro 7.0
               </h1>
-              <span className="hidden xl:inline-flex items-center px-2.5 py-0.5 rounded-full border border-line bg-surface-subtle/80 text-[11px] font-semibold text-ink-secondary whitespace-nowrap shrink-0">
+              <span className="hidden xl:inline-flex items-center px-2 py-0.5 rounded-md border border-line bg-surface-subtle text-[11px] font-medium text-ink-secondary whitespace-nowrap shrink-0">
                 {planLabel}
               </span>
               {hasOwnApiKey ? (
@@ -176,7 +147,7 @@ export function Header({
                   onClick={onOpenApiKeyModal}
                   className="hidden md:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border border-emerald-400/45 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer hover:bg-emerald-500/20 transition-colors"
                 >
-                  API Set ✓
+                  {activeKeyCount === 2 ? '2 APIs Active ✓' : 'API Set ✓'}
                 </button>
               ) : (
                 <button
@@ -198,8 +169,8 @@ export function Header({
           </div>
         </div>
 
-        {/* Right: Single unified rounded-2xl glass control dock */}
-        <div className="flex items-center gap-1 sm:gap-1.5 p-1 sm:p-1.5 rounded-2xl border border-line bg-surface-subtle/70 dark:bg-[#121830]/75 backdrop-blur-md shadow-[0_6px_24px_rgba(4,8,24,0.28)] shrink-0">
+        {/* Right: Clean lightweight flat control bar */}
+        <div className="flex items-center gap-1.5 shrink-0">
           <PWAInstallButton variant="header" />
 
           <button
@@ -207,17 +178,17 @@ export function Header({
             onClick={onToggleTheme}
             title={theme === 'dark' ? 'হোয়াইট (লাইট) মোডে যান' : 'ডার্ক মোডে যান'}
             aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="inline-flex items-center justify-center gap-1.5 h-8 sm:h-9 px-2.5 sm:px-3 rounded-xl border border-line/80 bg-surface/65 hover:bg-surface-hover text-ink-secondary hover:text-ink text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center justify-center gap-1.5 h-8 px-2.5 rounded-lg border border-line bg-surface hover:bg-surface-hover text-ink-secondary hover:text-ink text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             {theme === 'dark' ? (
               <>
-                <Sun className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
-                <span className="hidden lg:inline">Light Mode</span>
+                <Sun className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
+                <span className="hidden lg:inline">Light</span>
               </>
             ) : (
               <>
-                <Moon className="w-3.5 h-3.5 text-indigo-600" aria-hidden="true" />
-                <span className="hidden lg:inline">Dark Mode</span>
+                <Moon className="w-3.5 h-3.5 text-ink-secondary" aria-hidden="true" />
+                <span className="hidden lg:inline">Dark</span>
               </>
             )}
           </button>
@@ -227,19 +198,25 @@ export function Header({
             onClick={onOpenApiKeyModal}
             title={hasOwnApiKey ? 'আপনার Google API Key চালু আছে' : 'আপনার ফ্রি Google API Key বসান'}
             aria-label="Set API Key"
-            className={`inline-flex items-center gap-1.5 h-8 sm:h-9 px-2.5 sm:px-3.5 rounded-xl border text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               hasOwnApiKey
-                ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25'
-                : 'border-amber-400/65 bg-amber-500/18 hover:bg-amber-500/30 text-amber-800 dark:text-amber-200'
+                ? 'border-emerald-600/30 bg-emerald-500/8 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15'
+                : 'border-amber-600/35 bg-amber-500/10 hover:bg-amber-500/18 text-amber-800 dark:text-amber-200'
             }`}
           >
             <KeyRound
               className={`w-3.5 h-3.5 ${
-                hasOwnApiKey ? 'text-emerald-600 dark:text-emerald-300' : 'text-amber-600 dark:text-amber-300'
+                hasOwnApiKey ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-300'
               }`}
               aria-hidden="true"
             />
-            <span className="hidden sm:inline">{hasOwnApiKey ? 'API Ready ✓' : 'Set API'}</span>
+            <span className="hidden sm:inline">
+              {hasOwnApiKey
+                ? activeKeyCount === 2
+                  ? '2 APIs ✓'
+                  : 'API Ready ✓'
+                : 'Set API'}
+            </span>
           </button>
 
           <button
@@ -247,12 +224,12 @@ export function Header({
             onClick={onOpenReviewsModal}
             title="ইউজার রিভিউ দেখুন ও ৫ স্টার দিন"
             aria-label="Reviews"
-            className="inline-flex items-center gap-1.5 h-8 sm:h-9 px-2.5 sm:px-3 rounded-xl border border-amber-400/40 bg-amber-500/12 hover:bg-amber-500/22 text-xs font-semibold text-ink transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-line bg-surface hover:bg-surface-hover text-xs font-medium text-ink transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <Star className="w-3.5 h-3.5 text-amber-500 dark:text-amber-300 fill-amber-400 shrink-0" aria-hidden="true" />
+            <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-400 shrink-0" aria-hidden="true" />
             <span className="hidden md:inline">Reviews</span>
             {reviewCount > 0 && (
-              <span className="hidden lg:inline font-mono text-[11px] font-bold text-amber-700 dark:text-amber-200 tabular-nums">
+              <span className="hidden lg:inline font-mono text-[11px] font-semibold text-ink-secondary tabular-nums">
                 {reviewAverage.toFixed(1)}
               </span>
             )}
@@ -262,9 +239,9 @@ export function Header({
             <button
               type="button"
               onClick={onOpenAdminModal}
-              className="inline-flex items-center gap-1.5 h-8 sm:h-9 px-2.5 sm:px-3 rounded-xl border border-line/80 bg-surface/65 hover:bg-surface-hover text-xs font-semibold text-ink transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-line bg-surface hover:bg-surface-hover text-xs font-medium text-ink transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <ShieldCheck className="w-3.5 h-3.5 text-accent-text" aria-hidden="true" />
+              <ShieldCheck className="w-3.5 h-3.5 text-ink-secondary" aria-hidden="true" />
               <span className="hidden md:inline">Admin</span>
             </button>
           )}
@@ -272,10 +249,10 @@ export function Header({
           <button
             type="button"
             onClick={onOpenProModal}
-            className={`inline-flex items-center gap-1.5 h-8 sm:h-9 px-3 sm:px-3.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               (isProActive || isVideoProActive) && !isAdmin
-                ? 'border border-violet-400/50 bg-violet-500/18 text-violet-700 dark:text-violet-200 hover:bg-violet-500/28'
-                : 'bg-gradient-to-r from-amber-300 via-amber-400 to-yellow-500 hover:brightness-105 text-slate-950 shadow-[0_0_20px_rgba(251,191,36,0.38)]'
+                ? 'border border-line-strong bg-surface-subtle text-ink hover:bg-surface-hover'
+                : 'cosmic-cta text-white'
             }`}
           >
             <Crown className="w-3.5 h-3.5" aria-hidden="true" />
@@ -299,7 +276,7 @@ export function Header({
               rel="noopener noreferrer"
               title="হোয়াটসঅ্যাপে সাহায্য নিন (Help)"
               aria-label="WhatsApp Help"
-              className="inline-flex items-center gap-1.5 h-8 sm:h-9 px-2.5 sm:px-3 rounded-xl border border-line/80 bg-surface/65 hover:border-emerald-400/50 hover:bg-emerald-500/15 text-ink-secondary hover:text-emerald-700 dark:hover:text-emerald-300 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-line bg-surface hover:bg-surface-hover text-ink-secondary hover:text-ink text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
               <span className="hidden sm:inline">Help</span>
@@ -310,7 +287,7 @@ export function Header({
               onClick={onOpenProModal}
               title="হেল্প ও সাপোর্ট তথ্য"
               aria-label="Help"
-              className="inline-flex items-center gap-1.5 h-8 sm:h-9 px-2.5 sm:px-3 rounded-xl border border-line/80 bg-surface/65 hover:border-emerald-400/50 hover:bg-emerald-500/15 text-ink-secondary hover:text-emerald-700 dark:hover:text-emerald-300 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-line bg-surface hover:bg-surface-hover text-ink-secondary hover:text-ink text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />
               <span className="hidden sm:inline">Help</span>
@@ -322,7 +299,7 @@ export function Header({
             onClick={() => (itemCount > 0 ? setConfirmOpen(true) : onClearAll())}
             title="Reset workspace"
             aria-label="Reset workspace"
-            className="hidden sm:inline-flex items-center justify-center h-8 w-8 sm:h-9 sm:w-9 rounded-xl border border-line/70 bg-surface/55 hover:bg-surface-hover text-ink-muted hover:text-ink transition-colors shrink-0 cursor-pointer"
+            className="hidden sm:inline-flex items-center justify-center h-8 w-8 rounded-lg border border-line bg-surface hover:bg-surface-hover text-ink-muted hover:text-ink transition-colors shrink-0 cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
@@ -332,15 +309,15 @@ export function Header({
             onClick={onSignOut}
             title="লগআউট করুন"
             aria-label="Sign out"
-            className="inline-flex items-center justify-center h-8 w-8 sm:h-9 sm:w-9 rounded-xl border border-line/70 bg-surface/55 hover:bg-rose-500/15 text-ink-muted hover:text-rose-600 dark:hover:text-rose-300 hover:border-rose-400/50 transition-colors shrink-0 cursor-pointer"
+            className="inline-flex items-center justify-center h-8 w-8 rounded-lg border border-line bg-surface hover:bg-rose-500/10 text-ink-muted hover:text-rose-600 dark:hover:text-rose-300 hover:border-rose-400/40 transition-colors shrink-0 cursor-pointer"
           >
             <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
 
-          {/* Circular User Avatar / Initial Badge */}
+          {/* Clean Circular User Avatar */}
           <div
             title={userEmail}
-            className="hidden sm:flex w-8 h-8 sm:w-9 sm:h-9 rounded-full overflow-hidden ring-2 ring-violet-400/55 bg-gradient-to-br from-cyan-500 via-indigo-500 to-fuchsia-500 items-center justify-center shrink-0 ml-0.5"
+            className="hidden sm:flex w-8 h-8 rounded-full overflow-hidden border border-line-strong bg-[#1c1c1e] dark:bg-[#3f3f46] items-center justify-center shrink-0 ml-0.5"
           >
             {userPhotoUrl && !avatarFailed ? (
               <img
