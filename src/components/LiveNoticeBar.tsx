@@ -102,11 +102,11 @@ export function LiveNoticeBar({
         <div
           role="region"
           aria-label="Live site notice"
-          className="relative z-40 w-full border-b border-[#e8decb] dark:border-[#362f26] bg-[#f5efe4] dark:bg-[#211d18]"
+          className="relative z-40 w-full border-b border-red-200 dark:border-red-900/50 bg-red-50/90 dark:bg-red-950/35"
         >
           <div className="max-w-[1600px] mx-auto px-3 sm:px-5 lg:px-6 py-1.5 flex items-center justify-between gap-3">
             <div className="flex-1 min-w-0 flex flex-wrap sm:flex-nowrap items-center justify-center gap-x-2.5 gap-y-1 text-center sm:text-left">
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#1c1c1e] dark:bg-[#e4e4e7] text-white dark:text-[#141416] text-[10.5px] font-semibold tracking-wide whitespace-nowrap shrink-0">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-red-600 text-white text-[10.5px] font-bold tracking-wide whitespace-nowrap shrink-0">
                 <Megaphone className="w-3 h-3 shrink-0" aria-hidden="true" />
                 <span>{notice.badgeLabel || DEFAULT_SITE_NOTICE.badgeLabel}</span>
               </span>
@@ -115,12 +115,12 @@ export function LiveNoticeBar({
                 <button
                   type="button"
                   onClick={onOpenOffer}
-                  className="text-[12px] sm:text-[12.5px] font-medium text-[#3d352a] dark:text-[#e7dfd3] hover:text-[#18181a] dark:hover:text-white transition-colors cursor-pointer leading-snug"
+                  className="text-[12.5px] sm:text-[13px] font-semibold text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 transition-colors cursor-pointer leading-snug"
                 >
                   {trimmedText}
                 </button>
               ) : (
-                <p className="text-[12px] sm:text-[12.5px] font-medium text-[#3d352a] dark:text-[#e7dfd3] leading-snug">
+                <p className="text-[12.5px] sm:text-[13px] font-semibold text-red-600 dark:text-red-400 leading-snug">
                   {trimmedText}
                 </p>
               )}
@@ -288,12 +288,12 @@ export function LiveNoticeBar({
                 <span className="block text-[11px] font-semibold text-ink-muted">
                   লাইভ প্রিভিউ
                 </span>
-                <div className="rounded-lg border border-[#e8decb] dark:border-[#362f26] bg-[#f5efe4] dark:bg-[#211d18] px-3 py-2 flex flex-wrap items-center justify-center gap-2 text-center">
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#1c1c1e] dark:bg-[#e4e4e7] text-white dark:text-[#141416] text-[10px] font-semibold whitespace-nowrap">
+                <div className="rounded-lg border border-red-200 dark:border-red-900/50 bg-red-50/90 dark:bg-red-950/35 px-3 py-2 flex flex-wrap items-center justify-center gap-2 text-center">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-red-600 text-white text-[10px] font-bold whitespace-nowrap">
                     <Megaphone className="w-2.5 h-2.5" aria-hidden="true" />
                     {draftBadge.trim() || DEFAULT_SITE_NOTICE.badgeLabel}
                   </span>
-                  <span className="text-xs font-medium text-[#3d352a] dark:text-[#e7dfd3]">
+                  <span className="text-xs font-semibold text-red-600 dark:text-red-400">
                     {draftText.trim() || 'আপনার নোটিশ এখানে দেখাবে...'}
                   </span>
                 </div>
