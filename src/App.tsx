@@ -85,6 +85,7 @@ import {
   generateAiMetadata,
   generateAiMetadataBatch,
   getAuthBearerToken,
+  getUserGeminiApiKeys,
   getUserGeminiBackupApiKey,
   getUserPrimaryGeminiApiKey,
   QuotaExceededError,
@@ -600,7 +601,7 @@ export default function App() {
   );
 
   const requireUserApiKey = useCallback((): boolean => {
-    if (userApiKey.trim().length >= 20) return true;
+    if (userApiKey.trim().length >= 20 || getUserGeminiApiKeys().activeKeys.length > 0) return true;
     showToast('কাজ শুরু করতে প্রথমে আপনার ফ্রি Google API Key বসান!', 'info');
     setApiKeyModalOpen(true);
     return false;
@@ -738,7 +739,8 @@ export default function App() {
         return;
       }
 
-      const hasOwnKey = userApiKey.trim().length >= 20;
+      const hasOwnKey =
+        userApiKey.trim().length >= 20 || getUserGeminiApiKeys().activeKeys.length > 0;
       const canBatch = hasOwnKey || isProActive || isAdmin;
       const controller = new AbortController();
       aiAbortControllerRef.current = controller;
@@ -2337,7 +2339,12 @@ export default function App() {
             onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
             remainingFreeVideos={remainingFreeVideos}
             monthlyFreeVideoLimit={MONTHLY_FREE_VIDEO_LIMIT}
-            isUnlimited={isAdmin || isVideoProActive || userApiKey.trim().length >= 20}
+            isUnlimited={
+              isAdmin ||
+              isVideoProActive ||
+              userApiKey.trim().length >= 20 ||
+              getUserGeminiApiKeys().activeKeys.length > 0
+            }
             onQuotaUpdate={handleQuotaUpdate}
             onConsumeLocalVideo={handleConsumeLocalVideo}
             onQuotaExceeded={(msg) => handleQuotaExceeded(msg, 'video')}

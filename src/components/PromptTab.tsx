@@ -15,7 +15,12 @@ import {
   Upload,
   Wand2,
 } from 'lucide-react';
-import { generateAiPrompt, QuotaExceededError, QuotaUpdate } from '../services/aiService';
+import {
+  generateAiPrompt,
+  getUserGeminiApiKeys,
+  QuotaExceededError,
+  QuotaUpdate,
+} from '../services/aiService';
 import { MediaItem } from '../types/metadata';
 import { runWithConcurrency } from '../utils/batchUtils';
 import { copyTextToClipboard, downloadTextFile, escapeCsvCell } from '../utils/csvExporter';
@@ -110,7 +115,9 @@ export function PromptTab({
     onToast('সব প্রম্পটের কপি হাইলাইট রিসেট করা হয়েছে।', 'info');
   };
 
-  const hasOwnKey = Boolean(userApiKey && userApiKey.trim().length >= 20);
+  const hasOwnKey =
+    (userApiKey && userApiKey.trim().length >= 20) ||
+    getUserGeminiApiKeys().activeKeys.length > 0;
   const copiedCount = Object.keys(copiedState.copiedKeys).length;
   const importable = sourceItems.filter((i) => i.frameBlob || (i.sourceFile && !i.isVector && !i.isVideo));
 
