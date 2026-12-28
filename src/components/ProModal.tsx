@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Check, Copy, Crown, KeyRound, MessageCircle, ShieldCheck, X } from 'lucide-react';
 import {
+  DEFAULT_FREE_QUOTA_SETTINGS,
+  FreeQuotaSettings,
   getEffectiveFeatureUsedToday,
   getEffectiveUsedVideosThisMonth,
   getProCountdownInfo,
@@ -14,13 +16,6 @@ import {
   UserProfile,
 } from '../services/accountService';
 import {
-  FREE_DAILY_METADATA_LIMIT,
-  FREE_DAILY_PROMPT_LIMIT,
-  FREE_DAILY_TRACKER_LIMIT,
-  FREE_DAILY_TRENDS_LIMIT,
-  MONTHLY_FREE_VIDEO_LIMIT,
-} from '../services/firebase';
-import {
   buildWhatsAppHelpUrl,
   resolveVideoDurationDays,
   resolveVideoPriceBdt,
@@ -33,6 +28,7 @@ interface ProModalProps {
   profile: UserProfile | null;
   isAdmin: boolean;
   paymentSettings: PaymentSettings;
+  quotaSettings?: FreeQuotaSettings;
   initialPlan?: '1m' | '6m' | 'video';
   onRedeemKey: (code: string) => Promise<void>;
   onOpenAdmin?: () => void;
@@ -46,6 +42,7 @@ export function ProModal({
   profile,
   isAdmin,
   paymentSettings,
+  quotaSettings = DEFAULT_FREE_QUOTA_SETTINGS,
   initialPlan = '1m',
   onRedeemKey,
   onOpenAdmin,
@@ -227,14 +224,14 @@ export function ProModal({
                   ? proCountdown?.hasStartDate
                     ? `চালু (দিন ${proCountdown.elapsedDays}/${proCountdown.totalDays} · ${remainingDays} দিন বাকি)`
                     : `চালু (${remainingDays} দিন বাকি)`
-                  : `ফ্রি (মেটা ${usedMetaToday}/${FREE_DAILY_METADATA_LIMIT} · প্রম্পট ${usedPromptToday}/${FREE_DAILY_PROMPT_LIMIT})`}
+                  : `ফ্রি (মেটা ${usedMetaToday}/${quotaSettings.freeDailyMetadataLimit} · প্রম্পট ${usedPromptToday}/${quotaSettings.freeDailyPromptLimit})`}
             </span>
           </div>
           {!isAdmin && !proActive && (
             <div className="flex justify-between gap-2">
               <span className="text-ink-muted">ট্র্যাকার ও নিস (ফ্রি):</span>
               <span className="font-mono text-ink">
-                ট্র্যাকার {usedTrackerToday}/{FREE_DAILY_TRACKER_LIMIT} · নিস {usedTrendsToday}/{FREE_DAILY_TRENDS_LIMIT} / দিন
+                ট্র্যাকার {usedTrackerToday}/{quotaSettings.freeDailyTrackerLimit} · নিস {usedTrendsToday}/{quotaSettings.freeDailyTrendsLimit} / দিন
               </span>
             </div>
           )}
@@ -255,7 +252,7 @@ export function ProModal({
                   ? videoCountdown?.hasStartDate
                     ? `চালু (দিন ${videoCountdown.elapsedDays}/${videoCountdown.totalDays} · ${remainingVideoDays} দিন বাকি)`
                     : `চালু (${remainingVideoDays} দিন বাকি)`
-                  : `ফ্রি (${usedVideosThisMonth}/${MONTHLY_FREE_VIDEO_LIMIT} এই মাসে)`}
+                  : `ফ্রি (${usedVideosThisMonth}/${quotaSettings.freeMonthlyVideoLimit} এই মাসে)`}
             </span>
           </div>
           {!isAdmin && proCountdown?.startDateLabel && (
@@ -305,7 +302,7 @@ export function ProModal({
             >
               <div className="text-[11px] font-semibold text-ink-muted">১ মাস ({oneMonthDays} দিন)</div>
               <div className="mt-1 text-lg font-bold text-ink tabular-nums">{oneMonthPrice}৳</div>
-              <div className="text-[10px] text-ink-muted mt-0.5">মেটাডেটা · ভিডিও {MONTHLY_FREE_VIDEO_LIMIT}টি/মাস</div>
+              <div className="text-[10px] text-ink-muted mt-0.5">মেটাডেটা · ভিডিও {quotaSettings.freeMonthlyVideoLimit}টি/মাস</div>
             </button>
             <button
               type="button"
@@ -330,7 +327,7 @@ export function ProModal({
                 {PRO_SIX_MONTH_PRICE_BDT}৳
               </div>
               <div className="text-[10px] text-ink-muted mt-0.5 tabular-nums">
-                মেটাডেটা · ভিডিও {MONTHLY_FREE_VIDEO_LIMIT}টি/মাস
+                মেটাডেটা · ভিডিও {quotaSettings.freeMonthlyVideoLimit}টি/মাস
               </div>
             </button>
           </div>
@@ -365,7 +362,7 @@ export function ProModal({
             </div>
           </button>
           <p className="text-[10.5px] text-ink-muted leading-relaxed">
-            * মেটাডেটা প্রো ({oneMonthPrice}৳) এবং ভিডিও প্রো ({videoPrice}৳) দুটি আলাদা সাবস্ক্রিপশন। শুধু {oneMonthPrice}৳ প্যাক নিলে মাসে {MONTHLY_FREE_VIDEO_LIMIT}টির বেশি ভিডিও হবে না; দুটিই আনলিমিটেড চাইলে আলাদা আলাদা পেমেন্ট করে ২টি পাস-কি নিতে হবে।
+            * মেটাডেটা প্রো ({oneMonthPrice}৳) এবং ভিডিও প্রো ({videoPrice}৳) দুটি আলাদা সাবস্ক্রিপশন। শুধু {oneMonthPrice}৳ প্যাক নিলে মাসে {quotaSettings.freeMonthlyVideoLimit}টির বেশি ভিডিও হবে না; দুটিই আনলিমিটেড চাইলে আলাদা আলাদা পেমেন্ট করে ২টি পাস-কি নিতে হবে।
           </p>
         </div>
 

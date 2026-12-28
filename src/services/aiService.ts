@@ -811,7 +811,7 @@ export async function fetchTrendingStockNiches(params: {
 
   if (res.status === 402 || payload.code === 'QUOTA_EXCEEDED') {
     throw new QuotaExceededError(
-      payload.message || 'আজকের ১টি ফ্রি ট্রেন্ডিং নিস সিলেকশন লিমিট শেষ হয়ে গেছে। নিজের Google API Key দিন বা প্রো নিন।'
+      payload.message || 'আজকের ফ্রি ট্রেন্ডিং নিস সিলেকশন লিমিট শেষ হয়ে গেছে। নিজের Google API Key দিন বা প্রো নিন।'
     );
   }
 
@@ -889,7 +889,7 @@ export async function generateNichePrompts(params: {
 
   if (res.status === 402 || payload.code === 'QUOTA_EXCEEDED') {
     throw new QuotaExceededError(
-      payload.message || 'আজকের ১টি ফ্রি ট্রেন্ডিং নিস সিলেকশন লিমিট শেষ হয়ে গেছে। নিজের Google API Key দিন বা প্রো নিন।'
+      payload.message || 'আজকের ফ্রি ট্রেন্ডিং নিস সিলেকশন লিমিট শেষ হয়ে গেছে। নিজের Google API Key দিন বা প্রো নিন।'
     );
   }
 

@@ -67,19 +67,19 @@
         },
         "dailyMetadataCount": {
           "type": "integer",
-          "description": "Number of Metadata & CSV jobs executed on dailyUsageDate (max 5/day for free users)."
+          "description": "Number of Metadata & CSV jobs executed on dailyUsageDate (admin-configurable; default 5/day for free users)."
         },
         "dailyPromptCount": {
           "type": "integer",
-          "description": "Number of Image-to-Prompt jobs executed on dailyUsageDate (max 5/day for free users)."
+          "description": "Number of Image-to-Prompt jobs executed on dailyUsageDate (admin-configurable; default 5/day for free users)."
         },
         "dailyTrackerCount": {
           "type": "integer",
-          "description": "Number of Adobe Stock Tracker searches executed on dailyUsageDate (max 1/day for free users)."
+          "description": "Number of Adobe Stock Tracker searches executed on dailyUsageDate (admin-configurable; default 5/day for free users)."
         },
         "dailyTrendsCount": {
           "type": "integer",
-          "description": "Number of Trending Niche selections executed on dailyUsageDate (max 1/day for free users)."
+          "description": "Number of Trending Niche selections executed on dailyUsageDate (admin-configurable; default 5/day for free users)."
         },
         "lastUsageResetAt": {
           "type": "string",
@@ -95,7 +95,7 @@
         },
         "monthlyVideoCount": {
           "type": "integer",
-          "description": "Number of AI motion videos generated in monthlyVideoMonth (max 5/month for free users)."
+          "description": "Number of AI motion videos generated in monthlyVideoMonth (admin-configurable; default 3/month for free users)."
         },
         "lastVideoResetAt": {
           "type": "string",
@@ -310,6 +310,54 @@
       },
       "required": ["text", "enabled", "badgeLabel", "updatedByUid", "updatedAt"]
     },
+    "FreeQuotaSettings": {
+      "title": "FreeQuotaSettings",
+      "description": "Public non-PII admin-configurable free-tier usage limits enforced dynamically across client, server, and Firestore rules.",
+      "type": "object",
+      "properties": {
+        "freeDailyMetadataLimit": {
+          "type": "integer",
+          "description": "Free daily Metadata & CSV generations per user (0-1000, default 5)."
+        },
+        "freeDailyPromptLimit": {
+          "type": "integer",
+          "description": "Free daily Image-to-Prompt generations per user (0-1000, default 5)."
+        },
+        "freeDailyTrackerLimit": {
+          "type": "integer",
+          "description": "Free daily Adobe Stock Tracker searches per user (0-1000, default 5)."
+        },
+        "freeDailyTrendsLimit": {
+          "type": "integer",
+          "description": "Free daily Trending Niche selections per user (0-1000, default 5)."
+        },
+        "freeMonthlyVideoLimit": {
+          "type": "integer",
+          "description": "Free monthly AI motion videos per user (0-1000, default 3)."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Admin UID who last updated the free quota limits."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last free quota update."
+        }
+      },
+      "required": [
+        "freeDailyMetadataLimit",
+        "freeDailyPromptLimit",
+        "freeDailyTrackerLimit",
+        "freeDailyTrendsLimit",
+        "freeMonthlyVideoLimit",
+        "updatedByUid",
+        "updatedAt"
+      ]
+    },
     "AdobeTrackerEntry": {
       "title": "AdobeTrackerEntry",
       "description": "Contributor's Adobe Stock batch upload, approval, rejection, download, and earnings record.",
@@ -455,7 +503,7 @@
     },
     "/settings/{settingId}": {
       "schema": { "$ref": "PaymentSettings" },
-      "description": "Global configuration documents at /settings/payment (signed-in read, admin write) and /settings/notice (public non-PII live announcement, admin write)."
+      "description": "Global configuration documents at /settings/payment (signed-in read, admin write), /settings/notice (public non-PII live announcement, admin write), and /settings/quotas (public non-PII free quota limits, admin write)."
     },
     "/reviews/{userId}": {
       "schema": { "$ref": "UserReview" },

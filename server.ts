@@ -63,17 +63,22 @@ import {
   buildLocalNichePrompts,
   buildLocalTrendingNiches,
 } from './src/utils/localFallback.ts';
+import {
+  DEFAULT_FREE_QUOTA_SETTINGS,
+  normalizeFreeQuotaSettings,
+  type FreeQuotaSettingsShape,
+} from './src/utils/quotaSettings.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const ADMIN_EMAIL = 'royutpol3@gmail.com';
-const FREE_DAILY_METADATA_LIMIT = 5;
-const FREE_DAILY_PROMPT_LIMIT = 5;
-const FREE_DAILY_TRACKER_LIMIT = 1;
-const FREE_DAILY_TRENDS_LIMIT = 1;
+const FREE_DAILY_METADATA_LIMIT = DEFAULT_FREE_QUOTA_SETTINGS.freeDailyMetadataLimit;
+const FREE_DAILY_PROMPT_LIMIT = DEFAULT_FREE_QUOTA_SETTINGS.freeDailyPromptLimit;
+const FREE_DAILY_TRACKER_LIMIT = DEFAULT_FREE_QUOTA_SETTINGS.freeDailyTrackerLimit;
+const FREE_DAILY_TRENDS_LIMIT = DEFAULT_FREE_QUOTA_SETTINGS.freeDailyTrendsLimit;
 const DAILY_FREE_LIMIT = FREE_DAILY_METADATA_LIMIT;
-const MONTHLY_FREE_VIDEO_LIMIT = 5;
+const MONTHLY_FREE_VIDEO_LIMIT = DEFAULT_FREE_QUOTA_SETTINGS.freeMonthlyVideoLimit;
 
 type DailyQuotaScope = 'metadata' | 'prompt' | 'tracker' | 'trends';
 type QuotaKind = DailyQuotaScope | 'video';
@@ -450,6 +455,62 @@ interface FirestoreUserState {
 }
 
 const FIRESTORE_BASE = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents`;
+const QUOTA_SETTINGS_CACHE_TTL_MS = 20 * 1000;
+let freeQuotaSettingsCache: { expiresAtMs: number; value: FreeQuotaSettingsShape } | null = null;
+
+async function fetchFreeQuotaSettingsServer(): Promise<FreeQuotaSettingsShape> {
+  const now = Date.now();
+  if (freeQuotaSettingsCache && freeQuotaSettingsCache.expiresAtMs > now) {
+    return freeQuotaSettingsCache.value;
+  }
+  try {
+    const res = await fetch(`${FIRESTORE_BASE}/settings/quotas`, {
+      headers: { Accept: 'application/json' },
+    });
+    if (res.status === 404) {
+      freeQuotaSettingsCache = {
+        expiresAtMs: now + QUOTA_SETTINGS_CACHE_TTL_MS,
+        value: DEFAULT_FREE_QUOTA_SETTINGS,
+      };
+      return DEFAULT_FREE_QUOTA_SETTINGS;
+    }
+    if (!res.ok) {
+      return DEFAULT_FREE_QUOTA_SETTINGS;
+    }
+    const doc = (await res.json()) as FirestoreDocResponse;
+    const f = doc.fields ?? {};
+    const parsed = normalizeFreeQuotaSettings(
+      {
+        freeDailyMetadataLimit: f.freeDailyMetadataLimit?.integerValue as unknown as number,
+        freeDailyPromptLimit: f.freeDailyPromptLimit?.integerValue as unknown as number,
+        freeDailyTrackerLimit: f.freeDailyTrackerLimit?.integerValue as unknown as number,
+        freeDailyTrendsLimit: f.freeDailyTrendsLimit?.integerValue as unknown as number,
+        freeMonthlyVideoLimit: f.freeMonthlyVideoLimit?.integerValue as unknown as number,
+      },
+      DEFAULT_FREE_QUOTA_SETTINGS
+    );
+    freeQuotaSettingsCache = {
+      expiresAtMs: now + QUOTA_SETTINGS_CACHE_TTL_MS,
+      value: parsed,
+    };
+    return parsed;
+  } catch {
+    return DEFAULT_FREE_QUOTA_SETTINGS;
+  }
+}
+
+function getLiveScopeLimit(limits: FreeQuotaSettingsShape, scope: DailyQuotaScope): number {
+  switch (scope) {
+    case 'metadata':
+      return limits.freeDailyMetadataLimit;
+    case 'prompt':
+      return limits.freeDailyPromptLimit;
+    case 'tracker':
+      return limits.freeDailyTrackerLimit;
+    case 'trends':
+      return limits.freeDailyTrendsLimit;
+  }
+}
 
 interface FirestoreValue {
   stringValue?: string;
@@ -871,6 +932,7 @@ interface QuotaCheckResult {
   todayDhaka: string;
   currentMonthDhaka: string;
   userDoc: FirestoreUserState | null;
+  limits: FreeQuotaSettingsShape;
 }
 
 async function enforceQuotaOrReject(
@@ -883,6 +945,7 @@ async function enforceQuotaOrReject(
   const idToken = req.idToken!;
   const todayDhaka = getTodayDhaka();
   const currentMonthDhaka = getCurrentMonthDhaka();
+  const limits = await fetchFreeQuotaSettingsServer();
 
   // Users supplying their own Google API key bypass shared server quota completely
   if (userKey) {
@@ -896,6 +959,7 @@ async function enforceQuotaOrReject(
       todayDhaka,
       currentMonthDhaka,
       userDoc: null,
+      limits,
     };
   }
 
@@ -911,6 +975,7 @@ async function enforceQuotaOrReject(
       todayDhaka,
       currentMonthDhaka,
       userDoc: null,
+      limits,
     };
   }
 
@@ -936,6 +1001,7 @@ async function enforceQuotaOrReject(
         todayDhaka,
         currentMonthDhaka,
         userDoc: cachedPro.state,
+        limits,
       };
     }
   }
@@ -956,6 +1022,7 @@ async function enforceQuotaOrReject(
       todayDhaka,
       currentMonthDhaka,
       userDoc: null,
+      limits,
     };
   }
 
@@ -989,10 +1056,12 @@ async function enforceQuotaOrReject(
       todayDhaka,
       currentMonthDhaka,
       userDoc,
+      limits,
     };
   }
 
   if (quotaKind === 'video') {
+    const videoLimit = limits.freeMonthlyVideoLimit;
     const isMissingMonth = !userDoc.monthlyVideoMonth;
     const isNewMonth = currentMonthDhaka > userDoc.monthlyVideoMonth;
     const resetEligible =
@@ -1002,15 +1071,15 @@ async function enforceQuotaOrReject(
           nowMs >= userDoc.lastVideoResetAtMs + 27 * 24 * 60 * 60 * 1000));
     const effectiveVideoUsed = resetEligible ? 0 : userDoc.monthlyVideoCount;
 
-    if (effectiveVideoUsed >= MONTHLY_FREE_VIDEO_LIMIT) {
+    if (effectiveVideoUsed >= videoLimit) {
       res.status(402).json({
         code: 'QUOTA_EXCEEDED',
         quotaType: 'video',
         message: metadataProActive
-          ? 'আপনার মেটাডেটা প্রো চালু আছে, তবে এই মাসের ৫টি ভিডিও লিমিট শেষ! আনলিমিটেড ভিডিওর জন্য আলাদা ভিডিও প্রো পাস-কি নিন।'
-          : 'এই মাসের ৫টি ফ্রি ভিডিও শেষ হয়ে গেছে! আনলিমিটেড ভিডিও বানাতে আলাদা ভিডিও প্রো পাস-কি নিন অথবা হোয়াটসঅ্যাপে যোগাযোগ করুন।',
+          ? `আপনার মেটাডেটা প্রো চালু আছে, তবে এই মাসের ${videoLimit}টি ভিডিও লিমিট শেষ! আনলিমিটেড ভিডিওর জন্য আলাদা ভিডিও প্রো পাস-কি নিন।`
+          : `এই মাসের ${videoLimit}টি ফ্রি ভিডিও শেষ হয়ে গেছে! আনলিমিটেড ভিডিও বানাতে আলাদা ভিডিও প্রো পাস-কি নিন অথবা হোয়াটসঅ্যাপে যোগাযোগ করুন।`,
         usedThisMonth: effectiveVideoUsed,
-        limit: MONTHLY_FREE_VIDEO_LIMIT,
+        limit: videoLimit,
       });
       return {
         allowed: false,
@@ -1022,6 +1091,7 @@ async function enforceQuotaOrReject(
         todayDhaka,
         currentMonthDhaka,
         userDoc,
+        limits,
       };
     }
 
@@ -1035,24 +1105,26 @@ async function enforceQuotaOrReject(
       todayDhaka,
       currentMonthDhaka,
       userDoc,
+      limits,
     };
   }
 
   const scope: DailyQuotaScope = quotaKind;
   const scopeCfg = DAILY_SCOPE_CONFIG[scope];
+  const scopeLimit = getLiveScopeLimit(limits, scope);
   const isNewDay = todayDhaka > userDoc.dailyUsageDate;
   const resetEligible = isNewDay && nowMs >= userDoc.lastUsageResetAtMs + 18 * 60 * 60 * 1000;
   const effectiveUsed = resetEligible ? 0 : userDoc[scopeCfg.field];
 
-  if (effectiveUsed >= scopeCfg.limit) {
+  if (effectiveUsed >= scopeLimit) {
     res.status(402).json({
       code: 'QUOTA_EXCEEDED',
       quotaType: scope,
       message: videoProActive
-        ? `আপনার ভিডিও প্রো চালু আছে, তবে আজকের ${scopeCfg.limit}টি ফ্রি ${scopeCfg.labelBn} লিমিট শেষ! আনলিমিটেড ব্যবহারের জন্য মেটাডেটা প্রো পাস-কি নিন।`
-        : `আজকের ${scopeCfg.limit}টি ফ্রি ${scopeCfg.labelBn} লিমিট শেষ হয়ে গেছে! আনলিমিটেড ব্যবহারের জন্য প্রো পাস-কি নিন অথবা হোয়াটসঅ্যাপে যোগাযোগ করুন।`,
+        ? `আপনার ভিডিও প্রো চালু আছে, তবে আজকের ${scopeLimit}টি ফ্রি ${scopeCfg.labelBn} লিমিট শেষ! আনলিমিটেড ব্যবহারের জন্য মেটাডেটা প্রো পাস-কি নিন।`
+        : `আজকের ${scopeLimit}টি ফ্রি ${scopeCfg.labelBn} লিমিট শেষ হয়ে গেছে! আনলিমিটেড ব্যবহারের জন্য প্রো পাস-কি নিন অথবা হোয়াটসঅ্যাপে যোগাযোগ করুন।`,
       usedToday: effectiveUsed,
-      limit: scopeCfg.limit,
+      limit: scopeLimit,
     });
     return {
       allowed: false,
@@ -1064,6 +1136,7 @@ async function enforceQuotaOrReject(
       todayDhaka,
       currentMonthDhaka,
       userDoc,
+      limits,
     };
   }
 
@@ -1077,6 +1150,7 @@ async function enforceQuotaOrReject(
     todayDhaka,
     currentMonthDhaka,
     userDoc,
+    limits,
   };
 }
 
@@ -1434,19 +1508,20 @@ app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
   next(err);
 });
 
-app.get('/api/ai/status', (_req, res) => {
+app.get('/api/ai/status', async (_req, res) => {
+  const limits = await fetchFreeQuotaSettingsServer();
   res.json({
     ok: true,
     aiConfigured: Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim()),
     model: GEMINI_MODEL,
-    dailyFreeLimit: DAILY_FREE_LIMIT,
+    dailyFreeLimit: limits.freeDailyMetadataLimit,
     dailyLimits: {
-      metadata: FREE_DAILY_METADATA_LIMIT,
-      prompt: FREE_DAILY_PROMPT_LIMIT,
-      tracker: FREE_DAILY_TRACKER_LIMIT,
-      trends: FREE_DAILY_TRENDS_LIMIT,
+      metadata: limits.freeDailyMetadataLimit,
+      prompt: limits.freeDailyPromptLimit,
+      tracker: limits.freeDailyTrackerLimit,
+      trends: limits.freeDailyTrendsLimit,
     },
-    monthlyFreeVideoLimit: MONTHLY_FREE_VIDEO_LIMIT,
+    monthlyFreeVideoLimit: limits.freeMonthlyVideoLimit,
     maxBatchSize: MAX_BATCH_SIZE,
     todayDhaka: getTodayDhaka(),
     currentMonthDhaka: getCurrentMonthDhaka(),
@@ -1673,7 +1748,7 @@ app.post('/api/ai/metadata', requireAuth, async (req: AuthedRequest, res: Respon
             dailyTrackerCount: updatedUsage.dailyTrackerCount,
             dailyTrendsCount: updatedUsage.dailyTrendsCount,
             totalJobsCompleted: updatedUsage.totalJobsCompleted,
-            limit: FREE_DAILY_METADATA_LIMIT,
+            limit: quota.limits.freeDailyMetadataLimit,
             scope: 'metadata',
             unlimited: quota.isAdmin || quota.isProActive || quota.usingUserKey,
           }
@@ -1926,7 +2001,7 @@ app.post('/api/ai/metadata-batch', requireAuth, async (req: AuthedRequest, res: 
             dailyTrackerCount: updatedUsage.dailyTrackerCount,
             dailyTrendsCount: updatedUsage.dailyTrendsCount,
             totalJobsCompleted: updatedUsage.totalJobsCompleted,
-            limit: FREE_DAILY_METADATA_LIMIT,
+            limit: quota.limits.freeDailyMetadataLimit,
             scope: 'metadata',
             unlimited: quota.isAdmin || quota.isProActive || quota.usingUserKey,
           }
@@ -2109,7 +2184,7 @@ app.post('/api/ai/prompt', requireAuth, async (req: AuthedRequest, res: Response
             dailyTrackerCount: updatedUsage.dailyTrackerCount,
             dailyTrendsCount: updatedUsage.dailyTrendsCount,
             totalJobsCompleted: updatedUsage.totalJobsCompleted,
-            limit: FREE_DAILY_PROMPT_LIMIT,
+            limit: quota.limits.freeDailyPromptLimit,
             scope: 'prompt',
             unlimited: quota.isAdmin || quota.isProActive || quota.usingUserKey,
           }
@@ -2531,9 +2606,9 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
             dailyUsageCount: updatedUsage.dailyUsageCount,
             monthlyVideoMonth: updatedUsage.monthlyVideoMonth,
             monthlyVideoCount: updatedUsage.monthlyVideoCount,
-            monthlyVideoLimit: MONTHLY_FREE_VIDEO_LIMIT,
+            monthlyVideoLimit: quota.limits.freeMonthlyVideoLimit,
             totalJobsCompleted: updatedUsage.totalJobsCompleted,
-            limit: DAILY_FREE_LIMIT,
+            limit: quota.limits.freeDailyMetadataLimit,
             unlimited: quota.isAdmin || quota.isProActive || quota.usingUserKey,
           }
         : null,
@@ -2907,7 +2982,7 @@ app.post('/api/ai/niche-prompts', requireAuth, async (req: AuthedRequest, res: R
             dailyTrackerCount: updatedUsage.dailyTrackerCount,
             dailyTrendsCount: updatedUsage.dailyTrendsCount,
             totalJobsCompleted: updatedUsage.totalJobsCompleted,
-            limit: FREE_DAILY_TRENDS_LIMIT,
+            limit: quota.limits.freeDailyTrendsLimit,
             scope: 'trends',
             unlimited: quota.isAdmin || quota.isProActive || quota.usingUserKey,
           }
@@ -2930,6 +3005,15 @@ app.post('/api/admin/invalidate-pro-cache', requireAuth, (req: AuthedRequest, re
     return;
   }
   activeProCache.delete(uid);
+  res.json({ ok: true });
+});
+
+app.post('/api/admin/invalidate-quota-cache', requireAuth, (req: AuthedRequest, res: Response) => {
+  if (!req.authUser || !isAdminUser(req.authUser)) {
+    res.status(403).json({ code: 'FORBIDDEN', message: 'Admin access required.' });
+    return;
+  }
+  freeQuotaSettingsCache = null;
   res.json({ ok: true });
 });
 
@@ -3218,7 +3302,7 @@ app.post('/api/adobe-tracker/search', requireAuth, async (req: AuthedRequest, re
             dailyTrackerCount: updatedUsage.dailyTrackerCount,
             dailyTrendsCount: updatedUsage.dailyTrendsCount,
             totalJobsCompleted: updatedUsage.totalJobsCompleted,
-            limit: FREE_DAILY_TRACKER_LIMIT,
+            limit: quota.limits.freeDailyTrackerLimit,
             scope: 'tracker',
             unlimited: quota.isAdmin || quota.isProActive,
           }

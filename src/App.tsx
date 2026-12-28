@@ -60,11 +60,13 @@ import {
 import { useTheme } from './hooks/useTheme';
 import { mapCategoryBetweenPlatforms, PLATFORM_ORDER, PLATFORM_PRESETS } from './data/presets';
 import {
+  DEFAULT_FREE_QUOTA_SETTINGS,
   DEFAULT_PAYMENT_SETTINGS,
   DEFAULT_SITE_NOTICE,
   ensureUserProfile,
   fetchPaymentSettings,
   fetchUserProfile,
+  FreeQuotaSettings,
   getRemainingFreeToday,
   getRemainingFreeVideosThisMonth,
   getRemainingProDays,
@@ -76,6 +78,7 @@ import {
   recordLocalVideoUsage,
   redeemPassKeyForUser,
   SiteNotice,
+  subscribeFreeQuotaSettings,
   subscribeSiteNotice,
   UserProfile,
 } from './services/accountService';
@@ -95,12 +98,10 @@ import { chunkArray, computeSafeConcurrency, runWithConcurrency } from './utils/
 import {
   auth,
   clearLegacyAuthRedirectFlag,
-  DAILY_FREE_LIMIT,
   detectInAppBrowser,
   extractFirebaseAuthCode,
   formatFirebaseAuthError,
   googleProvider,
-  MONTHLY_FREE_VIDEO_LIMIT,
   type AuthErrorHint,
 } from './services/firebase';
 import {
@@ -200,6 +201,9 @@ export default function App() {
     DEFAULT_PAYMENT_SETTINGS
   );
   const [siteNotice, setSiteNotice] = useState<SiteNotice>(DEFAULT_SITE_NOTICE);
+  const [quotaSettings, setQuotaSettings] = useState<FreeQuotaSettings>(
+    DEFAULT_FREE_QUOTA_SETTINGS
+  );
   const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
   const [proModalOpen, setProModalOpen] = useState(false);
   const [proInitialPlan, setProInitialPlan] = useState<'1m' | '6m' | 'video'>('1m');
@@ -311,6 +315,12 @@ export default function App() {
     return () => unsub();
   }, []);
 
+  // Subscribe to live admin-configurable free quota limits from Firestore
+  useEffect(() => {
+    const unsub = subscribeFreeQuotaSettings(setQuotaSettings);
+    return () => unsub();
+  }, []);
+
   // Subscribe to public non-PII user reviews (visible on LoginScreen & Header ReviewsModal)
   useEffect(() => {
     const unsub = subscribePublicReviews(setReviews);
@@ -330,7 +340,10 @@ export default function App() {
         setAuthUser(res.user);
         setAuthError(null);
         setAuthHint(null);
-        showToast('সফলভাবে লগইন হয়েছে! প্রতিদিন ১০টি AI কাজ ও মাসে ৫টি ভিডিও ফ্রি।', 'success');
+        showToast(
+          `সফলভাবে লগইন হয়েছে! প্রতিদিন প্রতিটি কাজ ${quotaSettings.freeDailyMetadataLimit}টি ও মাসে ${quotaSettings.freeMonthlyVideoLimit}টি ভিডিও ফ্রি।`,
+          'success'
+        );
       })
       .catch((err) => {
         if (!active) return;
@@ -384,8 +397,8 @@ export default function App() {
   const isVideoProActive = isVideoProCurrentlyActive(profile, isAdmin);
   const remainingProDays = getRemainingProDays(profile);
   const remainingVideoProDays = getRemainingVideoProDays(profile);
-  const remainingFreeToday = getRemainingFreeToday(profile);
-  const remainingFreeVideos = getRemainingFreeVideosThisMonth(profile);
+  const remainingFreeToday = getRemainingFreeToday(profile, quotaSettings);
+  const remainingFreeVideos = getRemainingFreeVideosThisMonth(profile, quotaSettings);
   const whatsappUrl = buildWhatsAppHelpUrl(
     paymentSettings,
     `হ্যালো! Roy Metadata Pro নিয়ে আমার একটু সাহায্য দরকার। ইমেইল: ${authUser?.email || ''}`
@@ -410,7 +423,10 @@ export default function App() {
       if (cred?.user) {
         setAuthUser(cred.user);
       }
-      showToast('সফলভাবে লগইন হয়েছে! প্রতিদিন ১০টি AI কাজ ও মাসে ৫টি ভিডিও ফ্রি।', 'success');
+      showToast(
+        `সফলভাবে লগইন হয়েছে! প্রতিদিন প্রতিটি কাজ ${quotaSettings.freeDailyMetadataLimit}টি ও মাসে ${quotaSettings.freeMonthlyVideoLimit}টি ভিডিও ফ্রি।`,
+        'success'
+      );
     } catch (err) {
       const formatted = formatFirebaseAuthError(err, window.location.hostname);
       setAuthError(formatted.message);
@@ -418,7 +434,7 @@ export default function App() {
     } finally {
       setSigningIn(false);
     }
-  }, [showToast]);
+  }, [showToast, quotaSettings.freeDailyMetadataLimit, quotaSettings.freeMonthlyVideoLimit]);
 
   const handleSignOut = useCallback(async () => {
     await signOut(auth);
@@ -450,9 +466,9 @@ export default function App() {
   const handleConsumeLocalVideo = useCallback(async (): Promise<boolean> => {
     if (!authUser || !profile) return false;
     if (isAdmin || isVideoProActive) return true;
-    const remaining = getRemainingFreeVideosThisMonth(profile);
+    const remaining = getRemainingFreeVideosThisMonth(profile, quotaSettings);
     if (remaining <= 0) return false;
-    const updated = await recordLocalVideoUsage(authUser.uid, profile);
+    const updated = await recordLocalVideoUsage(authUser.uid, profile, quotaSettings);
     if (!updated) return false;
     setProfile((prev) =>
       prev
@@ -468,7 +484,7 @@ export default function App() {
         : prev
     );
     return true;
-  }, [authUser, profile, isAdmin, isVideoProActive]);
+  }, [authUser, profile, isAdmin, isVideoProActive, quotaSettings]);
 
   const handleQuotaExceeded = useCallback(
     (msg: string, targetPlan: '1m' | 'video' = '1m') => {
@@ -487,11 +503,11 @@ export default function App() {
       showToast(
         passType === 'video'
           ? `পাস-কি সফল! আপনার ${daysAdded} দিনের ভিডিও প্রো (আনলিমিটেড 4K ভিডিও) চালু হয়েছে।`
-          : `পাস-কি সফল! আপনার ${daysAdded} দিনের মেটাডেটা প্রো চালু হয়েছে (ভিডিও মাসে ৫টি ফ্রি)।`,
+          : `পাস-কি সফল! আপনার ${daysAdded} দিনের মেটাডেটা প্রো চালু হয়েছে (ভিডিও মাসে ${quotaSettings.freeMonthlyVideoLimit}টি ফ্রি)।`,
         'success'
       );
     },
-    [authUser, showToast]
+    [authUser, showToast, quotaSettings.freeMonthlyVideoLimit]
   );
 
   const refreshProfile = useCallback(async () => {
@@ -1837,6 +1853,7 @@ export default function App() {
         paymentSettings={paymentSettings}
         siteNotice={siteNotice}
         reviews={reviews}
+        quotaSettings={quotaSettings}
       />
     );
   }
@@ -1856,6 +1873,7 @@ export default function App() {
         theme={theme}
         onToggleTheme={toggleTheme}
         paymentSettings={paymentSettings}
+        quotaSettings={quotaSettings}
       />
     );
   }
@@ -1884,9 +1902,9 @@ export default function App() {
         isVideoProActive={isVideoProActive}
         remainingVideoProDays={remainingVideoProDays}
         remainingFreeToday={remainingFreeToday}
-        dailyFreeLimit={DAILY_FREE_LIMIT}
+        dailyFreeLimit={quotaSettings.freeDailyMetadataLimit}
         remainingFreeVideos={remainingFreeVideos}
-        monthlyFreeVideoLimit={MONTHLY_FREE_VIDEO_LIMIT}
+        monthlyFreeVideoLimit={quotaSettings.freeMonthlyVideoLimit}
         aiConfigured={aiConfigured}
         priceBdt={paymentSettings.priceBdt}
         whatsappUrl={whatsappUrl}
@@ -2395,7 +2413,7 @@ export default function App() {
             userApiKey={userApiKey}
             onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
             remainingFreeVideos={remainingFreeVideos}
-            monthlyFreeVideoLimit={MONTHLY_FREE_VIDEO_LIMIT}
+            monthlyFreeVideoLimit={quotaSettings.freeMonthlyVideoLimit}
             isUnlimited={
               isAdmin ||
               isVideoProActive ||
@@ -2444,6 +2462,7 @@ export default function App() {
         profile={profile}
         isAdmin={isAdmin}
         paymentSettings={paymentSettings}
+        quotaSettings={quotaSettings}
         initialPlan={proInitialPlan}
         onRedeemKey={handleRedeemPassKey}
         onOpenAdmin={isAdmin ? () => setAdminModalOpen(true) : undefined}
@@ -2465,6 +2484,8 @@ export default function App() {
           adminUid={authUser.uid}
           paymentSettings={paymentSettings}
           onPaymentSettingsUpdated={(next) => setPaymentSettings(next)}
+          quotaSettings={quotaSettings}
+          onQuotaSettingsUpdated={(next) => setQuotaSettings(next)}
           onToast={(msg, type) => showToast(msg, type ?? 'success')}
         />
       )}

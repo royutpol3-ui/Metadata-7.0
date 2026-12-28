@@ -127,7 +127,7 @@ export async function generateMotionScene(
 
   if (res.status === 402 || data.code === 'QUOTA_EXCEEDED') {
     throw new QuotaExceededError(
-      data.message || 'এই মাসের ৫টি ফ্রি ভিডিও শেষ হয়ে গেছে! নিজের Google API Key দিন বা প্রো নিন।'
+      data.message || 'এই মাসের ফ্রি ভিডিও লিমিট শেষ হয়ে গেছে! নিজের Google API Key দিন বা প্রো নিন।'
     );
   }
   if (!res.ok || !data.scene) {

@@ -121,10 +121,10 @@ export function formatFirebaseAuthError(
 export const ADMIN_EMAIL = 'royutpol3@gmail.com';
 export const FREE_DAILY_METADATA_LIMIT = 5;
 export const FREE_DAILY_PROMPT_LIMIT = 5;
-export const FREE_DAILY_TRACKER_LIMIT = 1;
-export const FREE_DAILY_TRENDS_LIMIT = 1;
+export const FREE_DAILY_TRACKER_LIMIT = 5;
+export const FREE_DAILY_TRENDS_LIMIT = 5;
 export const DAILY_FREE_LIMIT = FREE_DAILY_METADATA_LIMIT;
-export const MONTHLY_FREE_VIDEO_LIMIT = 5;
+export const MONTHLY_FREE_VIDEO_LIMIT = 3;
 
 export enum OperationType {
   CREATE = 'create',

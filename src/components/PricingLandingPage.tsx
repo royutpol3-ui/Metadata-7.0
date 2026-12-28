@@ -10,8 +10,10 @@ import {
 import { useEffect, useState } from 'react';
 import type { ThemeMode } from '../hooks/useTheme';
 import {
+  DEFAULT_FREE_QUOTA_SETTINGS,
   DEFAULT_PAYMENT_SETTINGS,
   PRO_SIX_MONTH_PRICE_BDT,
+  type FreeQuotaSettings,
   type PaymentSettings,
 } from '../services/accountService';
 import {
@@ -19,13 +21,6 @@ import {
   resolveVideoDurationDays,
   resolveVideoPriceBdt,
 } from '../utils/paymentPricing';
-import {
-  FREE_DAILY_METADATA_LIMIT,
-  FREE_DAILY_PROMPT_LIMIT,
-  FREE_DAILY_TRACKER_LIMIT,
-  FREE_DAILY_TRENDS_LIMIT,
-  MONTHLY_FREE_VIDEO_LIMIT,
-} from '../services/firebase';
 import { PWAInstallButton } from './PWAInstallButton';
 
 export type BillingCycle = '1m' | '6m' | '1y';
@@ -41,6 +36,7 @@ interface PricingLandingPageProps {
   theme: ThemeMode;
   onToggleTheme: () => void;
   paymentSettings?: PaymentSettings;
+  quotaSettings?: FreeQuotaSettings;
   isAuthenticated?: boolean;
   onBackToWorkspace?: () => void;
 }
@@ -142,6 +138,7 @@ export function PricingLandingPage({
   theme,
   onToggleTheme,
   paymentSettings = DEFAULT_PAYMENT_SETTINGS,
+  quotaSettings = DEFAULT_FREE_QUOTA_SETTINGS,
   isAuthenticated = false,
   onBackToWorkspace,
 }: PricingLandingPageProps) {
@@ -290,7 +287,7 @@ export function PricingLandingPage({
               for 4K motion.
             </h1>
             <p className="mt-3 text-[14.5px] sm:text-[15.5px] text-ink-muted max-w-xl mx-auto leading-relaxed">
-              Free gives you {FREE_DAILY_METADATA_LIMIT} metadata, {FREE_DAILY_PROMPT_LIMIT} prompts, {FREE_DAILY_TRACKER_LIMIT} Adobe Tracker search, and {FREE_DAILY_TRENDS_LIMIT} trending niche selection daily — plus {MONTHLY_FREE_VIDEO_LIMIT} monthly 4K videos.
+              Free gives you {quotaSettings.freeDailyMetadataLimit} metadata, {quotaSettings.freeDailyPromptLimit} prompts, {quotaSettings.freeDailyTrackerLimit} Adobe Tracker search, and {quotaSettings.freeDailyTrendsLimit} trending niche selection daily — plus {quotaSettings.freeMonthlyVideoLimit} monthly 4K videos.
               Pro and Video Pro are separate subscriptions.
             </p>
 
@@ -369,10 +366,10 @@ export function PricingLandingPage({
 
                 <ul className="mt-4 space-y-2 text-[13px] leading-snug text-ink-secondary">
                   {[
-                    `প্রতিদিন ${FREE_DAILY_METADATA_LIMIT}টি মেটাডেটা ও CSV তৈরি`,
-                    `প্রতিদিন ${FREE_DAILY_PROMPT_LIMIT}টি Image to Prompt`,
-                    `প্রতিদিন ${FREE_DAILY_TRACKER_LIMIT}টি Adobe Tracker ও ${FREE_DAILY_TRENDS_LIMIT}টি ট্রেন্ডিং নিস সিলেকশন`,
-                    `প্রতি মাসে ${MONTHLY_FREE_VIDEO_LIMIT}টি 4K মোশন ভিডিও ফ্রি`,
+                    `প্রতিদিন ${quotaSettings.freeDailyMetadataLimit}টি মেটাডেটা ও CSV তৈরি`,
+                    `প্রতিদিন ${quotaSettings.freeDailyPromptLimit}টি Image to Prompt`,
+                    `প্রতিদিন ${quotaSettings.freeDailyTrackerLimit}টি Adobe Tracker ও ${quotaSettings.freeDailyTrendsLimit}টি ট্রেন্ডিং নিস সিলেকশন`,
+                    `প্রতি মাসে ${quotaSettings.freeMonthlyVideoLimit}টি 4K মোশন ভিডিও ফ্রি`,
                     'Embed Metadata (JPG, EPS, AI, SVG)',
                   ].map((line) => (
                     <li key={line} className="flex items-start gap-2.5">
@@ -416,7 +413,7 @@ export function PricingLandingPage({
                     'আনলিমিটেড Image to Prompt',
                     'Embed Metadata (JPG, EPS, AI, SVG)',
                     'ব্যাচ প্রসেসিং ও 6টি স্টক CSV',
-                    `প্রতি মাসে ${MONTHLY_FREE_VIDEO_LIMIT}টি 4K মোশন ভিডিও`,
+                    `প্রতি মাসে ${quotaSettings.freeMonthlyVideoLimit}টি 4K মোশন ভিডিও`,
                   ].map((line) => (
                     <li key={line} className="flex items-start gap-2.5">
                       <Check className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" aria-hidden="true" />
@@ -460,7 +457,7 @@ export function PricingLandingPage({
                     'আনলিমিটেড 4K Motion Studio ভিডিও',
                     'ইমেজ ও প্রম্পট থেকে সিমলেস লুপ MP4',
                     'নিচে লেয়ার এডিটর ও স্টক-সেফ ইউনিকনেস',
-                    `মেটাডেটা ও প্রম্পট দৈনিক ${FREE_DAILY_METADATA_LIMIT}টি করে ফ্রি`,
+                    `মেটাডেটা ও প্রম্পট দৈনিক ${quotaSettings.freeDailyMetadataLimit}টি করে ফ্রি`,
                     'নিজের ডুয়াল Gemini API Key সাপোর্ট',
                   ].map((line) => (
                     <li key={line} className="flex items-start gap-2.5">
@@ -569,7 +566,7 @@ export function PricingLandingPage({
 
             <div className="space-y-2 text-xs text-ink-secondary leading-relaxed">
               <p>
-                ১. <strong className="text-ink">Start free</strong> বাটনে ক্লিক করে Google দিয়ে লগইন করলেই প্রতিদিন মেটাডেটা {FREE_DAILY_METADATA_LIMIT}টি, প্রম্পট {FREE_DAILY_PROMPT_LIMIT}টি, Adobe Tracker {FREE_DAILY_TRACKER_LIMIT}টি, ট্রেন্ডিং নিস সিলেকশন {FREE_DAILY_TRENDS_LIMIT}টি এবং মাসে {MONTHLY_FREE_VIDEO_LIMIT}টি 4K ভিডিও ফ্রি ব্যবহার করতে পারবেন।
+                ১. <strong className="text-ink">Start free</strong> বাটনে ক্লিক করে Google দিয়ে লগইন করলেই প্রতিদিন মেটাডেটা {quotaSettings.freeDailyMetadataLimit}টি, প্রম্পট {quotaSettings.freeDailyPromptLimit}টি, Adobe Tracker {quotaSettings.freeDailyTrackerLimit}টি, ট্রেন্ডিং নিস সিলেকশন {quotaSettings.freeDailyTrendsLimit}টি এবং মাসে {quotaSettings.freeMonthlyVideoLimit}টি 4K ভিডিও ফ্রি ব্যবহার করতে পারবেন।
               </p>
               <p>
                 ২. প্রো নিতে নিচের নম্বরে Send Money করে লগইনের পর প্রো মোডাল থেকে পাস-কি দিয়ে আনলক করুন।

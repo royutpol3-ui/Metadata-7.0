@@ -218,7 +218,7 @@ export function MotionStudioTab({
   userApiKey,
   onOpenApiKeyModal,
   remainingFreeVideos,
-  monthlyFreeVideoLimit = 5,
+  monthlyFreeVideoLimit = 3,
   isUnlimited = false,
   onQuotaUpdate,
   onQuotaExceeded,

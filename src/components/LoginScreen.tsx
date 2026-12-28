@@ -16,20 +16,15 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import type { ThemeMode } from '../hooks/useTheme';
 import {
+  DEFAULT_FREE_QUOTA_SETTINGS,
   DEFAULT_PAYMENT_SETTINGS,
   PRO_SIX_MONTH_PRICE_BDT,
+  type FreeQuotaSettings,
   type PaymentSettings,
   type SiteNotice,
 } from '../services/accountService';
 import { resolveVideoPriceBdt } from '../utils/paymentPricing';
-import {
-  FREE_DAILY_METADATA_LIMIT,
-  FREE_DAILY_PROMPT_LIMIT,
-  FREE_DAILY_TRACKER_LIMIT,
-  FREE_DAILY_TRENDS_LIMIT,
-  MONTHLY_FREE_VIDEO_LIMIT,
-  type AuthErrorHint,
-} from '../services/firebase';
+import { type AuthErrorHint } from '../services/firebase';
 import {
   computeReviewsSummary,
   formatReviewDate,
@@ -49,6 +44,7 @@ interface LoginScreenProps {
   paymentSettings?: PaymentSettings;
   siteNotice?: SiteNotice;
   reviews?: UserReview[];
+  quotaSettings?: FreeQuotaSettings;
 }
 
 function BrandKnotMark({ size = 36 }: { size?: number }) {
@@ -129,6 +125,7 @@ export function LoginScreen({
   paymentSettings = DEFAULT_PAYMENT_SETTINGS,
   siteNotice,
   reviews = [],
+  quotaSettings = DEFAULT_FREE_QUOTA_SETTINGS,
 }: LoginScreenProps) {
   const [linkCopied, setLinkCopied] = useState(false);
   const priceBdt = Number(paymentSettings.priceBdt) || 99;
@@ -222,23 +219,23 @@ export function LoginScreen({
                   <p className="text-[13.5px] text-ink-secondary leading-relaxed">
                     প্রতিদিন মেটাডেটা{' '}
                     <span className="text-ink font-semibold tabular-nums">
-                      {FREE_DAILY_METADATA_LIMIT}টি
+                      {quotaSettings.freeDailyMetadataLimit}টি
                     </span>
                     , প্রম্পট{' '}
                     <span className="text-ink font-semibold tabular-nums">
-                      {FREE_DAILY_PROMPT_LIMIT}টি
+                      {quotaSettings.freeDailyPromptLimit}টি
                     </span>
                     , ট্র্যাকার{' '}
                     <span className="text-ink font-semibold tabular-nums">
-                      {FREE_DAILY_TRACKER_LIMIT}টি
+                      {quotaSettings.freeDailyTrackerLimit}টি
                     </span>
                     , নিস{' '}
                     <span className="text-ink font-semibold tabular-nums">
-                      {FREE_DAILY_TRENDS_LIMIT}টি
+                      {quotaSettings.freeDailyTrendsLimit}টি
                     </span>{' '}
                     ও মাসে{' '}
                     <span className="text-ink font-semibold tabular-nums">
-                      {MONTHLY_FREE_VIDEO_LIMIT}টি ভিডিও
+                      {quotaSettings.freeMonthlyVideoLimit}টি ভিডিও
                     </span>{' '}
                     ফ্রি
                   </p>
@@ -322,7 +319,7 @@ export function LoginScreen({
                   <div className="flex items-center justify-between gap-4 py-3">
                     <dt className="text-ink-muted shrink-0">ফ্রি প্ল্যান</dt>
                     <dd className="text-right font-semibold text-ink tabular-nums text-[12px]">
-                      মেটা {FREE_DAILY_METADATA_LIMIT} · প্রম্পট {FREE_DAILY_PROMPT_LIMIT} · ট্র্যাকার {FREE_DAILY_TRACKER_LIMIT} · নিস {FREE_DAILY_TRENDS_LIMIT}/দিন · ভিডিও {MONTHLY_FREE_VIDEO_LIMIT}/মাস
+                      মেটা {quotaSettings.freeDailyMetadataLimit} · প্রম্পট {quotaSettings.freeDailyPromptLimit} · ট্র্যাকার {quotaSettings.freeDailyTrackerLimit} · নিস {quotaSettings.freeDailyTrendsLimit}/দিন · ভিডিও {quotaSettings.freeMonthlyVideoLimit}/মাস
                     </dd>
                   </div>
                   <div className="flex items-center justify-between gap-4 py-3">

@@ -8,6 +8,7 @@ import {
   Film,
   KeyRound,
   MessageCircle,
+  Minus,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -36,6 +37,9 @@ import {
   adminRevokeUserPro,
   adminRevokeUserVideoPro,
   adminUpdatePassKeyStatus,
+  DEFAULT_FREE_QUOTA_SETTINGS,
+  FreeQuotaSettings,
+  FreeQuotaSettingsShape,
   getEffectiveFeatureUsedToday,
   getEffectiveUsedVideosThisMonth,
   getProCountdownInfo,
@@ -48,17 +52,12 @@ import {
   PRO_SIX_MONTH_PRICE_BDT,
   PRO_VIDEO_DEFAULT_DAYS,
   PRO_VIDEO_DEFAULT_PRICE_BDT,
+  saveFreeQuotaSettings,
   savePaymentSettings,
   UserProfile,
 } from '../services/accountService';
-import {
-  ADMIN_EMAIL,
-  FREE_DAILY_METADATA_LIMIT,
-  FREE_DAILY_PROMPT_LIMIT,
-  FREE_DAILY_TRACKER_LIMIT,
-  FREE_DAILY_TRENDS_LIMIT,
-  MONTHLY_FREE_VIDEO_LIMIT,
-} from '../services/firebase';
+import { ADMIN_EMAIL } from '../services/firebase';
+import { clampQuotaLimit, FREE_QUOTA_MAX, FREE_QUOTA_MIN } from '../utils/quotaSettings';
 import {
   clampDurationDays,
   clampPriceBdt,
@@ -75,6 +74,8 @@ interface OwnerAdminModalProps {
   adminUid: string;
   paymentSettings: PaymentSettings;
   onPaymentSettingsUpdated: (next: PaymentSettings) => void;
+  quotaSettings?: FreeQuotaSettings;
+  onQuotaSettingsUpdated?: (next: FreeQuotaSettings) => void;
   onToast: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
@@ -92,6 +93,8 @@ export function OwnerAdminModal({
   adminUid,
   paymentSettings,
   onPaymentSettingsUpdated,
+  quotaSettings = DEFAULT_FREE_QUOTA_SETTINGS,
+  onQuotaSettingsUpdated,
   onToast,
 }: OwnerAdminModalProps) {
   const [tab, setTab] = useState<AdminTab>('keys');
@@ -135,6 +138,21 @@ export function OwnerAdminModal({
   );
   const [contactNote, setContactNote] = useState(paymentSettings.contactNote);
   const [whatsappNumber, setWhatsappNumber] = useState(paymentSettings.whatsappNumber ?? '');
+  const [freeVideoLimit, setFreeVideoLimit] = useState(
+    String(quotaSettings.freeMonthlyVideoLimit)
+  );
+  const [freeMetaLimit, setFreeMetaLimit] = useState(
+    String(quotaSettings.freeDailyMetadataLimit)
+  );
+  const [freePromptLimit, setFreePromptLimit] = useState(
+    String(quotaSettings.freeDailyPromptLimit)
+  );
+  const [freeTrackerLimit, setFreeTrackerLimit] = useState(
+    String(quotaSettings.freeDailyTrackerLimit)
+  );
+  const [freeTrendsLimit, setFreeTrendsLimit] = useState(
+    String(quotaSettings.freeDailyTrendsLimit)
+  );
   const [savingSettings, setSavingSettings] = useState(false);
 
   useEffect(() => {
@@ -148,6 +166,14 @@ export function OwnerAdminModal({
     setContactNote(paymentSettings.contactNote);
     setWhatsappNumber(paymentSettings.whatsappNumber ?? '');
   }, [paymentSettings]);
+
+  useEffect(() => {
+    setFreeVideoLimit(String(quotaSettings.freeMonthlyVideoLimit));
+    setFreeMetaLimit(String(quotaSettings.freeDailyMetadataLimit));
+    setFreePromptLimit(String(quotaSettings.freeDailyPromptLimit));
+    setFreeTrackerLimit(String(quotaSettings.freeDailyTrackerLimit));
+    setFreeTrendsLimit(String(quotaSettings.freeDailyTrendsLimit));
+  }, [quotaSettings]);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -235,9 +261,10 @@ export function OwnerAdminModal({
     const isVideoKey =
       k.passType === 'video' ||
       (!k.passType && isLikelyVideoPassKey(k.priceBdt, k.durationDays, regularPriceNum));
+    const liveVideoLimit = quotaSettings.freeMonthlyVideoLimit;
     const planText = isVideoKey
       ? 'শুধু ভিডিও প্রো (আনলিমিটেড 4K ভিডিও)'
-      : 'মেটাডেটা প্রো (মাসে ৫টি ভিডিও ফ্রি)';
+      : `মেটাডেটা প্রো (মাসে ${liveVideoLimit}টি ভিডিও ফ্রি)`;
     const durationText =
       k.durationDays >= 180 ? `৬ মাস (${k.durationDays} দিন)` : `${k.durationDays} দিন`;
     const msg = `ধন্যবাদ! Roy Metadata Pro-এর ${durationText} ${planText} অ্যাক্টিভেশন পাস-কি (${k.priceBdt}৳):\n\nPass-Key: ${k.code}\n\nব্যবহারের নিয়ম:\n১) সাইটে আপনার Google/ইমেইল দিয়ে লগইন করুন।\n২) উপরে "প্রো মোড" বাটনে ক্লিক করুন।\n৩) এই পাস-কি বসিয়ে "আনলক করুন" চাপুন।\n\n(এই কি টি একবারই ব্যবহারযোগ্য এবং ${durationText} চলবে।)`;
@@ -337,9 +364,35 @@ export function OwnerAdminModal({
         contactNote: contactNote.trim(),
         whatsappNumber: whatsappNumber.trim(),
       };
-      await savePaymentSettings(next);
+      const nextQuotas: FreeQuotaSettingsShape = {
+        freeMonthlyVideoLimit: clampQuotaLimit(
+          freeVideoLimit,
+          DEFAULT_FREE_QUOTA_SETTINGS.freeMonthlyVideoLimit
+        ),
+        freeDailyMetadataLimit: clampQuotaLimit(
+          freeMetaLimit,
+          DEFAULT_FREE_QUOTA_SETTINGS.freeDailyMetadataLimit
+        ),
+        freeDailyPromptLimit: clampQuotaLimit(
+          freePromptLimit,
+          DEFAULT_FREE_QUOTA_SETTINGS.freeDailyPromptLimit
+        ),
+        freeDailyTrackerLimit: clampQuotaLimit(
+          freeTrackerLimit,
+          DEFAULT_FREE_QUOTA_SETTINGS.freeDailyTrackerLimit
+        ),
+        freeDailyTrendsLimit: clampQuotaLimit(
+          freeTrendsLimit,
+          DEFAULT_FREE_QUOTA_SETTINGS.freeDailyTrendsLimit
+        ),
+      };
+      await Promise.all([
+        savePaymentSettings(next),
+        saveFreeQuotaSettings(nextQuotas, adminUid),
+      ]);
       onPaymentSettingsUpdated(next);
-      onToast('পেমেন্ট তথ্য, ভিডিও রেট ও WhatsApp নম্বর সেভ হয়েছে!', 'success');
+      onQuotaSettingsUpdated?.(nextQuotas);
+      onToast('পেমেন্ট তথ্য, ফ্রি ইউজার লিমিট ও WhatsApp নম্বর সেভ হয়েছে!', 'success');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'সেভ করা যায়নি।', 'error');
     } finally {
@@ -1114,31 +1167,31 @@ export function OwnerAdminModal({
                               <div className="rounded-lg border border-line bg-canvas-deep/40 dark:bg-[#0b1022]/65 px-2.5 py-1 text-center">
                                 <p className="text-[9.5px] text-ink-muted">মেটা</p>
                                 <p className="text-[11px] font-bold font-mono tabular-nums text-ink">
-                                  {metaUsed}/{FREE_DAILY_METADATA_LIMIT}
+                                  {metaUsed}/{quotaSettings.freeDailyMetadataLimit}
                                 </p>
                               </div>
                               <div className="rounded-lg border border-line bg-canvas-deep/40 dark:bg-[#0b1022]/65 px-2.5 py-1 text-center">
                                 <p className="text-[9.5px] text-ink-muted">প্রম্পট</p>
                                 <p className="text-[11px] font-bold font-mono tabular-nums text-ink">
-                                  {promptUsed}/{FREE_DAILY_PROMPT_LIMIT}
+                                  {promptUsed}/{quotaSettings.freeDailyPromptLimit}
                                 </p>
                               </div>
                               <div className="rounded-lg border border-line bg-canvas-deep/40 dark:bg-[#0b1022]/65 px-2.5 py-1 text-center">
                                 <p className="text-[9.5px] text-ink-muted">ট্র্যাকার</p>
                                 <p className="text-[11px] font-bold font-mono tabular-nums text-ink">
-                                  {trackerUsed}/{FREE_DAILY_TRACKER_LIMIT}
+                                  {trackerUsed}/{quotaSettings.freeDailyTrackerLimit}
                                 </p>
                               </div>
                               <div className="rounded-lg border border-line bg-canvas-deep/40 dark:bg-[#0b1022]/65 px-2.5 py-1 text-center">
                                 <p className="text-[9.5px] text-ink-muted">নিস</p>
                                 <p className="text-[11px] font-bold font-mono tabular-nums text-ink">
-                                  {trendsUsed}/{FREE_DAILY_TRENDS_LIMIT}
+                                  {trendsUsed}/{quotaSettings.freeDailyTrendsLimit}
                                 </p>
                               </div>
                               <div className="rounded-lg border border-line bg-canvas-deep/40 dark:bg-[#0b1022]/65 px-2.5 py-1 text-center">
                                 <p className="text-[9.5px] text-ink-muted">ভিডিও</p>
                                 <p className="text-[11px] font-bold font-mono tabular-nums text-amber-700 dark:text-amber-300">
-                                  {videoUsed}/{MONTHLY_FREE_VIDEO_LIMIT}
+                                  {videoUsed}/{quotaSettings.freeMonthlyVideoLimit}
                                 </p>
                               </div>
                               <div className="rounded-lg border border-line bg-canvas-deep/40 dark:bg-[#0b1022]/65 px-2.5 py-1 text-center">
@@ -1445,7 +1498,7 @@ export function OwnerAdminModal({
                       </span>
                     </div>
                     <p className="text-[11px] text-ink-muted">
-                      এই প্যাকেজে মেটাডেটা আনলিমিটেড থাকবে এবং মাসে সর্বোচ্চ ৫টি ভিডিও ফ্রি বানানো যাবে।
+                      এই প্যাকেজে মেটাডেটা আনলিমিটেড থাকবে এবং মাসে সর্বোচ্চ {quotaSettings.freeMonthlyVideoLimit}টি ভিডিও ফ্রি বানানো যাবে।
                     </p>
                     <div className="grid grid-cols-2 gap-3">
                       <div>
@@ -1567,10 +1620,131 @@ export function OwnerAdminModal({
                 </div>
               </section>
 
+              {/* Step 05: Free User Quota Limits */}
+              <section className="rounded-2xl border border-line bg-surface/75 p-4 sm:p-5 space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-[10.5px] font-bold px-2 py-0.5 rounded-md bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border border-cyan-500/35">
+                      05
+                    </span>
+                    <Settings2 className="w-4 h-4 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
+                    <h3 className="text-sm font-bold text-ink">ফ্রি ইউজার লিমিট কন্ট্রোল</h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFreeVideoLimit(String(DEFAULT_FREE_QUOTA_SETTINGS.freeMonthlyVideoLimit));
+                      setFreeMetaLimit(String(DEFAULT_FREE_QUOTA_SETTINGS.freeDailyMetadataLimit));
+                      setFreePromptLimit(String(DEFAULT_FREE_QUOTA_SETTINGS.freeDailyPromptLimit));
+                      setFreeTrackerLimit(String(DEFAULT_FREE_QUOTA_SETTINGS.freeDailyTrackerLimit));
+                      setFreeTrendsLimit(String(DEFAULT_FREE_QUOTA_SETTINGS.freeDailyTrendsLimit));
+                    }}
+                    className="text-[11px] font-medium text-ink-muted hover:text-ink underline underline-offset-2 cursor-pointer"
+                  >
+                    ডিফল্ট (ভিডিও ৩ / অন্য ৫)
+                  </button>
+                </div>
+
+                <p className="text-[11px] text-ink-muted">
+                  ফ্রি ইউজাররা মাসে কতটি ভিডিও এবং দিনে অন্য প্রতিটি কাজ কতবার করতে পারবে এখান থেকে কমাতে বা বাড়াতে পারবেন (০–১০০০)।
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                  {[
+                    {
+                      id: 'free-video-limit',
+                      label: 'ভিডিও (মাসিক ফ্রি)',
+                      value: freeVideoLimit,
+                      setValue: setFreeVideoLimit,
+                      fallback: DEFAULT_FREE_QUOTA_SETTINGS.freeMonthlyVideoLimit,
+                      accent: 'text-amber-700 dark:text-amber-300',
+                    },
+                    {
+                      id: 'free-meta-limit',
+                      label: 'মেটাডেটা ও CSV (দৈনিক)',
+                      value: freeMetaLimit,
+                      setValue: setFreeMetaLimit,
+                      fallback: DEFAULT_FREE_QUOTA_SETTINGS.freeDailyMetadataLimit,
+                      accent: 'text-ink-secondary',
+                    },
+                    {
+                      id: 'free-prompt-limit',
+                      label: 'ইমেজ টু প্রম্পট (দৈনিক)',
+                      value: freePromptLimit,
+                      setValue: setFreePromptLimit,
+                      fallback: DEFAULT_FREE_QUOTA_SETTINGS.freeDailyPromptLimit,
+                      accent: 'text-ink-secondary',
+                    },
+                    {
+                      id: 'free-tracker-limit',
+                      label: 'Adobe Tracker (দৈনিক)',
+                      value: freeTrackerLimit,
+                      setValue: setFreeTrackerLimit,
+                      fallback: DEFAULT_FREE_QUOTA_SETTINGS.freeDailyTrackerLimit,
+                      accent: 'text-ink-secondary',
+                    },
+                    {
+                      id: 'free-trends-limit',
+                      label: 'ট্রেন্ডিং নিস (দৈনিক)',
+                      value: freeTrendsLimit,
+                      setValue: setFreeTrendsLimit,
+                      fallback: DEFAULT_FREE_QUOTA_SETTINGS.freeDailyTrendsLimit,
+                      accent: 'text-ink-secondary',
+                    },
+                  ].map((item) => {
+                    const currentNum = clampQuotaLimit(item.value, item.fallback);
+                    return (
+                      <div
+                        key={item.id}
+                        className="rounded-xl border border-line bg-canvas-deep/35 dark:bg-[#0b1022]/65 p-3 space-y-2"
+                      >
+                        <label
+                          htmlFor={item.id}
+                          className={`block text-[11px] font-semibold leading-tight ${item.accent}`}
+                        >
+                          {item.label}
+                        </label>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            aria-label={`${item.label} কমান`}
+                            onClick={() =>
+                              item.setValue(String(Math.max(FREE_QUOTA_MIN, currentNum - 1)))
+                            }
+                            className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-line bg-surface text-ink hover:border-line-strong hover:bg-surface-hover cursor-pointer shrink-0"
+                          >
+                            <Minus className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                          <input
+                            id={item.id}
+                            type="number"
+                            min={FREE_QUOTA_MIN}
+                            max={FREE_QUOTA_MAX}
+                            value={item.value}
+                            onChange={(e) => item.setValue(e.target.value)}
+                            className="w-full min-w-0 h-8 rounded-lg border border-line bg-surface px-2 text-center text-xs font-mono font-bold text-ink tabular-nums focus:border-cyan-400/60 focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            aria-label={`${item.label} বাড়ান`}
+                            onClick={() =>
+                              item.setValue(String(Math.min(FREE_QUOTA_MAX, currentNum + 1)))
+                            }
+                            className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-line bg-surface text-ink hover:border-line-strong hover:bg-surface-hover cursor-pointer shrink-0"
+                          >
+                            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+
               {/* Save Footer Bar */}
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                 <p className="text-[11.5px] text-ink-muted">
-                  সেভ করার সাথে সাথেই সকল ইউজারের প্রো মডাল ও Help বাটনে নতুন তথ্য আপডেট হবে।
+                  সেভ করার সাথে সাথেই সকল ইউজারের প্রো মডাল, ফ্রি লিমিট ও Help বাটনে নতুন তথ্য আপডেট হবে।
                 </p>
                 <button
                   type="submit"
@@ -1578,7 +1752,7 @@ export function OwnerAdminModal({
                   className="cosmic-cta inline-flex items-center gap-2 px-6 py-2.5 rounded-xl disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
                 >
                   <Save className="w-4 h-4" aria-hidden="true" />
-                  {savingSettings ? 'সেভ হচ্ছে...' : 'পেমেন্ট সেটিংস সেভ করুন'}
+                  {savingSettings ? 'সেভ হচ্ছে...' : 'সেটিংস সেভ করুন'}
                 </button>
               </div>
             </form>

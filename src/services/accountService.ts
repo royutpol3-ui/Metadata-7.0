@@ -40,15 +40,27 @@ import {
   PRO_VIDEO_DEFAULT_PRICE_BDT,
   resolvePassKeyType,
 } from '../utils/paymentPricing';
+import {
+  clampQuotaLimit,
+  DEFAULT_FREE_QUOTA_SETTINGS,
+  normalizeFreeQuotaSettings,
+  type FreeQuotaSettingsShape,
+} from '../utils/quotaSettings';
 
 export {
+  DEFAULT_FREE_QUOTA_SETTINGS,
   PRO_ONE_MONTH_DAYS,
   PRO_SIX_MONTH_DAYS,
   PRO_SIX_MONTH_PRICE_BDT,
   PRO_VIDEO_DEFAULT_DAYS,
   PRO_VIDEO_DEFAULT_PRICE_BDT,
 };
-export type { PassKeyPlanType };
+export type { FreeQuotaSettingsShape, PassKeyPlanType };
+
+export interface FreeQuotaSettings extends FreeQuotaSettingsShape {
+  updatedByUid?: string;
+  updatedAt?: Timestamp | null;
+}
 
 export type DailyQuotaFeature = 'metadata' | 'prompt' | 'tracker' | 'trends';
 
@@ -279,19 +291,43 @@ export function getEffectiveFeatureUsedToday(
   }
 }
 
+function getLimitForFeature(
+  feature: DailyQuotaFeature,
+  quotaLimits?: FreeQuotaSettingsShape
+): number {
+  const limits = quotaLimits ?? DEFAULT_FREE_QUOTA_SETTINGS;
+  switch (feature) {
+    case 'metadata':
+      return limits.freeDailyMetadataLimit;
+    case 'prompt':
+      return limits.freeDailyPromptLimit;
+    case 'tracker':
+      return limits.freeDailyTrackerLimit;
+    case 'trends':
+      return limits.freeDailyTrendsLimit;
+  }
+}
+
 export function getRemainingFeatureFreeToday(
   profile: UserProfile | null,
-  feature: DailyQuotaFeature
+  feature: DailyQuotaFeature,
+  quotaLimits?: FreeQuotaSettingsShape
 ): number {
-  return Math.max(0, DAILY_FEATURE_LIMITS[feature] - getEffectiveFeatureUsedToday(profile, feature));
+  return Math.max(
+    0,
+    getLimitForFeature(feature, quotaLimits) - getEffectiveFeatureUsedToday(profile, feature)
+  );
 }
 
 export function getEffectiveUsedToday(profile: UserProfile | null): number {
   return getEffectiveFeatureUsedToday(profile, 'metadata');
 }
 
-export function getRemainingFreeToday(profile: UserProfile | null): number {
-  return getRemainingFeatureFreeToday(profile, 'metadata');
+export function getRemainingFreeToday(
+  profile: UserProfile | null,
+  quotaLimits?: FreeQuotaSettingsShape
+): number {
+  return getRemainingFeatureFreeToday(profile, 'metadata', quotaLimits);
 }
 
 export function getEffectiveUsedVideosThisMonth(profile: UserProfile | null): number {
@@ -306,18 +342,24 @@ export function getEffectiveUsedVideosThisMonth(profile: UserProfile | null): nu
   return profile.monthlyVideoCount ?? 0;
 }
 
-export function getRemainingFreeVideosThisMonth(profile: UserProfile | null): number {
-  return Math.max(0, MONTHLY_FREE_VIDEO_LIMIT - getEffectiveUsedVideosThisMonth(profile));
+export function getRemainingFreeVideosThisMonth(
+  profile: UserProfile | null,
+  quotaLimits?: FreeQuotaSettingsShape
+): number {
+  const limitVal = quotaLimits?.freeMonthlyVideoLimit ?? MONTHLY_FREE_VIDEO_LIMIT;
+  return Math.max(0, limitVal - getEffectiveUsedVideosThisMonth(profile));
 }
 
 export async function recordLocalVideoUsage(
   uid: string,
-  profile: UserProfile
+  profile: UserProfile,
+  quotaLimits?: FreeQuotaSettingsShape
 ): Promise<{
   monthlyVideoMonth: string;
   monthlyVideoCount: number;
   totalJobsCompleted: number;
 } | null> {
+  const videoLimit = quotaLimits?.freeMonthlyVideoLimit ?? MONTHLY_FREE_VIDEO_LIMIT;
   const currentMonth = getCurrentMonthDhaka();
   const isMissingMonth = !profile.monthlyVideoMonth;
   const isNewMonth = Boolean(profile.monthlyVideoMonth && currentMonth > profile.monthlyVideoMonth);
@@ -326,7 +368,7 @@ export async function recordLocalVideoUsage(
     isMissingMonth ||
     (isNewMonth && (resetMs === 0 || Date.now() >= resetMs + 27 * 24 * 60 * 60 * 1000));
   const effectiveUsed = shouldReset ? 0 : (profile.monthlyVideoCount ?? 0);
-  if (effectiveUsed >= MONTHLY_FREE_VIDEO_LIMIT) {
+  if (effectiveUsed >= videoLimit) {
     return null;
   }
 
@@ -504,6 +546,86 @@ export async function saveSiteNotice(
       updatedByUid: adminUid,
       updatedAt: serverTimestamp(),
     });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeFreeQuotaSettings(
+  onUpdate: (settings: FreeQuotaSettings) => void
+): () => void {
+  const ref = doc(db, 'settings', 'quotas');
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate({ ...DEFAULT_FREE_QUOTA_SETTINGS });
+        return;
+      }
+      const data = snap.data() as Partial<FreeQuotaSettings>;
+      onUpdate({
+        ...normalizeFreeQuotaSettings(data, DEFAULT_FREE_QUOTA_SETTINGS),
+        updatedByUid: typeof data.updatedByUid === 'string' ? data.updatedByUid : undefined,
+        updatedAt: data.updatedAt ?? null,
+      });
+    },
+    (err) => {
+      console.warn('Free quota settings listener error:', err);
+      onUpdate({ ...DEFAULT_FREE_QUOTA_SETTINGS });
+    }
+  );
+}
+
+export async function invalidateServerQuotaCache(): Promise<void> {
+  try {
+    const token = await auth.currentUser?.getIdToken();
+    if (!token) return;
+    await fetch('/api/admin/invalidate-quota-cache', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    });
+  } catch {
+    // Non-fatal: Firestore update already persisted; server cache expires within 20s
+  }
+}
+
+export async function saveFreeQuotaSettings(
+  settings: FreeQuotaSettingsShape,
+  adminUid: string
+): Promise<FreeQuotaSettings> {
+  const path = 'settings/quotas';
+  const normalized: FreeQuotaSettingsShape = {
+    freeDailyMetadataLimit: clampQuotaLimit(
+      settings.freeDailyMetadataLimit,
+      DEFAULT_FREE_QUOTA_SETTINGS.freeDailyMetadataLimit
+    ),
+    freeDailyPromptLimit: clampQuotaLimit(
+      settings.freeDailyPromptLimit,
+      DEFAULT_FREE_QUOTA_SETTINGS.freeDailyPromptLimit
+    ),
+    freeDailyTrackerLimit: clampQuotaLimit(
+      settings.freeDailyTrackerLimit,
+      DEFAULT_FREE_QUOTA_SETTINGS.freeDailyTrackerLimit
+    ),
+    freeDailyTrendsLimit: clampQuotaLimit(
+      settings.freeDailyTrendsLimit,
+      DEFAULT_FREE_QUOTA_SETTINGS.freeDailyTrendsLimit
+    ),
+    freeMonthlyVideoLimit: clampQuotaLimit(
+      settings.freeMonthlyVideoLimit,
+      DEFAULT_FREE_QUOTA_SETTINGS.freeMonthlyVideoLimit
+    ),
+  };
+  try {
+    await setDoc(doc(db, 'settings', 'quotas'), {
+      ...normalized,
+      updatedByUid: adminUid,
+      updatedAt: serverTimestamp(),
+    });
+    await invalidateServerQuotaCache();
+    return normalized;
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }

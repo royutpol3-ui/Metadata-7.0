@@ -101,29 +101,35 @@ service cloud.firestore {
       return countOrZero(newData, field) == countOrZero(oldData, field);
     }
 
-    function isFeatureIncrementedWithinLimit(oldData, newData, field, maxLimit) {
-      return countOrZero(oldData, field) < maxLimit
-        && countOrZero(newData, field) == countOrZero(oldData, field) + 1;
+    function getFreeQuotaLimit(field, fallback) {
+      return exists(/databases/$(database)/documents/settings/quotas)
+        ? get(/databases/$(database)/documents/settings/quotas).data[field]
+        : fallback;
+    }
+
+    function isFeatureIncrementedWithinLimit(oldData, newData, field, limitField, fallbackLimit) {
+      return countOrZero(newData, field) == countOrZero(oldData, field) + 1
+        && countOrZero(oldData, field) < getFreeQuotaLimit(limitField, fallbackLimit);
     }
 
     function isValidDailySameDayIncrement(oldData, newData) {
       return (
-        isFeatureIncrementedWithinLimit(oldData, newData, 'dailyMetadataCount', 5)
+        isFeatureIncrementedWithinLimit(oldData, newData, 'dailyMetadataCount', 'freeDailyMetadataLimit', 5)
         && isSameOrUnchangedFeature(oldData, newData, 'dailyPromptCount')
         && isSameOrUnchangedFeature(oldData, newData, 'dailyTrackerCount')
         && isSameOrUnchangedFeature(oldData, newData, 'dailyTrendsCount')
       ) || (
-        isFeatureIncrementedWithinLimit(oldData, newData, 'dailyPromptCount', 5)
+        isFeatureIncrementedWithinLimit(oldData, newData, 'dailyPromptCount', 'freeDailyPromptLimit', 5)
         && isSameOrUnchangedFeature(oldData, newData, 'dailyMetadataCount')
         && isSameOrUnchangedFeature(oldData, newData, 'dailyTrackerCount')
         && isSameOrUnchangedFeature(oldData, newData, 'dailyTrendsCount')
       ) || (
-        isFeatureIncrementedWithinLimit(oldData, newData, 'dailyTrackerCount', 1)
+        isFeatureIncrementedWithinLimit(oldData, newData, 'dailyTrackerCount', 'freeDailyTrackerLimit', 5)
         && isSameOrUnchangedFeature(oldData, newData, 'dailyMetadataCount')
         && isSameOrUnchangedFeature(oldData, newData, 'dailyPromptCount')
         && isSameOrUnchangedFeature(oldData, newData, 'dailyTrendsCount')
       ) || (
-        isFeatureIncrementedWithinLimit(oldData, newData, 'dailyTrendsCount', 1)
+        isFeatureIncrementedWithinLimit(oldData, newData, 'dailyTrendsCount', 'freeDailyTrendsLimit', 5)
         && isSameOrUnchangedFeature(oldData, newData, 'dailyMetadataCount')
         && isSameOrUnchangedFeature(oldData, newData, 'dailyPromptCount')
         && isSameOrUnchangedFeature(oldData, newData, 'dailyTrackerCount')
@@ -142,7 +148,13 @@ service cloud.firestore {
         && (newData.dailyMetadataCount
           + newData.dailyPromptCount
           + newData.dailyTrackerCount
-          + newData.dailyTrendsCount) == 1;
+          + newData.dailyTrendsCount) == 1
+        && (
+          (newData.dailyMetadataCount == 1 && getFreeQuotaLimit('freeDailyMetadataLimit', 5) >= 1)
+          || (newData.dailyPromptCount == 1 && getFreeQuotaLimit('freeDailyPromptLimit', 5) >= 1)
+          || (newData.dailyTrackerCount == 1 && getFreeQuotaLimit('freeDailyTrackerLimit', 5) >= 1)
+          || (newData.dailyTrendsCount == 1 && getFreeQuotaLimit('freeDailyTrendsLimit', 5) >= 1)
+        );
     }
 
     function isValidPassKey(data) {
@@ -202,6 +214,26 @@ service cloud.firestore {
         && data.text is string && data.text.size() <= 500
         && data.enabled is bool
         && data.badgeLabel is string && data.badgeLabel.size() <= 40
+        && isValidId(data.updatedByUid)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFreeQuotaSettings(data) {
+      return data.keys().hasAll([
+          'freeDailyMetadataLimit', 'freeDailyPromptLimit',
+          'freeDailyTrackerLimit', 'freeDailyTrendsLimit',
+          'freeMonthlyVideoLimit', 'updatedByUid', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'freeDailyMetadataLimit', 'freeDailyPromptLimit',
+          'freeDailyTrackerLimit', 'freeDailyTrendsLimit',
+          'freeMonthlyVideoLimit', 'updatedByUid', 'updatedAt'
+        ])
+        && data.freeDailyMetadataLimit is int && data.freeDailyMetadataLimit >= 0 && data.freeDailyMetadataLimit <= 1000
+        && data.freeDailyPromptLimit is int && data.freeDailyPromptLimit >= 0 && data.freeDailyPromptLimit <= 1000
+        && data.freeDailyTrackerLimit is int && data.freeDailyTrackerLimit >= 0 && data.freeDailyTrackerLimit <= 1000
+        && data.freeDailyTrendsLimit is int && data.freeDailyTrendsLimit >= 0 && data.freeDailyTrendsLimit <= 1000
+        && data.freeMonthlyVideoLimit is int && data.freeMonthlyVideoLimit >= 0 && data.freeMonthlyVideoLimit <= 1000
         && isValidId(data.updatedByUid)
         && data.updatedAt is timestamp;
     }
@@ -329,7 +361,7 @@ service cloud.firestore {
               (incoming().dailyUsageDate == existing().dailyUsageDate
                 && incoming().lastUsageResetAt == existing().lastUsageResetAt
                 && incoming().dailyUsageCount == existing().dailyUsageCount + 1
-                && existing().dailyUsageCount < 100
+                && existing().dailyUsageCount < 4000
                 && isValidDailySameDayIncrement(existing(), incoming()))
               || (incoming().dailyUsageDate > existing().dailyUsageDate
                 && request.time >= existing().lastUsageResetAt + duration.value(18, 'h')
@@ -337,7 +369,7 @@ service cloud.firestore {
                 && incoming().dailyUsageCount == 1
                 && isValidDailyNewDayReset(incoming()))
             ))
-          // Action: Free user records 1 completed AI video (max 5/month, reset gated by 27d server clock)
+          // Action: Free user records 1 completed AI video (admin-configurable; default 3/month, reset gated by 27d server clock)
           || (isOwner(userId)
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'monthlyVideoMonth', 'monthlyVideoCount', 'lastVideoResetAt',
@@ -352,14 +384,15 @@ service cloud.firestore {
                 && incoming().monthlyVideoMonth == existing().monthlyVideoMonth
                 && (!('lastVideoResetAt' in existing()) || incoming().lastVideoResetAt == existing().lastVideoResetAt)
                 && incoming().monthlyVideoCount == existing().monthlyVideoCount + 1
-                && existing().monthlyVideoCount < 5)
+                && existing().monthlyVideoCount < getFreeQuotaLimit('freeMonthlyVideoLimit', 3))
               || ((!('monthlyVideoMonth' in existing())
                   || (incoming().monthlyVideoMonth > existing().monthlyVideoMonth
                     && (!('lastVideoResetAt' in existing())
                       || existing().lastVideoResetAt == null
                       || request.time >= existing().lastVideoResetAt + duration.value(27, 'd'))))
                 && incoming().lastVideoResetAt == request.time
-                && incoming().monthlyVideoCount == 1)
+                && incoming().monthlyVideoCount == 1
+                && getFreeQuotaLimit('freeMonthlyVideoLimit', 3) >= 1)
             ))
           // Action: Active Metadata Pro OR active Video Pro user records 1 completed AI job
           || (isOwner(userId)
@@ -503,11 +536,12 @@ service cloud.firestore {
       allow delete: if isValidPassKeyCode(code) && isAdmin();
     }
 
-    // Global settings: payment (signed-in read, admin write) and notice (public non-PII read, admin write)
+    // Global settings: payment (signed-in read, admin write), notice & quotas (public non-PII read, admin write)
     match /settings/{settingId} {
       allow get: if isValidId(settingId) && (
         (settingId == 'payment' && isSignedIn())
         || settingId == 'notice'
+        || settingId == 'quotas'
       );
       allow list: if false;
 
@@ -519,6 +553,10 @@ service cloud.firestore {
             && incoming().updatedAt == request.time)
           || (settingId == 'notice'
             && isValidSiteNotice(incoming())
+            && incoming().updatedByUid == request.auth.uid
+            && incoming().updatedAt == request.time)
+          || (settingId == 'quotas'
+            && isValidFreeQuotaSettings(incoming())
             && incoming().updatedByUid == request.auth.uid
             && incoming().updatedAt == request.time)
         );
