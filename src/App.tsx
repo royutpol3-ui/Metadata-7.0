@@ -2102,7 +2102,7 @@ export default function App() {
                       type="button"
                       disabled={isAiRunning || pendingAiCount === 0}
                       onClick={() => void handleGenerateAllAi()}
-                      className="cosmic-cta inline-flex items-center gap-1.5 h-9 px-5 rounded-lg disabled:opacity-45 text-white text-xs font-semibold cursor-pointer transition-colors"
+                      className="inline-flex items-center gap-1.5 h-9 px-5 rounded-lg bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 disabled:opacity-45 text-white text-xs font-semibold cursor-pointer transition-colors"
                     >
                       <Wand2 className="w-3.5 h-3.5" aria-hidden="true" />
                       {isAiRunning ? 'Generating...' : 'Generate Metadata'}

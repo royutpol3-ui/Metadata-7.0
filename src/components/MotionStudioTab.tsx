@@ -1757,7 +1757,7 @@ export function MotionStudioTab({
               type="button"
               disabled={generating || exporting}
               onClick={() => void handleGenerate()}
-              className="cosmic-cta w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl disabled:opacity-50 text-white text-xs font-extrabold cursor-pointer transition-all"
+              className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold cursor-pointer transition-colors"
             >
               {generating ? (
                 <>

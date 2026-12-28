@@ -281,7 +281,7 @@ export const AssetCard = memo(function AssetCard({
             type="button"
             disabled={item.aiStatus === 'generating'}
             onClick={() => onGenerateAi(item)}
-            className="w-full inline-flex items-center justify-center gap-1.5 rounded-md bg-accent-soft hover:bg-accent border border-accent/50 text-accent-text hover:text-accent-ink px-3 py-1.5 text-[11.5px] font-semibold transition-colors cursor-pointer disabled:opacity-60"
+            className="w-full inline-flex items-center justify-center gap-1.5 rounded-md bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white px-3 py-1.5 text-[11.5px] font-semibold transition-colors cursor-pointer disabled:opacity-60"
           >
             {item.aiStatus === 'generating' ? (
               <>

@@ -556,7 +556,7 @@ export function PromptTab({
                 type="button"
                 onClick={runBatch}
                 disabled={processing || activeTargetsCount === 0}
-                className="inline-flex items-center gap-1.5 h-9 px-5 rounded-full bg-gradient-to-r from-emerald-500 to-teal-500 hover:brightness-105 disabled:opacity-45 text-white text-xs font-bold shadow-sm cursor-pointer transition-all"
+                className="inline-flex items-center gap-1.5 h-9 px-5 rounded-full bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 disabled:opacity-45 text-white text-xs font-semibold cursor-pointer transition-colors"
               >
                 {processing ? (
                   <>
