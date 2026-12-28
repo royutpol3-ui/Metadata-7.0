@@ -5,14 +5,14 @@ export type ThemeMode = 'light' | 'dark';
 const THEME_STORAGE_KEY = 'roy-metadata-pro:theme:v1';
 
 function getInitialTheme(): ThemeMode {
-  if (typeof window === 'undefined') return 'dark';
+  if (typeof window === 'undefined') return 'light';
   try {
     const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
     if (saved === 'light' || saved === 'dark') return saved;
   } catch {
     // Ignore storage access errors
   }
-  return document.documentElement.classList.contains('dark') ? 'dark' : 'dark';
+  return document.documentElement.classList.contains('dark') ? 'dark' : 'light';
 }
 
 function applyThemeToDocument(theme: ThemeMode): void {
@@ -25,7 +25,7 @@ function applyThemeToDocument(theme: ThemeMode): void {
   root.dataset.theme = theme;
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) {
-    meta.setAttribute('content', theme === 'dark' ? '#0b0f1e' : '#f2f4fb');
+    meta.setAttribute('content', theme === 'dark' ? '#111113' : '#f6f5f2');
   }
 }
 

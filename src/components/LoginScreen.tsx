@@ -54,68 +54,23 @@ interface LoginScreenProps {
 function BrandKnotMark({ size = 36 }: { size?: number }) {
   return (
     <div
-      className="relative flex items-center justify-center shrink-0"
+      className="flex items-center justify-center rounded-xl bg-[#1c1c1e] dark:bg-[#f4f4f5] text-white dark:text-[#18181b] shrink-0 border border-[#1c1c1e] dark:border-[#e4e4e7]"
       style={{ width: size, height: size }}
+      aria-hidden="true"
     >
-      <div
-        aria-hidden="true"
-        className="absolute inset-0 rounded-xl bg-gradient-to-tr from-cyan-400/35 via-indigo-500/35 to-fuchsia-500/35 blur-md opacity-80"
-      />
       <svg
-        width={size}
-        height={size}
-        viewBox="0 0 48 48"
+        width={Math.round(size * 0.56)}
+        height={Math.round(size * 0.56)}
+        viewBox="0 0 24 24"
         fill="none"
-        aria-hidden="true"
-        className="relative drop-shadow-[0_0_10px_rgba(56,189,248,0.4)]"
+        stroke="currentColor"
+        strokeWidth="2.1"
+        strokeLinecap="round"
+        strokeLinejoin="round"
       >
-        <defs>
-          <linearGradient
-            id="roy-login-knot-a"
-            x1="4"
-            y1="6"
-            x2="44"
-            y2="42"
-            gradientUnits="userSpaceOnUse"
-          >
-            <stop offset="0%" stopColor="#22d3ee" />
-            <stop offset="50%" stopColor="#6366f1" />
-            <stop offset="100%" stopColor="#d946ef" />
-          </linearGradient>
-          <linearGradient
-            id="roy-login-knot-b"
-            x1="44"
-            y1="8"
-            x2="4"
-            y2="40"
-            gradientUnits="userSpaceOnUse"
-          >
-            <stop offset="0%" stopColor="#c084fc" />
-            <stop offset="55%" stopColor="#38bdf8" />
-            <stop offset="100%" stopColor="#34d399" />
-          </linearGradient>
-        </defs>
-        <path
-          d="M14 14C19.5 8.5 28.5 8.5 34 14C39.5 19.5 39.5 28.5 34 34C28.5 39.5 19.5 39.5 14 34C8.5 28.5 8.5 19.5 14 14Z"
-          stroke="url(#roy-login-knot-a)"
-          strokeWidth="4.2"
-          strokeLinecap="round"
-          opacity="0.92"
-        />
-        <path
-          d="M12 24C12 15 24 9 32 16C40 23 36 37 24 37C15 37 12 31 12 24Z"
-          stroke="url(#roy-login-knot-b)"
-          strokeWidth="3.2"
-          strokeLinecap="round"
-          opacity="0.88"
-        />
-        <path
-          d="M16 17C22 21 26 27 32 31M32 17C26 21 22 27 16 31"
-          stroke="white"
-          strokeWidth="2.4"
-          strokeLinecap="round"
-          opacity="0.72"
-        />
+        <polyline points="16 18 22 12 16 6" />
+        <polyline points="8 6 2 12 8 18" />
+        <line x1="14" y1="4" x2="10" y2="20" />
       </svg>
     </div>
   );
@@ -159,7 +114,7 @@ function PublicReviewAvatar({
   }, [photoUrl]);
 
   return (
-    <div className="w-8 h-8 rounded-full overflow-hidden ring-1 ring-violet-400/45 bg-gradient-to-br from-cyan-500 via-indigo-500 to-fuchsia-500 flex items-center justify-center shrink-0">
+    <div className="w-8 h-8 rounded-full overflow-hidden ring-1 ring-line-strong bg-[#1c1c1e] dark:bg-[#323238] flex items-center justify-center shrink-0">
       {photoUrl && !failed ? (
         <img
           src={photoUrl}
@@ -217,47 +172,35 @@ export function LoginScreen({
   return (
     <div className="cosmic-shell min-h-screen w-full text-ink relative overflow-x-clip flex flex-col">
       {siteNotice && <LiveNoticeBar notice={siteNotice} isAdmin={false} />}
-      {/* Subtle architectural grid veil for depth */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 opacity-[0.35] dark:opacity-[0.22]"
-        style={{
-          backgroundImage:
-            'linear-gradient(to right, rgba(99,102,241,0.08) 1px, transparent 1px), linear-gradient(to bottom, rgba(99,102,241,0.08) 1px, transparent 1px)',
-          backgroundSize: '64px 64px',
-          maskImage: 'radial-gradient(ellipse 80% 70% at 50% 42%, black 25%, transparent 82%)',
-          WebkitMaskImage:
-            'radial-gradient(ellipse 80% 70% at 50% 42%, black 25%, transparent 82%)',
-        }}
-      />
-
       {/* Clean minimal header bar */}
-      <header className="relative z-10 w-full max-w-6xl mx-auto px-5 sm:px-8 h-20 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-3 min-w-0">
-          <BrandKnotMark size={38} />
-          <span className="text-[16px] sm:text-[18px] font-extrabold tracking-tight uppercase whitespace-nowrap truncate bg-gradient-to-r from-indigo-700 via-violet-700 to-fuchsia-600 dark:from-amber-200 dark:via-fuchsia-200 dark:to-violet-300 bg-clip-text text-transparent">
-            Roy Metadata Pro
-          </span>
-        </div>
+      <header className="relative z-10 w-full bg-surface border-b border-line">
+        <div className="w-full max-w-6xl mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <BrandKnotMark size={34} />
+            <span className="text-[15.5px] sm:text-[17px] font-bold tracking-tight whitespace-nowrap truncate text-ink">
+              Roy Metadata Pro
+            </span>
+          </div>
 
-        <button
-          type="button"
-          onClick={onToggleTheme}
-          aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-          className="inline-flex items-center gap-2 h-9 px-3.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-xs font-semibold text-ink-secondary hover:text-ink transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          {theme === 'dark' ? (
-            <>
-              <Sun className="w-3.5 h-3.5 text-amber-400 shrink-0" aria-hidden="true" />
-              <span>Light Mode</span>
-            </>
-          ) : (
-            <>
-              <Moon className="w-3.5 h-3.5 text-indigo-600 shrink-0" aria-hidden="true" />
-              <span>Dark Mode</span>
-            </>
-          )}
-        </button>
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            className="inline-flex items-center gap-2 h-9 px-3.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-xs font-semibold text-ink-secondary hover:text-ink transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {theme === 'dark' ? (
+              <>
+                <Sun className="w-3.5 h-3.5 text-amber-400 shrink-0" aria-hidden="true" />
+                <span>Light Mode</span>
+              </>
+            ) : (
+              <>
+                <Moon className="w-3.5 h-3.5 text-ink-secondary shrink-0" aria-hidden="true" />
+                <span>Dark Mode</span>
+              </>
+            )}
+          </button>
+        </div>
       </header>
 
       {/* Main balanced two-column split */}
@@ -266,15 +209,13 @@ export function LoginScreen({
           {/* Left column: Editorial product overview */}
           <section className="order-2 lg:order-1 lg:col-span-7 space-y-8 animate-fade-in">
             <div className="space-y-4">
-              <div className="inline-flex items-center gap-2 text-xs font-semibold tracking-wide text-accent-text uppercase">
-                <span className="h-px w-6 bg-gradient-to-r from-cyan-400 to-violet-500" aria-hidden="true" />
+              <div className="inline-flex items-center gap-2 text-xs font-semibold tracking-wide text-ink-muted uppercase">
+                <span className="h-px w-6 bg-line-strong" aria-hidden="true" />
                 <span>Adobe / Shutterstock / Freepik</span>
               </div>
 
-              <h1 className="text-[clamp(2rem,3.6vw,3.15rem)] font-extrabold tracking-[-0.03em] leading-[1.12] text-ink [text-wrap:balance]">
-                <span className="bg-gradient-to-r from-indigo-700 via-violet-700 to-fuchsia-600 dark:from-white dark:via-indigo-100 dark:to-violet-200 bg-clip-text text-transparent">
-                  Roy Metadata Pro
-                </span>
+              <h1 className="text-[clamp(2rem,3.6vw,3.15rem)] font-bold tracking-[-0.03em] leading-[1.12] text-ink [text-wrap:balance]">
+                Roy Metadata Pro
               </h1>
 
               <p className="text-[15px] sm:text-[17px] text-ink-secondary leading-[1.7] max-w-[54ch]">
@@ -285,30 +226,30 @@ export function LoginScreen({
             {/* Clean hairline-divided highlights (no nested box clutter) */}
             <ul className="divide-y divide-line border-y border-line">
               <li className="flex items-start gap-4 py-4">
-                <span className="w-9 h-9 rounded-xl bg-indigo-500/12 border border-indigo-500/20 text-indigo-600 dark:text-indigo-300 flex items-center justify-center shrink-0 mt-0.5">
+                <span className="w-9 h-9 rounded-lg bg-surface border border-line text-ink-secondary flex items-center justify-center shrink-0 mt-0.5">
                   <ImageIcon className="w-[18px] h-[18px]" aria-hidden="true" />
                 </span>
                 <div className="min-w-0 space-y-0.5">
                   <p className="text-sm font-semibold text-ink">ফ্রি প্ল্যান</p>
                   <p className="text-[13.5px] text-ink-secondary leading-relaxed">
                     প্রতিদিন মেটাডেটা{' '}
-                    <span className="text-indigo-700 dark:text-indigo-300 font-semibold tabular-nums">
+                    <span className="text-ink font-semibold tabular-nums">
                       {FREE_DAILY_METADATA_LIMIT}টি
                     </span>
                     , প্রম্পট{' '}
-                    <span className="text-indigo-700 dark:text-indigo-300 font-semibold tabular-nums">
+                    <span className="text-ink font-semibold tabular-nums">
                       {FREE_DAILY_PROMPT_LIMIT}টি
                     </span>
                     , ট্র্যাকার{' '}
-                    <span className="text-cyan-700 dark:text-cyan-300 font-semibold tabular-nums">
+                    <span className="text-ink font-semibold tabular-nums">
                       {FREE_DAILY_TRACKER_LIMIT}টি
                     </span>
                     , নিস{' '}
-                    <span className="text-violet-700 dark:text-violet-300 font-semibold tabular-nums">
+                    <span className="text-ink font-semibold tabular-nums">
                       {FREE_DAILY_TRENDS_LIMIT}টি
                     </span>{' '}
                     ও মাসে{' '}
-                    <span className="text-sky-700 dark:text-sky-300 font-semibold tabular-nums">
+                    <span className="text-ink font-semibold tabular-nums">
                       {MONTHLY_FREE_VIDEO_LIMIT}টি ভিডিও
                     </span>{' '}
                     ফ্রি
@@ -317,21 +258,21 @@ export function LoginScreen({
               </li>
 
               <li className="flex items-start gap-4 py-4">
-                <span className="w-9 h-9 rounded-xl bg-amber-500/12 border border-amber-500/25 text-amber-600 dark:text-amber-300 flex items-center justify-center shrink-0 mt-0.5">
+                <span className="w-9 h-9 rounded-lg bg-surface border border-line text-ink-secondary flex items-center justify-center shrink-0 mt-0.5">
                   <Crown className="w-[18px] h-[18px]" aria-hidden="true" />
                 </span>
                 <div className="min-w-0 space-y-0.5">
                   <p className="text-sm font-semibold text-ink">প্রো মোড</p>
                   <p className="text-[13.5px] text-ink-secondary leading-relaxed">
-                    <span className="text-amber-700 dark:text-amber-300 font-semibold tabular-nums">
+                    <span className="text-ink font-semibold tabular-nums">
                       {priceBdt}৳ / {durationDays} দিন
                     </span>
                     <span className="mx-1.5 text-ink-muted" aria-hidden="true">·</span>
-                    <span className="text-indigo-700 dark:text-indigo-300 font-semibold tabular-nums">
+                    <span className="text-ink font-semibold tabular-nums">
                       {PRO_SIX_MONTH_PRICE_BDT}৳ / ৬ মাস
                     </span>
                     <span className="mx-1.5 text-ink-muted" aria-hidden="true">·</span>
-                    <span className="text-violet-700 dark:text-violet-300 font-semibold tabular-nums">
+                    <span className="text-ink font-semibold tabular-nums">
                       ভিডিও {videoPriceBdt}৳
                     </span>{' '}
                     <span className="text-ink-muted">(বিকাশ / নগদ / রকেট)</span>
@@ -340,7 +281,7 @@ export function LoginScreen({
               </li>
 
               <li className="flex items-start gap-4 py-4">
-                <span className="w-9 h-9 rounded-xl bg-violet-500/12 border border-violet-500/20 text-violet-600 dark:text-violet-300 flex items-center justify-center shrink-0 mt-0.5">
+                <span className="w-9 h-9 rounded-lg bg-surface border border-line text-ink-secondary flex items-center justify-center shrink-0 mt-0.5">
                   <Wand2 className="w-[18px] h-[18px]" aria-hidden="true" />
                 </span>
                 <div className="min-w-0 space-y-0.5">
@@ -355,12 +296,12 @@ export function LoginScreen({
             {/* Quiet unboxed marketplace & security meta row */}
             <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-ink-muted">
               <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                <ShieldCheck className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" aria-hidden="true" />
+                <ShieldCheck className="w-4 h-4 text-ink-secondary shrink-0" aria-hidden="true" />
                 <span>সুরক্ষিত Google লগইন</span>
               </span>
               <span aria-hidden="true" className="hidden sm:inline text-line-strong">·</span>
               <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                <Lock className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400 shrink-0" aria-hidden="true" />
+                <Lock className="w-3.5 h-3.5 text-ink-secondary shrink-0" aria-hidden="true" />
                 <span>Adobe / Shutterstock / Freepik</span>
               </span>
               <span aria-hidden="true" className="hidden sm:inline text-line-strong">·</span>
@@ -371,14 +312,9 @@ export function LoginScreen({
             </div>
           </section>
 
-          {/* Right column: Elevated frosted-glass login card */}
+          {/* Right column: Clean flat login card */}
           <section className="order-1 lg:order-2 lg:col-span-5 w-full max-w-[440px] mx-auto lg:mx-0 lg:ml-auto animate-scale-in">
-            <div className="relative surface-card rounded-2xl overflow-hidden shadow-[0_20px_60px_rgba(30,27,75,0.12)] dark:shadow-[0_24px_70px_rgba(2,6,20,0.6)]">
-              {/* Crisp luminous top hairline */}
-              <div
-                aria-hidden="true"
-                className="h-[2px] w-full bg-gradient-to-r from-cyan-400 via-indigo-500 to-fuchsia-500"
-              />
+            <div className="relative surface-card rounded-2xl overflow-hidden">
 
               <div className="p-7 sm:p-9 space-y-6">
                 <div className="flex flex-col items-center text-center space-y-3">
@@ -474,10 +410,10 @@ export function LoginScreen({
                     type="button"
                     onClick={onSignIn}
                     disabled={signingIn}
-                    className="w-full h-12 flex items-center justify-center gap-3 rounded-xl bg-white hover:bg-slate-50 active:bg-slate-100 border border-slate-200 dark:border-white/20 text-slate-900 font-semibold text-[14px] px-4 shadow-[0_6px_20px_rgba(15,23,42,0.08)] dark:shadow-[0_10px_28px_rgba(0,0,0,0.38)] hover:shadow-[0_8px_26px_rgba(99,102,241,0.22)] dark:hover:shadow-[0_10px_32px_rgba(99,102,241,0.35)] transition-all cursor-pointer disabled:opacity-65 disabled:cursor-not-allowed whitespace-nowrap"
+                    className="w-full h-12 flex items-center justify-center gap-3 rounded-xl bg-white hover:bg-[#f5f4f0] active:bg-[#eeece6] dark:bg-[#242429] dark:hover:bg-[#2c2c32] border border-line-strong text-[#1c1c1e] dark:text-[#f4f4f5] font-semibold text-[14px] px-4 transition-colors cursor-pointer disabled:opacity-65 disabled:cursor-not-allowed whitespace-nowrap"
                   >
                     {signingIn ? (
-                      <Loader2 className="w-4 h-4 animate-spin text-indigo-600 shrink-0" aria-hidden="true" />
+                      <Loader2 className="w-4 h-4 animate-spin text-ink-secondary shrink-0" aria-hidden="true" />
                     ) : (
                       <GoogleMark />
                     )}
@@ -489,12 +425,12 @@ export function LoginScreen({
 
                 <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 pt-1 text-[11.5px] text-ink-muted">
                   <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                    <ShieldCheck className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" aria-hidden="true" />
+                    <ShieldCheck className="w-3.5 h-3.5 text-ink-secondary shrink-0" aria-hidden="true" />
                     <span>সুরক্ষিত Google লগইন</span>
                   </span>
                   <span aria-hidden="true" className="hidden sm:inline text-line-strong">·</span>
                   <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                    <Lock className="w-3 h-3 text-violet-600 dark:text-violet-400 shrink-0" aria-hidden="true" />
+                    <Lock className="w-3 h-3 text-ink-secondary shrink-0" aria-hidden="true" />
                     <span>নিজের API Key সাপোর্ট</span>
                   </span>
                 </div>

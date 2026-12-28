@@ -26,8 +26,8 @@ export default defineConfig(() => {
           short_name: 'RoyMetadata',
           description:
             'AI-powered microstock metadata generator, image-to-prompt tool, and offline JPG EXIF/XMP SEO embedder.',
-          theme_color: '#0F172A',
-          background_color: '#0F172A',
+          theme_color: '#f6f5f2',
+          background_color: '#f6f5f2',
           display: 'standalone',
           orientation: 'portrait-primary',
           start_url: '/',
@@ -59,6 +59,7 @@ export default defineConfig(() => {
           cleanupOutdatedCaches: true,
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globIgnores: ['**/assets/aistudio/**'],
           navigateFallbackDenylist: [/^\/api\//, /^\/__\//, /^\/roy-metadata-pro\.html$/],
           runtimeCaching: [
             {
