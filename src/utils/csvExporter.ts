@@ -705,6 +705,182 @@ export function checkShutterstockCsvReadiness(
   return checkPlatformCsvReadiness(items, 'shutterstock', extensionOverride);
 }
 
+/**
+ * Produces a clean, stock-portal-safe ASCII English filename while preserving extension.
+ * Converts smart punctuation (including Unicode ellipsis `…` U+2026) and removes illegal
+ * or non-English characters so CSV rows match uploaded files cleanly on all stock sites.
+ */
+export function sanitizeStockFilename(
+  filename: string,
+  options?: { replaceSpaces?: boolean }
+): string {
+  const replaceSpaces = options?.replaceSpaces ?? true;
+  const raw = sanitizeFilename(filename);
+  if (!raw) return 'asset.jpg';
+
+  const lastDot = raw.lastIndexOf('.');
+  const hasExt = lastDot > 0 && lastDot < raw.length - 1;
+  const rawBase = hasExt ? raw.slice(0, lastDot) : raw;
+  const rawExt = hasExt
+    ? raw
+        .slice(lastDot + 1)
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, '')
+    : '';
+
+  let base = normalizeSmartPunctuation(rawBase)
+    .replace(/\.{2,}/g, '_')
+    .replace(/[^\x20-\x7E]/g, '_')
+    .replace(/[,<>:"/\\|?*]/g, '_');
+
+  if (replaceSpaces) {
+    base = base.replace(/\s+/g, '_');
+  } else {
+    base = base.replace(/\s{2,}/g, ' ');
+  }
+
+  base = base
+    .replace(/_{2,}/g, '_')
+    .replace(/-{2,}/g, '-')
+    .replace(/^[._\-\s]+|[._\-\s]+$/g, '')
+    .trim();
+
+  if (!base) {
+    base = 'asset';
+  }
+
+  return rawExt ? `${base}.${rawExt}` : base;
+}
+
+export interface AutoFixCsvResult {
+  items: MediaItem[];
+  fixedCount: number;
+  filenameChangedCount: number;
+  changes: Array<{ id: string; oldName: string; newName: string }>;
+}
+
+/**
+ * Automatically repairs fixable CSV issues (non-ASCII/ellipsis filenames, illegal chars,
+ * spaces on strict portals, duplicate filenames, and empty/too-short titles or descriptions)
+ * BEFORE generating a CSV or ZIP bundle.
+ */
+export function autoFixCsvItems(
+  items: MediaItem[],
+  platform: PlatformId,
+  extensionOverride = 'keep'
+): AutoFixCsvResult {
+  const preset = PLATFORM_PRESETS[platform];
+  const needsNoSpaces = platform === 'shutterstock' || platform === 'vecteezy';
+  const usedNames = new Set<string>();
+  const changes: Array<{ id: string; oldName: string; newName: string }> = [];
+  let fixedCount = 0;
+
+  const fixedItems = items.map((item) => {
+    const oldName = item.filename;
+    const rawWithExt = applyExtensionOverride(oldName, extensionOverride, item.format);
+    const hasFilenameIssue =
+      !rawWithExt ||
+      /[,<>:"/\\|?*]/.test(rawWithExt) ||
+      /[^\x20-\x7E]/.test(rawWithExt) ||
+      (needsNoSpaces && /\s/.test(rawWithExt)) ||
+      usedNames.has(rawWithExt.toLowerCase());
+
+    let nextName = rawWithExt;
+    if (hasFilenameIssue) {
+      let candidate = sanitizeStockFilename(oldName, { replaceSpaces: true });
+      // Respect extension override if user chose one and it matches media family
+      if (extensionOverride && extensionOverride !== 'keep') {
+        candidate = applyExtensionOverride(candidate, extensionOverride, item.format);
+      }
+      if (usedNames.has(candidate.toLowerCase())) {
+        const dot = candidate.lastIndexOf('.');
+        const base = dot > 0 ? candidate.slice(0, dot) : candidate;
+        const ext = dot > 0 ? candidate.slice(dot) : '';
+        let n = 2;
+        let uniqueCandidate = `${base}_${n}${ext}`;
+        while (usedNames.has(uniqueCandidate.toLowerCase())) {
+          n += 1;
+          uniqueCandidate = `${base}_${n}${ext}`;
+        }
+        candidate = uniqueCandidate;
+      }
+      nextName = candidate;
+    }
+
+    usedNames.add(nextName.toLowerCase());
+
+    const didRename = hasFilenameIssue && nextName !== oldName;
+    let changed = didRename;
+    let nextSourceFile = item.sourceFile;
+    if (didRename) {
+      changes.push({ id: item.id, oldName, newName: nextName });
+      if (item.sourceFile && typeof File === 'function') {
+        try {
+          nextSourceFile = new File([item.sourceFile], nextName, {
+            type: item.sourceFile.type,
+            lastModified:
+              item.sourceFile instanceof File ? item.sourceFile.lastModified : Date.now(),
+          });
+        } catch {
+          nextSourceFile = item.sourceFile;
+        }
+      }
+    }
+
+    let nextTitle = item.title;
+    let nextDesc = item.description;
+
+    const cleanTitle = sanitizeCleanText(nextTitle, preset.titleMaxLength);
+    if (cleanTitle.length < 3) {
+      const derived = nextName
+        .replace(/\.[^.]+$/, '')
+        .replace(/[_\-]+/g, ' ')
+        .replace(/\b[0-9a-f]{6,}\b$/i, '')
+        .replace(/\s{2,}/g, ' ')
+        .trim();
+      if (derived.length >= 3) {
+        nextTitle = derived.charAt(0).toUpperCase() + derived.slice(1);
+        changed = true;
+      }
+    }
+
+    if (platform === 'shutterstock') {
+      const desc = sanitizeShutterstockDescription(
+        nextDesc,
+        nextTitle,
+        preset.descriptionMaxLength
+      );
+      const wordCount = desc ? desc.split(/\s+/).filter(Boolean).length : 0;
+      if (desc.length < 5 || wordCount < 5) {
+        const cleanedTitle = sanitizeCleanText(nextTitle, preset.descriptionMaxLength);
+        if (cleanedTitle && cleanedTitle.split(/\s+/).filter(Boolean).length >= 5) {
+          nextDesc = cleanedTitle;
+          changed = true;
+        }
+      }
+    }
+
+    if (changed) {
+      fixedCount += 1;
+      return {
+        ...item,
+        filename: didRename ? nextName : oldName,
+        sourceFile: nextSourceFile,
+        title: nextTitle,
+        description: nextDesc,
+      };
+    }
+    return item;
+  });
+
+  return {
+    items: fixedItems,
+    fixedCount,
+    filenameChangedCount: changes.length,
+    changes,
+  };
+}
+
 export function buildCsvRows(
   items: MediaItem[],
   platform: PlatformId,

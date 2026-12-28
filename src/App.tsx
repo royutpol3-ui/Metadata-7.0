@@ -113,6 +113,7 @@ import {
   SortMode,
 } from './types/metadata';
 import {
+  autoFixCsvItems,
   checkPlatformCsvReadiness,
   copyTextToClipboard,
   downloadTextFile,
@@ -1444,13 +1445,48 @@ export default function App() {
     return items;
   }, [items, exportScope, validations]);
 
+  const applyAutoFixToState = useCallback(
+    (fixedSubset: MediaItem[]) => {
+      const byId = new Map(fixedSubset.map((it) => [it.id, it]));
+      setItems((prev) => prev.map((it) => byId.get(it.id) ?? it));
+    },
+    []
+  );
+
+  const handleAutoFixCsvIssues = useCallback(() => {
+    if (exportItems.length === 0) return;
+    const fixResult = autoFixCsvItems(exportItems, platform, extensionMode);
+    if (fixResult.fixedCount === 0) {
+      showToast('সব ফাইল ইতিমধ্যে পরিষ্কার ও CSV-এর জন্য প্রস্তুত আছে।', 'info');
+      return;
+    }
+    applyAutoFixToState(fixResult.items);
+    const remaining = checkPlatformCsvReadiness(fixResult.items, platform, extensionMode);
+    if (remaining.rowIssues.length === 0) {
+      showToast(
+        `${fixResult.fixedCount}টি ফাইলের নাম ও CSV সমস্যা অটো-ঠিক হয়েছে! ইমেজ ও CSV হুবহু মিল রাখতে 'Download CSV + ZIP' ব্যবহার করুন।`,
+        'success'
+      );
+    } else {
+      showToast(
+        `${fixResult.fixedCount}টি ফাইল অটো-ঠিক হয়েছে। বাকি ${remaining.rowIssues.length}টি ফাইলে ম্যানুয়ালি কিওয়ার্ড/ফরম্যাট চেক করুন।`,
+        'info'
+      );
+    }
+  }, [exportItems, platform, extensionMode, applyAutoFixToState, showToast]);
+
   const handleExportCsv = useCallback(() => {
     if (exportItems.length === 0) {
       showToast('No files match the current export scope.', 'info');
       return;
     }
+    const fixResult = autoFixCsvItems(exportItems, platform, extensionMode);
+    const finalItems = fixResult.fixedCount > 0 ? fixResult.items : exportItems;
+    if (fixResult.fixedCount > 0) {
+      applyAutoFixToState(finalItems);
+    }
     const csv = generateCsvString(
-      exportItems,
+      finalItems,
       platform,
       includeBom,
       includeAiColumn,
@@ -1458,20 +1494,27 @@ export default function App() {
     );
     const filename = getCsvFilename(platform);
     downloadTextFile(csv, filename, 'text/csv;charset=utf-8');
-    const readiness = checkPlatformCsvReadiness(exportItems, platform, extensionMode);
+    const readiness = checkPlatformCsvReadiness(finalItems, platform, extensionMode);
     if (readiness.rowIssues.length > 0) {
       const preview = readiness.rowIssues
         .slice(0, 2)
         .map((r) => `${r.filename} (${r.reasons[0]})`)
         .join(' · ');
       showToast(
-        `${filename} ডাউনলোড হয়েছে, তবে ${readiness.rowIssues.length}টি ফাইলে সমস্যা: ${preview}`,
+        `${fixResult.fixedCount > 0 ? `${fixResult.fixedCount}টি ফাইল অটো-ঠিক করে ` : ''}${filename} ডাউনলোড হয়েছে, তবে ${readiness.rowIssues.length}টি ম্যানুয়াল সমস্যা বাকি: ${preview}`,
         'info'
       );
       return;
     }
-    showToast(`Downloaded ${exportItems.length} rows to ${filename}`, 'success');
-  }, [exportItems, platform, includeBom, includeAiColumn, extensionMode, showToast]);
+    if (fixResult.filenameChangedCount > 0) {
+      showToast(
+        `${fixResult.filenameChangedCount}টি ফাইলের নাম অটো-ঠিক করে পরিষ্কার ${filename} তৈরি হয়েছে! ইমেজের সাথে নাম হুবহু মিল রাখতে 'Download CSV + ZIP' ব্যবহার করুন।`,
+        'success'
+      );
+      return;
+    }
+    showToast(`Downloaded ${finalItems.length} rows to ${filename}`, 'success');
+  }, [exportItems, platform, includeBom, includeAiColumn, extensionMode, applyAutoFixToState, showToast]);
 
   const handleExportZipBundle = useCallback(async () => {
     if (exportItems.length === 0) {
@@ -1480,6 +1523,12 @@ export default function App() {
     }
     setZipBusy(true);
     try {
+      const fixResult = autoFixCsvItems(exportItems, platform, extensionMode);
+      const finalItems = fixResult.fixedCount > 0 ? fixResult.items : exportItems;
+      if (fixResult.fixedCount > 0) {
+        applyAutoFixToState(finalItems);
+      }
+
       const zip = new JSZip();
       const csvFilename = getCsvFilename(platform);
       const usedNames = new Set<string>([csvFilename.toLowerCase()]);
@@ -1493,18 +1542,18 @@ export default function App() {
         const base = dot > 0 ? clean.slice(0, dot) : clean;
         const ext = dot > 0 ? clean.slice(dot) : '';
         let n = 2;
-        let candidate = `${base}-${n}${ext}`;
+        let candidate = `${base}_${n}${ext}`;
         while (usedNames.has(candidate.toLowerCase())) {
           n += 1;
-          candidate = `${base}-${n}${ext}`;
+          candidate = `${base}_${n}${ext}`;
         }
         usedNames.add(candidate.toLowerCase());
         return candidate;
       };
 
       // Pre-compute deduplicated ZIP filenames BEFORE building the CSV so both match 100% byte-for-byte
-      const safeNames = exportItems.map((it) => getUniqueZipName(it.filename));
-      const csvItems = exportItems.map((it, idx) => ({ ...it, filename: safeNames[idx] }));
+      const safeNames = finalItems.map((it) => getUniqueZipName(it.filename));
+      const csvItems = finalItems.map((it, idx) => ({ ...it, filename: safeNames[idx] }));
       const csv = generateCsvString(
         csvItems,
         platform,
@@ -1518,8 +1567,8 @@ export default function App() {
       let originalCount = 0;
       let missingSourceCount = 0;
 
-      for (let idx = 0; idx < exportItems.length; idx += 1) {
-        const item = exportItems[idx];
+      for (let idx = 0; idx < finalItems.length; idx += 1) {
+        const item = finalItems[idx];
         const safeAssetName = safeNames[idx];
         if (!item.sourceFile) {
           missingSourceCount += 1;
@@ -1574,23 +1623,30 @@ export default function App() {
 
       const parts: string[] = ['1টি CSV'];
       if (totalFilesAdded > 0) parts.push(`${totalFilesAdded}টি ইমেজ`);
+      const autoFixedNote =
+        fixResult.fixedCount > 0 ? ` (${fixResult.fixedCount}টি ফাইল অটো-ঠিক করা হয়েছে)` : '';
       const missingNote =
         missingSourceCount > 0 ? ` (${missingSourceCount}টি ফাইল আপলোড ছাড়া ছিল)` : '';
-      showToast(`ZIP ডাউনলোড সম্পন্ন: ${parts.join(' + ')}${missingNote}`, 'success');
+      showToast(`ZIP ডাউনলোড সম্পন্ন: ${parts.join(' + ')}${autoFixedNote}${missingNote}`, 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'ZIP তৈরি করা যায়নি।', 'error');
     } finally {
       setZipBusy(false);
     }
-  }, [exportItems, platform, includeBom, includeAiColumn, extensionMode, showToast]);
+  }, [exportItems, platform, includeBom, includeAiColumn, extensionMode, applyAutoFixToState, showToast]);
 
   const handleCopyCsv = useCallback(async () => {
     if (exportItems.length === 0) {
       showToast('No files match the current export scope.', 'info');
       return;
     }
+    const fixResult = autoFixCsvItems(exportItems, platform, extensionMode);
+    const finalItems = fixResult.fixedCount > 0 ? fixResult.items : exportItems;
+    if (fixResult.fixedCount > 0) {
+      applyAutoFixToState(finalItems);
+    }
     const csv = generateCsvString(
-      exportItems,
+      finalItems,
       platform,
       includeBom,
       includeAiColumn,
@@ -1601,13 +1657,13 @@ export default function App() {
       setCsvCopied(true);
       window.setTimeout(() => setCsvCopied(false), 1800);
       showToast(
-        `Copied ${exportItems.length} rows (${PLATFORM_PRESETS[platform].shortName} CSV)`,
+        `${fixResult.fixedCount > 0 ? `${fixResult.fixedCount}টি ফাইল অটো-ঠিক করে ` : ''}Copied ${finalItems.length} rows (${PLATFORM_PRESETS[platform].shortName} CSV)`,
         'success'
       );
     } else {
       showToast('Clipboard blocked — use Download CSV instead.', 'info');
     }
-  }, [exportItems, platform, includeBom, includeAiColumn, extensionMode, showToast]);
+  }, [exportItems, platform, includeBom, includeAiColumn, extensionMode, applyAutoFixToState, showToast]);
 
   const handleDownloadStandalone = useCallback(() => {
     downloadStandaloneHtml();
@@ -2281,6 +2337,7 @@ export default function App() {
             onPlatformChange={handlePlatformChange}
             exportableCount={exportItems.length}
             rowIssues={checkPlatformCsvReadiness(exportItems, platform, extensionMode).rowIssues}
+            onAutoFixIssues={handleAutoFixCsvIssues}
             zipBusy={zipBusy}
             onDownloadCsv={handleExportCsv}
             onDownloadZip={() => void handleExportZipBundle()}
@@ -2447,6 +2504,7 @@ export default function App() {
         extensionMode={extensionMode}
         onClose={() => setCsvPreviewOpen(false)}
         onDownload={handleExportCsv}
+        onAutoFixIssues={handleAutoFixCsvIssues}
       />
 
       <InspectMetadataModal

@@ -3,6 +3,7 @@ import test from 'node:test';
 import { MediaItem } from '../types/metadata';
 import {
   applyExtensionOverride,
+  autoFixCsvItems,
   buildCsvRows,
   checkPlatformCsvReadiness,
   checkShutterstockCsvReadiness,
@@ -13,6 +14,7 @@ import {
   platformAllowsAiColumn,
   platformAllowsBom,
   platformCsvDelimiter,
+  sanitizeStockFilename,
 } from './csvExporter';
 
 function makeItem(overrides: Partial<MediaItem> = {}): MediaItem {
@@ -583,3 +585,47 @@ test('Force-quotes Title & Keywords on Freepik/Magnific and text columns on Drea
     'Dreamstime must force-quote Keywords'
   );
 });
+
+test('autoFixCsvItems repairs Unicode ellipsis filenames, spaces, and duplicates so readiness clears to 0 issues', () => {
+  assert.equal(
+    sanitizeStockFilename('Agricultural_water_pump_system_o…_b7f96c0c.jpg'),
+    'Agricultural_water_pump_system_o_b7f96c0c.jpg'
+  );
+
+  const items = [
+    makeItem({
+      id: 'fix-1',
+      filename: 'Agricultural_water_pump_system_o…_b7f96c0c.jpg',
+    }),
+    makeItem({
+      id: 'fix-2',
+      filename: 'Water_sculpted_Christmas_tree_sp…_6b131475.jpg',
+    }),
+    makeItem({
+      id: 'fix-3',
+      filename: 'My Photo Clip.jpg',
+    }),
+    makeItem({
+      id: 'fix-4',
+      filename: 'My Photo Clip.jpg',
+    }),
+  ];
+
+  const before = checkPlatformCsvReadiness(items, 'shutterstock');
+  assert.ok(before.rowIssues.length >= 3);
+
+  const result = autoFixCsvItems(items, 'shutterstock', 'keep');
+  assert.equal(result.filenameChangedCount, 4);
+  assert.equal(result.items[0].filename, 'Agricultural_water_pump_system_o_b7f96c0c.jpg');
+  assert.equal(result.items[1].filename, 'Water_sculpted_Christmas_tree_sp_6b131475.jpg');
+  assert.equal(result.items[2].filename, 'My_Photo_Clip.jpg');
+  assert.equal(result.items[3].filename, 'My_Photo_Clip_2.jpg');
+
+  const afterAdobe = checkPlatformCsvReadiness(result.items, 'adobe');
+  const afterShutterstock = checkPlatformCsvReadiness(result.items, 'shutterstock');
+  const afterVecteezy = checkPlatformCsvReadiness(result.items, 'vecteezy');
+  assert.equal(afterAdobe.rowIssues.length, 0);
+  assert.equal(afterShutterstock.rowIssues.length, 0);
+  assert.equal(afterVecteezy.rowIssues.length, 0);
+});
+

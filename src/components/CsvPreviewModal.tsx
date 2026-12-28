@@ -21,6 +21,7 @@ interface CsvPreviewModalProps {
   extensionMode?: string;
   onClose: () => void;
   onDownload: () => void;
+  onAutoFixIssues?: () => void;
 }
 
 export function CsvPreviewModal({
@@ -32,6 +33,7 @@ export function CsvPreviewModal({
   extensionMode = 'keep',
   onClose,
   onDownload,
+  onAutoFixIssues,
 }: CsvPreviewModalProps) {
   const [view, setView] = useState<'table' | 'raw'>('table');
   const [copied, setCopied] = useState(false);
@@ -131,17 +133,28 @@ export function CsvPreviewModal({
               : `${preset.shortName} CSV প্রস্তুত: Pure UTF-8${allowBom && includeBom ? ' (BOM)' : ' (no BOM)'}, LF, ${platformCsvDelimiter(platform) === ';' ? 'Semicolon (;), ' : ''}সঠিক ${headers.length}টি কলাম ও ভ্যালিড ফরম্যাট।`}
           </p>
           {readinessReport.rowIssues.length > 0 && (
-            <ul className="space-y-0.5 text-[11px] max-h-24 overflow-y-auto pl-3 list-disc">
-              {readinessReport.rowIssues.slice(0, 8).map((rowIssue, idx) => (
-                <li key={`${rowIssue.filename}-${idx}`}>
-                  <span className="font-mono font-semibold">{rowIssue.filename}</span> —{' '}
-                  {rowIssue.reasons.join(', ')}
-                </li>
-              ))}
-              {readinessReport.rowIssues.length > 8 && (
-                <li>…আরো {readinessReport.rowIssues.length - 8}টি ফাইল</li>
+            <div className="space-y-2">
+              <ul className="space-y-0.5 text-[11px] max-h-24 overflow-y-auto pl-3 list-disc">
+                {readinessReport.rowIssues.slice(0, 8).map((rowIssue, idx) => (
+                  <li key={`${rowIssue.filename}-${idx}`}>
+                    <span className="font-mono font-semibold">{rowIssue.filename}</span> —{' '}
+                    {rowIssue.reasons.join(', ')}
+                  </li>
+                ))}
+                {readinessReport.rowIssues.length > 8 && (
+                  <li>…আরো {readinessReport.rowIssues.length - 8}টি ফাইল</li>
+                )}
+              </ul>
+              {onAutoFixIssues && (
+                <button
+                  type="button"
+                  onClick={onAutoFixIssues}
+                  className="inline-flex items-center justify-center h-7 px-3 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer transition-colors"
+                >
+                  সব সমস্যা অটো-ঠিক করুন
+                </button>
               )}
-            </ul>
+            </div>
           )}
         </div>
 

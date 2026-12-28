@@ -24,6 +24,7 @@ interface MetadataCompleteProps {
   onPlatformChange: (p: PlatformId) => void;
   exportableCount: number;
   rowIssues?: Array<{ filename: string; reasons: string[] }>;
+  onAutoFixIssues?: () => void;
   zipBusy: boolean;
   onDownloadCsv: () => void;
   onDownloadZip: () => void;
@@ -125,22 +126,40 @@ export function GenerationCompleteModal(props: GenerationCompleteModalProps) {
 
         {props.mode === 'metadata' ? (
           <div className="space-y-3">
-            {props.rowIssues && props.rowIssues.length > 0 && (
-              <div className="rounded-xl border border-amber-400/55 bg-amber-500/12 px-3 py-2.5 text-[11px] text-amber-900 dark:text-amber-200 space-y-1 max-h-28 overflow-y-auto">
-                <p className="font-bold">
-                  সতর্কতা: {props.rowIssues.length}টি ফাইলে CSV সমস্যা পাওয়া গেছে (মিস হতে পারে):
-                </p>
-                <ul className="list-disc pl-4 space-y-0.5">
-                  {props.rowIssues.slice(0, 5).map((issue, idx) => (
-                    <li key={`${issue.filename}-${idx}`}>
-                      <span className="font-mono font-semibold">{issue.filename}</span> — {issue.reasons[0]}
-                    </li>
-                  ))}
-                  {props.rowIssues.length > 5 && (
-                    <li>...এবং আরও {props.rowIssues.length - 5}টি ফাইল</li>
-                  )}
-                </ul>
+            {props.rowIssues && props.rowIssues.length > 0 ? (
+              <div className="rounded-xl border border-amber-400/55 bg-amber-500/12 px-3 py-2.5 text-[11px] text-amber-900 dark:text-amber-200 space-y-2 max-h-40 overflow-y-auto">
+                <div className="space-y-1">
+                  <p className="font-bold">
+                    সতর্কতা: {props.rowIssues.length}টি ফাইলে CSV সমস্যা পাওয়া গেছে (মিস হতে পারে):
+                  </p>
+                  <ul className="list-disc pl-4 space-y-0.5">
+                    {props.rowIssues.slice(0, 5).map((issue, idx) => (
+                      <li key={`${issue.filename}-${idx}`}>
+                        <span className="font-mono font-semibold">{issue.filename}</span> — {issue.reasons[0]}
+                      </li>
+                    ))}
+                    {props.rowIssues.length > 5 && (
+                      <li>...এবং আরও {props.rowIssues.length - 5}টি ফাইল</li>
+                    )}
+                  </ul>
+                </div>
+                {props.onAutoFixIssues && (
+                  <button
+                    type="button"
+                    onClick={props.onAutoFixIssues}
+                    className="w-full h-8 rounded-lg bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white text-[11.5px] font-semibold cursor-pointer transition-colors"
+                  >
+                    সব সমস্যা অটো-ঠিক করুন (CSV ও ইমেজ নাম)
+                  </button>
+                )}
               </div>
+            ) : (
+              props.exportableCount > 0 && (
+                <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>সব ফাইল CSV ও স্টক সাইটের জন্য ১০০% প্রস্তুত</span>
+                </div>
+              )
             )}
 
             <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-surface-subtle/70 px-3 py-2">
