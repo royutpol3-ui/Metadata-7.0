@@ -53,26 +53,14 @@ interface LoginScreenProps {
 
 function BrandKnotMark({ size = 36 }: { size?: number }) {
   return (
-    <div
-      className="flex items-center justify-center rounded-xl bg-[#1c1c1e] dark:bg-[#f4f4f5] text-white dark:text-[#18181b] shrink-0 border border-[#1c1c1e] dark:border-[#e4e4e7]"
+    <img
+      src="/brand-icon.png"
+      alt="Roy Metadata Pro"
+      width={size}
+      height={size}
+      className="rounded-xl object-cover shrink-0 border border-line"
       style={{ width: size, height: size }}
-      aria-hidden="true"
-    >
-      <svg
-        width={Math.round(size * 0.56)}
-        height={Math.round(size * 0.56)}
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2.1"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        <polyline points="16 18 22 12 16 6" />
-        <polyline points="8 6 2 12 8 18" />
-        <line x1="14" y1="4" x2="10" y2="20" />
-      </svg>
-    </div>
+    />
   );
 }
 

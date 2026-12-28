@@ -209,13 +209,11 @@ export function PricingLandingPage({
             }}
             className="inline-flex items-center gap-2.5 text-[16px] font-bold tracking-tight text-ink whitespace-nowrap shrink-0"
           >
-            <span className="w-8 h-8 rounded-full bg-gradient-to-br from-indigo-600 via-violet-600 to-sky-500 flex items-center justify-center shrink-0">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <rect x="4" y="4" width="10" height="10" rx="2" stroke="#FFFFFF" strokeWidth="2.2" />
-                <path d="M16.5 6.5H20M16.5 11H20" stroke="#FDE68A" strokeWidth="2" strokeLinecap="round" />
-                <path d="M7 18.5H20" stroke="#BAE6FD" strokeWidth="2.2" strokeLinecap="round" />
-              </svg>
-            </span>
+            <img
+              src="/brand-icon.png"
+              alt="Roy Metadata Pro"
+              className="w-8 h-8 rounded-lg object-cover shrink-0 border border-line"
+            />
             <span>Roy Metadata Pro</span>
           </a>
 

@@ -69,7 +69,7 @@
       "destination": "https://pelagic-generator-lc43l.firebaseapp.com/__/firebase/$1"
     },
     {
-      "source": "/((?!api/|__/|assets/|icon\\.svg|apple-touch-icon\\.png|pwa-|manifest\\.webmanifest|sw\\.js|workbox-|roy-metadata-pro\\.html).*)",
+      "source": "/((?!api/|__/|assets/|icon\\.svg|favicon-64\\.png|brand-icon\\.png|apple-touch-icon\\.png|pwa-|manifest\\.webmanifest|sw\\.js|workbox-|roy-metadata-pro\\.html).*)",
       "destination": "/index.html"
     }
   ]

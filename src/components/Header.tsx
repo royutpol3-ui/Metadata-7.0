@@ -115,23 +115,11 @@ export function Header({
       <header className="sticky top-0 z-30 h-[64px] bg-surface border-b border-line px-3 sm:px-5 lg:px-6 flex items-center justify-between gap-3">
         {/* Left: Crisp minimal charcoal code mark + clean wordmark */}
         <div className="flex items-center gap-3 min-w-0">
-          <div className="w-9 h-9 rounded-lg bg-[#1c1c1e] dark:bg-[#f4f4f5] text-white dark:text-[#141416] flex items-center justify-center shrink-0">
-            <svg
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.1"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <polyline points="8 7 3 12 8 17" />
-              <polyline points="16 7 21 12 16 17" />
-              <line x1="14" y1="4" x2="10" y2="20" />
-            </svg>
-          </div>
+          <img
+            src="/brand-icon.png"
+            alt="Roy Metadata Pro"
+            className="w-9 h-9 rounded-lg object-cover shrink-0 border border-line"
+          />
 
           <div className="min-w-0">
             <div className="flex items-center gap-2 min-w-0">
