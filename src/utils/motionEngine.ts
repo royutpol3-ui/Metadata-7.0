@@ -4,7 +4,7 @@ import {
   type MotionVectorScene,
   renderVectorSceneFrame,
   sanitizeVectorScene,
-} from './vectorSceneRenderer';
+} from './vectorSceneRenderer.ts';
 
 export type MotionMode = 'image' | 'text';
 export type MotionVisualMatch = 'exact' | 'remix';
