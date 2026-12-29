@@ -38,16 +38,20 @@ import { copyTextToClipboard, downloadTextFile } from '../utils/csvExporter';
 import { inspectEpsBytes, type EpsInspectionResult } from '../utils/epsInspector';
 import { analyzeImageBlobQuality } from '../utils/imageQualityCheck';
 import {
+  type BatchDuplicateMatch,
   buildRejectionReportCsv,
   buildRiskFixPrompt,
   type CheckerAssetType,
+  computeDHashFromRgbaLite,
   DEFAULT_VECTOR_CHECKLIST,
   evaluateRejectionEntry,
+  findClosestBatchSimilar,
   getRiskTierLabel,
   normalizeBaseName,
   parseMetadataCsvForChecker,
   PLATFORM_CHECK_RULES,
   type RejectionCheckEntry,
+  resolveSimilarContentAssessment,
   RISK_PROMPT_THRESHOLD,
   splitCheckerKeywords,
   VECTOR_CHECKLIST_ITEMS,
@@ -160,6 +164,39 @@ function formatBytesShort(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/** Computes a lightweight 64-bit dHash on a 9×8 canvas for same-batch duplicate detection. */
+function computeBlobDHash(blob: Blob): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = 9;
+        canvas.height = 8;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          URL.revokeObjectURL(url);
+          resolve(undefined);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, 9, 8);
+        const rgba = ctx.getImageData(0, 0, 9, 8).data;
+        URL.revokeObjectURL(url);
+        resolve(computeDHashFromRgbaLite(rgba, 9, 8));
+      } catch {
+        URL.revokeObjectURL(url);
+        resolve(undefined);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      resolve(undefined);
+    };
+    img.src = url;
+  });
+}
+
 function reEvaluate(entry: RejectionCheckEntry): RejectionCheckEntry {
   return evaluateRejectionEntry({
     id: entry.id,
@@ -181,6 +218,7 @@ function reEvaluate(entry: RejectionCheckEntry): RejectionCheckEntry {
     vectorChecklist: entry.vectorChecklist,
     epsInspection: entry.epsInspection,
     pixelQuality: entry.pixelQuality,
+    dHash: entry.dHash,
     checked: entry.checked,
     aiVisionStatus: entry.aiVisionStatus,
     metadataProvided: entry.metadataProvided,
@@ -204,6 +242,7 @@ function riskColorClass(tier: RejectionCheckEntry['riskTier']): string {
 
 interface CheckerEntryCardProps {
   entry: RejectionCheckEntry;
+  batchDuplicate: BatchDuplicateMatch | null;
   variation: number;
   copied: boolean;
   metaExpanded: boolean;
@@ -217,6 +256,7 @@ interface CheckerEntryCardProps {
 
 const CheckerEntryCard = memo(function CheckerEntryCard({
   entry,
+  batchDuplicate,
   variation,
   copied,
   metaExpanded,
@@ -243,6 +283,7 @@ const CheckerEntryCard = memo(function CheckerEntryCard({
   const showFixPrompt =
     isChecked && (entry.riskScore >= RISK_PROMPT_THRESHOLD || entry.aiScan?.verdict === 'likely_reject');
   const fixPrompt = showFixPrompt ? buildRiskFixPrompt(entry, variation) : null;
+  const similarRisk = isChecked && !isEpsSide ? resolveSimilarContentAssessment(entry, batchDuplicate) : null;
 
   return (
     <article className="surface-card rounded-xl p-3.5 space-y-2.5">
@@ -534,6 +575,76 @@ const CheckerEntryCard = memo(function CheckerEntryCard({
                 <span className="text-[10px] tabular-nums text-ink-muted">{entry.aiScan.scoreAdjustment}%</span>
               </div>
               <p className="text-ink-secondary leading-snug">{entry.aiScan.summary}</p>
+            </div>
+          )}
+
+          {/* Stock-site Similar Content Rejection Likelihood */}
+          {similarRisk && (
+            <div
+              className={`rounded-lg border px-2.5 py-2 text-[10.5px] space-y-1.5 ${
+                similarRisk.likelihood === 'high'
+                  ? 'border-rose-300/80 dark:border-rose-800/70 bg-rose-50/70 dark:bg-rose-950/30'
+                  : similarRisk.likelihood === 'medium'
+                    ? 'border-amber-300/80 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30'
+                    : 'border-emerald-300/80 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-ink">সিমিলার আসার সম্ভাবনা</span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold ${
+                      similarRisk.likelihood === 'high'
+                        ? 'bg-rose-600 text-white'
+                        : similarRisk.likelihood === 'medium'
+                          ? 'bg-amber-500 text-slate-950'
+                          : 'bg-emerald-600 text-white'
+                    }`}
+                  >
+                    {similarRisk.likelihood === 'high'
+                      ? 'বেশি'
+                      : similarRisk.likelihood === 'medium'
+                        ? 'মাঝারি'
+                        : 'কম'}
+                  </span>
+                  <span
+                    className={`font-bold tabular-nums ${
+                      similarRisk.likelihood === 'high'
+                        ? 'text-rose-700 dark:text-rose-300'
+                        : similarRisk.likelihood === 'medium'
+                          ? 'text-amber-800 dark:text-amber-300'
+                          : 'text-emerald-700 dark:text-emerald-300'
+                    }`}
+                  >
+                    {similarRisk.percent}%
+                  </span>
+                </div>
+              </div>
+              <div className="h-1.5 w-full rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all ${
+                    similarRisk.likelihood === 'high'
+                      ? 'bg-rose-500'
+                      : similarRisk.likelihood === 'medium'
+                        ? 'bg-amber-500'
+                        : 'bg-emerald-500'
+                  }`}
+                  style={{ width: `${similarRisk.percent}%` }}
+                />
+              </div>
+              {similarRisk.batchDuplicate && (
+                <p className="font-semibold text-rose-700 dark:text-rose-300 leading-snug">
+                  একই ব্যাচে মিল: &ldquo;{similarRisk.batchDuplicate.filename}&rdquo; ({similarRisk.batchDuplicate.matchPercent}% সাদৃশ্য)
+                </p>
+              )}
+              {similarRisk.reason && (
+                <p className="text-ink-secondary leading-snug">{similarRisk.reason}</p>
+              )}
+              {similarRisk.tip && (
+                <p className="text-ink-muted leading-snug">
+                  <strong className="text-ink">পরামর্শ:</strong> {similarRisk.tip}
+                </p>
+              )}
             </div>
           )}
 
@@ -1075,7 +1186,12 @@ export function RejectionCheckerTab({
         blob = null;
       }
 
-      const pixelQuality = blob ? await analyzeImageBlobQuality(blob) : entry.pixelQuality ?? null;
+      const [pixelQuality, dHash] = blob
+        ? await Promise.all([
+            analyzeImageBlobQuality(blob),
+            entry.dHash ? Promise.resolve(entry.dHash) : computeBlobDHash(blob),
+          ])
+        : [entry.pixelQuality ?? null, entry.dHash];
 
       if (blob) {
         try {
@@ -1094,6 +1210,7 @@ export function RejectionCheckerTab({
           const updated = reEvaluate({
             ...entry,
             pixelQuality,
+            dHash,
             aiScan: scan,
             aiScanning: false,
             aiScanError: null,
@@ -1114,6 +1231,7 @@ export function RejectionCheckerTab({
           const updated = reEvaluate({
             ...entry,
             pixelQuality,
+            dHash,
             aiScanning: false,
             aiScanError: msg,
             aiVisionStatus: 'failed',
@@ -1128,6 +1246,7 @@ export function RejectionCheckerTab({
       const updated = reEvaluate({
         ...entry,
         pixelQuality,
+        dHash,
         aiScanning: false,
         aiVisionStatus: 'skipped',
         checked: true,
@@ -1273,6 +1392,13 @@ export function RejectionCheckerTab({
 
   const epsEntries = useMemo(() => filteredEntries.filter((e) => e.assetType === 'vector_pack'), [filteredEntries]);
   const mediaEntries = useMemo(() => filteredEntries.filter((e) => e.assetType !== 'vector_pack'), [filteredEntries]);
+  const batchDuplicateMap = useMemo(() => {
+    const map: Record<string, BatchDuplicateMatch | null> = {};
+    for (const e of entries) {
+      map[e.id] = e.assetType === 'vector_pack' || !e.dHash ? null : findClosestBatchSimilar(e, entries);
+    }
+    return map;
+  }, [entries]);
   const checkedVectorCount = Object.values(globalVectorChecklist).filter(Boolean).length;
 
   return (
@@ -1499,6 +1625,7 @@ export function RejectionCheckerTab({
                 <CheckerEntryCard
                   key={entry.id}
                   entry={entry}
+                  batchDuplicate={batchDuplicateMap[entry.id] ?? null}
                   variation={promptVariations[entry.id] || 0}
                   copied={copiedPromptId === entry.id}
                   metaExpanded={Boolean(expandedMetaIds[entry.id])}
@@ -1717,6 +1844,7 @@ export function RejectionCheckerTab({
                 <CheckerEntryCard
                   key={entry.id}
                   entry={entry}
+                  batchDuplicate={batchDuplicateMap[entry.id] ?? null}
                   variation={promptVariations[entry.id] || 0}
                   copied={copiedPromptId === entry.id}
                   metaExpanded={Boolean(expandedMetaIds[entry.id])}

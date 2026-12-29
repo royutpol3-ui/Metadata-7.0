@@ -6,11 +6,15 @@ import {
   buildRejectionReportCsv,
   buildRiskFixPrompt,
   calculateMegapixels,
+  computeDHashFromRgbaLite,
   DEFAULT_VECTOR_CHECKLIST,
   evaluateRejectionEntry,
+  findClosestBatchSimilar,
   formatAspectRatioLabel,
   getRiskTier,
+  hammingDistanceHexLite,
   parseMetadataCsvForChecker,
+  resolveSimilarContentAssessment,
   RISK_PROMPT_THRESHOLD,
 } from './rejectionChecker';
 
@@ -451,5 +455,124 @@ describe('rejectionChecker', () => {
     const fix = buildRiskFixPrompt(entry, 0);
     assert.equal(fix?.source, 'ai');
     assert.ok(fix?.prompt.includes('over-the-shoulder'));
+  });
+
+  it('computes deterministic 64-bit dHash and detects near-duplicate images in same batch', () => {
+    const makeGradientRgba = (flip = false) => {
+      const w = 9;
+      const h = 8;
+      const rgba = new Uint8ClampedArray(w * h * 4);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const i = (y * w + x) * 4;
+          const v = flip ? (w - 1 - x) * 28 : x * 28;
+          rgba[i] = v;
+          rgba[i + 1] = v;
+          rgba[i + 2] = v;
+          rgba[i + 3] = 255;
+        }
+      }
+      return rgba;
+    };
+
+    const h1 = computeDHashFromRgbaLite(makeGradientRgba(false), 9, 8);
+    const h2 = computeDHashFromRgbaLite(makeGradientRgba(false), 9, 8);
+    const hFlip = computeDHashFromRgbaLite(makeGradientRgba(true), 9, 8);
+    assert.equal(h1.length, 16);
+    assert.equal(h1, h2);
+    assert.equal(hammingDistanceHexLite(h1, h2), 0);
+    assert.equal(hammingDistanceHexLite(h1, hFlip), 64);
+
+    const makeEntry = (id: string, filename: string, dHash: string) =>
+      evaluateRejectionEntry({
+        id,
+        filename,
+        width: 4000,
+        height: 2667,
+        fileSizeBytes: 2_500_000,
+        format: 'jpg',
+        mimeType: 'image/jpeg',
+        title: '',
+        keywords: '',
+        platform: 'adobe',
+        assetType: 'photo_ai',
+        containsGenerativeAI: false,
+        aiDisclosedConfirmed: false,
+        vectorChecklist: DEFAULT_VECTOR_CHECKLIST,
+        dHash,
+      });
+
+    const a = makeEntry('a', 'coffee_v1.jpg', '0123456789abcdef');
+    const bNear = makeEntry('b', 'coffee_v2.jpg', '0123456789abcdee');
+    const cFar = makeEntry('c', 'mountain.jpg', 'fedcba9876543210');
+
+    const match = findClosestBatchSimilar(a, [a, bNear, cFar]);
+    assert.ok(match);
+    assert.equal(match.filename, 'coffee_v2.jpg');
+    assert.ok(match.matchPercent >= 95);
+    assert.equal(findClosestBatchSimilar(cFar, [a, bNear, cFar]), null);
+  });
+
+  it('resolves similar content likelihood from AI scan and boosts when batch duplicate exists', () => {
+    const baseEntry = evaluateRejectionEntry({
+      id: 'sim-1',
+      filename: 'sunset_beach_01.jpg',
+      width: 4000,
+      height: 2667,
+      fileSizeBytes: 2_500_000,
+      format: 'jpg',
+      mimeType: 'image/jpeg',
+      title: '',
+      keywords: '',
+      platform: 'adobe',
+      assetType: 'photo_ai',
+      containsGenerativeAI: true,
+      aiDisclosedConfirmed: true,
+      vectorChecklist: DEFAULT_VECTOR_CHECKLIST,
+      checked: true,
+    });
+
+    assert.equal(resolveSimilarContentAssessment(baseEntry, null), null);
+
+    const withAiLow = {
+      ...baseEntry,
+      aiScan: {
+        checkedAt: '2026-12-29T00:00:00.000Z',
+        summary: 'Unique editorial framing.',
+        artifactRisk: 'low' as const,
+        artifactsFound: [],
+        visibleBrandsOrCharacters: [],
+        textQualityIssues: [],
+        metadataMismatch: [],
+        suggestedFixes: [],
+        scoreAdjustment: 0,
+        similarContentRisk: {
+          likelihood: 'low' as const,
+          percent: 22,
+          reason: 'Uncommon angle and lighting setup.',
+          tip: 'Keep distinct props for future series.',
+        },
+      },
+    };
+    const lowRes = resolveSimilarContentAssessment(withAiLow, null);
+    assert.equal(lowRes?.likelihood, 'low');
+    assert.equal(lowRes?.percent, 22);
+    assert.equal(lowRes?.batchDuplicate, null);
+
+    const boosted = resolveSimilarContentAssessment(withAiLow, {
+      filename: 'sunset_beach_02.jpg',
+      matchPercent: 89,
+    });
+    assert.equal(boosted?.likelihood, 'high');
+    assert.equal(boosted?.percent, 89);
+    assert.equal(boosted?.batchDuplicate?.filename, 'sunset_beach_02.jpg');
+
+    const dupOnly = resolveSimilarContentAssessment(baseEntry, {
+      filename: 'sunset_beach_02.jpg',
+      matchPercent: 84,
+    });
+    assert.equal(dupOnly?.likelihood, 'high');
+    assert.equal(dupOnly?.percent, 84);
+    assert.equal(dupOnly?.batchDuplicate?.filename, 'sunset_beach_02.jpg');
   });
 });

@@ -35,6 +35,15 @@ export interface RejectionIssue {
   points: number;
 }
 
+export type SimilarContentLikelihood = 'low' | 'medium' | 'high';
+
+export interface SimilarContentRisk {
+  likelihood: SimilarContentLikelihood;
+  percent: number;
+  reason: string;
+  tip: string;
+}
+
 export interface AiVisionScanResult {
   checkedAt: string;
   summary: string;
@@ -48,6 +57,7 @@ export interface AiVisionScanResult {
   suggestedFixes: string[];
   scoreAdjustment: number;
   alternativePrompt?: string;
+  similarContentRisk?: SimilarContentRisk;
 }
 
 export interface RejectionCheckEntry {
@@ -70,6 +80,7 @@ export interface RejectionCheckEntry {
   vectorChecklist: VectorChecklistState;
   epsInspection?: EpsInspectionResult | null;
   pixelQuality?: PixelQualityReport | null;
+  dHash?: string;
   checked?: boolean;
   aiVisionStatus?: 'verified' | 'failed' | 'skipped';
   metadataProvided?: boolean;
@@ -1251,3 +1262,95 @@ export function buildRejectionReportCsv(entries: RejectionCheckEntry[]): string 
 
   return [headers, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n');
 }
+
+/** Zero-dependency 64-bit dHash (9×8 RGBA grid) so Checker stays lightweight. */
+export function computeDHashFromRgbaLite(
+  rgba: Uint8ClampedArray | number[],
+  width = 9,
+  height = 8
+): string {
+  const gray: number[] = [];
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      gray.push(0.299 * (rgba[i] ?? 0) + 0.587 * (rgba[i + 1] ?? 0) + 0.114 * (rgba[i + 2] ?? 0));
+    }
+  }
+  let bits = '';
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width - 1; x++) {
+      bits += gray[y * width + x] < gray[y * width + x + 1] ? '1' : '0';
+    }
+  }
+  let hex = '';
+  for (let i = 0; i < bits.length; i += 4) {
+    hex += parseInt(bits.slice(i, i + 4), 2).toString(16);
+  }
+  return hex;
+}
+
+export function hammingDistanceHexLite(a: string, b: string): number {
+  const len = Math.min(a.length, b.length);
+  let dist = 0;
+  for (let i = 0; i < len; i++) {
+    let x = parseInt(a[i], 16) ^ parseInt(b[i], 16);
+    while (x > 0) {
+      dist += x & 1;
+      x >>= 1;
+    }
+  }
+  return dist + Math.abs(a.length - b.length) * 4;
+}
+
+export interface BatchDuplicateMatch {
+  filename: string;
+  matchPercent: number;
+}
+
+export function findClosestBatchSimilar(
+  entry: Pick<RejectionCheckEntry, 'id' | 'dHash'>,
+  allEntries: ReadonlyArray<Pick<RejectionCheckEntry, 'id' | 'filename' | 'dHash'>>
+): BatchDuplicateMatch | null {
+  if (!entry.dHash || entry.dHash.length < 16) return null;
+  let bestPct = 0;
+  let bestName = '';
+  for (const other of allEntries) {
+    if (other.id === entry.id || !other.dHash || other.dHash.length < 16) continue;
+    const dist = hammingDistanceHexLite(entry.dHash, other.dHash);
+    const pct = Math.max(0, Math.min(100, Math.round(((64 - Math.min(64, dist)) / 64) * 100)));
+    if (pct > bestPct) {
+      bestPct = pct;
+      bestName = other.filename;
+    }
+  }
+  if (bestPct < 78 || !bestName) return null;
+  return { filename: bestName, matchPercent: bestPct };
+}
+
+export function resolveSimilarContentAssessment(
+  entry: Pick<RejectionCheckEntry, 'aiScan'>,
+  batchDuplicate: BatchDuplicateMatch | null
+): (SimilarContentRisk & { batchDuplicate: BatchDuplicateMatch | null }) | null {
+  const aiSim = entry.aiScan?.similarContentRisk;
+  if (!aiSim && !batchDuplicate) return null;
+
+  const basePercent = aiSim ? Math.max(0, Math.min(100, Math.round(aiSim.percent))) : 0;
+  const percent = batchDuplicate ? Math.max(basePercent, batchDuplicate.matchPercent) : basePercent;
+  const likelihood: SimilarContentLikelihood =
+    percent >= 65 ? 'high' : percent >= 35 ? 'medium' : 'low';
+
+  return {
+    likelihood,
+    percent,
+    reason:
+      aiSim?.reason?.trim() ||
+      (batchDuplicate
+        ? `আপলোড করা অন্য ফাইল "${batchDuplicate.filename}"-এর সাথে প্রায় ${batchDuplicate.matchPercent}% মিল রয়েছে।`
+        : ''),
+    tip:
+      aiSim?.tip?.trim() ||
+      'অ্যাঙ্গেল, কালার, সাবজেক্ট বা ব্যাকগ্রাউন্ড পরিবর্তন করে নতুন ইউনিক ভ্যারিয়েশন তৈরি করুন।',
+    batchDuplicate,
+  };
+}
+

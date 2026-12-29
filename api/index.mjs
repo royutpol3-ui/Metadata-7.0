@@ -106484,8 +106484,14 @@ app.post("/api/ai/rejection-scan", requireAuth, async (req, res) => {
       "   - 50 to 70: Strong rejection risk (clear quality/AI flaw, release issue, or serious metadata mismatch).",
       "   - 71 to 90: Almost certain rejection (severe distorted anatomy, garbled text, visible brand logo/watermark, heavy blur/artifacts, or Shutterstock AI violation).",
       'Write a concise, honest, specific "summary" explaining WHY it passed or could be rejected (mention actual visible details from the image!). Use plain, direct language.',
-      forcePrompt ? "8. alternativePrompt (REQUIRED): Using this exact image as a visual reference, write ONE complete, fresh, unique, rejection-passing prompt that preserves the commercial niche/subject appeal while upgrading lighting, composition, camera angle, framing, and background simplicity so it looks distinctly original and passes strict stock moderation. Explicitly forbid logos, trademarks, watermarks, readable text, distorted hands/faces, blur, and AI artifacts." : '8. alternativePrompt: If verdict is NOT "pass" OR scoreAdjustment >= 26, look closely at this uploaded image as a visual reference and write ONE complete, fresh, unique, rejection-passing prompt (preserve niche appeal, change angle/lighting/framing/details to be original and clean, zero logos/text/watermarks, natural anatomy, crisp focus, generous copy space). Return "" ONLY if verdict is "pass" AND scoreAdjustment < 26.',
-      "Be honest and grounded strictly in what is visible in the image \u2014 never fabricate invisible defects, but never ignore real quality, AI-look, release, IP, or metadata weaknesses."
+      '8. Similar Content Rejection Likelihood (similarContentRisk): Honestly estimate how likely Adobe Stock / Shutterstock / Freepik are to reject THIS image as "Similar Content" (or oversaturated/generic duplicate). Judge based on real market saturation, clich\xE9 stock/AI composition, overused subject/pose/lighting, generic AI aesthetic (e.g. glossy neon waves, plain glowing tech brains, standard smiling business handshake, generic coffee+laptop flat-lay, plain white-bg clich\xE9 icons, repetitive sunset/bokeh portraits), and lack of distinctive storytelling:',
+      '   - likelihood "low" (percent 0 to 34): Fresh, specific, authentic angle, uncommon setting or genuine visual storytelling \u2014 unlikely to trigger Similar Content.',
+      '   - likelihood "medium" (percent 35 to 64): Fairly common stock concept; stands a chance if sharp, but benefits from a more distinctive angle, prop, or mood.',
+      '   - likelihood "high" (percent 65 to 100): Heavily oversaturated stock or AI clich\xE9 with high chance of Similar Content rejection.',
+      "   - reason: 1 short, honest sentence referencing what is visibly shown (why it feels unique OR saturated on stock sites).",
+      "   - tip: 1 short practical tip to differentiate it (angle, crop, color mood, real-world detail, or framing).",
+      forcePrompt ? "9. alternativePrompt (REQUIRED): Using this exact image as a visual reference, write ONE complete, fresh, unique, rejection-passing prompt that preserves the commercial niche/subject appeal while upgrading lighting, composition, camera angle, framing, and background simplicity so it looks distinctly original and passes strict stock moderation. Explicitly forbid logos, trademarks, watermarks, readable text, distorted hands/faces, blur, and AI artifacts." : '9. alternativePrompt: If verdict is NOT "pass" OR scoreAdjustment >= 26, look closely at this uploaded image as a visual reference and write ONE complete, fresh, unique, rejection-passing prompt (preserve niche appeal, change angle/lighting/framing/details to be original and clean, zero logos/text/watermarks, natural anatomy, crisp focus, generous copy space). Return "" ONLY if verdict is "pass" AND scoreAdjustment < 26.',
+      "Be honest and grounded strictly in what is visible in the image \u2014 never fabricate invisible defects, but never ignore real quality, AI-look, release, IP, saturation, or metadata weaknesses."
     ].join("\n");
     const interaction = await callGeminiWithFailover(
       userKeys,
@@ -106526,7 +106532,17 @@ app.post("/api/ai/rejection-scan", requireAuth, async (req, res) => {
               metadataMismatch: { type: "array", items: { type: "string" } },
               suggestedFixes: { type: "array", items: { type: "string" } },
               scoreAdjustment: { type: "integer" },
-              alternativePrompt: { type: "string" }
+              alternativePrompt: { type: "string" },
+              similarContentRisk: {
+                type: "object",
+                properties: {
+                  likelihood: { type: "string", enum: ["low", "medium", "high"] },
+                  percent: { type: "integer" },
+                  reason: { type: "string" },
+                  tip: { type: "string" }
+                },
+                required: ["likelihood", "percent", "reason", "tip"]
+              }
             },
             required: [
               "summary",
@@ -106539,7 +106555,8 @@ app.post("/api/ai/rejection-scan", requireAuth, async (req, res) => {
               "metadataMismatch",
               "suggestedFixes",
               "scoreAdjustment",
-              "alternativePrompt"
+              "alternativePrompt",
+              "similarContentRisk"
             ]
           }
         }
@@ -106555,6 +106572,17 @@ app.post("/api/ai/rejection-scan", requireAuth, async (req, res) => {
     const scoreAdjustment = Number.isFinite(rawAdj) ? Math.max(0, Math.min(90, Math.round(rawAdj))) : 0;
     const verdict = rawVerdict === "likely_reject" || rawVerdict === "borderline" || rawVerdict === "pass" ? rawVerdict : scoreAdjustment >= 50 ? "likely_reject" : scoreAdjustment >= 26 ? "borderline" : "pass";
     const alternativePrompt = String(parsed.alternativePrompt || "").trim().slice(0, 1200);
+    const rawSim = parsed.similarContentRisk;
+    const rawSimPct = Number(rawSim?.percent);
+    const simPercent = Number.isFinite(rawSimPct) ? Math.max(0, Math.min(100, Math.round(rawSimPct))) : 0;
+    const rawSimLevel = String(rawSim?.likelihood || "").toLowerCase();
+    const simLikelihood = rawSimLevel === "high" || rawSimLevel === "medium" || rawSimLevel === "low" ? rawSimLevel : simPercent >= 65 ? "high" : simPercent >= 35 ? "medium" : "low";
+    const similarContentRisk = rawSim ? {
+      likelihood: simLikelihood,
+      percent: simPercent,
+      reason: String(rawSim.reason || "").trim().slice(0, 260),
+      tip: String(rawSim.tip || "").trim().slice(0, 220)
+    } : void 0;
     let updatedUsage = null;
     if (!quota.isAdmin && quota.userDoc && req.idToken && !(quota.usingUserKey && quota.limits.allowOwnKeyBypassLimits)) {
       try {
@@ -106593,7 +106621,8 @@ app.post("/api/ai/rejection-scan", requireAuth, async (req, res) => {
         metadataMismatch: toStringArray(parsed.metadataMismatch),
         suggestedFixes: toStringArray(parsed.suggestedFixes),
         scoreAdjustment,
-        alternativePrompt
+        alternativePrompt,
+        ...similarContentRisk ? { similarContentRisk } : {}
       },
       quota: updatedUsage ? {
         dailyUsageDate: updatedUsage.dailyUsageDate,
