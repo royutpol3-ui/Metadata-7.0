@@ -104376,6 +104376,47 @@ var adminAuth = getAuth(adminApp);
 var cachedGeminiClient = null;
 var cachedGeminiKey = "";
 var roundRobinKeySlot = 0;
+var KEY_COOLDOWN_MAX_ENTRIES = 500;
+var keyCooldownByHash = /* @__PURE__ */ new Map();
+function hashApiKeyForCooldown(key) {
+  return crypto2.createHash("sha256").update(key).digest("hex").slice(0, 16);
+}
+function pruneKeyCooldowns(now) {
+  for (const [hash, entry] of keyCooldownByHash) {
+    if (entry.expiresAtMs <= now) {
+      keyCooldownByHash.delete(hash);
+    }
+  }
+  while (keyCooldownByHash.size > KEY_COOLDOWN_MAX_ENTRIES) {
+    const oldestKey = keyCooldownByHash.keys().next().value;
+    if (!oldestKey) break;
+    keyCooldownByHash.delete(oldestKey);
+  }
+}
+function getKeyCooldownRemainingMs(key, now = Date.now()) {
+  const hash = hashApiKeyForCooldown(key);
+  const entry = keyCooldownByHash.get(hash);
+  if (!entry) return 0;
+  if (entry.expiresAtMs <= now) {
+    keyCooldownByHash.delete(hash);
+    return 0;
+  }
+  return entry.expiresAtMs - now;
+}
+function markKeyCooldown(key, reason, cooldownMs) {
+  if (cooldownMs <= 0) return;
+  const now = Date.now();
+  if (keyCooldownByHash.size >= KEY_COOLDOWN_MAX_ENTRIES) {
+    pruneKeyCooldowns(now);
+  }
+  keyCooldownByHash.set(hashApiKeyForCooldown(key), {
+    expiresAtMs: now + cooldownMs,
+    reason
+  });
+}
+function clearKeyCooldown(key) {
+  keyCooldownByHash.delete(hashApiKeyForCooldown(key));
+}
 function readValidatedKeyHeader(raw) {
   const key = Array.isArray(raw) ? raw[0] : raw;
   if (typeof key !== "string") return null;
@@ -104395,6 +104436,18 @@ function readUserApiKeys(req) {
   if (backup && backup !== primary) list.push(backup);
   if (list.length === 0) return [null];
   if (list.length === 2) {
+    const now = Date.now();
+    const firstCooldown = getKeyCooldownRemainingMs(list[0], now);
+    const secondCooldown = getKeyCooldownRemainingMs(list[1], now);
+    if (firstCooldown > 0 && secondCooldown === 0) {
+      return [list[1], list[0]];
+    }
+    if (secondCooldown > 0 && firstCooldown === 0) {
+      return [list[0], list[1]];
+    }
+    if (firstCooldown > 0 && secondCooldown > 0) {
+      return firstCooldown <= secondCooldown ? [list[0], list[1]] : [list[1], list[0]];
+    }
     const startIdx = roundRobinKeySlot % 2;
     roundRobinKeySlot = (roundRobinKeySlot + 1) % 1e6;
     return startIdx === 0 ? [list[0], list[1]] : [list[1], list[0]];
@@ -105204,6 +105257,65 @@ function extractGeminiErrorDetails(err) {
 function isDailyQuotaMessage(msg) {
   return /requests per day|per day on free tier|retry in \d+h|daily quota/i.test(msg);
 }
+function classifyGeminiFailure(err) {
+  const details = extractGeminiErrorDetails(err);
+  if (details.statusCode === 401 || details.statusCode === 403 || /UNAUTHENTICATED|API_KEY_INVALID|API key not valid|ACCESS_TOKEN_TYPE_UNSUPPORTED|PERMISSION_DENIED/i.test(
+    details.combined
+  )) {
+    return {
+      reason: "INVALID_KEY",
+      statusCode: details.statusCode,
+      cooldownMs: 10 * 6e4,
+      isRetryable: false
+    };
+  }
+  if (isDailyQuotaMessage(details.combined)) {
+    return {
+      reason: "DAILY_QUOTA",
+      statusCode: details.statusCode ?? 429,
+      cooldownMs: 30 * 6e4,
+      isRetryable: false
+    };
+  }
+  if (details.statusCode === 429 || /RESOURCE_EXHAUSTED|rate limit|quota exceeded/i.test(details.combined)) {
+    return {
+      reason: "RATE_LIMIT",
+      statusCode: details.statusCode ?? 429,
+      cooldownMs: 45e3,
+      isRetryable: false
+    };
+  }
+  if (details.statusCode === 404 || /model.{0,24}(not found|not supported|unavailable)/i.test(details.combined)) {
+    return {
+      reason: "MODEL_UNAVAILABLE",
+      statusCode: details.statusCode ?? 404,
+      cooldownMs: 0,
+      isRetryable: false
+    };
+  }
+  if (/AI_REQUEST_TIMEOUT|timeout|ETIMEDOUT/i.test(details.combined)) {
+    return {
+      reason: "TIMEOUT",
+      statusCode: details.statusCode,
+      cooldownMs: 15e3,
+      isRetryable: true
+    };
+  }
+  if (details.statusCode === 500 || details.statusCode === 502 || details.statusCode === 503 || details.statusCode === 504 || /500|502|503|504|overloaded|ECONNRESET|fetch failed|UNAVAILABLE/i.test(details.combined)) {
+    return {
+      reason: "SERVER_ERROR",
+      statusCode: details.statusCode,
+      cooldownMs: 15e3,
+      isRetryable: true
+    };
+  }
+  return {
+    reason: "OTHER",
+    statusCode: details.statusCode,
+    cooldownMs: 0,
+    isRetryable: false
+  };
+}
 async function withTimeout(promise, ms) {
   let timer;
   try {
@@ -105226,16 +105338,8 @@ async function callGeminiWithRetry(fn, opts) {
       return await withTimeout(fn(), timeoutMs);
     } catch (err) {
       lastError = err;
-      const details = extractGeminiErrorDetails(err);
-      if (isDailyQuotaMessage(details.combined) || details.statusCode === 401 || details.statusCode === 403 || /UNAUTHENTICATED|API_KEY_INVALID|API key not valid|ACCESS_TOKEN_TYPE_UNSUPPORTED|PERMISSION_DENIED/i.test(
-        details.combined
-      )) {
-        throw err;
-      }
-      const isRetryable = details.statusCode === 500 || details.statusCode === 502 || details.statusCode === 503 || details.statusCode === 504 || /500|502|503|504|overloaded|timeout|AI_REQUEST_TIMEOUT|ECONNRESET|ETIMEDOUT|fetch failed|UNAVAILABLE/i.test(
-        details.combined
-      );
-      if (!isRetryable || attempt === maxAttempts) {
+      const failure = classifyGeminiFailure(err);
+      if (!failure.isRetryable || attempt === maxAttempts) {
         throw err;
       }
       await new Promise((r2) => setTimeout(r2, 700 + Math.random() * 250));
@@ -105248,15 +105352,27 @@ async function callGeminiWithFailover(keys, fn, opts) {
   let lastError;
   for (let i2 = 0; i2 < candidates.length; i2 += 1) {
     const key = candidates[i2];
+    const hasBackup = i2 < candidates.length - 1;
     const ai = getGeminiClientForKey(key);
     try {
-      return await callGeminiWithRetry(() => fn(ai), opts);
+      const result = await callGeminiWithRetry(() => fn(ai), {
+        timeoutMs: opts?.timeoutMs,
+        // Fail over immediately when a healthy backup key is waiting.
+        maxAttempts: hasBackup ? 1 : opts?.maxAttempts
+      });
+      if (key) {
+        clearKeyCooldown(key);
+      }
+      return result;
     } catch (err) {
       lastError = err;
-      const hasBackup = i2 < candidates.length - 1;
+      const failure = classifyGeminiFailure(err);
+      if (key && failure.cooldownMs > 0) {
+        markKeyCooldown(key, failure.reason, failure.cooldownMs);
+      }
       if (hasBackup) {
-        console.warn(
-          `Gemini API key slot ${i2 + 1}/${candidates.length} failed; auto-shifting to backup key.`
+        console.info(
+          `Gemini API key slot ${i2 + 1}/${candidates.length} hit ${failure.reason}${failure.statusCode ? ` (${failure.statusCode})` : ""}; switched to backup key.`
         );
         continue;
       }
@@ -105487,6 +105603,7 @@ app.post("/api/ai/verify-key", requireAuth, async (req, res) => {
       }),
       15e3
     );
+    clearKeyCooldown(userKey);
     res.json({
       ok: true,
       model: GEMINI_MODEL,
