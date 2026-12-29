@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { inspectEpsBytes } from './epsInspector';
+import { evaluateRgbaPixelQuality } from './imageQualityCheck';
 import {
   buildRejectionReportCsv,
   buildRiskFixPrompt,
@@ -9,6 +11,7 @@ import {
   formatAspectRatioLabel,
   getRiskTier,
   parseMetadataCsvForChecker,
+  RISK_PROMPT_THRESHOLD,
 } from './rejectionChecker';
 
 describe('rejectionChecker', () => {
@@ -205,8 +208,248 @@ describe('rejectionChecker', () => {
     });
     const csv = buildRejectionReportCsv([entry]);
     assert.ok(csv.startsWith('Filename,Platform,Asset Type,'));
-    assert.ok(csv.includes('Fix Prompt (At-Risk Only)'));
+    assert.ok(csv.includes('Fix Prompt (50-100% Risk Only)'));
     assert.ok(csv.includes('test_asset.jpg'));
     assert.ok(csv.includes('Safe to Submit'));
+  });
+
+  it('gives zero false-positive penalty when Title and Keywords are blank', () => {
+    const cleanDrop = evaluateRejectionEntry({
+      id: 'blank-1',
+      filename: 'modern_workspace_scene.jpg',
+      width: 4000,
+      height: 2667,
+      fileSizeBytes: 2_800_000,
+      format: 'jpg',
+      mimeType: 'image/jpeg',
+      title: '',
+      keywords: '',
+      platform: 'adobe',
+      assetType: 'photo_ai',
+      containsGenerativeAI: false,
+      aiDisclosedConfirmed: false,
+      vectorChecklist: DEFAULT_VECTOR_CHECKLIST,
+    });
+    assert.equal(cleanDrop.metadataProvided, false);
+    assert.equal(cleanDrop.riskScore, 0);
+    assert.equal(cleanDrop.riskTier, 'safe');
+    assert.equal(cleanDrop.issues.length, 0);
+    assert.equal(buildRiskFixPrompt(cleanDrop, 0), null);
+  });
+
+  it('strictly shows fix prompt only at 50-100% riskScore threshold', () => {
+    assert.equal(RISK_PROMPT_THRESHOLD, 50);
+
+    const borderLow = evaluateRejectionEntry({
+      id: 'thresh-low',
+      filename: 'clean_coffee_table.jpg',
+      width: 4000,
+      height: 2667,
+      fileSizeBytes: 2_500_000,
+      format: 'jpg',
+      mimeType: 'image/jpeg',
+      title: 'Coffee table with cup',
+      keywords: 'coffee, table, cup, morning',
+      platform: 'adobe',
+      assetType: 'photo_ai',
+      containsGenerativeAI: false,
+      aiDisclosedConfirmed: false,
+      vectorChecklist: DEFAULT_VECTOR_CHECKLIST,
+    });
+    // short title (14) + too few keywords (16) = 30 (< 50)
+    assert.ok(borderLow.riskScore > 0 && borderLow.riskScore < 50);
+    assert.equal(buildRiskFixPrompt(borderLow, 0), null);
+
+    const lowMp = evaluateRejectionEntry({
+      id: 'thresh-high',
+      filename: 'small_thumbnail_photo.jpg',
+      width: 1000,
+      height: 800,
+      fileSizeBytes: 350_000,
+      format: 'jpg',
+      mimeType: 'image/jpeg',
+      title: '',
+      keywords: '',
+      platform: 'adobe',
+      assetType: 'photo_ai',
+      containsGenerativeAI: false,
+      aiDisclosedConfirmed: false,
+      vectorChecklist: DEFAULT_VECTOR_CHECKLIST,
+    });
+    assert.ok(lowMp.riskScore >= 50);
+    const fix = buildRiskFixPrompt(lowMp, 0);
+    assert.ok(fix !== null);
+    assert.ok(fix.prompt.length > 40);
+  });
+
+  it('validates video format, resolution, and duration accurately', () => {
+    const cleanVideo = evaluateRejectionEntry({
+      id: 'vid-ok',
+      filename: 'ocean_waves_aerial_loop.mp4',
+      width: 1920,
+      height: 1080,
+      durationSec: 12,
+      fileSizeBytes: 28_000_000,
+      format: 'mp4',
+      mimeType: 'video/mp4',
+      title: '',
+      keywords: '',
+      platform: 'adobe',
+      assetType: 'video',
+      containsGenerativeAI: false,
+      aiDisclosedConfirmed: false,
+      vectorChecklist: DEFAULT_VECTOR_CHECKLIST,
+    });
+    assert.equal(cleanVideo.riskScore, 0);
+    assert.equal(cleanVideo.riskTier, 'safe');
+    assert.equal(buildRiskFixPrompt(cleanVideo, 0), null);
+
+    const badVideo = evaluateRejectionEntry({
+      id: 'vid-bad',
+      filename: 'short_clip.webm',
+      width: 854,
+      height: 480,
+      durationSec: 3,
+      fileSizeBytes: 2_000_000,
+      format: 'webm',
+      mimeType: 'video/webm',
+      title: '',
+      keywords: '',
+      platform: 'adobe',
+      assetType: 'video',
+      containsGenerativeAI: false,
+      aiDisclosedConfirmed: false,
+      vectorChecklist: DEFAULT_VECTOR_CHECKLIST,
+    });
+    assert.equal(badVideo.riskTier, 'high');
+    assert.ok(badVideo.riskScore >= 50);
+    const ids = badVideo.issues.map((i) => i.id);
+    assert.ok(ids.includes('video-format-unsupported'));
+    assert.ok(ids.includes('video-low-res'));
+    assert.ok(ids.includes('video-too-short'));
+  });
+
+  it('integrates real EPS inspection with zero false positives on clean EPS 10', () => {
+    const cleanEpsText = [
+      '%!PS-Adobe-3.0 EPSF-3.0',
+      '%%Creator: Adobe Illustrator(R) 10.0',
+      '%%BoundingBox: 0 0 1920 1080',
+      '%%HiResBoundingBox: 0 0 1920 1080',
+      '%%LanguageLevel: 2',
+      '%%EndComments',
+      '%%BeginProlog',
+      '/f { findfont } def /img { image } def',
+      '%%EndProlog',
+      '%%Page: 1 1',
+      '0.1 0.5 0.3 setrgbcolor',
+      '10 10 m 100 10 l 100 100 l f',
+      '%%EOF',
+    ].join('\n');
+    const cleanBytes = new TextEncoder().encode(cleanEpsText);
+    const epsRes = inspectEpsBytes(cleanBytes, cleanBytes.byteLength);
+
+    const entry = evaluateRejectionEntry({
+      id: 'eps-clean',
+      filename: 'minimal_eco_icon_pack.eps',
+      width: 1920,
+      height: 1080,
+      fileSizeBytes: cleanBytes.byteLength,
+      format: 'eps',
+      mimeType: 'application/postscript',
+      title: '',
+      keywords: '',
+      platform: 'adobe',
+      assetType: 'vector_pack',
+      containsGenerativeAI: false,
+      aiDisclosedConfirmed: false,
+      vectorChecklist: DEFAULT_VECTOR_CHECKLIST,
+      epsInspection: epsRes,
+    });
+    assert.equal(entry.riskScore, 0);
+    assert.equal(entry.riskTier, 'safe');
+    assert.equal(entry.issues.length, 0);
+    assert.equal(buildRiskFixPrompt(entry, 0), null);
+  });
+
+  it('catches blurry/low-contrast pixels and underexposed frames locally', () => {
+    // 32x32 dark flat/washed gradient buffer (low sharpness + underexposed)
+    const w = 32;
+    const h = 32;
+    const buf = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        const v = Math.round((x / w) * 30);
+        buf[i] = v;
+        buf[i + 1] = v;
+        buf[i + 2] = v;
+        buf[i + 3] = 255;
+      }
+    }
+    const pq = evaluateRgbaPixelQuality(buf, w, h);
+    assert.ok(pq.issues.some((i) => i.id === 'pixel-flat-contrast'));
+    assert.ok(pq.issues.length >= 1);
+
+    const entry = evaluateRejectionEntry({
+      id: 'pq-1',
+      filename: 'blurry_dark_shot.jpg',
+      width: 4000,
+      height: 2667,
+      fileSizeBytes: 2_000_000,
+      format: 'jpg',
+      mimeType: 'image/jpeg',
+      title: '',
+      keywords: '',
+      platform: 'adobe',
+      assetType: 'photo_ai',
+      containsGenerativeAI: false,
+      aiDisclosedConfirmed: false,
+      vectorChecklist: DEFAULT_VECTOR_CHECKLIST,
+      pixelQuality: pq,
+      checked: true,
+    });
+    assert.ok(entry.riskScore > 0);
+    assert.ok(entry.issues.some((i) => i.id === 'pixel-flat-contrast'));
+  });
+
+  it('respects AI likely_reject verdict, release risks, and 0-90 visual score cap', () => {
+    const entry = evaluateRejectionEntry({
+      id: 'ai-strict',
+      filename: 'portrait_ai_scene.jpg',
+      width: 4000,
+      height: 2667,
+      fileSizeBytes: 3_000_000,
+      format: 'jpg',
+      mimeType: 'image/jpeg',
+      title: 'Businesswoman smiling in bright office holding tablet',
+      keywords: 'business, woman, office, tablet, smiling, work, corporate, portrait',
+      platform: 'adobe',
+      assetType: 'photo_ai',
+      containsGenerativeAI: true,
+      aiDisclosedConfirmed: true,
+      vectorChecklist: DEFAULT_VECTOR_CHECKLIST,
+      checked: true,
+      aiVisionStatus: 'verified',
+      aiScan: {
+        checkedAt: '2026-12-28T00:00:00.000Z',
+        summary: 'Extra finger on tablet edge and recognizable face without release.',
+        verdict: 'likely_reject',
+        artifactRisk: 'high',
+        artifactsFound: ['Six fingers visible on right hand holding tablet'],
+        visibleBrandsOrCharacters: [],
+        textQualityIssues: [],
+        releaseRisks: ['Recognizable human face requires model release'],
+        metadataMismatch: [],
+        suggestedFixes: ['Regenerate without close-up hands on screen.'],
+        scoreAdjustment: 78,
+        alternativePrompt: 'Clean over-the-shoulder commercial shot of minimalist office desk with blank tablet and sunlit coffee cup, natural lighting, no distorted hands, generous copy space.',
+      },
+    });
+    assert.equal(entry.riskTier, 'high');
+    assert.ok(entry.riskScore >= 78);
+    assert.ok(entry.issues.some((i) => i.id === 'ai-vision-release'));
+    const fix = buildRiskFixPrompt(entry, 0);
+    assert.equal(fix?.source, 'ai');
+    assert.ok(fix?.prompt.includes('over-the-shoulder'));
   });
 });

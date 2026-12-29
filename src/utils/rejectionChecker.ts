@@ -1,10 +1,14 @@
 import { PLATFORM_PRESETS } from '../data/presets';
 import type { PlatformId } from '../types/metadata';
+import type { EpsInspectionResult } from './epsInspector';
+import type { PixelQualityReport } from './imageQualityCheck';
 import { BANNED_SPAM_KEYWORDS } from './metadataQuality';
 
-export type CheckerAssetType = 'photo_ai' | 'vector_pack';
+export type CheckerAssetType = 'photo_ai' | 'vector_pack' | 'video';
 export type RiskSeverity = 'high' | 'medium' | 'low';
 export type RiskTier = 'safe' | 'review' | 'high';
+
+export const RISK_PROMPT_THRESHOLD = 50;
 
 export interface VectorChecklistState {
   pathsExpanded: boolean;
@@ -34,10 +38,12 @@ export interface RejectionIssue {
 export interface AiVisionScanResult {
   checkedAt: string;
   summary: string;
+  verdict?: 'pass' | 'borderline' | 'likely_reject';
   artifactRisk: 'none' | 'low' | 'medium' | 'high';
   artifactsFound: string[];
   visibleBrandsOrCharacters: string[];
   textQualityIssues: string[];
+  releaseRisks?: string[];
   metadataMismatch: string[];
   suggestedFixes: string[];
   scoreAdjustment: number;
@@ -51,6 +57,7 @@ export interface RejectionCheckEntry {
   previewUrl?: string | null;
   width: number;
   height: number;
+  durationSec?: number;
   fileSizeBytes: number;
   format: string;
   mimeType: string;
@@ -61,6 +68,11 @@ export interface RejectionCheckEntry {
   containsGenerativeAI: boolean;
   aiDisclosedConfirmed: boolean;
   vectorChecklist: VectorChecklistState;
+  epsInspection?: EpsInspectionResult | null;
+  pixelQuality?: PixelQualityReport | null;
+  checked?: boolean;
+  aiVisionStatus?: 'verified' | 'failed' | 'skipped';
+  metadataProvided?: boolean;
   issues: RejectionIssue[];
   riskScore: number;
   riskTier: RiskTier;
@@ -443,45 +455,64 @@ export function evaluateRejectionEntry(
   const megapixels = calculateMegapixels(input.width, input.height);
   const aspectRatioLabel = formatAspectRatioLabel(input.width, input.height);
 
-  // 1. File Hygiene Check
+  // 1. File Hygiene & Format Check
   const ext = (input.filename.split('.').pop() || '').toLowerCase();
+  const mimeLower = (input.mimeType || '').toLowerCase();
+  const isEpsFile = ext === 'eps' || Boolean(input.epsInspection);
+  const isVideoFile = input.assetType === 'video' || ['mp4', 'mov', 'webm', 'avi', 'mkv'].includes(ext) || mimeLower.startsWith('video/');
   const isImageSupported =
-    ['jpg', 'jpeg', 'png'].includes(ext) ||
-    ['image/jpeg', 'image/png'].includes(input.mimeType.toLowerCase());
+    ['jpg', 'jpeg', 'png'].includes(ext) || ['image/jpeg', 'image/png'].includes(mimeLower);
 
-  if (input.file && !isImageSupported) {
+  if (input.file && !isEpsFile && !isVideoFile && !isImageSupported) {
     issues.push({
       id: 'hygiene-format',
       category: 'hygiene',
       severity: 'high',
       title: 'Unsupported preview format',
-      detail: `File "${input.filename}" uses format "${ext || input.mimeType || 'unknown'}". Only JPG and PNG previews are accepted here.`,
-      fix: 'Export a clean sRGB JPG (quality 90–100%) or PNG preview before uploading.',
+      detail: `File "${input.filename}" uses format "${ext || input.mimeType || 'unknown'}". Use JPG, JPEG, PNG, EPS, MP4, or MOV.`,
+      fix: 'Export a clean sRGB JPG/PNG, Illustrator 10 EPS, or H.264 MP4/MOV before uploading.',
       points: 28,
     });
   }
 
-  if (input.fileSizeBytes > 0) {
+  // Video container check
+  if (isVideoFile && ['webm', 'avi', 'mkv'].includes(ext)) {
+    issues.push({
+      id: 'video-format-unsupported',
+      category: 'hygiene',
+      severity: 'high',
+      title: `Unsupported stock video format (.${ext.toUpperCase()})`,
+      detail: `${rule.label} requires MP4 (H.264) or MOV (ProRes/H.264) video uploads and rejects .${ext}.`,
+      fix: 'Re-encode your video as H.264 MP4 (30fps or 60fps, high bitrate) before submitting.',
+      points: 50,
+    });
+  }
+
+  // File size check tailored per asset type
+  if (input.fileSizeBytes > 0 && !isEpsFile) {
     const fileSizeMb = input.fileSizeBytes / (1024 * 1024);
-    if (fileSizeMb > rule.maxFileSizeMb) {
+    const maxMb = isVideoFile ? 3900 : rule.maxFileSizeMb;
+    if (fileSizeMb > maxMb) {
       issues.push({
         id: 'hygiene-size-high',
         category: 'hygiene',
         severity: 'high',
         title: 'File size exceeds platform limit',
-        detail: `File size is ${fileSizeMb.toFixed(1)} MB, exceeding ${rule.label}'s safe limit of ${rule.maxFileSizeMb} MB.`,
-        fix: `Re-save as high-quality JPG (sRGB, 88–92% quality) to bring size under ${rule.maxFileSizeMb} MB without visible compression artifacts.`,
+        detail: `File size is ${fileSizeMb.toFixed(1)} MB, exceeding ${rule.label}'s safe limit of ${maxMb} MB.`,
+        fix: isVideoFile
+          ? 'Compress cleanly to high-bitrate H.264 MP4 under 3.9 GB.'
+          : `Re-save as high-quality JPG (sRGB, 88–92% quality) to bring size under ${maxMb} MB without artifacts.`,
         points: 25,
       });
-    } else if (fileSizeMb > rule.maxFileSizeMb * 0.85) {
+    } else if (!isVideoFile && fileSizeMb > maxMb * 0.85) {
       issues.push({
         id: 'hygiene-size-warn',
         category: 'hygiene',
         severity: 'low',
         title: 'File size approaching platform cap',
-        detail: `File size is ${fileSizeMb.toFixed(1)} MB (limit: ${rule.maxFileSizeMb} MB).`,
+        detail: `File size is ${fileSizeMb.toFixed(1)} MB (limit: ${maxMb} MB).`,
         fix: 'Keep JPG compression balanced so uploads remain fast and reliable.',
-        points: 6,
+        points: 5,
       });
     }
   }
@@ -498,188 +529,280 @@ export function evaluateRejectionEntry(
     });
   }
 
-  // 2. Image Technical Check
-  if (input.width > 0 && input.height > 0) {
-    if (megapixels < rule.minMegapixels) {
+  // 2A. Real EPS Binary/ASCII Inspection (NO fake penalties!)
+  if (input.epsInspection) {
+    for (const epsErr of input.epsInspection.issues) {
       issues.push({
-        id: 'tech-low-mp',
-        category: 'technical',
-        severity: 'high',
-        title: 'Below minimum resolution (MP)',
-        detail: `${input.width}×${input.height} px equals ${megapixels.toFixed(2)} MP, below ${rule.label}'s minimum of ${rule.minMegapixels} MP.`,
-        fix:
-          input.assetType === 'vector_pack'
-            ? `Re-export the vector preview at higher pixel dimensions (e.g. 5000×3000 px = 15 MP or 7500×2500 px = 18.75 MP).`
-            : `Upscale cleanly to at least ${rule.minMegapixels} MP (e.g. 2400×1800 px or higher) using Upscayl or native export.`,
-        points: 35,
+        id: epsErr.id,
+        category: 'vector',
+        severity: epsErr.severity,
+        title: epsErr.title,
+        detail: epsErr.detail,
+        fix: epsErr.fix,
+        points: epsErr.points,
       });
     }
-
-    const ratio = input.width / input.height;
-    const isVectorPackBanner = input.assetType === 'vector_pack' && ratio >= 1.5 && ratio <= 3.6;
-    if (!isVectorPackBanner && (ratio > 3.2 || ratio < 1 / 3.2)) {
-      issues.push({
-        id: 'tech-aspect-ratio',
-        category: 'technical',
-        severity: 'medium',
-        title: 'Unusual extreme aspect ratio',
-        detail: `Aspect ratio is ${aspectRatioLabel} (${input.width}×${input.height} px), which may trigger framing rejection or limit buyer usability.`,
-        fix:
-          input.assetType === 'vector_pack'
-            ? 'Standardize icon packs to 10×3 (7500×2500 px, 3:1) or 10×4 (5000×3000 px, 5:3).'
-            : 'Crop to a standard stock ratio such as 16:9, 3:2, 4:3, 1:1, or 2:3.',
-        points: 14,
-      });
-    }
-  } else if (input.file) {
-    issues.push({
-      id: 'tech-no-dims',
-      category: 'technical',
-      severity: 'medium',
-      title: 'Could not read image dimensions',
-      detail: 'Unable to determine pixel width and height from this file.',
-      fix: 'Verify the file is not corrupted and is a valid JPG or PNG image.',
-      points: 15,
-    });
   }
 
-  // 3. Title Audit
-  const trimmedTitle = input.title.trim();
-  const titleWords = trimmedTitle ? trimmedTitle.split(/\s+/).filter(Boolean) : [];
-
-  if (!trimmedTitle) {
-    issues.push({
-      id: 'title-missing',
-      category: 'title',
-      severity: 'high',
-      title: 'Title is missing',
-      detail: `${rule.label} requires a descriptive English title/description for indexing and review.`,
-      fix: 'Write a clear 7–15 word natural sentence describing the subject, setting, and mood.',
-      points: 28,
-    });
-  } else {
-    if (titleWords.length < rule.titleMinWords) {
+  // 2B. Video Technical Check
+  if (isVideoFile) {
+    if (input.width > 0 && input.height > 0) {
+      if (Math.max(input.width, input.height) < 1280 || Math.min(input.width, input.height) < 720) {
+        issues.push({
+          id: 'video-low-res',
+          category: 'technical',
+          severity: 'high',
+          title: 'Video resolution below 720p minimum',
+          detail: `Video is ${input.width}×${input.height} px. Stock agencies require at least 1280×720 HD (1080p or 4K recommended).`,
+          fix: 'Re-export at 1920×1080 (Full HD) or 3840×2160 (4K UHD) for smooth acceptance.',
+          points: 45,
+        });
+      } else if (Math.max(input.width, input.height) < 1920) {
+        issues.push({
+          id: 'video-hd-note',
+          category: 'technical',
+          severity: 'low',
+          title: 'Video is 720p HD (1080p/4K sells better)',
+          detail: `Video is ${input.width}×${input.height} px.`,
+          fix: 'Export at 1080p or 4K UHD when possible for higher commercial acceptance and sales.',
+          points: 8,
+        });
+      }
+      const vRatio = input.width / input.height;
+      if (vRatio > 2.4 || vRatio < 0.45) {
+        issues.push({
+          id: 'tech-aspect-ratio',
+          category: 'technical',
+          severity: 'medium',
+          title: 'Unusual video aspect ratio',
+          detail: `Video ratio is ${aspectRatioLabel} (${input.width}×${input.height} px).`,
+          fix: 'Use standard 16:9 horizontal, 9:16 vertical, or 1:1 square framing.',
+          points: 14,
+        });
+      }
+    } else if (input.file) {
       issues.push({
-        id: 'title-short',
-        category: 'title',
+        id: 'video-no-dims',
+        category: 'technical',
         severity: 'medium',
-        title: 'Title is too short',
-        detail: `Title has only ${titleWords.length} word${titleWords.length === 1 ? '' : 's'} (recommended minimum: ${rule.titleMinWords} words).`,
-        fix: 'Expand the title with who/what is shown, key visual details, setting, and commercial context.',
-        points: 14,
+        title: 'Could not read video stream metadata',
+        detail: 'Browser could not decode this video file header.',
+        fix: 'Verify the video uses standard H.264 MP4 or MOV encoding and is not corrupted.',
+        points: 20,
       });
     }
-    if (trimmedTitle.length > 200) {
-      issues.push({
-        id: 'title-too-long-hard',
-        category: 'title',
-        severity: 'high',
-        title: 'Title exceeds 200 characters',
-        detail: `Title is ${trimmedTitle.length} characters long (hard limit: 200 characters).`,
-        fix: 'Trim redundant adjectives and keep the title concise under 150–200 characters.',
-        points: 22,
-      });
-    } else if (trimmedTitle.length > rule.titleMaxChars) {
-      issues.push({
-        id: 'title-too-long-platform',
-        category: 'title',
-        severity: 'medium',
-        title: `Title exceeds ${rule.label} limit (${rule.titleMaxChars} chars)`,
-        detail: `Title is ${trimmedTitle.length} characters long.`,
-        fix: `Shorten the title to ${rule.titleMaxChars} characters or fewer for ${rule.label}.`,
-        points: 16,
-      });
-    }
 
-    const stuffing = detectTitleStuffing(trimmedTitle);
-    if (stuffing.stuffed) {
+    if (typeof input.durationSec === 'number' && input.durationSec > 0) {
+      if (input.durationSec < 5) {
+        issues.push({
+          id: 'video-too-short',
+          category: 'technical',
+          severity: 'high',
+          title: `Video too short (${input.durationSec.toFixed(1)}s)`,
+          detail: 'Adobe Stock and Shutterstock reject stock clips shorter than 5 seconds.',
+          fix: 'Extend or loop the clip cleanly to 8–15 seconds (minimum 5 seconds).',
+          points: 45,
+        });
+      } else if (input.durationSec > 60) {
+        issues.push({
+          id: 'video-too-long',
+          category: 'technical',
+          severity: 'high',
+          title: `Video exceeds 60s stock limit (${input.durationSec.toFixed(1)}s)`,
+          detail: 'Most stock agencies reject clips longer than 60 seconds.',
+          fix: 'Trim the clip down to 5–60 seconds (sweet spot is 8–20 seconds).',
+          points: 40,
+        });
+      }
+    }
+  } else if (!isEpsFile) {
+    // 2C. Image Technical Check (JPG/JPEG/PNG)
+    if (input.width > 0 && input.height > 0) {
+      if (megapixels < rule.minMegapixels) {
+        issues.push({
+          id: 'tech-low-mp',
+          category: 'technical',
+          severity: 'high',
+          title: 'Below minimum resolution (MP)',
+          detail: `${input.width}×${input.height} px equals ${megapixels.toFixed(2)} MP, below ${rule.label}'s minimum of ${rule.minMegapixels} MP.`,
+          fix:
+            input.assetType === 'vector_pack'
+              ? `Re-export the vector preview at higher pixel dimensions (e.g. 5000×3000 px = 15 MP or 7500×2500 px = 18.75 MP).`
+              : `Upscale cleanly to at least ${rule.minMegapixels} MP (e.g. 2400×1800 px or higher) using Upscayl or native export.`,
+          points: 52,
+        });
+      }
+
+      const ratio = input.width / input.height;
+      const isVectorPackBanner = input.assetType === 'vector_pack' && ratio >= 1.5 && ratio <= 3.6;
+      if (!isVectorPackBanner && (ratio > 3.2 || ratio < 1 / 3.2)) {
+        issues.push({
+          id: 'tech-aspect-ratio',
+          category: 'technical',
+          severity: 'medium',
+          title: 'Unusual extreme aspect ratio',
+          detail: `Aspect ratio is ${aspectRatioLabel} (${input.width}×${input.height} px), which may trigger framing rejection or limit buyer usability.`,
+          fix:
+            input.assetType === 'vector_pack'
+              ? 'Standardize icon packs to 10×3 (7500×2500 px, 3:1) or 10×4 (5000×3000 px, 5:3).'
+              : 'Crop to a standard stock ratio such as 16:9, 3:2, 4:3, 1:1, or 2:3.',
+          points: 18,
+        });
+      }
+    } else if (input.file) {
       issues.push({
-        id: 'title-stuffing',
-        category: 'title',
+        id: 'tech-no-dims',
+        category: 'technical',
         severity: 'medium',
-        title: 'Possible title keyword stuffing',
-        detail: stuffing.reasons.join(' '),
-        fix: 'Rewrite as a single natural descriptive sentence without comma-separated keyword lists or repeated words.',
+        title: 'Could not read image dimensions',
+        detail: 'Unable to determine pixel width and height from this file.',
+        fix: 'Verify the file is not corrupted and is a valid JPG or PNG image.',
         points: 15,
       });
     }
   }
 
-  // 4. Keyword Audit
+  // 3 & 4. Title & Keyword Audit
+  // IMPORTANT: Avoid false-positive scores when a user drops a file ONLY to inspect the file itself
+  // before supplying Title/Keywords. Metadata checks activate once Title OR Keywords is provided.
+  const trimmedTitle = input.title.trim();
   const rawKeywords = splitCheckerKeywords(input.keywords);
-  const seenKw = new Map<string, number>();
-  const duplicateList: string[] = [];
-  const spamList: string[] = [];
+  const metadataProvided = trimmedTitle.length > 0 || rawKeywords.length > 0;
 
-  for (const kw of rawKeywords) {
-    const norm = kw.toLowerCase().replace(/\s+/g, ' ').trim();
-    const prev = seenKw.get(norm) || 0;
-    if (prev === 1) duplicateList.push(kw);
-    seenKw.set(norm, prev + 1);
+  if (metadataProvided) {
+    const titleWords = trimmedTitle ? trimmedTitle.split(/\s+/).filter(Boolean) : [];
+    if (!trimmedTitle) {
+      issues.push({
+        id: 'title-missing',
+        category: 'title',
+        severity: 'medium',
+        title: 'Title is missing',
+        detail: `${rule.label} requires a descriptive English title/description when submitting metadata.`,
+        fix: 'Write a clear 7–15 word natural sentence describing the subject, setting, and mood.',
+        points: 18,
+      });
+    } else {
+      if (titleWords.length < rule.titleMinWords) {
+        issues.push({
+          id: 'title-short',
+          category: 'title',
+          severity: 'medium',
+          title: 'Title is too short',
+          detail: `Title has only ${titleWords.length} word${titleWords.length === 1 ? '' : 's'} (recommended minimum: ${rule.titleMinWords} words).`,
+          fix: 'Expand the title with who/what is shown, key visual details, setting, and commercial context.',
+          points: 14,
+        });
+      }
+      if (trimmedTitle.length > 200) {
+        issues.push({
+          id: 'title-too-long-hard',
+          category: 'title',
+          severity: 'high',
+          title: 'Title exceeds 200 characters',
+          detail: `Title is ${trimmedTitle.length} characters long (hard limit: 200 characters).`,
+          fix: 'Trim redundant adjectives and keep the title concise under 150–200 characters.',
+          points: 22,
+        });
+      } else if (trimmedTitle.length > rule.titleMaxChars) {
+        issues.push({
+          id: 'title-too-long-platform',
+          category: 'title',
+          severity: 'medium',
+          title: `Title exceeds ${rule.label} limit (${rule.titleMaxChars} chars)`,
+          detail: `Title is ${trimmedTitle.length} characters long.`,
+          fix: `Shorten the title to ${rule.titleMaxChars} characters or fewer for ${rule.label}.`,
+          points: 16,
+        });
+      }
 
-    if (BANNED_SPAM_KEYWORDS.has(norm) || EXTRA_GENERIC_SPAM_WORDS.has(norm)) {
-      if (!spamList.some((s) => s.toLowerCase() === norm)) {
-        spamList.push(kw);
+      const stuffing = detectTitleStuffing(trimmedTitle);
+      if (stuffing.stuffed) {
+        issues.push({
+          id: 'title-stuffing',
+          category: 'title',
+          severity: 'medium',
+          title: 'Possible title keyword stuffing',
+          detail: stuffing.reasons.join(' '),
+          fix: 'Rewrite as a single natural descriptive sentence without comma-separated keyword lists or repeated words.',
+          points: 15,
+        });
       }
     }
-  }
 
-  const uniqueCount = seenKw.size;
+    const seenKw = new Map<string, number>();
+    const duplicateList: string[] = [];
+    const spamList: string[] = [];
 
-  if (rawKeywords.length === 0) {
-    issues.push({
-      id: 'kw-missing',
-      category: 'keywords',
-      severity: 'high',
-      title: 'No keywords provided',
-      detail: `${rule.label} expects ${rule.minKeywords}–${rule.maxKeywords} relevant comma-separated keywords.`,
-      fix: 'Add 25–45 specific visual, conceptual, and style keywords sorted by importance.',
-      points: 26,
-    });
-  } else {
-    if (uniqueCount < rule.minKeywords) {
+    for (const kw of rawKeywords) {
+      const norm = kw.toLowerCase().replace(/\s+/g, ' ').trim();
+      const prev = seenKw.get(norm) || 0;
+      if (prev === 1) duplicateList.push(kw);
+      seenKw.set(norm, prev + 1);
+
+      if (BANNED_SPAM_KEYWORDS.has(norm) || EXTRA_GENERIC_SPAM_WORDS.has(norm)) {
+        if (!spamList.some((s) => s.toLowerCase() === norm)) {
+          spamList.push(kw);
+        }
+      }
+    }
+
+    const uniqueCount = seenKw.size;
+
+    if (rawKeywords.length === 0) {
       issues.push({
-        id: 'kw-too-few',
+        id: 'kw-missing',
         category: 'keywords',
         severity: 'medium',
-        title: 'Too few keywords',
-        detail: `Only ${uniqueCount} unique keyword${uniqueCount === 1 ? '' : 's'} found (${rule.label} minimum: ${rule.minKeywords}).`,
-        fix: `Add at least ${Math.max(rule.minKeywords, 20) - uniqueCount} more accurate, descriptive keywords.`,
+        title: 'No keywords provided',
+        detail: `${rule.label} expects ${rule.minKeywords}–${rule.maxKeywords} relevant comma-separated keywords.`,
+        fix: 'Add 25–45 specific visual, conceptual, and style keywords sorted by importance.',
         points: 16,
       });
-    }
-    if (rawKeywords.length > rule.maxKeywords) {
-      issues.push({
-        id: 'kw-excessive',
-        category: 'keywords',
-        severity: 'high',
-        title: `Excessive keywords (${rawKeywords.length}/${rule.maxKeywords})`,
-        detail: `${rule.label} rejects or truncates metadata beyond ${rule.maxKeywords} keywords.`,
-        fix: `Remove the ${rawKeywords.length - rule.maxKeywords} weakest keywords and keep the top ${rule.maxKeywords} terms.`,
-        points: 20,
-      });
-    }
-    if (duplicateList.length > 0) {
-      issues.push({
-        id: 'kw-duplicates',
-        category: 'keywords',
-        severity: 'medium',
-        title: `Duplicate keywords found (${duplicateList.length})`,
-        detail: `Repeated terms: ${duplicateList.slice(0, 8).join(', ')}${duplicateList.length > 8 ? '…' : ''}.`,
-        fix: 'Deduplicate keywords to avoid wasting slots and triggering spam filters.',
-        points: Math.min(18, 6 + duplicateList.length * 3),
-      });
-    }
-    if (spamList.length > 0) {
-      issues.push({
-        id: 'kw-spam',
-        category: 'keywords',
-        severity: 'medium',
-        title: `Generic / banned spam keywords (${spamList.length})`,
-        detail: `Flagged terms: ${spamList.slice(0, 10).join(', ')}${spamList.length > 10 ? '…' : ''}.`,
-        fix: 'Remove resolution junk (4k, 8k, hd), format tags (jpg, png), software names, and vague filler words.',
-        points: Math.min(20, 6 + spamList.length * 3),
-      });
+    } else {
+      if (uniqueCount < rule.minKeywords) {
+        issues.push({
+          id: 'kw-too-few',
+          category: 'keywords',
+          severity: 'medium',
+          title: 'Too few keywords',
+          detail: `Only ${uniqueCount} unique keyword${uniqueCount === 1 ? '' : 's'} found (${rule.label} minimum: ${rule.minKeywords}).`,
+          fix: `Add at least ${Math.max(rule.minKeywords, 20) - uniqueCount} more accurate, descriptive keywords.`,
+          points: 16,
+        });
+      }
+      if (rawKeywords.length > rule.maxKeywords) {
+        issues.push({
+          id: 'kw-excessive',
+          category: 'keywords',
+          severity: 'high',
+          title: `Excessive keywords (${rawKeywords.length}/${rule.maxKeywords})`,
+          detail: `${rule.label} rejects or truncates metadata beyond ${rule.maxKeywords} keywords.`,
+          fix: `Remove the ${rawKeywords.length - rule.maxKeywords} weakest keywords and keep the top ${rule.maxKeywords} terms.`,
+          points: 20,
+        });
+      }
+      if (duplicateList.length > 0) {
+        issues.push({
+          id: 'kw-duplicates',
+          category: 'keywords',
+          severity: 'medium',
+          title: `Duplicate keywords found (${duplicateList.length})`,
+          detail: `Repeated terms: ${duplicateList.slice(0, 8).join(', ')}${duplicateList.length > 8 ? '…' : ''}.`,
+          fix: 'Deduplicate keywords to avoid wasting slots and triggering spam filters.',
+          points: Math.min(18, 6 + duplicateList.length * 3),
+        });
+      }
+      if (spamList.length > 0) {
+        issues.push({
+          id: 'kw-spam',
+          category: 'keywords',
+          severity: 'medium',
+          title: `Generic / banned spam keywords (${spamList.length})`,
+          detail: `Flagged terms: ${spamList.slice(0, 10).join(', ')}${spamList.length > 10 ? '…' : ''}.`,
+          fix: 'Remove resolution junk (4k, 8k, hd), format tags (jpg, png), software names, and vague filler words.',
+          points: Math.min(20, 6 + spamList.length * 3),
+        });
+      }
     }
   }
 
@@ -741,8 +864,8 @@ export function evaluateRejectionEntry(
     }
   }
 
-  // 7. Vector Icon Pack Quick Checklist
-  if (input.assetType === 'vector_pack') {
+  // 7. Vector Icon Pack Quick Checklist (ONLY apply penalty points when NO real .eps file was parsed)
+  if (input.assetType === 'vector_pack' && !input.epsInspection) {
     const unchecked = VECTOR_CHECKLIST_ITEMS.filter((item) => !input.vectorChecklist[item.key]);
     if (unchecked.length > 0) {
       issues.push({
@@ -751,26 +874,41 @@ export function evaluateRejectionEntry(
         severity: unchecked.length >= 3 ? 'medium' : 'low',
         title: `Vector Pack checklist incomplete (${4 - unchecked.length}/4 checked)`,
         detail: `Unchecked: ${unchecked.map((u) => u.label).join('; ')}.`,
-        fix: 'Open the Vector Icon Pack Quick Checklist and verify all EPS 10, expanded stroke, zero-raster, and grid requirements before uploading.',
+        fix: 'Upload the real .eps file for automatic inspection or check off EPS 10, expanded strokes, zero raster effects, and grid alignment.',
         points: unchecked.length * 6,
       });
     }
   }
 
-  // 8. Optional AI Vision Scan findings
+  // 7B. Client-Side Pixel Quality Check (sharpness/blur, contrast, exposure clipping)
+  if (input.pixelQuality && input.pixelQuality.issues.length > 0) {
+    for (const pq of input.pixelQuality.issues) {
+      issues.push({
+        id: pq.id,
+        category: 'technical',
+        severity: pq.severity,
+        title: pq.title,
+        detail: pq.detail,
+        fix: pq.fix,
+        points: pq.points,
+      });
+    }
+  }
+
+  // 8. Real AI Vision Scan findings (strict stock-agency review)
   let aiBonusPoints = 0;
   if (input.aiScan) {
     const scan = input.aiScan;
-    aiBonusPoints = Math.max(0, Math.min(60, Math.round(scan.scoreAdjustment || 0)));
+    aiBonusPoints = Math.max(0, Math.min(95, Math.round(scan.scoreAdjustment || 0)));
 
     if (scan.visibleBrandsOrCharacters.length > 0) {
       issues.push({
         id: 'ai-vision-ip',
         category: 'ai_vision',
         severity: 'high',
-        title: 'AI Vision detected visible logo / brand / IP',
+        title: 'Visible logo / brand / trademark / watermark',
         detail: scan.visibleBrandsOrCharacters.join('; '),
-        fix: 'Clone/remove logos, trademarks, or recognizable IP characters cleanly in Photoshop/Illustrator before submitting.',
+        fix: 'Remove logos, brand marks, watermarks, or copyrighted IP cleanly — or regenerate with the new prompt below.',
         points: 0,
       });
     }
@@ -779,9 +917,9 @@ export function evaluateRejectionEntry(
         id: 'ai-vision-artifacts',
         category: 'ai_vision',
         severity: scan.artifactRisk === 'high' ? 'high' : 'medium',
-        title: 'AI Vision detected visual quality / artifact issues',
+        title: 'Visual quality / AI artifact issues detected',
         detail: scan.artifactsFound.join('; '),
-        fix: scan.suggestedFixes[0] || 'Inspect at 100% zoom and retouch distorted areas, blur, or artifacts.',
+        fix: scan.suggestedFixes[0] || 'Inspect at 100% zoom and retouch flaws — or regenerate with the clean prompt below.',
         points: 0,
       });
     }
@@ -789,10 +927,21 @@ export function evaluateRejectionEntry(
       issues.push({
         id: 'ai-vision-text',
         category: 'ai_vision',
-        severity: 'medium',
-        title: 'AI Vision flagged garbled or unreadable text',
+        severity: 'high',
+        title: 'Garbled or unreadable text detected',
         detail: scan.textQualityIssues.join('; '),
-        fix: 'Remove distorted AI text or replace it with crisp vector typography.',
+        fix: 'Remove distorted AI text or replace it with clean vector typography.',
+        points: 0,
+      });
+    }
+    if (scan.releaseRisks && scan.releaseRisks.length > 0) {
+      issues.push({
+        id: 'ai-vision-release',
+        category: 'ai_vision',
+        severity: 'medium',
+        title: 'Possible Model / Property Release required',
+        detail: scan.releaseRisks.join('; '),
+        fix: 'Attach signed model/property releases or crop/regenerate without recognizable faces or private landmarks.',
         points: 0,
       });
     }
@@ -801,7 +950,7 @@ export function evaluateRejectionEntry(
         id: 'ai-vision-mismatch',
         category: 'ai_vision',
         severity: 'medium',
-        title: 'AI Vision flagged Title/Keyword mismatch',
+        title: 'Title / Keyword mismatch with visible image',
         detail: scan.metadataMismatch.join('; '),
         fix: 'Update Title and Keywords so every term accurately describes what is visibly shown.',
         points: 0,
@@ -815,6 +964,7 @@ export function evaluateRejectionEntry(
 
   return {
     ...input,
+    metadataProvided,
     megapixels,
     aspectRatioLabel,
     issues,
@@ -943,16 +1093,17 @@ const VECTOR_VARIATION_STYLES = [
 ];
 
 /**
- * Generates a fresh, rejection-safe image regeneration prompt ONLY for at-risk entries (review/high).
- * Returns null for "Safe to Submit" items.
+ * Generates a fresh, unique, rejection-safe regeneration prompt ONLY when riskScore >= 50 (50%–100%).
+ * Returns null for lower-risk (0–49%) entries.
  */
 export function buildRiskFixPrompt(
   entry: RejectionCheckEntry,
   variationIndex = 0
 ): { prompt: string; source: 'ai' | 'auto' } | null {
-  if (entry.riskTier === 'safe') return null;
+  const aiLikelyReject = entry.aiScan?.verdict === 'likely_reject';
+  if (entry.riskScore < RISK_PROMPT_THRESHOLD && !aiLikelyReject) return null;
 
-  // Prefer AI Vision tailored prompt on variation 0 when available
+  // Prefer AI Vision reference-based prompt on variation 0 when available
   const aiAlt = entry.aiScan?.alternativePrompt?.trim();
   if (aiAlt && variationIndex === 0) {
     return { prompt: aiAlt, source: 'ai' };
@@ -1041,9 +1192,11 @@ export function buildRejectionReportCsv(entries: RejectionCheckEntry[]): string 
     'Platform',
     'Asset Type',
     'Resolution',
+    'Duration (s)',
     'Megapixels',
     'Aspect Ratio',
     'File Size (KB)',
+    'EPS Version',
     'Contains Generative AI',
     'AI Disclosure Confirmed',
     'Risk Score (0-100)',
@@ -1051,20 +1204,39 @@ export function buildRejectionReportCsv(entries: RejectionCheckEntry[]): string 
     'Issue Count',
     'Flagged Issues',
     'Actionable Fixes',
-    'Fix Prompt (At-Risk Only)',
+    'Fix Prompt (50-100% Risk Only)',
     'AI Visual Scan Summary',
   ];
 
   const rows = entries.map((e) => {
     const fixPromptObj = buildRiskFixPrompt(e, 0);
+    const assetLabel =
+      e.assetType === 'vector_pack'
+        ? 'EPS / Vector Pack'
+        : e.assetType === 'video'
+          ? 'Video'
+          : 'Photo/AI Image';
+    const epsVer = e.epsInspection
+      ? e.epsInspection.illustratorVersion !== null
+        ? `Illustrator ${e.epsInspection.illustratorVersion}`
+        : e.epsInspection.isValidEps
+          ? 'EPS (Valid)'
+          : 'Invalid EPS'
+      : '';
     return [
       e.filename,
       PLATFORM_CHECK_RULES[e.platform]?.label ?? e.platform,
-      e.assetType === 'vector_pack' ? 'Vector Icon Pack' : 'Photo/AI Image',
-      e.width > 0 && e.height > 0 ? `${e.width}x${e.height}` : 'N/A',
+      assetLabel,
+      e.epsInspection?.boundingBox
+        ? `${e.epsInspection.boundingBox.width}x${e.epsInspection.boundingBox.height} pt`
+        : e.width > 0 && e.height > 0
+          ? `${e.width}x${e.height}`
+          : 'N/A',
+      typeof e.durationSec === 'number' && e.durationSec > 0 ? e.durationSec.toFixed(1) : '',
       e.megapixels > 0 ? e.megapixels.toFixed(2) : '0',
       e.aspectRatioLabel,
       Math.round(e.fileSizeBytes / 1024),
+      epsVer,
       e.containsGenerativeAI ? 'Yes' : 'No',
       e.containsGenerativeAI ? (e.aiDisclosedConfirmed ? 'Yes' : 'No') : 'N/A',
       e.riskScore,

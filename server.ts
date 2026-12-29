@@ -2212,6 +2212,7 @@ app.post('/api/ai/rejection-scan', requireAuth, async (req: AuthedRequest, res: 
       platform?: unknown;
       assetType?: unknown;
       containsGenerativeAI?: unknown;
+      forcePrompt?: unknown;
     };
 
     if (
@@ -2231,21 +2232,40 @@ app.post('/api/ai/rejection-scan', requireAuth, async (req: AuthedRequest, res: 
     const title = String(body.title || '').trim().slice(0, 300);
     const keywords = String(body.keywords || '').trim().slice(0, 2000);
     const platform = String(body.platform || 'adobe').trim().slice(0, 32);
-    const assetType = body.assetType === 'vector_pack' ? 'Vector Icon Pack' : 'Photo/AI Image';
+    const assetType =
+      body.assetType === 'vector_pack'
+        ? 'Vector Icon Pack'
+        : body.assetType === 'video'
+          ? 'Stock Video Frame'
+          : 'Photo/AI Image';
     const containsGenerativeAI = Boolean(body.containsGenerativeAI);
+    const forcePrompt = Boolean(body.forcePrompt);
 
     const promptText = [
-      `Inspect this stock submission preview image for ${platform} (${assetType}, Generative AI declared: ${containsGenerativeAI ? 'Yes' : 'No'}).`,
-      `Provided Title: ${title || '(none)'}`,
-      `Provided Keywords: ${keywords || '(none)'}`,
-      'Perform a strict commercial stock moderator visual QA audit covering:',
-      '1. Artifacts & Technical Flaws: AI distortions, weird/extra fingers or distorted hands/faces, melted textures, blur, excessive noise, chromatic aberration, over-sharpening halos, banding, or awkward cropping.',
-      '2. Text Quality: Garbled, misspelled, or nonsense AI-generated text inside the image.',
-      '3. Logos, Trademarks & IP: Any visible brand logo, trademarked packaging, recognizable product design, watermark, or copyrighted character.',
-      '4. Metadata Alignment: Any mismatch between the visible subject/count/setting/style and the provided Title or Keywords.',
-      '5. Risk Score Adjustment (0 to 50 integer): 0 if clean and commercially safe, 10-20 for minor review notes, 25-35 for moderate artifacts or metadata mismatch, 40-50 for clear rejection triggers (visible logos, garbled text, distorted hands/faces, severe artifacts).',
-      '6. alternativePrompt: If ANY risk/issue exists (scoreAdjustment > 0), write one fresh, brand-free, rejection-safe image generation prompt that recreates the commercial concept cleanly with a DIFFERENT angle/composition and eliminates every detected flaw (no logos, no garbled text, clean anatomy, crisp focus). If completely clean (scoreAdjustment === 0), return empty string "".',
-      'Return strictly grounded observations based only on what is visibly present in the image.',
+      `You are reviewing a real stock submission for ${platform} (${assetType}, Generative AI declared: ${containsGenerativeAI ? 'Yes' : 'No'}).`,
+      `Provided Title: ${title || '(none provided)'}`,
+      `Provided Keywords: ${keywords || '(none provided)'}`,
+      'Perform a REAL, STRICT, HONEST senior stock-agency moderator audit (Adobe Stock, Shutterstock, Freepik acceptance standards). Do NOT rubber-stamp images as safe — most rejected stock files fail on subtle real flaws, AI telltales, weak commercial value, or metadata problems.',
+      'Carefully inspect EVERY pixel area and check ALL 7 criteria:',
+      '1. Artifacts, Anatomy & AI Telltales (artifactsFound): Check hands/fingers, faces/eyes/teeth/ears, hair merging, limbs, crooked/melted geometry, impossible perspective or reflections, unnatural plastic/waxy skin or textures, repeating grid/clone patterns, soft focus/blur, heavy noise, chroma artifacts, over-sharpening halos, blown highlights, crushed shadows, or flat/muddy lighting. List every real flaw you see with where it appears in the image.',
+      '2. Text Quality (textQualityIssues): Check ALL letters, signage, labels, screens, packaging, or UI text for garbled AI glyphs, spelling errors, or fake gibberish text.',
+      '3. Logos, Trademarks, Watermarks & IP (visibleBrandsOrCharacters): Check for visible brand logos, distinctive trademarked product designs (phones, cars, shoes, apparel, beverage bottles), watermarks, or copyrighted characters.',
+      '4. Model / Property Release Risks (releaseRisks): Flag clearly recognizable human faces/people, tattoos, famous landmarks, or distinctive private interiors/artworks that require a release.',
+      '5. Title & Keyword Audit (metadataMismatch): If Title/Keywords were provided, strictly check if they accurately match the visible image, whether key visible subjects are missing, whether irrelevant/misleading/spam words exist, or whether the title is vague/generic/stuffed. If Title and Keywords were NOT provided, note briefly in summary that metadata should be added.',
+      '6. Overall Stock Verdict (verdict):',
+      '   - "pass": Truly crisp, clean, commercially useful, zero logos/artifacts/garbled text, good lighting/composition, accurate metadata.',
+      '   - "borderline": Minor caution items (slight softness, busy background, missing release caution, minor metadata mismatch, mild AI look, or mediocre commercial appeal).',
+      '   - "likely_reject": Clear rejection risk (AI artifacts, extra/weird fingers, warped face, visible blur/noise, blown/bad exposure, garbled text, logo/trademark/watermark, or severe title/keyword mismatch).',
+      '7. Realistic Risk Score (scoreAdjustment integer 0 to 90):',
+      '   - 0 to 20: Genuinely clean commercial quality, safe to submit.',
+      '   - 26 to 49: Noticeable caution issues (borderline review needed).',
+      '   - 50 to 70: Strong rejection risk (clear quality/AI flaw, release issue, or serious metadata mismatch).',
+      '   - 71 to 90: Almost certain rejection (severe distorted anatomy, garbled text, visible brand logo/watermark, heavy blur/artifacts, or Shutterstock AI violation).',
+      'Write a concise, honest, specific "summary" explaining WHY it passed or could be rejected (mention actual visible details from the image!). Use plain, direct language.',
+      forcePrompt
+        ? '8. alternativePrompt (REQUIRED): Using this exact image as a visual reference, write ONE complete, fresh, unique, rejection-passing prompt that preserves the commercial niche/subject appeal while upgrading lighting, composition, camera angle, framing, and background simplicity so it looks distinctly original and passes strict stock moderation. Explicitly forbid logos, trademarks, watermarks, readable text, distorted hands/faces, blur, and AI artifacts.'
+        : '8. alternativePrompt: If verdict is NOT "pass" OR scoreAdjustment >= 26, look closely at this uploaded image as a visual reference and write ONE complete, fresh, unique, rejection-passing prompt (preserve niche appeal, change angle/lighting/framing/details to be original and clean, zero logos/text/watermarks, natural anatomy, crisp focus, generous copy space). Return "" ONLY if verdict is "pass" AND scoreAdjustment < 26.',
+      'Be honest and grounded strictly in what is visible in the image — never fabricate invisible defects, but never ignore real quality, AI-look, release, IP, or metadata weaknesses.',
     ].join('\n');
 
     const interaction = await callGeminiWithFailover(userKeys, (ai) =>
@@ -2264,7 +2284,7 @@ app.post('/api/ai/rejection-scan', requireAuth, async (req: AuthedRequest, res: 
         ],
         store: false,
         system_instruction:
-          'You are a strict commercial stock agency quality-review inspector (Adobe Stock, Shutterstock, Freepik standards). Inspect preview images objectively for rejection risks without inventing defects that are not visibly present.',
+          'You are a strict senior stock photography and AI-asset quality reviewer at Adobe Stock and Shutterstock. Be accurate, honest, and specific about visible flaws, AI artifacts, lighting/focus quality, commercial viability, release risks, IP, and metadata accuracy.',
         response_format: {
           type: 'text',
           mime_type: 'application/json',
@@ -2272,6 +2292,10 @@ app.post('/api/ai/rejection-scan', requireAuth, async (req: AuthedRequest, res: 
             type: 'object',
             properties: {
               summary: { type: 'string' },
+              verdict: {
+                type: 'string',
+                enum: ['pass', 'borderline', 'likely_reject'],
+              },
               artifactRisk: {
                 type: 'string',
                 enum: ['none', 'low', 'medium', 'high'],
@@ -2279,6 +2303,7 @@ app.post('/api/ai/rejection-scan', requireAuth, async (req: AuthedRequest, res: 
               artifactsFound: { type: 'array', items: { type: 'string' } },
               visibleBrandsOrCharacters: { type: 'array', items: { type: 'string' } },
               textQualityIssues: { type: 'array', items: { type: 'string' } },
+              releaseRisks: { type: 'array', items: { type: 'string' } },
               metadataMismatch: { type: 'array', items: { type: 'string' } },
               suggestedFixes: { type: 'array', items: { type: 'string' } },
               scoreAdjustment: { type: 'integer' },
@@ -2286,10 +2311,12 @@ app.post('/api/ai/rejection-scan', requireAuth, async (req: AuthedRequest, res: 
             },
             required: [
               'summary',
+              'verdict',
               'artifactRisk',
               'artifactsFound',
               'visibleBrandsOrCharacters',
               'textQualityIssues',
+              'releaseRisks',
               'metadataMismatch',
               'suggestedFixes',
               'scoreAdjustment',
@@ -2303,10 +2330,12 @@ app.post('/api/ai/rejection-scan', requireAuth, async (req: AuthedRequest, res: 
     const rawText = interaction.output_text?.trim() || '{}';
     const parsed = parseJsonSafe<{
       summary?: string;
+      verdict?: string;
       artifactRisk?: string;
       artifactsFound?: unknown;
       visibleBrandsOrCharacters?: unknown;
       textQualityIssues?: unknown;
+      releaseRisks?: unknown;
       metadataMismatch?: unknown;
       suggestedFixes?: unknown;
       scoreAdjustment?: unknown;
@@ -2321,13 +2350,22 @@ app.post('/api/ai/rejection-scan', requireAuth, async (req: AuthedRequest, res: 
             .slice(0, 8)
         : [];
 
+    const rawVerdict = String(parsed.verdict || '').toLowerCase();
     const rawRisk = String(parsed.artifactRisk || 'none').toLowerCase();
     const artifactRisk: 'none' | 'low' | 'medium' | 'high' =
       rawRisk === 'high' || rawRisk === 'medium' || rawRisk === 'low' ? rawRisk : 'none';
     const rawAdj = Number(parsed.scoreAdjustment);
     const scoreAdjustment = Number.isFinite(rawAdj)
-      ? Math.max(0, Math.min(50, Math.round(rawAdj)))
+      ? Math.max(0, Math.min(90, Math.round(rawAdj)))
       : 0;
+    const verdict: 'pass' | 'borderline' | 'likely_reject' =
+      rawVerdict === 'likely_reject' || rawVerdict === 'borderline' || rawVerdict === 'pass'
+        ? rawVerdict
+        : scoreAdjustment >= 50
+          ? 'likely_reject'
+          : scoreAdjustment >= 26
+            ? 'borderline'
+            : 'pass';
     const alternativePrompt = String(parsed.alternativePrompt || '').trim().slice(0, 1200);
 
     let updatedUsage: DailyUsageResult | null = null;
@@ -2350,10 +2388,12 @@ app.post('/api/ai/rejection-scan', requireAuth, async (req: AuthedRequest, res: 
       scan: {
         checkedAt: new Date().toISOString(),
         summary: String(parsed.summary || 'Visual QA scan completed.').trim(),
+        verdict,
         artifactRisk,
         artifactsFound: toStringArray(parsed.artifactsFound),
         visibleBrandsOrCharacters: toStringArray(parsed.visibleBrandsOrCharacters),
         textQualityIssues: toStringArray(parsed.textQualityIssues),
+        releaseRisks: toStringArray(parsed.releaseRisks),
         metadataMismatch: toStringArray(parsed.metadataMismatch),
         suggestedFixes: toStringArray(parsed.suggestedFixes),
         scoreAdjustment,

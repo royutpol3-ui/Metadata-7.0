@@ -920,6 +920,7 @@ export async function runAiRejectionVisualScan(params: {
   platform: PlatformId;
   assetType: CheckerAssetType;
   containsGenerativeAI: boolean;
+  forcePrompt?: boolean;
   userApiKey?: string;
 }): Promise<{ scan: AiVisionScanResult; quota: QuotaUpdate | null }> {
   const token = await getAuthBearerToken();
@@ -938,6 +939,7 @@ export async function runAiRejectionVisualScan(params: {
         platform: params.platform,
         assetType: params.assetType,
         containsGenerativeAI: params.containsGenerativeAI,
+        forcePrompt: Boolean(params.forcePrompt),
       }),
     },
     { maxAttempts: 2, timeoutMs: 36_000 }
