@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Copy,
   Crown,
+  ExternalLink,
   Image as ImageIcon,
   Loader2,
   Lock,
@@ -24,7 +25,12 @@ import {
   type SiteNotice,
 } from '../services/accountService';
 import { resolveVideoPriceBdt } from '../utils/paymentPricing';
-import { type AuthErrorHint } from '../services/firebase';
+import {
+  buildAndroidChromeIntentUrl,
+  isAndroidDevice,
+  isInIframe,
+  type AuthErrorHint,
+} from '../services/firebase';
 import {
   computeReviewsSummary,
   formatReviewDate,
@@ -35,6 +41,7 @@ import { PWAInstallButton } from './PWAInstallButton';
 
 interface LoginScreenProps {
   onSignIn: () => void;
+  onSignInRedirect?: () => void;
   signingIn: boolean;
   error: string | null;
   errorHint?: AuthErrorHint;
@@ -116,6 +123,7 @@ function PublicReviewAvatar({
 
 export function LoginScreen({
   onSignIn,
+  onSignInRedirect,
   signingIn,
   error,
   errorHint = null,
@@ -132,6 +140,11 @@ export function LoginScreen({
   const durationDays = Number(paymentSettings.durationDays) || 30;
   const videoPriceBdt = resolveVideoPriceBdt(paymentSettings);
   const reviewSummary = useMemo(() => computeReviewsSummary(reviews), [reviews]);
+  const inIframe = useMemo(() => isInIframe(), []);
+  const chromeIntentUrl = useMemo(() => {
+    if (typeof window === 'undefined' || !isAndroidDevice()) return null;
+    return buildAndroidChromeIntentUrl(window.location.href);
+  }, []);
 
   const handleCopyLink = async () => {
     try {
@@ -347,18 +360,29 @@ export function LoginScreen({
                         আপনি {inAppBrowserName}-এর ভেতরের ব্রাউজারে আছেন। এখানে Google লগইন কাজ করে না — নিচের লিংক কপি করে Chrome বা Safari-তে খুলুন।
                       </span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyLink()}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/50 bg-white/80 dark:bg-amber-950/50 px-2.5 py-1.5 text-[11px] font-semibold text-amber-800 dark:text-amber-100 hover:bg-white dark:hover:bg-amber-900/50 transition-colors cursor-pointer"
-                    >
-                      {linkCopied ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                      ) : (
-                        <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                    <div className="flex flex-wrap items-center gap-2">
+                      {chromeIntentUrl && (
+                        <a
+                          href={chromeIntentUrl}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 px-2.5 py-1.5 text-[11px] font-semibold text-white transition-colors"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Chrome-এ খুলুন</span>
+                        </a>
                       )}
-                      <span>{linkCopied ? 'লিংক কপি হয়েছে' : 'লিংক কপি করুন'}</span>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyLink()}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/50 bg-white/80 dark:bg-amber-950/50 px-2.5 py-1.5 text-[11px] font-semibold text-amber-800 dark:text-amber-100 hover:bg-white dark:hover:bg-amber-900/50 transition-colors cursor-pointer"
+                      >
+                        {linkCopied ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                        )}
+                        <span>{linkCopied ? 'লিংক কপি হয়েছে' : 'লিংক কপি করুন'}</span>
+                      </button>
+                    </div>
                   </div>
                 )}
 
@@ -372,7 +396,16 @@ export function LoginScreen({
                       <span>{error}</span>
                     </div>
                     {errorHint === 'copy_link' && (
-                      <div className="pl-6">
+                      <div className="pl-6 flex flex-wrap items-center gap-2">
+                        {chromeIntentUrl && (
+                          <a
+                            href={chromeIntentUrl}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 px-2.5 py-1.5 text-[11px] font-semibold text-white transition-colors"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Chrome-এ খুলুন</span>
+                          </a>
+                        )}
                         <button
                           type="button"
                           onClick={() => void handleCopyLink()}
@@ -387,10 +420,23 @@ export function LoginScreen({
                         </button>
                       </div>
                     )}
+                    {errorHint === 'try_redirect' && onSignInRedirect && !inIframe && (
+                      <div className="pl-6">
+                        <button
+                          type="button"
+                          onClick={onSignInRedirect}
+                          disabled={signingIn}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-60 px-3 py-1.5 text-[11px] font-semibold text-white transition-colors cursor-pointer"
+                        >
+                          <GoogleMark />
+                          <span>একই ট্যাবে লগইন করুন</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
 
-                <div className="space-y-3">
+                <div className="space-y-2.5">
                   <button
                     type="button"
                     onClick={onSignIn}
@@ -404,6 +450,17 @@ export function LoginScreen({
                     )}
                     <span>{signingIn ? 'লগইন হচ্ছে...' : 'Google / ইমেইল দিয়ে লগইন করুন'}</span>
                   </button>
+
+                  {onSignInRedirect && !inAppBrowserName && !inIframe && (
+                    <button
+                      type="button"
+                      onClick={onSignInRedirect}
+                      disabled={signingIn}
+                      className="w-full h-9 flex items-center justify-center gap-1.5 rounded-lg border border-dashed border-line-strong hover:border-ink/40 bg-transparent hover:bg-surface-subtle text-[12px] font-medium text-ink-secondary hover:text-ink transition-colors cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed"
+                    >
+                      <span>পপ-আপ সমস্যা হলে একই ট্যাবে লগইন করুন</span>
+                    </button>
+                  )}
 
                   <PWAInstallButton variant="login" />
                 </div>

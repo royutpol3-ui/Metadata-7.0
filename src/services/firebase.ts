@@ -1,5 +1,10 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import {
+  browserLocalPersistence,
+  getAuth,
+  GoogleAuthProvider,
+  setPersistence,
+} from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
@@ -9,15 +14,79 @@ export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
-export type AuthErrorHint = 'copy_link' | null;
+// Persist session reliably across reloads, redirects, and tabs so users avoid repeat popups
+void setPersistence(auth, browserLocalPersistence).catch(() => {
+  // Ignore persistence errors in restricted storage environments
+});
+
+export type AuthErrorHint = 'copy_link' | 'try_redirect' | null;
 
 const LEGACY_REDIRECT_PENDING_KEY = 'roy-metadata-pro:auth-redirect-pending:v1';
+const REDIRECT_PENDING_MAX_AGE_MS = 5 * 60 * 1000;
+
+export function markAuthRedirectPending(): void {
+  try {
+    window.sessionStorage.setItem(LEGACY_REDIRECT_PENDING_KEY, String(Date.now()));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function isAuthRedirectPending(): boolean {
+  try {
+    const raw = window.sessionStorage.getItem(LEGACY_REDIRECT_PENDING_KEY);
+    if (!raw) return false;
+    const ts = Number(raw);
+    if (!Number.isFinite(ts) || Date.now() - ts > REDIRECT_PENDING_MAX_AGE_MS) {
+      window.sessionStorage.removeItem(LEGACY_REDIRECT_PENDING_KEY);
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export function clearLegacyAuthRedirectFlag(): void {
   try {
     window.sessionStorage.removeItem(LEGACY_REDIRECT_PENDING_KEY);
   } catch {
     // Ignore storage errors
+  }
+}
+
+export function isInIframe(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+export function isStandalonePwa(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (window.matchMedia?.('(display-mode: standalone)').matches) return true;
+    return Boolean((window.navigator as Navigator & { standalone?: boolean }).standalone);
+  } catch {
+    return false;
+  }
+}
+
+export function isAndroidDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /Android/i.test(navigator.userAgent || '');
+}
+
+export function buildAndroidChromeIntentUrl(rawUrl: string): string | null {
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+    const scheme = u.protocol.replace(':', '');
+    return `intent://${u.host}${u.pathname}${u.search}${u.hash}#Intent;scheme=${scheme};package=com.android.chrome;end`;
+  } catch {
+    return null;
   }
 }
 
@@ -55,14 +124,14 @@ export function formatFirebaseAuthError(
 
   if (code === 'auth/popup-closed-by-user' || raw.includes('popup-closed')) {
     return {
-      message: 'লগইন উইন্ডো বন্ধ হয়ে গেছে। আবার বাটনে ক্লিক করে Google অ্যাকাউন্ট সিলেক্ট করুন।',
-      hint: null,
+      message: 'লগইন উইন্ডো বন্ধ হয়ে গেছে। আবার চেষ্টা করুন অথবা নিচের "একই ট্যাবে লগইন করুন" বাটনে ক্লিক করুন।',
+      hint: isInIframe() ? 'copy_link' : 'try_redirect',
     };
   }
   if (code === 'auth/cancelled-popup-request') {
     return {
-      message: 'লগইনটি বাতিল হয়েছে। অনুগ্রহ করে আবার ক্লিক করুন।',
-      hint: null,
+      message: 'আগের লগইন চেষ্টা বাতিল হয়েছে। অনুগ্রহ করে আবার এক ক্লিক করুন।',
+      hint: isInIframe() ? null : 'try_redirect',
     };
   }
   if (
@@ -72,8 +141,8 @@ export function formatFirebaseAuthError(
   ) {
     return {
       message:
-        'ব্রাউজার পপ-আপ ব্লক করেছে। অ্যাড্রেস বারের ডান পাশ থেকে Pop-up Allow করে আবার ক্লিক করুন।',
-      hint: detectInAppBrowser() ? 'copy_link' : null,
+        'ব্রাউজার পপ-আপ ব্লক করেছে। নিচের "একই ট্যাবে লগইন করুন" বাটনে ক্লিক করে পপ-আপ ছাড়াই লগইন করুন।',
+      hint: detectInAppBrowser() || isInIframe() ? 'copy_link' : 'try_redirect',
     };
   }
   if (code === 'auth/unauthorized-domain' || raw.includes('unauthorized-domain')) {
@@ -84,7 +153,7 @@ export function formatFirebaseAuthError(
   }
   if (code === 'auth/missing-initial-state' || code === 'auth/web-storage-unsupported') {
     return {
-      message: 'ব্রাউজারের কুকি/স্টোরেজ Allow করে অথবা Chrome ব্রাউজারে খুলে আবার চেষ্টা করুন।',
+      message: 'ব্রাউজারের কুকি/স্টোরেজ ব্লক আছে। সরাসরি Chrome বা Safari ব্রাউজারে খুলে লগইন করুন।',
       hint: 'copy_link',
     };
   }
@@ -113,8 +182,8 @@ export function formatFirebaseAuthError(
     };
   }
   return {
-    message: 'লগইন সম্পন্ন হয়নি। দয়া করে আবার চেষ্টা করুন।',
-    hint: null,
+    message: 'লগইন সম্পন্ন হয়নি। দয়া করে আবার চেষ্টা করুন অথবা নিচের "একই ট্যাবে লগইন করুন" ব্যবহার করুন।',
+    hint: isInIframe() ? 'copy_link' : 'try_redirect',
   };
 }
 

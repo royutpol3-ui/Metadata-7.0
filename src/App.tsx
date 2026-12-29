@@ -2,6 +2,7 @@ import {
   getRedirectResult,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -108,6 +109,10 @@ import {
   extractFirebaseAuthCode,
   formatFirebaseAuthError,
   googleProvider,
+  isAuthRedirectPending,
+  isInIframe,
+  isStandalonePwa,
+  markAuthRedirectPending,
   type AuthErrorHint,
 } from './services/firebase';
 import {
@@ -224,6 +229,7 @@ export default function App() {
   const { theme, toggleTheme } = useTheme();
   const [activeTab, setActiveTab] = useState<WorkstationTab>('metadata');
   const quotaSnapshotSigRef = useRef<string | null>(null);
+  const signingInRef = useRef(false);
 
   // AI Generation Settings
   const [assetMode, setAssetMode] = useState<AssetMode>('photo');
@@ -370,7 +376,10 @@ export default function App() {
   // Simple auth listener & silent redirect result check
   useEffect(() => {
     let active = true;
-    clearLegacyAuthRedirectFlag();
+    const hadPendingRedirect = isAuthRedirectPending();
+    if (hadPendingRedirect) {
+      setSigningIn(true);
+    }
 
     void getRedirectResult(auth)
       .then((res) => {
@@ -386,10 +395,16 @@ export default function App() {
       .catch((err) => {
         if (!active) return;
         const code = extractFirebaseAuthCode(err);
-        if (code === 'auth/unauthorized-domain') {
+        if (hadPendingRedirect || code === 'auth/unauthorized-domain') {
           const formatted = formatFirebaseAuthError(err, window.location.hostname);
           setAuthError(formatted.message);
           setAuthHint(formatted.hint);
+        }
+      })
+      .finally(() => {
+        clearLegacyAuthRedirectFlag();
+        if (active && hadPendingRedirect) {
+          setSigningIn(false);
         }
       });
 
@@ -442,7 +457,43 @@ export default function App() {
     `হ্যালো! Roy Metadata Pro নিয়ে আমার একটু সাহায্য দরকার। ইমেইল: ${authUser?.email || ''}`
   );
 
+  const handleRedirectSignIn = useCallback(async () => {
+    if (signingInRef.current) return;
+    const webview = detectInAppBrowser();
+    if (webview) {
+      setAuthError(
+        `${webview}-এর ভেতরের ব্রাউজারে Google লগইন কাজ করে না। লিংক কপি করে Chrome বা Safari-তে খুলুন।`
+      );
+      setAuthHint('copy_link');
+      return;
+    }
+    if (isInIframe()) {
+      setAuthError('প্রিভিউ উইন্ডোতে সরাসরি একই ট্যাবে লগইন চালু হবে না। লিংক কপি করে নতুন ট্যাবে খুলুন।');
+      setAuthHint('copy_link');
+      return;
+    }
+
+    signingInRef.current = true;
+    setSigningIn(true);
+    setAuthError(null);
+    setAuthHint(null);
+    markAuthRedirectPending();
+    try {
+      await signInWithRedirect(auth, googleProvider);
+    } catch (err) {
+      clearLegacyAuthRedirectFlag();
+      signingInRef.current = false;
+      setSigningIn(false);
+      const formatted = formatFirebaseAuthError(err, window.location.hostname);
+      setAuthError(formatted.message);
+      setAuthHint(formatted.hint);
+    }
+  }, []);
+
   const handleSignIn = useCallback(async () => {
+    // Synchronous mutex prevents rapid double-taps from triggering auth/cancelled-popup-request
+    if (signingInRef.current) return;
+
     const webview = detectInAppBrowser();
     if (webview) {
       setAuthError(
@@ -452,6 +503,13 @@ export default function App() {
       return;
     }
 
+    // In installed standalone PWA mode (outside iframe), redirect avoids broken popups entirely
+    if (isStandalonePwa() && !isInIframe()) {
+      await handleRedirectSignIn();
+      return;
+    }
+
+    signingInRef.current = true;
     setSigningIn(true);
     setAuthError(null);
     setAuthHint(null);
@@ -466,13 +524,53 @@ export default function App() {
         'success'
       );
     } catch (err) {
+      const code = extractFirebaseAuthCode(err);
+
+      // Auto-fallback to same-tab redirect when popup is blocked on a normal top-level browser
+      if (
+        (code === 'auth/popup-blocked' ||
+          code === 'auth/operation-not-supported-in-this-environment') &&
+        !isInIframe()
+      ) {
+        markAuthRedirectPending();
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch (redirErr) {
+          clearLegacyAuthRedirectFlag();
+          const formattedRedir = formatFirebaseAuthError(redirErr, window.location.hostname);
+          setAuthError(formattedRedir.message);
+          setAuthHint(formattedRedir.hint);
+          return;
+        }
+      }
+
+      // Suppress false red flash when mobile Chrome finishes auth right after closing the popup
+      if (code === 'auth/popup-closed-by-user') {
+        await new Promise((r) => window.setTimeout(r, 450));
+        if (auth.currentUser) {
+          return;
+        }
+      }
+
+      // Ignore silent cancelled-popup when another sign-in request won the race
+      if (code === 'auth/cancelled-popup-request' && auth.currentUser) {
+        return;
+      }
+
       const formatted = formatFirebaseAuthError(err, window.location.hostname);
       setAuthError(formatted.message);
       setAuthHint(formatted.hint);
     } finally {
+      signingInRef.current = false;
       setSigningIn(false);
     }
-  }, [showToast, quotaSettings.freeDailyMetadataLimit, quotaSettings.freeMonthlyVideoLimit]);
+  }, [
+    handleRedirectSignIn,
+    showToast,
+    quotaSettings.freeDailyMetadataLimit,
+    quotaSettings.freeMonthlyVideoLimit,
+  ]);
 
   const handleSignOut = useCallback(async () => {
     await signOut(auth);
@@ -1883,6 +1981,7 @@ export default function App() {
     return (
       <LoginScreen
         onSignIn={handleSignIn}
+        onSignInRedirect={handleRedirectSignIn}
         signingIn={signingIn}
         error={authError}
         errorHint={authHint}
