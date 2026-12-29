@@ -16,6 +16,8 @@ import {
   buildLocalNichePrompts,
   buildLocalTrendingNiches,
 } from '../utils/localFallback';
+import type { AiVisionScanResult, CheckerAssetType } from '../utils/rejectionChecker';
+import type { PlatformId } from '../types/metadata';
 
 function isAiServerUnavailable(res: Response, payload: { code?: string }): boolean {
   return (
@@ -909,4 +911,54 @@ export async function generateNichePrompts(params: {
   }
 
   return { prompts: payload.prompts, quota: payload.quota ?? null };
+}
+
+export async function runAiRejectionVisualScan(params: {
+  imageBlob: Blob;
+  title: string;
+  keywords: string;
+  platform: PlatformId;
+  assetType: CheckerAssetType;
+  containsGenerativeAI: boolean;
+  userApiKey?: string;
+}): Promise<{ scan: AiVisionScanResult; quota: QuotaUpdate | null }> {
+  const token = await getAuthBearerToken();
+  const compressed = await compressImageBlobToBase64(params.imageBlob, 1024, 0.86);
+
+  const { res, text } = await fetchJsonWithRetry(
+    '/api/ai/rejection-scan',
+    {
+      method: 'POST',
+      headers: buildAiHeaders(token, params.userApiKey),
+      body: JSON.stringify({
+        imageBase64: compressed.base64,
+        mimeType: compressed.mimeType,
+        title: params.title,
+        keywords: params.keywords,
+        platform: params.platform,
+        assetType: params.assetType,
+        containsGenerativeAI: params.containsGenerativeAI,
+      }),
+    },
+    { maxAttempts: 2, timeoutMs: 36_000 }
+  );
+
+  const payload = parseJsonPayload<{
+    code?: string;
+    message?: string;
+    scan?: AiVisionScanResult;
+    quota?: QuotaUpdate | null;
+  }>(text);
+
+  if (res.status === 402 || payload.code === 'QUOTA_EXCEEDED') {
+    throw new QuotaExceededError(
+      payload.message || 'আজকের ফ্রি লিমিট শেষ হয়ে গেছে। নিজের Google API Key দিন বা প্রো নিন।'
+    );
+  }
+
+  if (!res.ok || !payload.scan) {
+    throw new Error(payload.message || 'AI ভিজ্যুয়াল স্ক্যান করা যায়নি। আবার চেষ্টা করুন।');
+  }
+
+  return { scan: payload.scan, quota: payload.quota ?? null };
 }

@@ -105851,6 +105851,143 @@ app.post("/api/ai/prompt", requireAuth, async (req, res) => {
     res.status(status).json({ code, message: message2 });
   }
 });
+app.post("/api/ai/rejection-scan", requireAuth, async (req, res) => {
+  const userKey = readUserApiKey(req);
+  const userKeys = readUserApiKeys(req);
+  try {
+    const quota = await enforceQuotaOrReject(req, res, userKey, "metadata");
+    if (!quota.allowed) return;
+    const body = req.body;
+    if (typeof body.imageBase64 !== "string" || body.imageBase64.length < 100 || body.imageBase64.length > 1e7 || typeof body.mimeType !== "string" || !isAllowedImageMime(body.mimeType)) {
+      res.status(400).json({
+        code: "INVALID_IMAGE",
+        message: "\u09B8\u09A0\u09BF\u0995 JPG \u0985\u09A5\u09AC\u09BE PNG \u09AA\u09CD\u09B0\u09BF\u09AD\u09BF\u0989 \u0987\u09AE\u09C7\u099C \u09A6\u09BF\u09A8\u0964"
+      });
+      return;
+    }
+    const title = String(body.title || "").trim().slice(0, 300);
+    const keywords = String(body.keywords || "").trim().slice(0, 2e3);
+    const platform = String(body.platform || "adobe").trim().slice(0, 32);
+    const assetType = body.assetType === "vector_pack" ? "Vector Icon Pack" : "Photo/AI Image";
+    const containsGenerativeAI = Boolean(body.containsGenerativeAI);
+    const promptText = [
+      `Inspect this stock submission preview image for ${platform} (${assetType}, Generative AI declared: ${containsGenerativeAI ? "Yes" : "No"}).`,
+      `Provided Title: ${title || "(none)"}`,
+      `Provided Keywords: ${keywords || "(none)"}`,
+      "Perform a strict commercial stock moderator visual QA audit covering:",
+      "1. Artifacts & Technical Flaws: AI distortions, weird/extra fingers or distorted hands/faces, melted textures, blur, excessive noise, chromatic aberration, over-sharpening halos, banding, or awkward cropping.",
+      "2. Text Quality: Garbled, misspelled, or nonsense AI-generated text inside the image.",
+      "3. Logos, Trademarks & IP: Any visible brand logo, trademarked packaging, recognizable product design, watermark, or copyrighted character.",
+      "4. Metadata Alignment: Any mismatch between the visible subject/count/setting/style and the provided Title or Keywords.",
+      "5. Risk Score Adjustment (0 to 50 integer): 0 if clean and commercially safe, 10-20 for minor review notes, 25-35 for moderate artifacts or metadata mismatch, 40-50 for clear rejection triggers (visible logos, garbled text, distorted hands/faces, severe artifacts).",
+      '6. alternativePrompt: If ANY risk/issue exists (scoreAdjustment > 0), write one fresh, brand-free, rejection-safe image generation prompt that recreates the commercial concept cleanly with a DIFFERENT angle/composition and eliminates every detected flaw (no logos, no garbled text, clean anatomy, crisp focus). If completely clean (scoreAdjustment === 0), return empty string "".',
+      "Return strictly grounded observations based only on what is visibly present in the image."
+    ].join("\n");
+    const interaction = await callGeminiWithFailover(
+      userKeys,
+      (ai) => ai.interactions.create({
+        model: GEMINI_MODEL,
+        input: [
+          {
+            type: "image",
+            mime_type: body.mimeType,
+            data: body.imageBase64
+          },
+          {
+            type: "text",
+            text: promptText
+          }
+        ],
+        store: false,
+        system_instruction: "You are a strict commercial stock agency quality-review inspector (Adobe Stock, Shutterstock, Freepik standards). Inspect preview images objectively for rejection risks without inventing defects that are not visibly present.",
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: {
+            type: "object",
+            properties: {
+              summary: { type: "string" },
+              artifactRisk: {
+                type: "string",
+                enum: ["none", "low", "medium", "high"]
+              },
+              artifactsFound: { type: "array", items: { type: "string" } },
+              visibleBrandsOrCharacters: { type: "array", items: { type: "string" } },
+              textQualityIssues: { type: "array", items: { type: "string" } },
+              metadataMismatch: { type: "array", items: { type: "string" } },
+              suggestedFixes: { type: "array", items: { type: "string" } },
+              scoreAdjustment: { type: "integer" },
+              alternativePrompt: { type: "string" }
+            },
+            required: [
+              "summary",
+              "artifactRisk",
+              "artifactsFound",
+              "visibleBrandsOrCharacters",
+              "textQualityIssues",
+              "metadataMismatch",
+              "suggestedFixes",
+              "scoreAdjustment",
+              "alternativePrompt"
+            ]
+          }
+        }
+      })
+    );
+    const rawText = interaction.output_text?.trim() || "{}";
+    const parsed = parseJsonSafe(rawText);
+    const toStringArray = (val) => Array.isArray(val) ? val.map((x2) => String(x2 || "").trim()).filter(Boolean).slice(0, 8) : [];
+    const rawRisk = String(parsed.artifactRisk || "none").toLowerCase();
+    const artifactRisk = rawRisk === "high" || rawRisk === "medium" || rawRisk === "low" ? rawRisk : "none";
+    const rawAdj = Number(parsed.scoreAdjustment);
+    const scoreAdjustment = Number.isFinite(rawAdj) ? Math.max(0, Math.min(50, Math.round(rawAdj))) : 0;
+    const alternativePrompt = String(parsed.alternativePrompt || "").trim().slice(0, 1200);
+    let updatedUsage = null;
+    if (!quota.usingUserKey && !quota.isAdmin && quota.userDoc && req.idToken) {
+      try {
+        updatedUsage = await recordJobUsageWithToken(
+          quota.userDoc,
+          req.idToken,
+          quota.isProActive,
+          quota.todayDhaka,
+          quota.shouldResetDay,
+          "metadata"
+        );
+      } catch (usageErr) {
+        console.error("Usage update error:", usageErr);
+      }
+    }
+    res.json({
+      scan: {
+        checkedAt: (/* @__PURE__ */ new Date()).toISOString(),
+        summary: String(parsed.summary || "Visual QA scan completed.").trim(),
+        artifactRisk,
+        artifactsFound: toStringArray(parsed.artifactsFound),
+        visibleBrandsOrCharacters: toStringArray(parsed.visibleBrandsOrCharacters),
+        textQualityIssues: toStringArray(parsed.textQualityIssues),
+        metadataMismatch: toStringArray(parsed.metadataMismatch),
+        suggestedFixes: toStringArray(parsed.suggestedFixes),
+        scoreAdjustment,
+        alternativePrompt
+      },
+      quota: updatedUsage ? {
+        dailyUsageDate: updatedUsage.dailyUsageDate,
+        dailyUsageCount: updatedUsage.dailyUsageCount,
+        dailyMetadataCount: updatedUsage.dailyMetadataCount,
+        dailyPromptCount: updatedUsage.dailyPromptCount,
+        dailyTrackerCount: updatedUsage.dailyTrackerCount,
+        dailyTrendsCount: updatedUsage.dailyTrendsCount,
+        totalJobsCompleted: updatedUsage.totalJobsCompleted,
+        limit: quota.limits.freeDailyMetadataLimit,
+        scope: "metadata",
+        unlimited: quota.isAdmin || quota.isProActive || quota.usingUserKey
+      } : null
+    });
+  } catch (err) {
+    const { status, code, message: message2 } = formatGeminiErrorMessage(err, Boolean(userKey));
+    res.status(status).json({ code, message: message2 });
+  }
+});
 app.post("/api/ai/motion-scene", requireAuth, async (req, res) => {
   const userKey = readUserApiKey(req);
   const userKeys = readUserApiKeys(req);

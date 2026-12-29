@@ -19,6 +19,7 @@ import {
   Info,
   Maximize2,
   Search,
+  ShieldCheck,
   Square,
   Trash2,
   TrendingUp,
@@ -46,6 +47,7 @@ import { PreviewModal } from './components/PreviewModal';
 import { PricingLandingPage } from './components/PricingLandingPage';
 import { ProModal } from './components/ProModal';
 import { PromptTab } from './components/PromptTab';
+import { RejectionCheckerTab } from './components/RejectionCheckerTab';
 import { ReviewsModal } from './components/ReviewsModal';
 import { SeoEmbedTab } from './components/SeoEmbedTab';
 import { TrendingNichesTab } from './components/TrendingNichesTab';
@@ -141,7 +143,7 @@ import { downloadStandaloneHtml } from './utils/standaloneBuilder';
 const DRAFTS_STORAGE_KEY = 'roy-metadata-pro:drafts:v1';
 const PLATFORM_STORAGE_KEY = 'roy-metadata-pro:platform:v1';
 
-type WorkstationTab = 'metadata' | 'prompt' | 'seo' | 'tracker' | 'motion' | 'upscale' | 'trends' | 'calendar';
+type WorkstationTab = 'metadata' | 'prompt' | 'seo' | 'tracker' | 'motion' | 'upscale' | 'trends' | 'calendar' | 'checker';
 type AssetMode = 'photo' | 'vector' | 'video';
 
 function loadDrafts(): Record<string, DraftRecord> {
@@ -1991,6 +1993,7 @@ export default function App() {
             { id: 'upscale' as const, label: '05. AI Upscale', shortLabel: '05. Upscale', icon: Maximize2 },
             { id: 'trends' as const, label: '06. Trending Niches', shortLabel: '06. Trends', icon: TrendingUp },
             { id: 'calendar' as const, label: '07. Event Calendar', shortLabel: '07. Calendar', icon: CalendarDays },
+            { id: 'checker' as const, label: '08. Rejection Checker', shortLabel: '08. Checker', icon: ShieldCheck },
           ].map((t) => {
             const Icon = t.icon;
             const active = t.id === 'metadata' ? activeTab === 'metadata' || activeTab === 'prompt' : activeTab === t.id;
@@ -2450,6 +2453,19 @@ export default function App() {
       {activeTab === 'calendar' && (
         <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6">
           <EventCalendarTab
+            onToast={(m, t) => showToast(m, t ?? 'success')}
+          />
+        </main>
+      )}
+
+      {activeTab === 'checker' && (
+        <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6">
+          <RejectionCheckerTab
+            sourceItems={items}
+            userApiKey={userApiKey}
+            onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
+            onQuotaUpdate={handleQuotaUpdate}
+            onQuotaExceeded={handleQuotaExceeded}
             onToast={(m, t) => showToast(m, t ?? 'success')}
           />
         </main>
