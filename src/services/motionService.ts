@@ -245,22 +245,87 @@ export interface ExportVideoResult {
   frameCount: number;
 }
 
-async function resolveSupportedH264Config(
+export function getExactFrameTimingUs(
+  frameIndex: number,
+  fps: number
+): { timestamp: number; duration: number } {
+  const safeFps = fps === 60 ? 60 : 30;
+  const timestamp = Math.round((frameIndex * 1_000_000) / safeFps);
+  const nextTimestamp = Math.round(((frameIndex + 1) * 1_000_000) / safeFps);
+  return { timestamp, duration: nextTimestamp - timestamp };
+}
+
+export function buildH264CodecCandidates(
+  width: number,
+  height: number,
+  fps: number,
+  primaryCodec: string
+): string[] {
+  const is4k60 = width >= 3840 && fps > 30;
+  const ordered = is4k60
+    ? [
+        'avc1.640034',
+        'avc1.4d0034',
+        'avc1.420034',
+        primaryCodec,
+        'avc1.640033',
+        'avc1.4d0033',
+        'avc1.420033',
+      ]
+    : width >= 3840 || height >= 2160
+      ? [
+          primaryCodec,
+          'avc1.640033',
+          'avc1.640034',
+          'avc1.4d0033',
+          'avc1.420033',
+          'avc1.64002a',
+          'avc1.42002a',
+        ]
+      : width >= 1920 || height >= 1080
+        ? [
+            primaryCodec,
+            'avc1.64002a',
+            'avc1.4d002a',
+            'avc1.42002a',
+            'avc1.640033',
+            'avc1.4d0033',
+            'avc1.420033',
+          ]
+        : [
+            primaryCodec,
+            'avc1.640020',
+            'avc1.4d0020',
+            'avc1.42001f',
+            'avc1.64002a',
+            'avc1.42002a',
+          ];
+
+  return Array.from(new Set(ordered));
+}
+
+async function resolveSupportedH264Configs(
   width: number,
   height: number,
   fps: number,
   bitrate: number,
   primaryCodec: string
-): Promise<VideoEncoderConfig | null> {
-  if (!supportsWebCodecsH264()) return null;
+): Promise<Array<{ config: VideoEncoderConfig; label: string }>> {
+  if (!supportsWebCodecsH264()) return [];
 
-  const codecCandidates = Array.from(
-    new Set([primaryCodec, 'avc1.640034', 'avc1.640033', 'avc1.64002a', 'avc1.4d0033', 'avc1.420033', 'avc1.42002a'])
-  );
+  const codecCandidates = buildH264CodecCandidates(width, height, fps, primaryCodec);
+  const attempts: Array<{ config: VideoEncoderConfig; label: string }> = [];
 
-  for (const hardwareAcceleration of ['prefer-hardware', 'no-preference'] as const) {
-    for (const bitrateMode of ['variable', 'constant'] as const) {
+  for (const hardwareAcceleration of [
+    'prefer-hardware',
+    'no-preference',
+    'prefer-software',
+  ] as const) {
+    let pickedForMode: { config: VideoEncoderConfig; label: string } | null = null;
+    for (const bitrateMode of ['constant', 'variable'] as const) {
       for (const codec of codecCandidates) {
+        // Use realtime latencyMode so H.264 emits strictly monotonic I+P frames (no out-of-order B-frames)
+        // which guarantees stutter-free MP4 playback in mp4-muxer across desktop and mobile players.
         const cfg: VideoEncoderConfig = {
           codec,
           width,
@@ -268,39 +333,110 @@ async function resolveSupportedH264Config(
           bitrate,
           framerate: fps,
           bitrateMode,
-          latencyMode: hardwareAcceleration === 'prefer-hardware' ? 'realtime' : 'quality',
+          latencyMode: 'realtime',
           hardwareAcceleration,
+          alpha: 'discard',
+          avc: { format: 'avc' },
         };
         try {
           const support = await VideoEncoder.isConfigSupported(cfg);
           if (support.supported) {
-            return support.config ?? cfg;
+            const resolved = support.config ?? cfg;
+            const modeLabel =
+              hardwareAcceleration === 'prefer-software'
+                ? 'Software'
+                : hardwareAcceleration === 'prefer-hardware'
+                  ? 'Hardware'
+                  : 'Auto';
+            pickedForMode = {
+              config: {
+                ...resolved,
+                codec: resolved.codec || cfg.codec,
+                width,
+                height,
+                bitrate,
+                framerate: fps,
+                latencyMode: 'realtime',
+                alpha: 'discard',
+                avc: { format: 'avc' },
+              },
+              label: modeLabel,
+            };
+            break;
           }
         } catch {
           // try next codec candidate
         }
       }
+      if (pickedForMode) break;
+    }
+    if (pickedForMode) {
+      const isDup = attempts.some(
+        (a) =>
+          a.config.codec === pickedForMode!.config.codec &&
+          a.config.hardwareAcceleration === pickedForMode!.config.hardwareAcceleration &&
+          a.config.bitrateMode === pickedForMode!.config.bitrateMode
+      );
+      if (!isDup) attempts.push(pickedForMode);
     }
   }
-  return null;
+
+  return attempts;
 }
 
-async function exportWithWebCodecsMp4(opts: ExportVideoOptions): Promise<ExportVideoResult | null> {
-  const { width, height, h264Codec } = RESOLUTION_MAP[opts.resolution];
-  const bitrate = getTargetBitrate(opts.resolution, opts.quality);
-  const durationSec = Math.max(5, Math.min(20, opts.durationSec || 8));
-  const fps = opts.fps === 60 ? 60 : 30;
-  const totalFrames = Math.round(durationSec * fps);
+async function waitForEncoderQueue(
+  encoder: VideoEncoder,
+  maxQueue: number,
+  signal?: AbortSignal,
+  getError?: () => Error | null
+): Promise<void> {
+  while (encoder.encodeQueueSize > maxQueue && encoder.state === 'configured') {
+    if (signal?.aborted) {
+      throw new DOMException('Export aborted', 'AbortError');
+    }
+    const err = getError?.();
+    if (err) throw err;
 
-  const encoderConfig = await resolveSupportedH264Config(width, height, fps, bitrate, h264Codec);
-  if (!encoderConfig) return null;
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      let timer = 0;
+      const finish = (abortErr?: unknown) => {
+        if (settled) return;
+        settled = true;
+        if (timer) window.clearTimeout(timer);
+        encoder.removeEventListener('dequeue', onDequeue);
+        signal?.removeEventListener('abort', onAbort);
+        if (abortErr) reject(abortErr);
+        else resolve();
+      };
+      const onDequeue = () => {
+        if (encoder.encodeQueueSize <= maxQueue || encoder.state !== 'configured') {
+          finish();
+        }
+      };
+      const onAbort = () => finish(new DOMException('Export aborted', 'AbortError'));
+      encoder.addEventListener('dequeue', onDequeue);
+      signal?.addEventListener('abort', onAbort, { once: true });
+      timer = window.setTimeout(() => finish(), 120);
+    });
+  }
+}
 
+async function encodeMp4WithConfig(
+  opts: ExportVideoOptions,
+  encoderConfig: VideoEncoderConfig,
+  encoderModeLabel: string,
+  width: number,
+  height: number,
+  fps: number,
+  bitrate: number,
+  totalFrames: number
+): Promise<ExportVideoResult> {
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
-  const ctx =
-    canvas.getContext('2d', { alpha: false, desynchronized: true }) ??
-    canvas.getContext('2d', { alpha: false });
+  // Avoid desynchronized: true so VideoFrame always captures a fully committed 2D canvas paint.
+  const ctx = canvas.getContext('2d', { alpha: false });
   if (!ctx) throw new Error('Canvas তৈরি করা যায়নি।');
 
   const target = new ArrayBufferTarget();
@@ -310,14 +446,30 @@ async function exportWithWebCodecsMp4(opts: ExportVideoOptions): Promise<ExportV
       codec: 'avc',
       width,
       height,
+      frameRate: fps,
     },
     fastStart: 'in-memory',
+    firstTimestampBehavior: 'offset',
   });
 
   let encodeError: Error | null = null;
+  let lastChunkTimestampUs = -1;
+  let outputFrameCount = 0;
+
   const encoder = new VideoEncoder({
     output: (chunk, meta) => {
-      muxer.addVideoChunk(chunk, meta);
+      try {
+        if (lastChunkTimestampUs !== -1 && chunk.timestamp <= lastChunkTimestampUs) {
+          throw new Error(
+            `Non-monotonic video timestamp detected (${lastChunkTimestampUs} -> ${chunk.timestamp})`
+          );
+        }
+        lastChunkTimestampUs = chunk.timestamp;
+        outputFrameCount += 1;
+        muxer.addVideoChunk(chunk, meta);
+      } catch (err) {
+        encodeError = err instanceof Error ? err : new Error(String(err));
+      }
     },
     error: (err) => {
       encodeError = err instanceof Error ? err : new Error(String(err));
@@ -326,9 +478,9 @@ async function exportWithWebCodecsMp4(opts: ExportVideoOptions): Promise<ExportV
 
   encoder.configure(encoderConfig);
 
-  const frameDurationUs = Math.round(1_000_000 / fps);
-  const keyFrameInterval = fps * 2;
-
+  // 1-second GOP keeps playback, seeking, and seamless looping smooth on desktop and mobile decoders.
+  const keyFrameInterval = fps;
+  const maxQueueSize = width >= 3840 ? 4 : 6;
   let lastYieldMs = performance.now();
 
   try {
@@ -350,21 +502,17 @@ async function exportWithWebCodecsMp4(opts: ExportVideoOptions): Promise<ExportV
         opts.overrides
       );
 
+      const { timestamp, duration } = getExactFrameTimingUs(i, fps);
       const frame = new VideoFrame(canvas, {
-        timestamp: i * frameDurationUs,
-        duration: frameDurationUs,
+        timestamp,
+        duration,
+        alpha: 'discard',
       });
 
       encoder.encode(frame, { keyFrame: i % keyFrameInterval === 0 });
       frame.close();
 
-      // Deeper queue backpressure keeps GPU/CPU H.264 encoder saturated with low RAM usage
-      while (encoder.encodeQueueSize > 14) {
-        if (opts.signal?.aborted) {
-          throw new DOMException('Export aborted', 'AbortError');
-        }
-        await new Promise((r) => setTimeout(r, 4));
-      }
+      await waitForEncoderQueue(encoder, maxQueueSize, opts.signal, () => encodeError);
 
       const now = performance.now();
       if (now - lastYieldMs >= 32 || i === totalFrames - 1) {
@@ -379,6 +527,10 @@ async function exportWithWebCodecsMp4(opts: ExportVideoOptions): Promise<ExportV
 
     opts.onProgress?.(0.99, 'MP4 ফাইল ফাইনাল করা হচ্ছে...');
     await encoder.flush();
+    if (encodeError) throw encodeError;
+    if (outputFrameCount === 0) {
+      throw new Error('ভিডিও এনকোডার কোনো ফ্রেম তৈরি করেনি।');
+    }
     muxer.finalize();
   } finally {
     try {
@@ -399,10 +551,48 @@ async function exportWithWebCodecsMp4(opts: ExportVideoOptions): Promise<ExportV
     width,
     height,
     mimeType: 'video/mp4',
-    encoderName: 'Studio H.264 MP4 (WebCodecs)',
+    encoderName: `Studio H.264 MP4 (${encoderModeLabel})`,
     bitrateMbps: Math.round(bitrate / 1_000_000),
-    frameCount: totalFrames,
+    frameCount: outputFrameCount,
   };
+}
+
+async function exportWithWebCodecsMp4(opts: ExportVideoOptions): Promise<ExportVideoResult | null> {
+  const { width, height, h264Codec } = RESOLUTION_MAP[opts.resolution];
+  const bitrate = getTargetBitrate(opts.resolution, opts.quality);
+  const durationSec = Math.max(5, Math.min(20, opts.durationSec || 8));
+  const fps = opts.fps === 60 ? 60 : 30;
+  const totalFrames = Math.round(durationSec * fps);
+
+  const encoderAttempts = await resolveSupportedH264Configs(width, height, fps, bitrate, h264Codec);
+  if (encoderAttempts.length === 0) return null;
+
+  let lastErr: unknown = null;
+  for (let i = 0; i < encoderAttempts.length; i++) {
+    const attempt = encoderAttempts[i];
+    try {
+      return await encodeMp4WithConfig(
+        opts,
+        attempt.config,
+        attempt.label,
+        width,
+        height,
+        fps,
+        bitrate,
+        totalFrames
+      );
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') throw err;
+      lastErr = err;
+      console.warn(
+        `WebCodecs H.264 attempt (${attempt.label} / ${attempt.config.codec}) failed, trying next:`,
+        err
+      );
+    }
+  }
+
+  if (lastErr) throw lastErr;
+  return null;
 }
 
 async function exportWithMediaRecorderFallback(opts: ExportVideoOptions): Promise<ExportVideoResult> {
@@ -414,6 +604,8 @@ async function exportWithMediaRecorderFallback(opts: ExportVideoOptions): Promis
   const bitrate = getTargetBitrate(opts.resolution, opts.quality);
   const durationSec = Math.max(5, Math.min(20, opts.durationSec || 8));
   const fps = opts.fps === 60 ? 60 : 30;
+  const totalFrames = Math.round(durationSec * fps);
+  const frameIntervalMs = 1000 / fps;
   const totalMs = durationSec * 1000;
 
   const canvas = document.createElement('canvas');
@@ -425,7 +617,18 @@ async function exportWithMediaRecorderFallback(opts: ExportVideoOptions): Promis
   renderMotionFrame(ctx, opts.scene, width, height, 0, opts.referenceImage, opts.visualMatch, opts.overrides);
 
   const { mimeType, ext } = pickSupportedVideoMimeType();
-  const stream = canvas.captureStream(fps);
+  const probeStream = canvas.captureStream(0);
+  const probeTrack = probeStream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack | undefined;
+  const supportsManualFrame = typeof probeTrack?.requestFrame === 'function';
+
+  const stream = supportsManualFrame ? probeStream : canvas.captureStream(fps);
+  if (!supportsManualFrame) {
+    probeStream.getTracks().forEach((tr) => tr.stop());
+  }
+  const videoTrack = supportsManualFrame
+    ? (stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack | undefined)
+    : undefined;
+
   const recorder = new MediaRecorder(stream, {
     mimeType,
     videoBitsPerSecond: bitrate,
@@ -438,10 +641,12 @@ async function exportWithMediaRecorderFallback(opts: ExportVideoOptions): Promis
 
   return await new Promise<ExportVideoResult>((resolve, reject) => {
     let rafId = 0;
+    let timerId = 0;
     let settled = false;
 
     const cleanup = () => {
       if (rafId) cancelAnimationFrame(rafId);
+      if (timerId) window.clearTimeout(timerId);
       stream.getTracks().forEach((tr) => tr.stop());
       opts.signal?.removeEventListener('abort', onAbort);
     };
@@ -484,12 +689,59 @@ async function exportWithMediaRecorderFallback(opts: ExportVideoOptions): Promis
         mimeType,
         encoderName: `MediaRecorder (${ext.toUpperCase()})`,
         bitrateMbps: Math.round(bitrate / 1_000_000),
-        frameCount: Math.round(durationSec * fps),
+        frameCount: totalFrames,
       });
     };
 
-    recorder.start(200);
+    // Larger timeslice reduces main-thread flush pauses while recording.
+    recorder.start(1000);
     const startMs = performance.now();
+
+    if (supportsManualFrame && videoTrack) {
+      let frameIndex = 0;
+      const stepFrame = () => {
+        if (settled) return;
+        const fraction = frameIndex / totalFrames;
+        renderMotionFrame(
+          ctx,
+          opts.scene,
+          width,
+          height,
+          fraction,
+          opts.referenceImage,
+          opts.visualMatch,
+          opts.overrides
+        );
+        videoTrack.requestFrame();
+        frameIndex += 1;
+        opts.onProgress?.(
+          Math.min(1, frameIndex / totalFrames),
+          `ফ্রেম ${frameIndex}/${totalFrames} (${ext.toUpperCase()})`
+        );
+
+        if (frameIndex >= totalFrames) {
+          timerId = window.setTimeout(() => {
+            if (settled) return;
+            try {
+              if (recorder.state !== 'inactive') recorder.stop();
+            } catch (err) {
+              if (!settled) {
+                settled = true;
+                cleanup();
+                reject(err);
+              }
+            }
+          }, Math.ceil(frameIntervalMs));
+          return;
+        }
+
+        const nextTargetMs = startMs + frameIndex * frameIntervalMs;
+        const delayMs = Math.max(0, nextTargetMs - performance.now());
+        timerId = window.setTimeout(stepFrame, delayMs);
+      };
+      stepFrame();
+      return;
+    }
 
     const tick = () => {
       if (settled) return;
@@ -528,8 +780,8 @@ async function exportWithMediaRecorderFallback(opts: ExportVideoOptions): Promis
 
 /**
  * Exports a true studio-grade 4K / 1080p / 720p seamless looping video.
- * Uses frame-accurate WebCodecs H.264 MP4 muxing (constant high bitrate, zero dropped frames)
- * when available, falling back seamlessly to high-bitrate MediaRecorder.
+ * Uses frame-accurate CFR WebCodecs H.264 MP4 muxing (monotonic I+P frames, exact frame pacing,
+ * hardware-to-software automatic retry) when available, falling back to manual-frame MediaRecorder.
  */
 export async function exportMotionVideo(opts: ExportVideoOptions): Promise<ExportVideoResult> {
   try {
