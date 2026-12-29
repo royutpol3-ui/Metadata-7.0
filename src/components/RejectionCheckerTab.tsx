@@ -60,6 +60,7 @@ interface RejectionCheckerTabProps {
   onOpenApiKeyModal?: () => void;
   onQuotaUpdate?: (q: QuotaUpdate) => void;
   onQuotaExceeded?: (msg: string) => void;
+  onRecordActivity?: () => void;
   onToast: (message: string, type?: 'success' | 'error' | 'info') => void;
 }
 
@@ -647,6 +648,7 @@ export function RejectionCheckerTab({
   userApiKey,
   onQuotaUpdate,
   onQuotaExceeded,
+  onRecordActivity,
   onToast,
 }: RejectionCheckerTabProps) {
   const [entries, setEntries] = useState<RejectionCheckEntry[]>([]);
@@ -1055,6 +1057,7 @@ export function RejectionCheckerTab({
           aiVisionStatus: 'skipped',
         });
         setEntries((prev) => prev.map((it) => (it.id === entry.id ? updated : it)));
+        onRecordActivity?.();
         onToast(
           updated.issues.length > 0
             ? `${entry.filename}: ${updated.issues.length}টি সমস্যা পাওয়া গেছে।`
@@ -1130,9 +1133,10 @@ export function RejectionCheckerTab({
         checked: true,
       });
       setEntries((prev) => prev.map((it) => (it.id === entry.id ? updated : it)));
+      onRecordActivity?.();
       onToast(`${entry.filename}: টেকনিক্যাল চেক সম্পন্ন।`, 'info');
     },
-    [onQuotaExceeded, onQuotaUpdate, onToast, updateEntry, userApiKey]
+    [onQuotaExceeded, onQuotaUpdate, onRecordActivity, onToast, updateEntry, userApiKey]
   );
 
   const handleBatchCheckSide = async (side: 'eps' | 'media') => {

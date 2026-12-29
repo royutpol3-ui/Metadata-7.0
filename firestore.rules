@@ -55,7 +55,12 @@ service cloud.firestore {
           'dailyCheckerCount',
           'lastUsageResetAt',
           'monthlyVideoMonth', 'monthlyVideoCount', 'lastVideoResetAt',
-          'totalJobsCompleted', 'lastPassKeyCode', 'createdAt', 'updatedAt'
+          'totalJobsCompleted', 'lastPassKeyCode',
+          'activityDate', 'lastToolUsed', 'lastToolUsedAt',
+          'activityMetadataToday', 'activityPromptToday', 'activitySeoToday',
+          'activityTrackerToday', 'activityMotionToday', 'activityUpscaleToday',
+          'activityTrendsToday', 'activityCalendarToday', 'activityCheckerToday',
+          'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
@@ -92,8 +97,32 @@ service cloud.firestore {
           || data.lastVideoResetAt is timestamp)
         && data.totalJobsCompleted is int && data.totalJobsCompleted >= 0 && data.totalJobsCompleted <= 1000000
         && (data.lastPassKeyCode == null || (data.lastPassKeyCode is string && isValidPassKeyCode(data.lastPassKeyCode)))
+        && (!('activityDate' in data)
+          || (data.activityDate is string && data.activityDate.size() == 10 && data.activityDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
+        && (!('lastToolUsed' in data) || isValidToolKey(data.lastToolUsed))
+        && (!('lastToolUsedAt' in data) || data.lastToolUsedAt == null || data.lastToolUsedAt is timestamp)
+        && isValidActivityCount(data, 'activityMetadataToday')
+        && isValidActivityCount(data, 'activityPromptToday')
+        && isValidActivityCount(data, 'activitySeoToday')
+        && isValidActivityCount(data, 'activityTrackerToday')
+        && isValidActivityCount(data, 'activityMotionToday')
+        && isValidActivityCount(data, 'activityUpscaleToday')
+        && isValidActivityCount(data, 'activityTrendsToday')
+        && isValidActivityCount(data, 'activityCalendarToday')
+        && isValidActivityCount(data, 'activityCheckerToday')
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidToolKey(tool) {
+      return tool is string
+        && (tool == 'metadata' || tool == 'prompt' || tool == 'seo'
+          || tool == 'tracker' || tool == 'motion' || tool == 'upscale'
+          || tool == 'trends' || tool == 'calendar' || tool == 'checker');
+    }
+
+    function isValidActivityCount(data, field) {
+      return !(field in data) || (data[field] is int && data[field] >= 0 && data[field] <= 100000);
     }
 
     function countOrZero(data, field) {
@@ -380,18 +409,42 @@ service cloud.firestore {
             'dailyCheckerCount',
             'lastUsageResetAt', 'monthlyVideoMonth', 'monthlyVideoCount',
             'lastVideoResetAt', 'totalJobsCompleted', 'lastPassKeyCode',
-            'lastVideoPassKeyCode', 'displayName', 'updatedAt'
+            'lastVideoPassKeyCode', 'displayName',
+            'activityDate', 'lastToolUsed', 'lastToolUsedAt',
+            'activityMetadataToday', 'activityPromptToday', 'activitySeoToday',
+            'activityTrackerToday', 'activityMotionToday', 'activityUpscaleToday',
+            'activityTrendsToday', 'activityCalendarToday', 'activityCheckerToday',
+            'updatedAt'
           ]))
           // Action: Update display name only
           || (isOwner(userId)
             && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
+          // Action: Owner records live per-tool activity (cannot modify plan, quota counts, or totalJobsCompleted)
+          || (isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'activityDate', 'lastToolUsed', 'lastToolUsedAt',
+              'activityMetadataToday', 'activityPromptToday', 'activitySeoToday',
+              'activityTrackerToday', 'activityMotionToday', 'activityUpscaleToday',
+              'activityTrendsToday', 'activityCalendarToday', 'activityCheckerToday',
+              'updatedAt'
+            ])
+            && ('activityDate' in incoming())
+            && ('lastToolUsed' in incoming())
+            && ('lastToolUsedAt' in incoming())
+            && incoming().lastToolUsedAt == request.time
+            && (!('activityDate' in existing()) || incoming().activityDate >= existing().activityDate))
           // Action: Free user records 1 completed daily task (admin-configurable limits; reset gated by 18h server clock)
           || (isOwner(userId)
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'dailyUsageDate', 'dailyUsageCount',
               'dailyMetadataCount', 'dailyPromptCount', 'dailyTrackerCount', 'dailyTrendsCount',
               'dailyCheckerCount',
-              'lastUsageResetAt', 'totalJobsCompleted', 'updatedAt'
+              'lastUsageResetAt', 'totalJobsCompleted',
+              'activityDate', 'lastToolUsed', 'lastToolUsedAt',
+              'activityMetadataToday', 'activityPromptToday', 'activitySeoToday',
+              'activityTrackerToday', 'activityMotionToday', 'activityUpscaleToday',
+              'activityTrendsToday', 'activityCalendarToday', 'activityCheckerToday',
+              'updatedAt'
             ])
             && incoming().totalJobsCompleted == existing().totalJobsCompleted + 1
             && (
@@ -410,7 +463,12 @@ service cloud.firestore {
           || (isOwner(userId)
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'monthlyVideoMonth', 'monthlyVideoCount', 'lastVideoResetAt',
-              'totalJobsCompleted', 'updatedAt'
+              'totalJobsCompleted',
+              'activityDate', 'lastToolUsed', 'lastToolUsedAt',
+              'activityMetadataToday', 'activityPromptToday', 'activitySeoToday',
+              'activityTrackerToday', 'activityMotionToday', 'activityUpscaleToday',
+              'activityTrendsToday', 'activityCalendarToday', 'activityCheckerToday',
+              'updatedAt'
             ])
             && incoming().totalJobsCompleted == existing().totalJobsCompleted + 1
             && ('monthlyVideoMonth' in incoming())
@@ -443,7 +501,14 @@ service cloud.firestore {
                 && existing().videoExpiresAt != null
                 && existing().videoExpiresAt > request.time)
             )
-            && incoming().diff(existing()).affectedKeys().hasOnly(['totalJobsCompleted', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'totalJobsCompleted',
+              'activityDate', 'lastToolUsed', 'lastToolUsedAt',
+              'activityMetadataToday', 'activityPromptToday', 'activitySeoToday',
+              'activityTrackerToday', 'activityMotionToday', 'activityUpscaleToday',
+              'activityTrendsToday', 'activityCalendarToday', 'activityCheckerToday',
+              'updatedAt'
+            ])
             && incoming().totalJobsCompleted == existing().totalJobsCompleted + 1)
           // Action: Atomic Metadata pass-key redemption (never unlocks Video Pro)
           || (isOwner(userId)

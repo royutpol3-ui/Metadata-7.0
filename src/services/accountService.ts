@@ -9,6 +9,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   Timestamp,
@@ -74,6 +75,43 @@ export const DAILY_FEATURE_LIMITS: Record<DailyQuotaFeature, number> = {
   checker: FREE_DAILY_CHECKER_LIMIT,
 };
 
+export type ActivityToolKey =
+  | 'metadata'
+  | 'prompt'
+  | 'seo'
+  | 'tracker'
+  | 'motion'
+  | 'upscale'
+  | 'trends'
+  | 'calendar'
+  | 'checker';
+
+export const ACTIVITY_TOOL_LABELS: Record<ActivityToolKey, string> = {
+  metadata: 'মেটাডেটা',
+  prompt: 'প্রম্পট',
+  seo: 'Offline SEO',
+  tracker: 'ট্র্যাকার',
+  motion: 'মোশন ভিডিও',
+  upscale: 'AI Upscale',
+  trends: 'ট্রেন্ডিং নিস',
+  calendar: 'ক্যালেন্ডার',
+  checker: 'রিজেকশন চেকার',
+};
+
+const ACTIVITY_TOOL_FIELD_MAP: Record<ActivityToolKey, keyof UserProfile> = {
+  metadata: 'activityMetadataToday',
+  prompt: 'activityPromptToday',
+  seo: 'activitySeoToday',
+  tracker: 'activityTrackerToday',
+  motion: 'activityMotionToday',
+  upscale: 'activityUpscaleToday',
+  trends: 'activityTrendsToday',
+  calendar: 'activityCalendarToday',
+  checker: 'activityCheckerToday',
+};
+
+const ALL_ACTIVITY_FIELDS = Object.values(ACTIVITY_TOOL_FIELD_MAP);
+
 export interface UserProfile {
   uid: string;
   email: string;
@@ -98,6 +136,18 @@ export interface UserProfile {
   lastVideoResetAt?: Timestamp | null;
   totalJobsCompleted: number;
   lastPassKeyCode: string | null;
+  activityDate?: string;
+  lastToolUsed?: ActivityToolKey;
+  lastToolUsedAt?: Timestamp | null;
+  activityMetadataToday?: number;
+  activityPromptToday?: number;
+  activitySeoToday?: number;
+  activityTrackerToday?: number;
+  activityMotionToday?: number;
+  activityUpscaleToday?: number;
+  activityTrendsToday?: number;
+  activityCalendarToday?: number;
+  activityCheckerToday?: number;
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
 }
@@ -362,59 +412,212 @@ export function getRemainingFreeVideosThisMonth(
   return Math.max(0, limitVal - getEffectiveUsedVideosThisMonth(profile));
 }
 
+export function getEffectiveToolActivityToday(
+  profile: UserProfile | null,
+  tool: ActivityToolKey
+): number {
+  if (!profile) return 0;
+  const today = getTodayDhaka();
+  const field = ACTIVITY_TOOL_FIELD_MAP[tool];
+  const rawActivity = profile.activityDate === today ? Number(profile[field] ?? 0) : 0;
+  if (
+    tool === 'metadata' ||
+    tool === 'prompt' ||
+    tool === 'tracker' ||
+    tool === 'trends' ||
+    tool === 'checker'
+  ) {
+    // Fallback so users who hit quota earlier today (before live activity fields existed) never show 0
+    return Math.max(rawActivity, getEffectiveFeatureUsedToday(profile, tool));
+  }
+  return rawActivity;
+}
+
+const TRACKED_ACTIVITY_FIELDS: Array<keyof UserProfile> = [
+  'activityMetadataToday',
+  'activityPromptToday',
+  'activityTrackerToday',
+  'activityMotionToday',
+  'activityTrendsToday',
+  'activityCheckerToday',
+];
+
+export function isUserActiveToday(profile: UserProfile | null): boolean {
+  if (!profile) return false;
+  const today = getTodayDhaka();
+  if (profile.activityDate === today) {
+    const hasTrackedCount = TRACKED_ACTIVITY_FIELDS.some((f) => Number(profile[f] ?? 0) > 0);
+    const hasTrackedLastTool =
+      Boolean(profile.lastToolUsed) &&
+      profile.lastToolUsed !== 'seo' &&
+      profile.lastToolUsed !== 'upscale' &&
+      profile.lastToolUsed !== 'calendar';
+    if (hasTrackedCount || hasTrackedLastTool) return true;
+  }
+  return (
+    profile.dailyUsageDate === today &&
+    ((profile.dailyUsageCount ?? 0) > 0 ||
+      (profile.dailyMetadataCount ?? 0) > 0 ||
+      (profile.dailyPromptCount ?? 0) > 0 ||
+      (profile.dailyTrackerCount ?? 0) > 0 ||
+      (profile.dailyTrendsCount ?? 0) > 0 ||
+      (profile.dailyCheckerCount ?? 0) > 0)
+  );
+}
+
+export async function recordToolActivity(
+  uid: string,
+  profile: UserProfile | null,
+  tool: ActivityToolKey,
+  delta = 1
+): Promise<void> {
+  if (!uid || !auth.currentUser || auth.currentUser.uid !== uid) return;
+  const safeDelta = Math.max(1, Math.min(500, Math.round(delta)));
+  const today = getTodayDhaka();
+  const field = ACTIVITY_TOOL_FIELD_MAP[tool];
+  const userRef = doc(db, 'users', uid);
+
+  try {
+    if (profile?.activityDate === today) {
+      await updateDoc(userRef, {
+        activityDate: today,
+        lastToolUsed: tool,
+        lastToolUsedAt: serverTimestamp(),
+        [field]: increment(safeDelta),
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+
+    const resetPayload: Record<string, unknown> = {
+      activityDate: today,
+      lastToolUsed: tool,
+      lastToolUsedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    for (const f of ALL_ACTIVITY_FIELDS) {
+      resetPayload[f] = f === field ? safeDelta : 0;
+    }
+    await updateDoc(userRef, resetPayload);
+  } catch (err) {
+    console.warn('Live tool activity log skipped:', err);
+  }
+}
+
 export async function recordLocalVideoUsage(
   uid: string,
-  profile: UserProfile,
+  _profile: UserProfile,
   quotaLimits?: FreeQuotaSettingsShape
 ): Promise<{
   monthlyVideoMonth: string;
   monthlyVideoCount: number;
   totalJobsCompleted: number;
 } | null> {
-  const videoLimit = quotaLimits?.freeMonthlyVideoLimit ?? MONTHLY_FREE_VIDEO_LIMIT;
+  if (!uid || !auth.currentUser || auth.currentUser.uid !== uid) return null;
   const currentMonth = getCurrentMonthDhaka();
-  const isMissingMonth = !profile.monthlyVideoMonth;
-  const isNewMonth = Boolean(profile.monthlyVideoMonth && currentMonth > profile.monthlyVideoMonth);
-  const resetMs = profile.lastVideoResetAt?.toMillis() ?? 0;
-  const shouldReset =
-    isMissingMonth ||
-    (isNewMonth &&
-      ((profile.monthlyVideoCount ?? 0) === 0 ||
-        resetMs === 0 ||
-        Date.now() >= resetMs + 27 * 24 * 60 * 60 * 1000));
-  const effectiveUsed = shouldReset ? 0 : (profile.monthlyVideoCount ?? 0);
-  if (effectiveUsed >= videoLimit) {
-    return null;
-  }
-
+  const today = getTodayDhaka();
   const userRef = doc(db, 'users', uid);
+  const quotasRef = doc(db, 'settings', 'quotas');
+
   try {
-    if (shouldReset) {
-      await updateDoc(userRef, {
-        monthlyVideoMonth: currentMonth,
-        monthlyVideoCount: 1,
-        lastVideoResetAt: serverTimestamp(),
+    return await runTransaction(db, async (tx) => {
+      const [userSnap, quotasSnap] = await Promise.all([tx.get(userRef), tx.get(quotasRef)]);
+      if (!userSnap.exists()) return null;
+      const live = userSnap.data() as UserProfile;
+
+      let videoLimit = quotaLimits?.freeMonthlyVideoLimit ?? MONTHLY_FREE_VIDEO_LIMIT;
+      if (quotasSnap.exists()) {
+        const raw = (quotasSnap.data() as { freeMonthlyVideoLimit?: unknown }).freeMonthlyVideoLimit;
+        if (typeof raw === 'number' && Number.isFinite(raw)) {
+          videoLimit = clampQuotaLimit(raw, videoLimit);
+        }
+      }
+
+      const activityUpdate: Record<string, unknown> =
+        live.activityDate === today
+          ? {
+              activityDate: today,
+              lastToolUsed: 'motion',
+              lastToolUsedAt: serverTimestamp(),
+              activityMotionToday: increment(1),
+            }
+          : {
+              activityDate: today,
+              lastToolUsed: 'motion',
+              lastToolUsedAt: serverTimestamp(),
+              activityMetadataToday: 0,
+              activityPromptToday: 0,
+              activitySeoToday: 0,
+              activityTrackerToday: 0,
+              activityMotionToday: 1,
+              activityUpscaleToday: 0,
+              activityTrendsToday: 0,
+              activityCalendarToday: 0,
+              activityCheckerToday: 0,
+            };
+
+      const isVideoPro =
+        live.videoPlan === 'pro' &&
+        Boolean(live.videoExpiresAt && live.videoExpiresAt.toMillis() > Date.now());
+      if (isVideoPro) {
+        tx.update(userRef, {
+          totalJobsCompleted: increment(1),
+          ...activityUpdate,
+          updatedAt: serverTimestamp(),
+        });
+        return {
+          monthlyVideoMonth: live.monthlyVideoMonth || currentMonth,
+          monthlyVideoCount: live.monthlyVideoCount ?? 0,
+          totalJobsCompleted: (live.totalJobsCompleted ?? 0) + 1,
+        };
+      }
+
+      const isMissingMonth = !live.monthlyVideoMonth;
+      const isNewMonth = Boolean(live.monthlyVideoMonth && currentMonth > live.monthlyVideoMonth);
+      const resetMs = live.lastVideoResetAt?.toMillis() ?? 0;
+      const currentCount = live.monthlyVideoCount ?? 0;
+      const shouldReset =
+        isMissingMonth ||
+        (isNewMonth &&
+          (currentCount === 0 ||
+            resetMs === 0 ||
+            Date.now() >= resetMs + 27 * 24 * 60 * 60 * 1000));
+      const effectiveUsed = shouldReset ? 0 : currentCount;
+      if (videoLimit <= 0 || effectiveUsed >= videoLimit) {
+        return null;
+      }
+
+      if (shouldReset) {
+        tx.update(userRef, {
+          monthlyVideoMonth: currentMonth,
+          monthlyVideoCount: 1,
+          lastVideoResetAt: serverTimestamp(),
+          totalJobsCompleted: increment(1),
+          ...activityUpdate,
+          updatedAt: serverTimestamp(),
+        });
+        return {
+          monthlyVideoMonth: currentMonth,
+          monthlyVideoCount: 1,
+          totalJobsCompleted: (live.totalJobsCompleted ?? 0) + 1,
+        };
+      }
+
+      tx.update(userRef, {
+        monthlyVideoMonth: live.monthlyVideoMonth!,
+        monthlyVideoCount: increment(1),
         totalJobsCompleted: increment(1),
+        ...activityUpdate,
         updatedAt: serverTimestamp(),
       });
       return {
-        monthlyVideoMonth: currentMonth,
-        monthlyVideoCount: 1,
-        totalJobsCompleted: profile.totalJobsCompleted + 1,
+        monthlyVideoMonth: live.monthlyVideoMonth!,
+        monthlyVideoCount: effectiveUsed + 1,
+        totalJobsCompleted: (live.totalJobsCompleted ?? 0) + 1,
       };
-    }
-    await updateDoc(userRef, {
-      monthlyVideoMonth: profile.monthlyVideoMonth!,
-      monthlyVideoCount: increment(1),
-      totalJobsCompleted: increment(1),
-      updatedAt: serverTimestamp(),
     });
-    return {
-      monthlyVideoMonth: profile.monthlyVideoMonth!,
-      monthlyVideoCount: effectiveUsed + 1,
-      totalJobsCompleted: profile.totalJobsCompleted + 1,
-    };
-  } catch {
+  } catch (err) {
+    console.warn('Local video usage update failed:', err);
     return null;
   }
 }
@@ -1034,6 +1237,23 @@ export async function adminListUsers(): Promise<UserProfile[]> {
   }
 }
 
+export function subscribeAdminUsers(
+  onUpdate: (users: UserProfile[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const q = query(collection(db, 'users'), orderBy('updatedAt', 'desc'), limit(150));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onUpdate(snap.docs.map((d) => d.data() as UserProfile));
+    },
+    (err) => {
+      console.warn('Admin users live sync error:', err);
+      onError?.(err);
+    }
+  );
+}
+
 export async function adminGrantUserPro(
   uid: string,
   days = 30,
@@ -1184,6 +1404,16 @@ export async function adminClearUserHistory(
       totalJobsCompleted: 0,
       lastPassKeyCode: null,
       lastVideoPassKeyCode: null,
+      activityDate: getTodayDhaka(),
+      activityMetadataToday: 0,
+      activityPromptToday: 0,
+      activitySeoToday: 0,
+      activityTrackerToday: 0,
+      activityMotionToday: 0,
+      activityUpscaleToday: 0,
+      activityTrendsToday: 0,
+      activityCalendarToday: 0,
+      activityCheckerToday: 0,
       updatedAt: serverTimestamp(),
     });
     await invalidateServerProCache(uid);

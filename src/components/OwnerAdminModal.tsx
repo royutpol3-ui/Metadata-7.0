@@ -26,6 +26,7 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  ACTIVITY_TOOL_LABELS,
   adminClearInactivePassKeys,
   adminClearUserHistory,
   adminCreatePassKey,
@@ -45,10 +46,12 @@ import {
   FreeQuotaSettings,
   FreeQuotaSettingsShape,
   getEffectiveFeatureUsedToday,
+  getEffectiveToolActivityToday,
   getEffectiveUsedVideosThisMonth,
   getProCountdownInfo,
   getRemainingProDays,
   getRemainingVideoProDays,
+  isUserActiveToday,
   PassKeyRecord,
   PaymentSettings,
   PRO_ONE_MONTH_DAYS,
@@ -58,6 +61,7 @@ import {
   PRO_VIDEO_DEFAULT_PRICE_BDT,
   saveFreeQuotaSettings,
   savePaymentSettings,
+  subscribeAdminUsers,
   UserProfile,
 } from '../services/accountService';
 import { ADMIN_EMAIL } from '../services/firebase';
@@ -84,11 +88,33 @@ interface OwnerAdminModalProps {
 }
 
 type AdminTab = 'control' | 'keys' | 'users' | 'payment';
-type UserFilter = 'all' | 'pro' | 'video' | 'free';
+type UserFilter = 'all' | 'active' | 'pro' | 'video' | 'free';
 type UserSort = 'recent' | 'jobs' | 'name';
 
 function formatSerial(index: number): string {
   return String(index + 1).padStart(2, '0');
+}
+
+function formatLiveAgo(ms: number | null, nowMs: number): { label: string; isJustNow: boolean } {
+  if (!ms || !Number.isFinite(ms)) return { label: 'এখনো কাজ করেনি', isJustNow: false };
+  const diffSec = Math.max(0, Math.floor((nowMs - ms) / 1000));
+  const timeStr = new Date(ms).toLocaleTimeString('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+    timeZone: 'Asia/Dhaka',
+  });
+  if (diffSec < 60) return { label: `এইমাত্র (${timeStr})`, isJustNow: true };
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return { label: `${diffMin} মি. আগে (${timeStr})`, isJustNow: diffMin <= 5 };
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return { label: `${diffHr} ঘণ্টা আগে (${timeStr})`, isJustNow: false };
+  const dateStr = new Date(ms).toLocaleDateString('bn-BD', {
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'Asia/Dhaka',
+  });
+  return { label: `${dateStr}, ${timeStr}`, isJustNow: false };
 }
 
 export function OwnerAdminModal({
@@ -104,6 +130,8 @@ export function OwnerAdminModal({
   const [tab, setTab] = useState<AdminTab>('control');
   const [keys, setKeys] = useState<PassKeyRecord[]>([]);
   const [users, setUsers] = useState<UserProfile[]>([]);
+  const [liveSynced, setLiveSynced] = useState(false);
+  const [nowTick, setNowTick] = useState(() => Date.now());
   const [loading, setLoading] = useState(false);
 
   // New pass-key form
@@ -163,23 +191,14 @@ export function OwnerAdminModal({
   const [featureMetadataEnabled, setFeatureMetadataEnabled] = useState(
     quotaSettings.featureMetadataEnabled
   );
-  const [featureSeoEnabled, setFeatureSeoEnabled] = useState(
-    quotaSettings.featureSeoEnabled
-  );
   const [featureTrackerEnabled, setFeatureTrackerEnabled] = useState(
     quotaSettings.featureTrackerEnabled
   );
   const [featureMotionEnabled, setFeatureMotionEnabled] = useState(
     quotaSettings.featureMotionEnabled
   );
-  const [featureUpscaleEnabled, setFeatureUpscaleEnabled] = useState(
-    quotaSettings.featureUpscaleEnabled
-  );
   const [featureTrendsEnabled, setFeatureTrendsEnabled] = useState(
     quotaSettings.featureTrendsEnabled
-  );
-  const [featureCalendarEnabled, setFeatureCalendarEnabled] = useState(
-    quotaSettings.featureCalendarEnabled
   );
   const [featureCheckerEnabled, setFeatureCheckerEnabled] = useState(
     quotaSettings.featureCheckerEnabled
@@ -210,12 +229,9 @@ export function OwnerAdminModal({
     setFreeTrendsLimit(String(quotaSettings.freeDailyTrendsLimit));
     setFreeCheckerLimit(String(quotaSettings.freeDailyCheckerLimit));
     setFeatureMetadataEnabled(quotaSettings.featureMetadataEnabled);
-    setFeatureSeoEnabled(quotaSettings.featureSeoEnabled);
     setFeatureTrackerEnabled(quotaSettings.featureTrackerEnabled);
     setFeatureMotionEnabled(quotaSettings.featureMotionEnabled);
-    setFeatureUpscaleEnabled(quotaSettings.featureUpscaleEnabled);
     setFeatureTrendsEnabled(quotaSettings.featureTrendsEnabled);
-    setFeatureCalendarEnabled(quotaSettings.featureCalendarEnabled);
     setFeatureCheckerEnabled(quotaSettings.featureCheckerEnabled);
     setAllowOwnKeyBypassLimits(quotaSettings.allowOwnKeyBypassLimits);
   }, [quotaSettings]);
@@ -240,13 +256,30 @@ export function OwnerAdminModal({
   }, [onToast]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setLiveSynced(false);
+      return;
+    }
     void loadData();
+    const unsubUsers = subscribeAdminUsers(
+      (liveUsers) => {
+        setUsers(liveUsers);
+        setLiveSynced(true);
+      },
+      () => {
+        setLiveSynced(false);
+      }
+    );
+    const tickTimer = window.setInterval(() => setNowTick(Date.now()), 30_000);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      unsubUsers();
+      window.clearInterval(tickTimer);
+      window.removeEventListener('keydown', onKey);
+    };
   }, [open, onClose, loadData]);
 
   if (!open) return null;
@@ -424,12 +457,12 @@ export function OwnerAdminModal({
           DEFAULT_FREE_QUOTA_SETTINGS.freeDailyCheckerLimit
         ),
         featureMetadataEnabled,
-        featureSeoEnabled,
+        featureSeoEnabled: true,
         featureTrackerEnabled,
         featureMotionEnabled,
-        featureUpscaleEnabled,
+        featureUpscaleEnabled: true,
         featureTrendsEnabled,
-        featureCalendarEnabled,
+        featureCalendarEnabled: true,
         featureCheckerEnabled,
         allowOwnKeyBypassLimits,
       };
@@ -494,6 +527,7 @@ export function OwnerAdminModal({
     .filter((u) => {
       const isPro = u.plan === 'pro' && getRemainingProDays(u) > 0;
       const isVideoPro = u.videoPlan === 'pro' && getRemainingVideoProDays(u) > 0;
+      if (userFilter === 'active' && !isUserActiveToday(u)) return false;
       if (userFilter === 'pro' && !isPro) return false;
       if (userFilter === 'video' && !isVideoPro) return false;
       if (userFilter === 'free' && (isPro || isVideoPro)) return false;
@@ -506,11 +540,12 @@ export function OwnerAdminModal({
     .sort((a, b) => {
       if (userSort === 'jobs') return (b.totalJobsCompleted || 0) - (a.totalJobsCompleted || 0);
       if (userSort === 'name') return a.displayName.localeCompare(b.displayName);
-      const aMs = a.updatedAt?.toMillis() ?? 0;
-      const bMs = b.updatedAt?.toMillis() ?? 0;
+      const aMs = Math.max(a.lastToolUsedAt?.toMillis() ?? 0, a.updatedAt?.toMillis() ?? 0);
+      const bMs = Math.max(b.lastToolUsedAt?.toMillis() ?? 0, b.updatedAt?.toMillis() ?? 0);
       return bMs - aMs;
     });
 
+  const activeTodayUserCount = users.filter((u) => isUserActiveToday(u)).length;
   const totalJobsAcrossUsers = users.reduce((sum, u) => sum + (u.totalJobsCompleted || 0), 0);
   const activeProUserCount = users.filter(
     (u) => u.plan === 'pro' && getRemainingProDays(u) > 0
@@ -732,12 +767,9 @@ export function OwnerAdminModal({
           {tab === 'control' && (() => {
             const moduleFlags = [
               { id: 'cc-toggle-metadata', code: '01', label: 'মেটাডেটা ও প্রম্পট', desc: 'AI Title, Keywords & Prompt', enabled: featureMetadataEnabled, onToggle: () => setFeatureMetadataEnabled((v) => !v) },
-              { id: 'cc-toggle-seo', code: '02', label: 'Offline SEO', desc: 'EXIF / IPTC Embed', enabled: featureSeoEnabled, onToggle: () => setFeatureSeoEnabled((v) => !v) },
               { id: 'cc-toggle-tracker', code: '03', label: 'Adobe Tracker', desc: 'Contributor Analytics', enabled: featureTrackerEnabled, onToggle: () => setFeatureTrackerEnabled((v) => !v) },
               { id: 'cc-toggle-motion', code: '04', label: 'মোশন ভিডিও', desc: '4K Motion Studio', enabled: featureMotionEnabled, onToggle: () => setFeatureMotionEnabled((v) => !v) },
-              { id: 'cc-toggle-upscale', code: '05', label: 'AI Upscale', desc: 'Image Upscaler', enabled: featureUpscaleEnabled, onToggle: () => setFeatureUpscaleEnabled((v) => !v) },
               { id: 'cc-toggle-trends', code: '06', label: 'ট্রেন্ডিং নিস', desc: '৩০–৬০ দিনের ট্রেন্ড', enabled: featureTrendsEnabled, onToggle: () => setFeatureTrendsEnabled((v) => !v) },
-              { id: 'cc-toggle-calendar', code: '07', label: 'Event Calendar', desc: 'Stock Calendar', enabled: featureCalendarEnabled, onToggle: () => setFeatureCalendarEnabled((v) => !v) },
               { id: 'cc-toggle-checker', code: '08', label: 'রিজেকশন চেকার', desc: 'EPS / Image Risk Scan', enabled: featureCheckerEnabled, onToggle: () => setFeatureCheckerEnabled((v) => !v) },
             ];
             const activeToolsCount = moduleFlags.filter((m) => m.enabled).length;
@@ -762,9 +794,9 @@ export function OwnerAdminModal({
                   </div>
                   <div className="relative overflow-hidden rounded-2xl border border-line bg-surface/80 px-4 py-3">
                     <span aria-hidden="true" className="absolute inset-x-0 top-0 h-[2.5px] bg-gradient-to-r from-cyan-400 to-indigo-500" />
-                    <p className="text-[11px] font-medium text-ink-muted">চালু টুলস</p>
+                    <p className="text-[11px] font-medium text-ink-muted">চালু নিয়ন্ত্রিত টুলস</p>
                     <p className="mt-0.5 text-xl font-extrabold font-mono tabular-nums text-ink">
-                      {activeToolsCount} / 8
+                      {activeToolsCount} / 5
                     </p>
                   </div>
                   <div className="relative overflow-hidden rounded-2xl border border-line bg-surface/80 px-4 py-3">
@@ -811,7 +843,7 @@ export function OwnerAdminModal({
                       </h3>
                       <p className="text-[11.5px] text-ink-secondary leading-relaxed">
                         {allowOwnKeyBypassLimits
-                          ? 'সতর্কতা: এখন "ছাড়" চালু আছে — নিজের API Key বসানো ফ্রি ইউজাররা দৈনিক ও মাসিক ভিডিও লিমিট পার করে কাজ করতে পারবে (শুধু টুল বন্ধ রাখলে আটকাবে)।'
+                          ? 'সতর্কতা: এখন অন্য টুলে "ছাড়" চালু আছে — তবে ভিডিও লিমিট সবসময় কঠোর থাকবে (প্রো ছাড়া কেউ ফ্রি কোটার বেশি ভিডিও বানাতে পারবে না)।'
                           : 'সুরক্ষিত: ফ্রি ইউজার নিজের API Key বসালেও আপনার নির্ধারিত ভিডিও ও দৈনিক লিমিটের বেশি একটি কাজও করতে পারবে না।'}
                       </p>
                     </div>
@@ -867,12 +899,9 @@ export function OwnerAdminModal({
                         setFreeTrendsLimit(String(DEFAULT_FREE_QUOTA_SETTINGS.freeDailyTrendsLimit));
                         setFreeCheckerLimit(String(DEFAULT_FREE_QUOTA_SETTINGS.freeDailyCheckerLimit));
                         setFeatureMetadataEnabled(true);
-                        setFeatureSeoEnabled(true);
                         setFeatureTrackerEnabled(true);
                         setFeatureMotionEnabled(true);
-                        setFeatureUpscaleEnabled(true);
                         setFeatureTrendsEnabled(true);
-                        setFeatureCalendarEnabled(true);
                         setFeatureCheckerEnabled(true);
                         onToast('স্ট্যান্ডার্ড প্রিসেট বসানো হয়েছে — কার্যকর করতে সেভ চাপুন।', 'info');
                       }}
@@ -900,12 +929,9 @@ export function OwnerAdminModal({
                       type="button"
                       onClick={() => {
                         setFeatureMetadataEnabled(true);
-                        setFeatureSeoEnabled(true);
                         setFeatureTrackerEnabled(true);
                         setFeatureMotionEnabled(true);
-                        setFeatureUpscaleEnabled(true);
                         setFeatureTrendsEnabled(true);
-                        setFeatureCalendarEnabled(true);
                         setFeatureCheckerEnabled(true);
                       }}
                       className="h-8 px-3 rounded-lg border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-[11.5px] font-semibold text-emerald-700 dark:text-emerald-300 cursor-pointer"
@@ -916,12 +942,9 @@ export function OwnerAdminModal({
                       type="button"
                       onClick={() => {
                         setFeatureMetadataEnabled(false);
-                        setFeatureSeoEnabled(false);
                         setFeatureTrackerEnabled(false);
                         setFeatureMotionEnabled(false);
-                        setFeatureUpscaleEnabled(false);
                         setFeatureTrendsEnabled(false);
-                        setFeatureCalendarEnabled(false);
                         setFeatureCheckerEnabled(false);
                       }}
                       className="h-8 px-3 rounded-lg border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-[11.5px] font-semibold text-amber-800 dark:text-amber-200 cursor-pointer"
@@ -931,13 +954,18 @@ export function OwnerAdminModal({
                   </div>
                 </section>
 
-                {/* All 8 Tools ON/OFF Grid */}
+                {/* Controlled Tools ON/OFF Grid */}
                 <section className="rounded-2xl border border-line bg-surface/75 p-4 sm:p-5 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-sm font-bold text-ink">সব ৮টি টুল চালু / বন্ধ কন্ট্রোল</h3>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-bold text-ink">টুল চালু / বন্ধ কন্ট্রোল (৫টি নিয়ন্ত্রিত)</h3>
+                      <p className="text-[11px] text-ink-muted mt-0.5">
+                        Offline SEO, AI Upscale ও Event Calendar সবার জন্য আনলিমিটেড ফ্রি চালু থাকবে।
+                      </p>
+                    </div>
                     <span className="text-[11px] font-mono text-ink-muted">অ্যাডমিন ছাড়া সবাই ব্লক হবে</span>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                     {moduleFlags.map((mod) => (
                       <button
                         key={mod.id}
@@ -1441,10 +1469,10 @@ export function OwnerAdminModal({
               {/* Summary KPI Grid */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 {[
-                  { label: 'মোট ইউজার', value: users.length, bar: 'from-cyan-400 to-indigo-500', txt: 'text-ink' },
-                  { label: 'মোট কাজ সম্পন্ন', value: totalJobsAcrossUsers, bar: 'from-sky-400 to-cyan-500', txt: 'text-cyan-700 dark:text-cyan-300' },
-                  { label: 'মেটাডেটা প্রো', value: activeProUserCount, bar: 'from-emerald-400 to-teal-500', txt: 'text-emerald-700 dark:text-emerald-300' },
-                  { label: 'ভিডিও প্রো', value: activeVideoProUserCount, bar: 'from-amber-400 to-orange-500', txt: 'text-amber-700 dark:text-amber-300' },
+                  { label: 'মোট ইউজার', value: String(users.length), bar: 'from-cyan-400 to-indigo-500', txt: 'text-ink' },
+                  { label: 'আজ সক্রিয় ইউজার', value: String(activeTodayUserCount), bar: 'from-emerald-400 to-teal-500', txt: 'text-emerald-700 dark:text-emerald-300' },
+                  { label: 'মোট কাজ সম্পন্ন', value: String(totalJobsAcrossUsers), bar: 'from-sky-400 to-cyan-500', txt: 'text-cyan-700 dark:text-cyan-300' },
+                  { label: 'প্রো / ভিডিও প্রো', value: `${activeProUserCount} / ${activeVideoProUserCount}`, bar: 'from-amber-400 to-orange-500', txt: 'text-amber-700 dark:text-amber-300' },
                 ].map((stat) => (
                   <div
                     key={stat.label}
@@ -1493,6 +1521,7 @@ export function OwnerAdminModal({
                     {(
                       [
                         { id: 'all', label: 'সব' },
+                        { id: 'active', label: 'আজ সক্রিয়' },
                         { id: 'pro', label: 'প্রো' },
                         { id: 'video', label: 'ভিডিও প্রো' },
                         { id: 'free', label: 'ফ্রি' },
@@ -1519,7 +1548,7 @@ export function OwnerAdminModal({
                     onChange={(e) => setUserSort(e.target.value as UserSort)}
                     className="rounded-xl border border-line bg-surface-subtle px-3 py-1.5 text-xs font-medium text-ink focus:border-cyan-400 focus:outline-none cursor-pointer"
                   >
-                    <option value="recent">ক্রম: সাম্প্রতিক</option>
+                    <option value="recent">ক্রম: সর্বশেষ সক্রিয় (লাইভ)</option>
                     <option value="jobs">ক্রম: মোট কাজ বেশি</option>
                     <option value="name">ক্রম: নাম (A–Z)</option>
                   </select>
@@ -1528,10 +1557,16 @@ export function OwnerAdminModal({
 
               {/* Serial User List */}
               <div className="rounded-2xl border border-line bg-surface/75 overflow-hidden">
-                <div className="flex items-center justify-between px-4 sm:px-5 py-3 border-b border-line bg-canvas-deep/30 dark:bg-[#0b1022]/55">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-3 border-b border-line bg-canvas-deep/30 dark:bg-[#0b1022]/55">
                   <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-ink-muted">
                     <span className="w-8 text-center">ক্র.</span>
-                    <span>ইউজার ও কাজের হিসাব</span>
+                    <span>ইউজার ও টুলগুলোর লাইভ ব্যবহার</span>
+                    {liveSynced && (
+                      <span className="inline-flex items-center gap-1 normal-case tracking-normal px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/35 text-[10px] font-bold">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" aria-hidden="true" />
+                        লাইভ সিঙ্ক চালু
+                      </span>
+                    )}
                   </div>
                   <span className="text-[11px] font-mono text-ink-muted tabular-nums">
                     দেখানো হচ্ছে {filteredUsers.length} / {users.length}
@@ -1557,15 +1592,70 @@ export function OwnerAdminModal({
                       const videoCountdown = isVideoPro
                         ? getProCountdownInfo(u.videoStartedAt, u.videoExpiresAt)
                         : null;
-                      const metaUsed = getEffectiveFeatureUsedToday(u, 'metadata');
-                      const promptUsed = getEffectiveFeatureUsedToday(u, 'prompt');
-                      const trackerUsed = getEffectiveFeatureUsedToday(u, 'tracker');
-                      const trendsUsed = getEffectiveFeatureUsedToday(u, 'trends');
-                      const checkerUsed = getEffectiveFeatureUsedToday(u, 'checker');
+                      const metaQuota = getEffectiveFeatureUsedToday(u, 'metadata');
+                      const promptQuota = getEffectiveFeatureUsedToday(u, 'prompt');
+                      const trackerQuota = getEffectiveFeatureUsedToday(u, 'tracker');
+                      const trendsQuota = getEffectiveFeatureUsedToday(u, 'trends');
+                      const checkerQuota = getEffectiveFeatureUsedToday(u, 'checker');
                       const videoUsed = getEffectiveUsedVideosThisMonth(u);
+                      const actMeta = getEffectiveToolActivityToday(u, 'metadata');
+                      const actPrompt = getEffectiveToolActivityToday(u, 'prompt');
+                      const actTracker = getEffectiveToolActivityToday(u, 'tracker');
+                      const actMotionToday = getEffectiveToolActivityToday(u, 'motion');
+                      const actTrends = getEffectiveToolActivityToday(u, 'trends');
+                      const actChecker = getEffectiveToolActivityToday(u, 'checker');
+                      const lastToolMs = u.lastToolUsedAt?.toMillis() ?? null;
+                      const ago = formatLiveAgo(lastToolMs, nowTick);
+                      const isTrackedLastTool =
+                        u.lastToolUsed &&
+                        u.lastToolUsed !== 'seo' &&
+                        u.lastToolUsed !== 'upscale' &&
+                        u.lastToolUsed !== 'calendar';
+                      const lastToolLabel = isTrackedLastTool && u.lastToolUsed
+                        ? ACTIVITY_TOOL_LABELS[u.lastToolUsed]
+                        : null;
                       const isSelf = isOwnerRow(u);
                       const isRowBusy = busyUid === u.uid || actionBusy;
                       const avatarInitial = (u.displayName?.trim()[0] || u.email?.trim()[0] || 'U').toUpperCase();
+                      const toolChips = [
+                        {
+                          label: 'মেটা',
+                          text: isPro ? `${actMeta}` : `${Math.max(actMeta, metaQuota)}/${quotaSettings.freeDailyMetadataLimit}`,
+                          hit: !isPro && quotaSettings.freeDailyMetadataLimit > 0 && metaQuota >= quotaSettings.freeDailyMetadataLimit,
+                          active: actMeta > 0 || metaQuota > 0,
+                        },
+                        {
+                          label: 'প্রম্পট',
+                          text: isPro ? `${actPrompt}` : `${Math.max(actPrompt, promptQuota)}/${quotaSettings.freeDailyPromptLimit}`,
+                          hit: !isPro && quotaSettings.freeDailyPromptLimit > 0 && promptQuota >= quotaSettings.freeDailyPromptLimit,
+                          active: actPrompt > 0 || promptQuota > 0,
+                        },
+                        {
+                          label: 'ট্র্যাকার',
+                          text: isPro ? `${actTracker}` : `${Math.max(actTracker, trackerQuota)}/${quotaSettings.freeDailyTrackerLimit}`,
+                          hit: !isPro && quotaSettings.freeDailyTrackerLimit > 0 && trackerQuota >= quotaSettings.freeDailyTrackerLimit,
+                          active: actTracker > 0 || trackerQuota > 0,
+                        },
+                        {
+                          label: 'ভিডিও',
+                          text: isVideoPro ? `${actMotionToday} আজ` : `${videoUsed}/${quotaSettings.freeMonthlyVideoLimit}`,
+                          hit: !isVideoPro && (quotaSettings.freeMonthlyVideoLimit === 0 || videoUsed >= quotaSettings.freeMonthlyVideoLimit),
+                          active: actMotionToday > 0 || videoUsed > 0,
+                          amber: true,
+                        },
+                        {
+                          label: 'নিস',
+                          text: isPro ? `${actTrends}` : `${Math.max(actTrends, trendsQuota)}/${quotaSettings.freeDailyTrendsLimit}`,
+                          hit: !isPro && quotaSettings.freeDailyTrendsLimit > 0 && trendsQuota >= quotaSettings.freeDailyTrendsLimit,
+                          active: actTrends > 0 || trendsQuota > 0,
+                        },
+                        {
+                          label: 'চেকার',
+                          text: isPro ? `${actChecker}` : `${Math.max(actChecker, checkerQuota)}/${quotaSettings.freeDailyCheckerLimit}`,
+                          hit: !isPro && quotaSettings.freeDailyCheckerLimit > 0 && checkerQuota >= quotaSettings.freeDailyCheckerLimit,
+                          active: actChecker > 0 || checkerQuota > 0,
+                        },
+                      ];
 
                       return (
                         <div
@@ -1573,97 +1663,110 @@ export function OwnerAdminModal({
                           className="p-4 sm:px-5 hover:bg-surface-subtle/35 transition-colors space-y-3"
                         >
                           {/* Top Row: Serial + Avatar + Identity + Mini Metrics */}
-                          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                            <div className="flex items-start sm:items-center gap-3 min-w-0">
-                              <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-canvas-deep/60 dark:bg-[#0b1022]/85 border border-line font-mono text-[11.5px] font-bold text-ink-muted shrink-0 tabular-nums">
-                                {formatSerial(idx)}
-                              </span>
+                          <div className="flex flex-col gap-3">
+                            <div className="flex flex-wrap items-start sm:items-center justify-between gap-2">
+                              <div className="flex items-start sm:items-center gap-3 min-w-0">
+                                <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-canvas-deep/60 dark:bg-[#0b1022]/85 border border-line font-mono text-[11.5px] font-bold text-ink-muted shrink-0 tabular-nums">
+                                  {formatSerial(idx)}
+                                </span>
 
-                              <div className="w-9 h-9 rounded-full bg-gradient-to-br from-cyan-500/85 via-indigo-500/85 to-fuchsia-500/85 flex items-center justify-center text-xs font-extrabold text-white shrink-0">
-                                {avatarInitial}
+                                <div className="w-9 h-9 rounded-full bg-gradient-to-br from-cyan-500/85 via-indigo-500/85 to-fuchsia-500/85 flex items-center justify-center text-xs font-extrabold text-white shrink-0">
+                                  {avatarInitial}
+                                </div>
+
+                                <div className="min-w-0 space-y-0.5">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="text-[13px] font-bold text-ink truncate">
+                                      {u.displayName}
+                                    </span>
+                                    {isSelf && (
+                                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border bg-violet-500/18 text-violet-700 dark:text-violet-300 border-violet-400/45">
+                                        OWNER
+                                      </span>
+                                    )}
+                                    <span
+                                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                                        isPro
+                                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/40'
+                                          : 'bg-surface-subtle border-line text-ink-muted'
+                                      }`}
+                                    >
+                                      {isPro ? `PRO · ${days} দিন বাকি` : 'META FREE'}
+                                    </span>
+                                    <span
+                                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                                        isVideoPro
+                                          ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/40'
+                                          : 'bg-surface-subtle border-line text-ink-muted'
+                                      }`}
+                                    >
+                                      {isVideoPro ? `VIDEO · ${videoDays} দিন বাকি` : 'VIDEO FREE'}
+                                    </span>
+                                  </div>
+                                  <p className="text-[11px] font-mono text-ink-muted truncate">
+                                    {u.email}
+                                    {u.lastPassKeyCode ? ` • প্রো কি: ${u.lastPassKeyCode}` : ''}
+                                    {u.lastVideoPassKeyCode ? ` • ভিডিও কি: ${u.lastVideoPassKeyCode}` : ''}
+                                  </p>
+                                  <p className="text-[11px] flex items-center gap-1.5 text-ink-secondary">
+                                    <span
+                                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                        ago.isJustNow
+                                          ? 'bg-emerald-500 animate-pulse'
+                                          : lastToolLabel
+                                            ? 'bg-cyan-500'
+                                            : 'bg-ink-muted/40'
+                                      }`}
+                                      aria-hidden="true"
+                                    />
+                                    <span>
+                                      {lastToolLabel
+                                        ? `সর্বশেষ কাজ: ${lastToolLabel} · ${ago.label}`
+                                        : 'সর্বশেষ কাজ: এখনো কোনো টুলে কাজ রেকর্ড হয়নি'}
+                                    </span>
+                                  </p>
+                                </div>
                               </div>
 
-                              <div className="min-w-0 space-y-0.5">
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  <span className="text-[13px] font-bold text-ink truncate">
-                                    {u.displayName}
-                                  </span>
-                                  {isSelf && (
-                                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border bg-violet-500/18 text-violet-700 dark:text-violet-300 border-violet-400/45">
-                                      OWNER
-                                    </span>
-                                  )}
-                                  <span
-                                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                                      isPro
-                                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/40'
-                                        : 'bg-surface-subtle border-line text-ink-muted'
-                                    }`}
-                                  >
-                                    {isPro ? `PRO · ${days} দিন বাকি` : 'META FREE'}
-                                  </span>
-                                  <span
-                                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                                      isVideoPro
-                                        ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/40'
-                                        : 'bg-surface-subtle border-line text-ink-muted'
-                                    }`}
-                                  >
-                                    {isVideoPro ? `VIDEO · ${videoDays} দিন বাকি` : 'VIDEO FREE'}
-                                  </span>
-                                </div>
-                                <p className="text-[11px] font-mono text-ink-muted truncate">
-                                  {u.email}
-                                  {u.lastPassKeyCode ? ` • প্রো কি: ${u.lastPassKeyCode}` : ''}
-                                  {u.lastVideoPassKeyCode ? ` • ভিডিও কি: ${u.lastVideoPassKeyCode}` : ''}
+                              <div className="rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-3 py-1.5 text-center shrink-0">
+                                <p className="text-[9.5px] font-semibold text-cyan-700 dark:text-cyan-300">মোট কাজ</p>
+                                <p className="text-sm font-extrabold font-mono tabular-nums text-cyan-800 dark:text-cyan-200">
+                                  {u.totalJobsCompleted}
                                 </p>
                               </div>
                             </div>
 
-                            {/* Per-Feature Daily Free Quota & Total Chips */}
-                            <div className="grid grid-cols-4 sm:grid-cols-7 gap-1.5 pl-11 lg:pl-0 shrink-0">
-                              <div className="rounded-lg border border-line bg-canvas-deep/40 dark:bg-[#0b1022]/65 px-2 py-1 text-center">
-                                <p className="text-[9.5px] text-ink-muted">মেটা</p>
-                                <p className="text-[11px] font-bold font-mono tabular-nums text-ink">
-                                  {metaUsed}/{quotaSettings.freeDailyMetadataLimit}
-                                </p>
-                              </div>
-                              <div className="rounded-lg border border-line bg-canvas-deep/40 dark:bg-[#0b1022]/65 px-2 py-1 text-center">
-                                <p className="text-[9.5px] text-ink-muted">প্রম্পট</p>
-                                <p className="text-[11px] font-bold font-mono tabular-nums text-ink">
-                                  {promptUsed}/{quotaSettings.freeDailyPromptLimit}
-                                </p>
-                              </div>
-                              <div className="rounded-lg border border-line bg-canvas-deep/40 dark:bg-[#0b1022]/65 px-2 py-1 text-center">
-                                <p className="text-[9.5px] text-ink-muted">ট্র্যাকার</p>
-                                <p className="text-[11px] font-bold font-mono tabular-nums text-ink">
-                                  {trackerUsed}/{quotaSettings.freeDailyTrackerLimit}
-                                </p>
-                              </div>
-                              <div className="rounded-lg border border-line bg-canvas-deep/40 dark:bg-[#0b1022]/65 px-2 py-1 text-center">
-                                <p className="text-[9.5px] text-ink-muted">নিস</p>
-                                <p className="text-[11px] font-bold font-mono tabular-nums text-ink">
-                                  {trendsUsed}/{quotaSettings.freeDailyTrendsLimit}
-                                </p>
-                              </div>
-                              <div className="rounded-lg border border-line bg-canvas-deep/40 dark:bg-[#0b1022]/65 px-2 py-1 text-center">
-                                <p className="text-[9.5px] text-ink-muted">চেকার</p>
-                                <p className="text-[11px] font-bold font-mono tabular-nums text-ink">
-                                  {checkerUsed}/{quotaSettings.freeDailyCheckerLimit}
-                                </p>
-                              </div>
-                              <div className="rounded-lg border border-line bg-canvas-deep/40 dark:bg-[#0b1022]/65 px-2 py-1 text-center">
-                                <p className="text-[9.5px] text-ink-muted">ভিডিও</p>
-                                <p className="text-[11px] font-bold font-mono tabular-nums text-amber-700 dark:text-amber-300">
-                                  {videoUsed}/{quotaSettings.freeMonthlyVideoLimit}
-                                </p>
-                              </div>
-                              <div className="rounded-lg border border-line bg-canvas-deep/40 dark:bg-[#0b1022]/65 px-2 py-1 text-center">
-                                <p className="text-[9.5px] text-ink-muted">মোট</p>
-                                <p className="text-[11px] font-bold font-mono tabular-nums text-cyan-700 dark:text-cyan-300">
-                                  {u.totalJobsCompleted}
-                                </p>
-                              </div>
+                            {/* Tracked Tools Live Activity & Free Quota Chips */}
+                            <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 pl-0 sm:pl-11">
+                              {toolChips.map((chip) => (
+                                <div
+                                  key={chip.label}
+                                  className={`rounded-lg border px-2 py-1 text-center transition-colors ${
+                                    chip.hit
+                                      ? 'border-rose-500/50 bg-rose-500/12'
+                                      : chip.active
+                                        ? chip.amber
+                                          ? 'border-amber-500/45 bg-amber-500/10'
+                                          : 'border-emerald-500/40 bg-emerald-500/8'
+                                        : 'border-line bg-canvas-deep/40 dark:bg-[#0b1022]/65'
+                                  }`}
+                                >
+                                  <p className="text-[9.5px] text-ink-muted truncate">{chip.label}</p>
+                                  <p
+                                    className={`text-[11px] font-bold font-mono tabular-nums ${
+                                      chip.hit
+                                        ? 'text-rose-700 dark:text-rose-300'
+                                        : chip.amber
+                                          ? 'text-amber-700 dark:text-amber-300'
+                                          : chip.active
+                                            ? 'text-emerald-700 dark:text-emerald-300'
+                                            : 'text-ink'
+                                    }`}
+                                  >
+                                    {chip.text}
+                                  </p>
+                                </div>
+                              ))}
                             </div>
                           </div>
 

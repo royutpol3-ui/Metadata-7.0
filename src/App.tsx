@@ -66,6 +66,7 @@ import {
 import { useTheme } from './hooks/useTheme';
 import { mapCategoryBetweenPlatforms, PLATFORM_ORDER, PLATFORM_PRESETS } from './data/presets';
 import {
+  type ActivityToolKey,
   DEFAULT_FREE_QUOTA_SETTINGS,
   DEFAULT_PAYMENT_SETTINGS,
   DEFAULT_SITE_NOTICE,
@@ -82,6 +83,7 @@ import {
   isVideoProCurrentlyActive,
   PaymentSettings,
   recordLocalVideoUsage,
+  recordToolActivity,
   redeemPassKeyForUser,
   SiteNotice,
   subscribeFreeQuotaSettings,
@@ -339,12 +341,9 @@ export default function App() {
         ch: next.freeDailyCheckerLimit,
         v: next.freeMonthlyVideoLimit,
         fm: next.featureMetadataEnabled,
-        fse: next.featureSeoEnabled,
         ftr: next.featureTrackerEnabled,
         fmo: next.featureMotionEnabled,
-        fup: next.featureUpscaleEnabled,
         ftn: next.featureTrendsEnabled,
-        fca: next.featureCalendarEnabled,
         fch: next.featureCheckerEnabled,
         byok: next.allowOwnKeyBypassLimits,
       });
@@ -616,16 +615,21 @@ export default function App() {
         ? {
             ...prev,
             monthlyVideoMonth: updated.monthlyVideoMonth,
-            monthlyVideoCount:
-              updated.monthlyVideoCount === 1 && prev.monthlyVideoMonth !== updated.monthlyVideoMonth
-                ? 1
-                : (prev.monthlyVideoCount ?? 0) + 1,
-            totalJobsCompleted: prev.totalJobsCompleted + 1,
+            monthlyVideoCount: updated.monthlyVideoCount,
+            totalJobsCompleted: updated.totalJobsCompleted,
           }
         : prev
     );
     return true;
   }, [authUser, profile, isAdmin, isVideoProActive, quotaSettings]);
+
+  const trackToolActivity = useCallback(
+    (tool: ActivityToolKey, delta = 1) => {
+      if (!authUser?.uid || isAdmin) return;
+      void recordToolActivity(authUser.uid, profile, tool, delta);
+    },
+    [authUser?.uid, isAdmin, profile]
+  );
 
   const handleQuotaExceeded = useCallback(
     (msg: string, targetPlan: '1m' | 'video' = '1m') => {
@@ -2129,12 +2133,12 @@ export default function App() {
         <div className="flex items-center gap-1 min-w-max lg:min-w-0 lg:justify-between">
           {[
             { id: 'metadata' as const, label: '01. Metadata & Prompt', shortLabel: '01. Metadata & Prompt', icon: Wand2, enabled: quotaSettings.featureMetadataEnabled },
-            { id: 'seo' as const, label: '02. Offline SEO', shortLabel: '02. Offline SEO', icon: FileImage, enabled: quotaSettings.featureSeoEnabled },
+            { id: 'seo' as const, label: '02. Offline SEO', shortLabel: '02. Offline SEO', icon: FileImage, enabled: true },
             { id: 'tracker' as const, label: '03. Adobe Tracker', shortLabel: '03. Tracker', icon: BarChart3, enabled: quotaSettings.featureTrackerEnabled },
             { id: 'motion' as const, label: '04. 4K Motion Studio', shortLabel: '04. Motion', icon: Film, enabled: quotaSettings.featureMotionEnabled },
-            { id: 'upscale' as const, label: '05. AI Upscale', shortLabel: '05. Upscale', icon: Maximize2, enabled: quotaSettings.featureUpscaleEnabled },
+            { id: 'upscale' as const, label: '05. AI Upscale', shortLabel: '05. Upscale', icon: Maximize2, enabled: true },
             { id: 'trends' as const, label: '06. Trending Niches', shortLabel: '06. Trends', icon: TrendingUp, enabled: quotaSettings.featureTrendsEnabled },
-            { id: 'calendar' as const, label: '07. Event Calendar', shortLabel: '07. Calendar', icon: CalendarDays, enabled: quotaSettings.featureCalendarEnabled },
+            { id: 'calendar' as const, label: '07. Event Calendar', shortLabel: '07. Calendar', icon: CalendarDays, enabled: true },
             { id: 'checker' as const, label: '08. Rejection Checker', shortLabel: '08. Checker', icon: ShieldCheck, enabled: quotaSettings.featureCheckerEnabled },
           ].map((t) => {
             const Icon = t.icon;
@@ -2183,22 +2187,19 @@ export default function App() {
       {!isAdmin &&
         ((activeTab === 'metadata' && !quotaSettings.featureMetadataEnabled) ||
           (activeTab === 'prompt' && !quotaSettings.featureMetadataEnabled) ||
-          (activeTab === 'seo' && !quotaSettings.featureSeoEnabled) ||
           (activeTab === 'tracker' && !quotaSettings.featureTrackerEnabled) ||
           (activeTab === 'motion' && !quotaSettings.featureMotionEnabled) ||
-          (activeTab === 'upscale' && !quotaSettings.featureUpscaleEnabled) ||
           (activeTab === 'trends' && !quotaSettings.featureTrendsEnabled) ||
-          (activeTab === 'calendar' && !quotaSettings.featureCalendarEnabled) ||
           (activeTab === 'checker' && !quotaSettings.featureCheckerEnabled)) && (() => {
           const firstOpenTab = (
             [
               { id: 'metadata' as const, ok: quotaSettings.featureMetadataEnabled },
-              { id: 'seo' as const, ok: quotaSettings.featureSeoEnabled },
+              { id: 'seo' as const, ok: true },
               { id: 'tracker' as const, ok: quotaSettings.featureTrackerEnabled },
               { id: 'motion' as const, ok: quotaSettings.featureMotionEnabled },
-              { id: 'upscale' as const, ok: quotaSettings.featureUpscaleEnabled },
+              { id: 'upscale' as const, ok: true },
               { id: 'trends' as const, ok: quotaSettings.featureTrendsEnabled },
-              { id: 'calendar' as const, ok: quotaSettings.featureCalendarEnabled },
+              { id: 'calendar' as const, ok: true },
               { id: 'checker' as const, ok: quotaSettings.featureCheckerEnabled },
             ] as const
           ).find((x) => x.ok)?.id;
@@ -2586,7 +2587,7 @@ export default function App() {
         </main>
       )}
 
-      {activeTab === 'seo' && (isAdmin || quotaSettings.featureSeoEnabled) && (
+      {activeTab === 'seo' && (
         <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6">
           <SeoEmbedTab
             items={items}
@@ -2616,12 +2617,7 @@ export default function App() {
             onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
             remainingFreeVideos={remainingFreeVideos}
             monthlyFreeVideoLimit={quotaSettings.freeMonthlyVideoLimit}
-            isUnlimited={
-              isAdmin ||
-              isVideoProActive ||
-              (quotaSettings.allowOwnKeyBypassLimits &&
-                (userApiKey.trim().length >= 20 || getUserGeminiApiKeys().activeKeys.length > 0))
-            }
+            isUnlimited={isAdmin || isVideoProActive}
             onQuotaUpdate={handleQuotaUpdate}
             onConsumeLocalVideo={handleConsumeLocalVideo}
             onQuotaExceeded={(msg) => handleQuotaExceeded(msg, 'video')}
@@ -2630,7 +2626,7 @@ export default function App() {
         </main>
       )}
 
-      {activeTab === 'upscale' && (isAdmin || quotaSettings.featureUpscaleEnabled) && (
+      {activeTab === 'upscale' && (
         <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-6">
           <UpscaleTab />
         </main>
@@ -2649,7 +2645,7 @@ export default function App() {
         </main>
       )}
 
-      {activeTab === 'calendar' && (isAdmin || quotaSettings.featureCalendarEnabled) && (
+      {activeTab === 'calendar' && (
         <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6">
           <EventCalendarTab
             onToast={(m, t) => showToast(m, t ?? 'success')}
@@ -2672,6 +2668,7 @@ export default function App() {
               onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
               onQuotaUpdate={handleQuotaUpdate}
               onQuotaExceeded={handleQuotaExceeded}
+              onRecordActivity={() => trackToolActivity('checker', 1)}
               onToast={(m, t) => showToast(m, t ?? 'success')}
             />
           </Suspense>

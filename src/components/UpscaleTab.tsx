@@ -64,7 +64,7 @@ const ALTERNATIVE_TOOLS: AlternativeTool[] = [
   },
 ];
 
-export function UpscaleTab() {
+export function UpscaleTab({ onRecordActivity }: { onRecordActivity?: () => void } = {}) {
   return (
     <div className="space-y-6 animate-fade-in">
       {/* Header Intro */}
@@ -142,6 +142,7 @@ export function UpscaleTab() {
               href="https://upscayl.org/"
               target="_blank"
               rel="noopener noreferrer"
+              onClick={() => onRecordActivity?.()}
               className="cosmic-cta w-full inline-flex items-center justify-center gap-2 h-12 px-5 rounded-xl text-white text-sm font-semibold transition-all"
             >
               <Download className="w-4 h-4" aria-hidden="true" />
@@ -153,6 +154,7 @@ export function UpscaleTab() {
               href="https://github.com/upscayl/upscayl/releases"
               target="_blank"
               rel="noopener noreferrer"
+              onClick={() => onRecordActivity?.()}
               className="w-full inline-flex items-center justify-center gap-2 h-11 px-5 rounded-xl border border-line-strong bg-surface hover:bg-surface-subtle text-ink text-xs font-semibold transition-colors"
             >
               <ExternalLink className="w-3.5 h-3.5 text-ink-muted" aria-hidden="true" />
@@ -243,6 +245,7 @@ export function UpscaleTab() {
                   href={tool.href}
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={() => onRecordActivity?.()}
                   className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-line-strong bg-surface hover:bg-surface-subtle text-xs font-semibold text-sky-700 dark:text-sky-300 transition-colors whitespace-nowrap"
                 >
                   <Download className="w-3.5 h-3.5" aria-hidden="true" />

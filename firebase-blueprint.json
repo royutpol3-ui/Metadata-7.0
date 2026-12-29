@@ -120,6 +120,32 @@
           "maxLength": 32,
           "description": "Most recently redeemed video pass-key code, or null."
         },
+        "activityDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "Date of live per-tool activity counts in Asia/Dhaka YYYY-MM-DD format."
+        },
+        "lastToolUsed": {
+          "type": "string",
+          "enum": ["metadata", "prompt", "seo", "tracker", "motion", "upscale", "trends", "calendar", "checker"],
+          "description": "Most recently used tool key across all 8 workstation modules."
+        },
+        "lastToolUsedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the user's most recent action in any tool."
+        },
+        "activityMetadataToday": { "type": "integer", "description": "Live count of Metadata actions completed on activityDate." },
+        "activityPromptToday": { "type": "integer", "description": "Live count of Prompt actions completed on activityDate." },
+        "activitySeoToday": { "type": "integer", "description": "Live count of Offline SEO exports completed on activityDate." },
+        "activityTrackerToday": { "type": "integer", "description": "Live count of Adobe Tracker actions completed on activityDate." },
+        "activityMotionToday": { "type": "integer", "description": "Live count of Motion Video actions completed on activityDate." },
+        "activityUpscaleToday": { "type": "integer", "description": "Live count of AI Upscale actions completed on activityDate." },
+        "activityTrendsToday": { "type": "integer", "description": "Live count of Trending Niches actions completed on activityDate." },
+        "activityCalendarToday": { "type": "integer", "description": "Live count of Event Calendar actions completed on activityDate." },
+        "activityCheckerToday": { "type": "integer", "description": "Live count of Rejection Checker actions completed on activityDate." },
         "createdAt": {
           "type": "string",
           "format": "date-time",

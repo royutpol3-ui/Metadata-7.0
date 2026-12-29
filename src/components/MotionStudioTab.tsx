@@ -4,6 +4,7 @@ import {
   ChevronUp,
   Code2,
   Copy,
+  Crown,
   Download,
   Eye,
   EyeOff,
@@ -14,6 +15,7 @@ import {
   KeyRound,
   Layers,
   Loader2,
+  Lock,
   Palette,
   Pause,
   Play,
@@ -1817,12 +1819,45 @@ export function MotionStudioTab({
             )}
 
             {!isUnlimited && remainingFreeVideos !== undefined && (
-              <p className="text-[11px] text-ink-muted flex items-center justify-between gap-2 tabular-nums">
-                <span>মাসিক ফ্রি ভিডিও কোটা:</span>
-                <span className={remainingFreeVideos > 0 ? 'font-semibold text-ink' : 'font-semibold text-rose-600 dark:text-rose-400'}>
-                  {remainingFreeVideos} / {monthlyFreeVideoLimit} বাকি
-                </span>
-              </p>
+              <div className="space-y-2">
+                <p className="text-[11px] text-ink-muted flex items-center justify-between gap-2 tabular-nums">
+                  <span>মাসিক ফ্রি ভিডিও কোটা:</span>
+                  <span className={remainingFreeVideos > 0 ? 'font-semibold text-ink' : 'font-semibold text-rose-600 dark:text-rose-400'}>
+                    {remainingFreeVideos} / {monthlyFreeVideoLimit} বাকি
+                  </span>
+                </p>
+                {remainingFreeVideos <= 0 && (
+                  <div className="rounded-xl border border-amber-500/50 bg-amber-500/12 p-3 space-y-2">
+                    <div className="flex items-start gap-2">
+                      <Lock className="w-4 h-4 text-amber-700 dark:text-amber-300 shrink-0 mt-0.5" aria-hidden="true" />
+                      <div className="min-w-0 space-y-0.5">
+                        <p className="text-[11.5px] font-extrabold text-amber-900 dark:text-amber-200">
+                          {monthlyFreeVideoLimit === 0
+                            ? 'ফ্রি ভিডিও বন্ধ — প্রো প্রয়োজন'
+                            : `এই মাসের ${monthlyFreeVideoLimit}টি ফ্রি ভিডিও শেষ!`}
+                        </p>
+                        <p className="text-[10.5px] text-ink-secondary leading-relaxed">
+                          আরও 4K ভিডিও তৈরি ও এক্সপোর্ট করতে ভিডিও প্রো পাস-কি নিন।
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onQuotaExceeded(
+                          monthlyFreeVideoLimit === 0
+                            ? 'ফ্রি অ্যাকাউন্টে ভিডিও তৈরি বন্ধ আছে। আনলিমিটেড 4K ভিডিও বানাতে ভিডিও প্রো নিন।'
+                            : `এই মাসের ${monthlyFreeVideoLimit}টি ফ্রি ভিডিও লিমিট শেষ হয়ে গেছে! আনলিমিটেড 4K ভিডিও বানাতে ভিডিও প্রো নিন।`
+                        )
+                      }
+                      className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 text-[11.5px] font-extrabold cursor-pointer transition-colors"
+                    >
+                      <Crown className="w-3.5 h-3.5" aria-hidden="true" />
+                      ভিডিও প্রো নিন (আনলিমিটেড)
+                    </button>
+                  </div>
+                )}
+              </div>
             )}
 
             {/* Primary Generate CTA */}
@@ -1830,12 +1865,21 @@ export function MotionStudioTab({
               type="button"
               disabled={generating || exporting}
               onClick={() => void handleGenerate()}
-              className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold cursor-pointer transition-colors"
+              className={`w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl disabled:opacity-50 text-xs font-bold cursor-pointer transition-colors ${
+                !isUnlimited && remainingFreeVideos !== undefined && remainingFreeVideos <= 0
+                  ? 'bg-amber-500 hover:bg-amber-600 text-slate-950'
+                  : 'bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white'
+              }`}
             >
               {generating ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
                   {generatingLabel || 'তৈরি হচ্ছে...'}
+                </>
+              ) : !isUnlimited && remainingFreeVideos !== undefined && remainingFreeVideos <= 0 ? (
+                <>
+                  <Crown className="w-4 h-4" />
+                  ভিডিও প্রো আনলক করুন
                 </>
               ) : (
                 <>

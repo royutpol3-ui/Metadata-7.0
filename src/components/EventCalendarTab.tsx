@@ -34,6 +34,7 @@ import {
 } from '../data/eventCalendar';
 
 interface EventCalendarTabProps {
+  onRecordActivity?: () => void;
   onToast: (message: string, type?: 'success' | 'info' | 'error') => void;
 }
 
@@ -92,7 +93,7 @@ function getDaysLabel(ev: ResolvedCalendarEvent): string {
   return `${Math.abs(ev.daysUntil)}d ago`;
 }
 
-export function EventCalendarTab({ onToast }: EventCalendarTabProps) {
+export function EventCalendarTab({ onRecordActivity, onToast }: EventCalendarTabProps) {
   const [selectedYear, setSelectedYear] = useState<CalendarYear>(getInitialYear);
   const [selectedMonth, setSelectedMonth] = useState<MonthFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -307,6 +308,7 @@ export function EventCalendarTab({ onToast }: EventCalendarTabProps) {
     try {
       await navigator.clipboard.writeText(brief);
       setCopiedBriefId(ev.id);
+      onRecordActivity?.();
       onToast(`Copied creative brief for ${ev.name}`, 'success');
       window.setTimeout(() => {
         setCopiedBriefId((cur) => (cur === ev.id ? null : cur));
@@ -322,6 +324,7 @@ export function EventCalendarTab({ onToast }: EventCalendarTabProps) {
       return;
     }
     downloadEventCalendarCsv(visibleEvents, selectedYear);
+    onRecordActivity?.();
     onToast(`Downloaded ${visibleEvents.length} events as CSV`, 'success');
   };
 
@@ -331,6 +334,7 @@ export function EventCalendarTab({ onToast }: EventCalendarTabProps) {
       return;
     }
     downloadEventCalendarDoc(visibleEvents, selectedYear);
+    onRecordActivity?.();
     onToast(`Downloaded ${visibleEvents.length} events as Word file (.doc)`, 'success');
   };
 

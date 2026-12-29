@@ -15,12 +15,13 @@ interface SeoEmbedTabProps {
   items: MediaItem[];
   onAddJpgFiles: (files: File[]) => void;
   onClearFiles?: () => void;
+  onRecordActivity?: (count?: number) => void;
   onToast: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
 type FormatFilter = 'all' | 'jpg' | 'vector';
 
-export function SeoEmbedTab({ items, onAddJpgFiles, onClearFiles, onToast }: SeoEmbedTabProps) {
+export function SeoEmbedTab({ items, onAddJpgFiles, onClearFiles, onRecordActivity, onToast }: SeoEmbedTabProps) {
   const [author, setAuthor] = useState('');
   const [copyright, setCopyright] = useState('');
   const [rating, setRating] = useState(5);
@@ -80,6 +81,7 @@ export function SeoEmbedTab({ items, onAddJpgFiles, onClearFiles, onToast }: Seo
       if (res.sidecarRequired && res.sidecarBlob && res.sidecarFilename) {
         downloadBlob(res.sidecarBlob, res.sidecarFilename);
       }
+      onRecordActivity?.(1);
       onToast(`${item.filename}: ${res.message}`, 'success');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'SEO এম্বেড ব্যর্থ হয়েছে।', 'error');
@@ -101,6 +103,7 @@ export function SeoEmbedTab({ items, onAddJpgFiles, onClearFiles, onToast }: Seo
     });
     const sidecarName = getSidecarFilename(item.filename);
     downloadBlob(blob, sidecarName);
+    onRecordActivity?.(1);
     onToast(`${sidecarName} সাইডকার ডাউনলোড হয়েছে (Adobe Bridge/Illustrator-এর জন্য)।`, 'success');
   };
 
@@ -152,6 +155,7 @@ export function SeoEmbedTab({ items, onAddJpgFiles, onClearFiles, onToast }: Seo
       }
       const zipBlob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
       downloadBlob(zipBlob, `roy-seo-files-${new Date().toISOString().slice(0, 10)}.zip`);
+      if (embeddedCount > 0) onRecordActivity?.(embeddedCount);
       const sidecarNote = sidecarCount > 0 ? ` + ${sidecarCount}টি .XMP` : '';
       onToast(
         skippedCount > 0
