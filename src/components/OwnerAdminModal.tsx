@@ -7,6 +7,7 @@ import {
   Eraser,
   Film,
   KeyRound,
+  Lock,
   MessageCircle,
   Minus,
   Plus,
@@ -15,11 +16,14 @@ import {
   Save,
   Search,
   Settings2,
+  ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   Trash2,
   Users,
   Wallet,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   adminClearInactivePassKeys,
@@ -79,7 +83,7 @@ interface OwnerAdminModalProps {
   onToast: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
-type AdminTab = 'keys' | 'users' | 'payment';
+type AdminTab = 'control' | 'keys' | 'users' | 'payment';
 type UserFilter = 'all' | 'pro' | 'video' | 'free';
 type UserSort = 'recent' | 'jobs' | 'name';
 
@@ -97,7 +101,7 @@ export function OwnerAdminModal({
   onQuotaSettingsUpdated,
   onToast,
 }: OwnerAdminModalProps) {
-  const [tab, setTab] = useState<AdminTab>('keys');
+  const [tab, setTab] = useState<AdminTab>('control');
   const [keys, setKeys] = useState<PassKeyRecord[]>([]);
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [loading, setLoading] = useState(false);
@@ -159,18 +163,31 @@ export function OwnerAdminModal({
   const [featureMetadataEnabled, setFeatureMetadataEnabled] = useState(
     quotaSettings.featureMetadataEnabled
   );
+  const [featureSeoEnabled, setFeatureSeoEnabled] = useState(
+    quotaSettings.featureSeoEnabled
+  );
   const [featureTrackerEnabled, setFeatureTrackerEnabled] = useState(
     quotaSettings.featureTrackerEnabled
   );
   const [featureMotionEnabled, setFeatureMotionEnabled] = useState(
     quotaSettings.featureMotionEnabled
   );
+  const [featureUpscaleEnabled, setFeatureUpscaleEnabled] = useState(
+    quotaSettings.featureUpscaleEnabled
+  );
   const [featureTrendsEnabled, setFeatureTrendsEnabled] = useState(
     quotaSettings.featureTrendsEnabled
+  );
+  const [featureCalendarEnabled, setFeatureCalendarEnabled] = useState(
+    quotaSettings.featureCalendarEnabled
   );
   const [featureCheckerEnabled, setFeatureCheckerEnabled] = useState(
     quotaSettings.featureCheckerEnabled
   );
+  const [allowOwnKeyBypassLimits, setAllowOwnKeyBypassLimits] = useState(
+    quotaSettings.allowOwnKeyBypassLimits
+  );
+  const [savingControl, setSavingControl] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
 
   useEffect(() => {
@@ -193,10 +210,14 @@ export function OwnerAdminModal({
     setFreeTrendsLimit(String(quotaSettings.freeDailyTrendsLimit));
     setFreeCheckerLimit(String(quotaSettings.freeDailyCheckerLimit));
     setFeatureMetadataEnabled(quotaSettings.featureMetadataEnabled);
+    setFeatureSeoEnabled(quotaSettings.featureSeoEnabled);
     setFeatureTrackerEnabled(quotaSettings.featureTrackerEnabled);
     setFeatureMotionEnabled(quotaSettings.featureMotionEnabled);
+    setFeatureUpscaleEnabled(quotaSettings.featureUpscaleEnabled);
     setFeatureTrendsEnabled(quotaSettings.featureTrendsEnabled);
+    setFeatureCalendarEnabled(quotaSettings.featureCalendarEnabled);
     setFeatureCheckerEnabled(quotaSettings.featureCheckerEnabled);
+    setAllowOwnKeyBypassLimits(quotaSettings.allowOwnKeyBypassLimits);
   }, [quotaSettings]);
 
   const loadData = useCallback(async () => {
@@ -373,21 +394,10 @@ export function OwnerAdminModal({
     }
   };
 
-  const handleSavePayment = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSavingSettings(true);
+  const handleSaveControlCenter = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    setSavingControl(true);
     try {
-      const next: PaymentSettings = {
-        bkashNumber: bkash.trim(),
-        nagadNumber: nagad.trim(),
-        rocketNumber: rocket.trim(),
-        priceBdt: clampPriceBdt(priceBdt, 99),
-        durationDays: clampDurationDays(durationDays, PRO_ONE_MONTH_DAYS),
-        videoPriceBdt: clampPriceBdt(videoPriceBdt, PRO_VIDEO_DEFAULT_PRICE_BDT),
-        videoDurationDays: clampDurationDays(videoDurationDays, PRO_VIDEO_DEFAULT_DAYS),
-        contactNote: contactNote.trim(),
-        whatsappNumber: whatsappNumber.trim(),
-      };
       const nextQuotas: FreeQuotaSettingsShape = {
         freeMonthlyVideoLimit: clampQuotaLimit(
           freeVideoLimit,
@@ -414,18 +424,46 @@ export function OwnerAdminModal({
           DEFAULT_FREE_QUOTA_SETTINGS.freeDailyCheckerLimit
         ),
         featureMetadataEnabled,
+        featureSeoEnabled,
         featureTrackerEnabled,
         featureMotionEnabled,
+        featureUpscaleEnabled,
         featureTrendsEnabled,
+        featureCalendarEnabled,
         featureCheckerEnabled,
+        allowOwnKeyBypassLimits,
       };
-      await Promise.all([
-        savePaymentSettings(next),
-        saveFreeQuotaSettings(nextQuotas, adminUid),
-      ]);
-      onPaymentSettingsUpdated(next);
+      await saveFreeQuotaSettings(nextQuotas, adminUid);
       onQuotaSettingsUpdated?.(nextQuotas);
-      onToast('পেমেন্ট তথ্য, ফ্রি ইউজার লিমিট ও ফিচার কন্ট্রোল সেভ হয়েছে! সব ইউজারের কাছে সাথে সাথেই আপডেট যাবে।', 'success');
+      onToast(
+        `কন্ট্রোল সেন্টার সেভ হয়েছে! সব ইউজারের স্ক্রিনে সাথে সাথে কার্যকর হয়েছে (${allowOwnKeyBypassLimits ? 'নিজের Key-তে লিমিট ছাড় চালু' : 'কঠোর লিমিট চালু'})।`,
+        'success'
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'কন্ট্রোল সেটিংস সেভ করা যায়নি।', 'error');
+    } finally {
+      setSavingControl(false);
+    }
+  };
+
+  const handleSavePayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingSettings(true);
+    try {
+      const next: PaymentSettings = {
+        bkashNumber: bkash.trim(),
+        nagadNumber: nagad.trim(),
+        rocketNumber: rocket.trim(),
+        priceBdt: clampPriceBdt(priceBdt, 99),
+        durationDays: clampDurationDays(durationDays, PRO_ONE_MONTH_DAYS),
+        videoPriceBdt: clampPriceBdt(videoPriceBdt, PRO_VIDEO_DEFAULT_PRICE_BDT),
+        videoDurationDays: clampDurationDays(videoDurationDays, PRO_VIDEO_DEFAULT_DAYS),
+        contactNote: contactNote.trim(),
+        whatsappNumber: whatsappNumber.trim(),
+      };
+      await savePaymentSettings(next);
+      onPaymentSettingsUpdated(next);
+      onToast('পেমেন্ট তথ্য ও রেট সেটিংস সেভ হয়েছে!', 'success');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'সেভ করা যায়নি।', 'error');
     } finally {
@@ -570,7 +608,7 @@ export function OwnerAdminModal({
                 ওনার অ্যাডমিন প্যানেল
               </h2>
               <p className="text-[11.5px] text-ink-muted truncate">
-                ০১. পাস-কি • ০২. ইউজার ও হিস্টরি • ০৩. পেমেন্ট ও রেট সেটিংস
+                ০১. কন্ট্রোল সেন্টার • ০২. পাস-কি • ০৩. ইউজার • ০৪. পেমেন্ট সেটিংস
               </p>
             </div>
           </div>
@@ -599,9 +637,10 @@ export function OwnerAdminModal({
         {/* Numbered Tab Strip */}
         <div className="flex items-center gap-1.5 px-5 sm:px-6 pt-2.5 border-b border-line bg-canvas-deep/35 dark:bg-[#0b1022]/70 overflow-x-auto shrink-0">
           {[
-            { id: 'keys' as const, num: '01', label: 'পাস-কি ম্যানেজমেন্ট', count: keys.length, icon: KeyRound },
-            { id: 'users' as const, num: '02', label: 'ইউজার তালিকা', count: users.length, icon: Users },
-            { id: 'payment' as const, num: '03', label: 'পেমেন্ট ও রেট সেটিংস', count: null, icon: Settings2 },
+            { id: 'control' as const, num: '01', label: 'কন্ট্রোল সেন্টার', count: null, icon: SlidersHorizontal },
+            { id: 'keys' as const, num: '02', label: 'পাস-কি ম্যানেজমেন্ট', count: keys.length, icon: KeyRound },
+            { id: 'users' as const, num: '03', label: 'ইউজার তালিকা', count: users.length, icon: Users },
+            { id: 'payment' as const, num: '04', label: 'পেমেন্ট ও রেট সেটিংস', count: null, icon: Settings2 },
           ].map((item) => {
             const Icon = item.icon;
             const active = tab === item.id;
@@ -689,7 +728,392 @@ export function OwnerAdminModal({
             </div>
           )}
 
-          {/* ================= TAB 01: PASS-KEYS ================= */}
+          {/* ================= TAB 01: UNIFIED CONTROL CENTER ================= */}
+          {tab === 'control' && (() => {
+            const moduleFlags = [
+              { id: 'cc-toggle-metadata', code: '01', label: 'মেটাডেটা ও প্রম্পট', desc: 'AI Title, Keywords & Prompt', enabled: featureMetadataEnabled, onToggle: () => setFeatureMetadataEnabled((v) => !v) },
+              { id: 'cc-toggle-seo', code: '02', label: 'Offline SEO', desc: 'EXIF / IPTC Embed', enabled: featureSeoEnabled, onToggle: () => setFeatureSeoEnabled((v) => !v) },
+              { id: 'cc-toggle-tracker', code: '03', label: 'Adobe Tracker', desc: 'Contributor Analytics', enabled: featureTrackerEnabled, onToggle: () => setFeatureTrackerEnabled((v) => !v) },
+              { id: 'cc-toggle-motion', code: '04', label: 'মোশন ভিডিও', desc: '4K Motion Studio', enabled: featureMotionEnabled, onToggle: () => setFeatureMotionEnabled((v) => !v) },
+              { id: 'cc-toggle-upscale', code: '05', label: 'AI Upscale', desc: 'Image Upscaler', enabled: featureUpscaleEnabled, onToggle: () => setFeatureUpscaleEnabled((v) => !v) },
+              { id: 'cc-toggle-trends', code: '06', label: 'ট্রেন্ডিং নিস', desc: '৩০–৬০ দিনের ট্রেন্ড', enabled: featureTrendsEnabled, onToggle: () => setFeatureTrendsEnabled((v) => !v) },
+              { id: 'cc-toggle-calendar', code: '07', label: 'Event Calendar', desc: 'Stock Calendar', enabled: featureCalendarEnabled, onToggle: () => setFeatureCalendarEnabled((v) => !v) },
+              { id: 'cc-toggle-checker', code: '08', label: 'রিজেকশন চেকার', desc: 'EPS / Image Risk Scan', enabled: featureCheckerEnabled, onToggle: () => setFeatureCheckerEnabled((v) => !v) },
+            ];
+            const activeToolsCount = moduleFlags.filter((m) => m.enabled).length;
+            const liveVideoNum = clampQuotaLimit(freeVideoLimit, DEFAULT_FREE_QUOTA_SETTINGS.freeMonthlyVideoLimit);
+            const liveMetaNum = clampQuotaLimit(freeMetaLimit, DEFAULT_FREE_QUOTA_SETTINGS.freeDailyMetadataLimit);
+
+            return (
+              <form onSubmit={handleSaveControlCenter} className="space-y-4">
+                {/* Live Control Status Strip */}
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div className="relative overflow-hidden rounded-2xl border border-line bg-surface/80 px-4 py-3">
+                    <span
+                      aria-hidden="true"
+                      className={`absolute inset-x-0 top-0 h-[2.5px] bg-gradient-to-r ${
+                        allowOwnKeyBypassLimits ? 'from-amber-400 to-rose-500' : 'from-emerald-400 to-cyan-500'
+                      }`}
+                    />
+                    <p className="text-[11px] font-medium text-ink-muted">নিয়ন্ত্রণ মোড</p>
+                    <p className={`mt-0.5 text-sm sm:text-base font-extrabold ${allowOwnKeyBypassLimits ? 'text-amber-700 dark:text-amber-300' : 'text-emerald-700 dark:text-emerald-300'}`}>
+                      {allowOwnKeyBypassLimits ? 'ঢিলেঢালা (Key ছাড়)' : 'কঠোর লক (Strict)'}
+                    </p>
+                  </div>
+                  <div className="relative overflow-hidden rounded-2xl border border-line bg-surface/80 px-4 py-3">
+                    <span aria-hidden="true" className="absolute inset-x-0 top-0 h-[2.5px] bg-gradient-to-r from-cyan-400 to-indigo-500" />
+                    <p className="text-[11px] font-medium text-ink-muted">চালু টুলস</p>
+                    <p className="mt-0.5 text-xl font-extrabold font-mono tabular-nums text-ink">
+                      {activeToolsCount} / 8
+                    </p>
+                  </div>
+                  <div className="relative overflow-hidden rounded-2xl border border-line bg-surface/80 px-4 py-3">
+                    <span aria-hidden="true" className="absolute inset-x-0 top-0 h-[2.5px] bg-gradient-to-r from-amber-400 to-orange-500" />
+                    <p className="text-[11px] font-medium text-ink-muted">ফ্রি ভিডিও (মাসিক)</p>
+                    <p className="mt-0.5 text-xl font-extrabold font-mono tabular-nums text-amber-700 dark:text-amber-300">
+                      {liveVideoNum} টি
+                    </p>
+                  </div>
+                  <div className="relative overflow-hidden rounded-2xl border border-line bg-surface/80 px-4 py-3">
+                    <span aria-hidden="true" className="absolute inset-x-0 top-0 h-[2.5px] bg-gradient-to-r from-indigo-400 to-fuchsia-500" />
+                    <p className="text-[11px] font-medium text-ink-muted">ফ্রি মেটাডেটা (দৈনিক)</p>
+                    <p className="mt-0.5 text-xl font-extrabold font-mono tabular-nums text-indigo-700 dark:text-indigo-300">
+                      {liveMetaNum} টি
+                    </p>
+                  </div>
+                </div>
+
+                {/* Master Strict Anti-Bypass Switch */}
+                <section
+                  className={`rounded-2xl border p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-colors ${
+                    allowOwnKeyBypassLimits
+                      ? 'border-amber-500/45 bg-amber-500/10'
+                      : 'border-emerald-500/45 bg-emerald-500/10'
+                  }`}
+                >
+                  <div className="flex items-start gap-3 min-w-0">
+                    <div
+                      className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border ${
+                        allowOwnKeyBypassLimits
+                          ? 'bg-amber-500/20 border-amber-500/40 text-amber-700 dark:text-amber-300'
+                          : 'bg-emerald-500/20 border-emerald-500/40 text-emerald-700 dark:text-emerald-300'
+                      }`}
+                    >
+                      {allowOwnKeyBypassLimits ? (
+                        <ShieldAlert className="w-5 h-5" aria-hidden="true" />
+                      ) : (
+                        <Lock className="w-5 h-5" aria-hidden="true" />
+                      )}
+                    </div>
+                    <div className="min-w-0 space-y-1">
+                      <h3 className="text-sm font-extrabold text-ink">
+                        নিজের Gemini API Key দিলেও লিমিট কঠোরভাবে মানতে হবে
+                      </h3>
+                      <p className="text-[11.5px] text-ink-secondary leading-relaxed">
+                        {allowOwnKeyBypassLimits
+                          ? 'সতর্কতা: এখন "ছাড়" চালু আছে — নিজের API Key বসানো ফ্রি ইউজাররা দৈনিক ও মাসিক ভিডিও লিমিট পার করে কাজ করতে পারবে (শুধু টুল বন্ধ রাখলে আটকাবে)।'
+                          : 'সুরক্ষিত: ফ্রি ইউজার নিজের API Key বসালেও আপনার নির্ধারিত ভিডিও ও দৈনিক লিমিটের বেশি একটি কাজও করতে পারবে না।'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    id="cc-toggle-byok-bypass"
+                    type="button"
+                    role="switch"
+                    aria-checked={!allowOwnKeyBypassLimits}
+                    onClick={() => setAllowOwnKeyBypassLimits((v) => !v)}
+                    className={`shrink-0 h-10 px-4 rounded-xl text-xs font-extrabold cursor-pointer transition-colors border ${
+                      allowOwnKeyBypassLimits
+                        ? 'bg-amber-500 hover:bg-amber-600 text-slate-950 border-amber-600/40'
+                        : 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700/40'
+                    }`}
+                  >
+                    {allowOwnKeyBypassLimits ? 'কঠোর লক চালু করুন' : 'কঠোর লক চালু আছে'}
+                  </button>
+                </section>
+
+                {/* Quick Presets */}
+                <section className="rounded-2xl border border-line bg-surface/75 p-4 space-y-2.5">
+                  <div className="flex items-center gap-2">
+                    <Zap className="w-4 h-4 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
+                    <h3 className="text-xs font-bold text-ink">এক-ক্লিকে কুইক প্রিসেট</h3>
+                    <span className="text-[11px] text-ink-muted">(সেট করে নিচে সেভ বাটন চাপুন)</span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAllowOwnKeyBypassLimits(false);
+                        setFreeVideoLimit('0');
+                        setFreeMetaLimit('3');
+                        setFreePromptLimit('3');
+                        setFreeTrackerLimit('3');
+                        setFreeTrendsLimit('3');
+                        setFreeCheckerLimit('3');
+                        onToast('কঠোর প্রিসেট বসানো হয়েছে — কার্যকর করতে "কন্ট্রোল সেটিংস সেভ করুন" চাপুন।', 'info');
+                      }}
+                      className="h-8 px-3 rounded-lg border border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-500/20 text-[11.5px] font-semibold text-cyan-800 dark:text-cyan-200 cursor-pointer"
+                    >
+                      কঠোর (ভিডিও ০ / অন্য ৩)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAllowOwnKeyBypassLimits(false);
+                        setFreeVideoLimit(String(DEFAULT_FREE_QUOTA_SETTINGS.freeMonthlyVideoLimit));
+                        setFreeMetaLimit(String(DEFAULT_FREE_QUOTA_SETTINGS.freeDailyMetadataLimit));
+                        setFreePromptLimit(String(DEFAULT_FREE_QUOTA_SETTINGS.freeDailyPromptLimit));
+                        setFreeTrackerLimit(String(DEFAULT_FREE_QUOTA_SETTINGS.freeDailyTrackerLimit));
+                        setFreeTrendsLimit(String(DEFAULT_FREE_QUOTA_SETTINGS.freeDailyTrendsLimit));
+                        setFreeCheckerLimit(String(DEFAULT_FREE_QUOTA_SETTINGS.freeDailyCheckerLimit));
+                        setFeatureMetadataEnabled(true);
+                        setFeatureSeoEnabled(true);
+                        setFeatureTrackerEnabled(true);
+                        setFeatureMotionEnabled(true);
+                        setFeatureUpscaleEnabled(true);
+                        setFeatureTrendsEnabled(true);
+                        setFeatureCalendarEnabled(true);
+                        setFeatureCheckerEnabled(true);
+                        onToast('স্ট্যান্ডার্ড প্রিসেট বসানো হয়েছে — কার্যকর করতে সেভ চাপুন।', 'info');
+                      }}
+                      className="h-8 px-3 rounded-lg border border-line bg-surface-subtle hover:bg-surface-hover text-[11.5px] font-semibold text-ink cursor-pointer"
+                    >
+                      স্ট্যান্ডার্ড (ভিডিও ৩ / অন্য ৫)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAllowOwnKeyBypassLimits(false);
+                        setFreeVideoLimit('0');
+                        setFreeMetaLimit('0');
+                        setFreePromptLimit('0');
+                        setFreeTrackerLimit('0');
+                        setFreeTrendsLimit('0');
+                        setFreeCheckerLimit('0');
+                        onToast('সব ফ্রি লিমিট ০ বসানো হয়েছে — কার্যকর করতে সেভ চাপুন।', 'info');
+                      }}
+                      className="h-8 px-3 rounded-lg border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 text-[11.5px] font-semibold text-rose-700 dark:text-rose-300 cursor-pointer"
+                    >
+                      ফ্রি বন্ধ (সব ০)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFeatureMetadataEnabled(true);
+                        setFeatureSeoEnabled(true);
+                        setFeatureTrackerEnabled(true);
+                        setFeatureMotionEnabled(true);
+                        setFeatureUpscaleEnabled(true);
+                        setFeatureTrendsEnabled(true);
+                        setFeatureCalendarEnabled(true);
+                        setFeatureCheckerEnabled(true);
+                      }}
+                      className="h-8 px-3 rounded-lg border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-[11.5px] font-semibold text-emerald-700 dark:text-emerald-300 cursor-pointer"
+                    >
+                      সব টুল চালু
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFeatureMetadataEnabled(false);
+                        setFeatureSeoEnabled(false);
+                        setFeatureTrackerEnabled(false);
+                        setFeatureMotionEnabled(false);
+                        setFeatureUpscaleEnabled(false);
+                        setFeatureTrendsEnabled(false);
+                        setFeatureCalendarEnabled(false);
+                        setFeatureCheckerEnabled(false);
+                      }}
+                      className="h-8 px-3 rounded-lg border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-[11.5px] font-semibold text-amber-800 dark:text-amber-200 cursor-pointer"
+                    >
+                      সব টুল বন্ধ (মেইনটেন্যান্স)
+                    </button>
+                  </div>
+                </section>
+
+                {/* All 8 Tools ON/OFF Grid */}
+                <section className="rounded-2xl border border-line bg-surface/75 p-4 sm:p-5 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-bold text-ink">সব ৮টি টুল চালু / বন্ধ কন্ট্রোল</h3>
+                    <span className="text-[11px] font-mono text-ink-muted">অ্যাডমিন ছাড়া সবাই ব্লক হবে</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                    {moduleFlags.map((mod) => (
+                      <button
+                        key={mod.id}
+                        id={mod.id}
+                        type="button"
+                        role="switch"
+                        aria-checked={mod.enabled}
+                        onClick={mod.onToggle}
+                        className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-3 text-left transition-colors cursor-pointer ${
+                          mod.enabled
+                            ? 'border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/15'
+                            : 'border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/15'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <p className="text-[10px] font-mono text-ink-muted leading-none mb-1">
+                            {mod.code} • {mod.desc}
+                          </p>
+                          <p className="text-xs font-bold text-ink truncate">
+                            {mod.label}
+                          </p>
+                        </div>
+                        <span
+                          className={`shrink-0 px-2.5 py-1 rounded-md text-[10.5px] font-extrabold ${
+                            mod.enabled
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-rose-600 text-white'
+                          }`}
+                        >
+                          {mod.enabled ? 'চালু' : 'বন্ধ'}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+
+                {/* Video Monthly + All 5 Daily Free Limits */}
+                <section className="rounded-2xl border border-line bg-surface/75 p-4 sm:p-5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-bold text-ink">ফ্রি ইউজার লিমিট (ভিডিও মাসিক ও অন্যান্য দৈনিক)</h3>
+                    <span className="text-[11px] font-mono text-ink-muted">সীমা: {FREE_QUOTA_MIN}–{FREE_QUOTA_MAX}</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {[
+                      {
+                        id: 'cc-free-video-limit',
+                        label: 'ভিডিও (মাসিক ফ্রি)',
+                        hint: '০ দিলে ফ্রি ইউজার ১টিও ভিডিও বানাতে পারবে না',
+                        value: freeVideoLimit,
+                        setValue: setFreeVideoLimit,
+                        fallback: DEFAULT_FREE_QUOTA_SETTINGS.freeMonthlyVideoLimit,
+                        accent: 'text-amber-700 dark:text-amber-300',
+                        cardCls: 'border-amber-500/40 bg-amber-500/5',
+                      },
+                      {
+                        id: 'cc-free-meta-limit',
+                        label: 'মেটাডেটা ও CSV (দৈনিক)',
+                        hint: '০১ নং টুলে প্রতিদিন সর্বোচ্চ ফাইল সংখ্যা',
+                        value: freeMetaLimit,
+                        setValue: setFreeMetaLimit,
+                        fallback: DEFAULT_FREE_QUOTA_SETTINGS.freeDailyMetadataLimit,
+                        accent: 'text-ink',
+                        cardCls: 'border-line bg-canvas-deep/35 dark:bg-[#0b1022]/65',
+                      },
+                      {
+                        id: 'cc-free-prompt-limit',
+                        label: 'ইমেজ টু প্রম্পট (দৈনিক)',
+                        hint: 'প্রতিদিন সর্বোচ্চ AI প্রম্পট জেনারেশন',
+                        value: freePromptLimit,
+                        setValue: setFreePromptLimit,
+                        fallback: DEFAULT_FREE_QUOTA_SETTINGS.freeDailyPromptLimit,
+                        accent: 'text-ink',
+                        cardCls: 'border-line bg-canvas-deep/35 dark:bg-[#0b1022]/65',
+                      },
+                      {
+                        id: 'cc-free-tracker-limit',
+                        label: 'Adobe Tracker (দৈনিক)',
+                        hint: '০৩ নং টুলে প্রতিদিন সর্বোচ্চ ট্র্যাক',
+                        value: freeTrackerLimit,
+                        setValue: setFreeTrackerLimit,
+                        fallback: DEFAULT_FREE_QUOTA_SETTINGS.freeDailyTrackerLimit,
+                        accent: 'text-ink',
+                        cardCls: 'border-line bg-canvas-deep/35 dark:bg-[#0b1022]/65',
+                      },
+                      {
+                        id: 'cc-free-trends-limit',
+                        label: 'ট্রেন্ডিং নিস (দৈনিক)',
+                        hint: '০৬ নং টুলে প্রতিদিন AI প্রম্পট আইডিয়া',
+                        value: freeTrendsLimit,
+                        setValue: setFreeTrendsLimit,
+                        fallback: DEFAULT_FREE_QUOTA_SETTINGS.freeDailyTrendsLimit,
+                        accent: 'text-ink',
+                        cardCls: 'border-line bg-canvas-deep/35 dark:bg-[#0b1022]/65',
+                      },
+                      {
+                        id: 'cc-free-checker-limit',
+                        label: 'রিজেকশন চেকার (দৈনিক)',
+                        hint: '০৮ নং টুলে প্রতিদিন সর্বোচ্চ চেক',
+                        value: freeCheckerLimit,
+                        setValue: setFreeCheckerLimit,
+                        fallback: DEFAULT_FREE_QUOTA_SETTINGS.freeDailyCheckerLimit,
+                        accent: 'text-ink',
+                        cardCls: 'border-line bg-canvas-deep/35 dark:bg-[#0b1022]/65',
+                      },
+                    ].map((item) => {
+                      const currentNum = clampQuotaLimit(item.value, item.fallback);
+                      return (
+                        <div
+                          key={item.id}
+                          className={`rounded-xl border p-3.5 space-y-2 ${item.cardCls}`}
+                        >
+                          <div>
+                            <label
+                              htmlFor={item.id}
+                              className={`block text-xs font-bold leading-tight ${item.accent}`}
+                            >
+                              {item.label}
+                            </label>
+                            <p className="text-[10.5px] text-ink-muted mt-0.5">{item.hint}</p>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              aria-label={`${item.label} কমান`}
+                              onClick={() =>
+                                item.setValue(String(Math.max(FREE_QUOTA_MIN, currentNum - 1)))
+                              }
+                              className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-line bg-surface text-ink hover:border-line-strong hover:bg-surface-hover cursor-pointer shrink-0"
+                            >
+                              <Minus className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                            <input
+                              id={item.id}
+                              type="number"
+                              min={FREE_QUOTA_MIN}
+                              max={FREE_QUOTA_MAX}
+                              value={item.value}
+                              onChange={(e) => item.setValue(e.target.value)}
+                              className="w-full min-w-0 h-9 rounded-lg border border-line bg-surface px-2 text-center text-sm font-mono font-extrabold text-ink tabular-nums focus:border-cyan-400/60 focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              aria-label={`${item.label} বাড়ান`}
+                              onClick={() =>
+                                item.setValue(String(Math.min(FREE_QUOTA_MAX, currentNum + 1)))
+                              }
+                              className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-line bg-surface text-ink hover:border-line-strong hover:bg-surface-hover cursor-pointer shrink-0"
+                            >
+                              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+
+                {/* Save Footer Bar */}
+                <div className="sticky bottom-0 z-10 rounded-2xl border border-cyan-500/35 bg-surface/95 backdrop-blur-md px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-lg">
+                  <p className="text-[11.5px] text-ink-secondary font-medium">
+                    সেভ করলে সাথে সাথেই সার্ভার ও সকল ইউজারের ব্রাউজারে রিয়েল-টাইমে নিয়ন্ত্রণ কার্যকর হবে।
+                  </p>
+                  <button
+                    type="submit"
+                    disabled={savingControl}
+                    className="cosmic-cta inline-flex items-center gap-2 px-6 py-2.5 rounded-xl disabled:opacity-60 text-white text-xs font-extrabold cursor-pointer"
+                  >
+                    <Save className="w-4 h-4" aria-hidden="true" />
+                    {savingControl ? 'সেভ হচ্ছে...' : 'কন্ট্রোল সেটিংস সেভ করুন'}
+                  </button>
+                </div>
+              </form>
+            );
+          })()}
+
+          {/* ================= TAB 02: PASS-KEYS ================= */}
           {tab === 'keys' && (
             <div className="space-y-5">
               {/* Summary Strip */}
@@ -1660,219 +2084,10 @@ export function OwnerAdminModal({
                 </div>
               </section>
 
-              {/* Step 05: Free User Quota Limits & Module ON/OFF Controls */}
-              <section className="rounded-2xl border border-line bg-surface/75 p-4 sm:p-5 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-[10.5px] font-bold px-2 py-0.5 rounded-md bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border border-cyan-500/35">
-                      05
-                    </span>
-                    <Settings2 className="w-4 h-4 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
-                    <h3 className="text-sm font-bold text-ink">ফ্রি ইউজার লিমিট ও ফিচার কন্ট্রোল</h3>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFreeVideoLimit(String(DEFAULT_FREE_QUOTA_SETTINGS.freeMonthlyVideoLimit));
-                      setFreeMetaLimit(String(DEFAULT_FREE_QUOTA_SETTINGS.freeDailyMetadataLimit));
-                      setFreePromptLimit(String(DEFAULT_FREE_QUOTA_SETTINGS.freeDailyPromptLimit));
-                      setFreeTrackerLimit(String(DEFAULT_FREE_QUOTA_SETTINGS.freeDailyTrackerLimit));
-                      setFreeTrendsLimit(String(DEFAULT_FREE_QUOTA_SETTINGS.freeDailyTrendsLimit));
-                      setFreeCheckerLimit(String(DEFAULT_FREE_QUOTA_SETTINGS.freeDailyCheckerLimit));
-                      setFeatureMetadataEnabled(true);
-                      setFeatureTrackerEnabled(true);
-                      setFeatureMotionEnabled(true);
-                      setFeatureTrendsEnabled(true);
-                      setFeatureCheckerEnabled(true);
-                    }}
-                    className="text-[11px] font-medium text-ink-muted hover:text-ink underline underline-offset-2 cursor-pointer"
-                  >
-                    ডিফল্ট (ভিডিও ৩ / অন্য ৫ / সব চালু)
-                  </button>
-                </div>
-
-                <p className="text-[11px] text-ink-muted">
-                  সেভ করলে সাথে সাথেই সকল ইউজারের স্ক্রিনে রিয়েল-টাইম আপডেট হবে। কোনো ফিচার বন্ধ (OFF) করলে অ্যাডমিন বাদে কেউ সেটি ব্যবহার করতে পারবে না।
-                </p>
-
-                {/* Module ON/OFF Switches */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-                  {[
-                    {
-                      id: 'toggle-metadata',
-                      label: 'মেটাডেটা ও প্রম্পট',
-                      code: '01',
-                      enabled: featureMetadataEnabled,
-                      onToggle: () => setFeatureMetadataEnabled((v) => !v),
-                    },
-                    {
-                      id: 'toggle-tracker',
-                      label: 'Adobe Tracker',
-                      code: '03',
-                      enabled: featureTrackerEnabled,
-                      onToggle: () => setFeatureTrackerEnabled((v) => !v),
-                    },
-                    {
-                      id: 'toggle-motion',
-                      label: 'মোশন ভিডিও',
-                      code: '04',
-                      enabled: featureMotionEnabled,
-                      onToggle: () => setFeatureMotionEnabled((v) => !v),
-                    },
-                    {
-                      id: 'toggle-trends',
-                      label: 'ট্রেন্ডিং নিস',
-                      code: '06',
-                      enabled: featureTrendsEnabled,
-                      onToggle: () => setFeatureTrendsEnabled((v) => !v),
-                    },
-                    {
-                      id: 'toggle-checker',
-                      label: 'রিজেকশন চেকার',
-                      code: '08',
-                      enabled: featureCheckerEnabled,
-                      onToggle: () => setFeatureCheckerEnabled((v) => !v),
-                    },
-                  ].map((mod) => (
-                    <button
-                      key={mod.id}
-                      id={mod.id}
-                      type="button"
-                      role="switch"
-                      aria-checked={mod.enabled}
-                      onClick={mod.onToggle}
-                      className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left transition-colors cursor-pointer ${
-                        mod.enabled
-                          ? 'border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/15'
-                          : 'border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/15'
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <p className="text-[10px] font-mono text-ink-muted leading-none mb-0.5">
-                          {mod.code}
-                        </p>
-                        <p className="text-[11.5px] font-bold text-ink truncate">
-                          {mod.label}
-                        </p>
-                      </div>
-                      <span
-                        className={`shrink-0 px-2 py-0.5 rounded-md text-[10px] font-bold ${
-                          mod.enabled
-                            ? 'bg-emerald-600 text-white'
-                            : 'bg-rose-600 text-white'
-                        }`}
-                      >
-                        {mod.enabled ? 'চালু' : 'বন্ধ'}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-
-                {/* Quota Limit Numeric Controls */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
-                  {[
-                    {
-                      id: 'free-video-limit',
-                      label: 'ভিডিও (মাসিক ফ্রি)',
-                      value: freeVideoLimit,
-                      setValue: setFreeVideoLimit,
-                      fallback: DEFAULT_FREE_QUOTA_SETTINGS.freeMonthlyVideoLimit,
-                      accent: 'text-amber-700 dark:text-amber-300',
-                    },
-                    {
-                      id: 'free-meta-limit',
-                      label: 'মেটাডেটা ও CSV (দৈনিক)',
-                      value: freeMetaLimit,
-                      setValue: setFreeMetaLimit,
-                      fallback: DEFAULT_FREE_QUOTA_SETTINGS.freeDailyMetadataLimit,
-                      accent: 'text-ink-secondary',
-                    },
-                    {
-                      id: 'free-prompt-limit',
-                      label: 'ইমেজ টু প্রম্পট (দৈনিক)',
-                      value: freePromptLimit,
-                      setValue: setFreePromptLimit,
-                      fallback: DEFAULT_FREE_QUOTA_SETTINGS.freeDailyPromptLimit,
-                      accent: 'text-ink-secondary',
-                    },
-                    {
-                      id: 'free-tracker-limit',
-                      label: 'Adobe Tracker (দৈনিক)',
-                      value: freeTrackerLimit,
-                      setValue: setFreeTrackerLimit,
-                      fallback: DEFAULT_FREE_QUOTA_SETTINGS.freeDailyTrackerLimit,
-                      accent: 'text-ink-secondary',
-                    },
-                    {
-                      id: 'free-trends-limit',
-                      label: 'ট্রেন্ডিং নিস (দৈনিক)',
-                      value: freeTrendsLimit,
-                      setValue: setFreeTrendsLimit,
-                      fallback: DEFAULT_FREE_QUOTA_SETTINGS.freeDailyTrendsLimit,
-                      accent: 'text-ink-secondary',
-                    },
-                    {
-                      id: 'free-checker-limit',
-                      label: 'রিজেকশন চেকার (দৈনিক)',
-                      value: freeCheckerLimit,
-                      setValue: setFreeCheckerLimit,
-                      fallback: DEFAULT_FREE_QUOTA_SETTINGS.freeDailyCheckerLimit,
-                      accent: 'text-ink-secondary',
-                    },
-                  ].map((item) => {
-                    const currentNum = clampQuotaLimit(item.value, item.fallback);
-                    return (
-                      <div
-                        key={item.id}
-                        className="rounded-xl border border-line bg-canvas-deep/35 dark:bg-[#0b1022]/65 p-3 space-y-2"
-                      >
-                        <label
-                          htmlFor={item.id}
-                          className={`block text-[11px] font-semibold leading-tight ${item.accent}`}
-                        >
-                          {item.label}
-                        </label>
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            aria-label={`${item.label} কমান`}
-                            onClick={() =>
-                              item.setValue(String(Math.max(FREE_QUOTA_MIN, currentNum - 1)))
-                            }
-                            className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-line bg-surface text-ink hover:border-line-strong hover:bg-surface-hover cursor-pointer shrink-0"
-                          >
-                            <Minus className="w-3.5 h-3.5" aria-hidden="true" />
-                          </button>
-                          <input
-                            id={item.id}
-                            type="number"
-                            min={FREE_QUOTA_MIN}
-                            max={FREE_QUOTA_MAX}
-                            value={item.value}
-                            onChange={(e) => item.setValue(e.target.value)}
-                            className="w-full min-w-0 h-8 rounded-lg border border-line bg-surface px-2 text-center text-xs font-mono font-bold text-ink tabular-nums focus:border-cyan-400/60 focus:outline-none"
-                          />
-                          <button
-                            type="button"
-                            aria-label={`${item.label} বাড়ান`}
-                            onClick={() =>
-                              item.setValue(String(Math.min(FREE_QUOTA_MAX, currentNum + 1)))
-                            }
-                            className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-line bg-surface text-ink hover:border-line-strong hover:bg-surface-hover cursor-pointer shrink-0"
-                          >
-                            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
-
               {/* Save Footer Bar */}
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                 <p className="text-[11.5px] text-ink-muted">
-                  সেভ করার সাথে সাথেই সকল ইউজারের প্রো মডাল, ফ্রি লিমিট, ফিচার চালু/বন্ধ ও Help বাটনে অটো আপডেট হবে।
+                  সেভ করার সাথে সাথেই সকল ইউজারের প্রো মডাল, রেট ও Help বাটনে অটো আপডেট হবে। ফ্রি লিমিট ও টুল লক করতে <span className="font-semibold text-ink">01. কন্ট্রোল সেন্টার</span> ট্যাব ব্যবহার করুন।
                 </p>
                 <button
                   type="submit"
@@ -1880,7 +2095,7 @@ export function OwnerAdminModal({
                   className="cosmic-cta inline-flex items-center gap-2 px-6 py-2.5 rounded-xl disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
                 >
                   <Save className="w-4 h-4" aria-hidden="true" />
-                  {savingSettings ? 'সেভ হচ্ছে...' : 'সেটিংস সেভ করুন'}
+                  {savingSettings ? 'সেভ হচ্ছে...' : 'পেমেন্ট সেটিংস সেভ করুন'}
                 </button>
               </div>
             </form>

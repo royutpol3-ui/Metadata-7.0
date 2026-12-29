@@ -104366,10 +104366,14 @@ var DEFAULT_FREE_QUOTA_SETTINGS = {
   freeDailyCheckerLimit: 5,
   freeMonthlyVideoLimit: 3,
   featureMetadataEnabled: true,
+  featureSeoEnabled: true,
   featureTrackerEnabled: true,
   featureMotionEnabled: true,
+  featureUpscaleEnabled: true,
   featureTrendsEnabled: true,
-  featureCheckerEnabled: true
+  featureCalendarEnabled: true,
+  featureCheckerEnabled: true,
+  allowOwnKeyBypassLimits: false
 };
 function clampQuotaLimit(value, fallback) {
   if (value === "" || value === null || value === void 0) {
@@ -104420,6 +104424,10 @@ function normalizeFreeQuotaSettings(raw, defaults = DEFAULT_FREE_QUOTA_SETTINGS)
       src.featureMetadataEnabled,
       defaults.featureMetadataEnabled
     ),
+    featureSeoEnabled: normalizeFeatureFlag(
+      src.featureSeoEnabled,
+      defaults.featureSeoEnabled
+    ),
     featureTrackerEnabled: normalizeFeatureFlag(
       src.featureTrackerEnabled,
       defaults.featureTrackerEnabled
@@ -104428,13 +104436,25 @@ function normalizeFreeQuotaSettings(raw, defaults = DEFAULT_FREE_QUOTA_SETTINGS)
       src.featureMotionEnabled,
       defaults.featureMotionEnabled
     ),
+    featureUpscaleEnabled: normalizeFeatureFlag(
+      src.featureUpscaleEnabled,
+      defaults.featureUpscaleEnabled
+    ),
     featureTrendsEnabled: normalizeFeatureFlag(
       src.featureTrendsEnabled,
       defaults.featureTrendsEnabled
     ),
+    featureCalendarEnabled: normalizeFeatureFlag(
+      src.featureCalendarEnabled,
+      defaults.featureCalendarEnabled
+    ),
     featureCheckerEnabled: normalizeFeatureFlag(
       src.featureCheckerEnabled,
       defaults.featureCheckerEnabled
+    ),
+    allowOwnKeyBypassLimits: normalizeFeatureFlag(
+      src.allowOwnKeyBypassLimits,
+      defaults.allowOwnKeyBypassLimits
     )
   };
 }
@@ -104780,7 +104800,7 @@ function isAdminUser(decoded) {
   return decoded.email_verified === true && typeof decoded.email === "string" && decoded.email.toLowerCase() === ADMIN_EMAIL;
 }
 var FIRESTORE_BASE = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents`;
-var QUOTA_SETTINGS_CACHE_TTL_MS = 5 * 1e3;
+var QUOTA_SETTINGS_CACHE_TTL_MS = 2 * 1e3;
 var freeQuotaSettingsCache = null;
 async function fetchFreeQuotaSettingsServer() {
   const now = Date.now();
@@ -104799,7 +104819,7 @@ async function fetchFreeQuotaSettingsServer() {
       return DEFAULT_FREE_QUOTA_SETTINGS;
     }
     if (!res.ok) {
-      return DEFAULT_FREE_QUOTA_SETTINGS;
+      return freeQuotaSettingsCache?.value ?? DEFAULT_FREE_QUOTA_SETTINGS;
     }
     const doc = await res.json();
     const f3 = doc.fields ?? {};
@@ -104812,10 +104832,14 @@ async function fetchFreeQuotaSettingsServer() {
         freeDailyCheckerLimit: f3.freeDailyCheckerLimit?.integerValue,
         freeMonthlyVideoLimit: f3.freeMonthlyVideoLimit?.integerValue,
         featureMetadataEnabled: f3.featureMetadataEnabled?.booleanValue,
+        featureSeoEnabled: f3.featureSeoEnabled?.booleanValue,
         featureTrackerEnabled: f3.featureTrackerEnabled?.booleanValue,
         featureMotionEnabled: f3.featureMotionEnabled?.booleanValue,
+        featureUpscaleEnabled: f3.featureUpscaleEnabled?.booleanValue,
         featureTrendsEnabled: f3.featureTrendsEnabled?.booleanValue,
-        featureCheckerEnabled: f3.featureCheckerEnabled?.booleanValue
+        featureCalendarEnabled: f3.featureCalendarEnabled?.booleanValue,
+        featureCheckerEnabled: f3.featureCheckerEnabled?.booleanValue,
+        allowOwnKeyBypassLimits: f3.allowOwnKeyBypassLimits?.booleanValue
       },
       DEFAULT_FREE_QUOTA_SETTINGS
     );
@@ -104825,7 +104849,7 @@ async function fetchFreeQuotaSettingsServer() {
     };
     return parsed;
   } catch {
-    return DEFAULT_FREE_QUOTA_SETTINGS;
+    return freeQuotaSettingsCache?.value ?? DEFAULT_FREE_QUOTA_SETTINGS;
   }
 }
 function getLiveScopeLimit(limits, scope) {
@@ -105212,6 +105236,21 @@ async function requireAuth(req, res, next) {
     });
   }
 }
+async function enforceFeatureOnlyOrReject(req, res, quotaKind) {
+  const decoded = req.authUser;
+  if (isAdminUser(decoded)) return true;
+  const limits = await fetchFreeQuotaSettingsServer();
+  if (!isFeatureEnabledForQuotaKind(limits, quotaKind)) {
+    const label = getFeatureLabelBn(quotaKind);
+    res.status(403).json({
+      code: "FEATURE_DISABLED",
+      feature: quotaKind,
+      message: `\u0985\u09CD\u09AF\u09BE\u09A1\u09AE\u09BF\u09A8 \u09B8\u09BE\u09AE\u09DF\u09BF\u0995\u09AD\u09BE\u09AC\u09C7 "${label}" \u09AB\u09BF\u099A\u09BE\u09B0\u099F\u09BF \u09AC\u09A8\u09CD\u09A7 \u09B0\u09C7\u0996\u09C7\u099B\u09C7\u09A8\u0964 \u099A\u09BE\u09B2\u09C1 \u09B9\u09B2\u09C7 \u0986\u09AA\u09A8\u09BF \u0986\u09AC\u09BE\u09B0 \u09AC\u09CD\u09AF\u09AC\u09B9\u09BE\u09B0 \u0995\u09B0\u09A4\u09C7 \u09AA\u09BE\u09B0\u09AC\u09C7\u09A8\u0964`
+    });
+    return false;
+  }
+  return true;
+}
 async function enforceQuotaOrReject(req, res, userKey, quotaKind = "metadata") {
   const decoded = req.authUser;
   const idToken = req.idToken;
@@ -105223,6 +105262,7 @@ async function enforceQuotaOrReject(req, res, userKey, quotaKind = "metadata") {
     return {
       allowed: true,
       usingUserKey: Boolean(userKey),
+      bypassLimits: true,
       isAdmin: true,
       isProActive: true,
       shouldResetDay: false,
@@ -105243,6 +105283,7 @@ async function enforceQuotaOrReject(req, res, userKey, quotaKind = "metadata") {
     return {
       allowed: false,
       usingUserKey: false,
+      bypassLimits: false,
       isAdmin: false,
       isProActive: false,
       shouldResetDay: false,
@@ -105253,10 +105294,11 @@ async function enforceQuotaOrReject(req, res, userKey, quotaKind = "metadata") {
       limits
     };
   }
-  if (userKey) {
+  if (userKey && limits.allowOwnKeyBypassLimits) {
     return {
       allowed: true,
       usingUserKey: true,
+      bypassLimits: true,
       isAdmin: false,
       isProActive: true,
       shouldResetDay: false,
@@ -105275,7 +105317,8 @@ async function enforceQuotaOrReject(req, res, userKey, quotaKind = "metadata") {
     if (quotaKind === "video" ? cachedVideoActive : cachedMetadataActive) {
       return {
         allowed: true,
-        usingUserKey: false,
+        usingUserKey: Boolean(userKey),
+        bypassLimits: true,
         isAdmin: false,
         isProActive: true,
         shouldResetDay: false,
@@ -105296,6 +105339,7 @@ async function enforceQuotaOrReject(req, res, userKey, quotaKind = "metadata") {
     return {
       allowed: false,
       usingUserKey: false,
+      bypassLimits: false,
       isAdmin: false,
       isProActive: false,
       shouldResetDay: false,
@@ -105320,7 +105364,8 @@ async function enforceQuotaOrReject(req, res, userKey, quotaKind = "metadata") {
   if (entitledForThisKind) {
     return {
       allowed: true,
-      usingUserKey: false,
+      usingUserKey: Boolean(userKey),
+      bypassLimits: true,
       isAdmin: false,
       isProActive: true,
       shouldResetDay: false,
@@ -105347,7 +105392,8 @@ async function enforceQuotaOrReject(req, res, userKey, quotaKind = "metadata") {
       });
       return {
         allowed: false,
-        usingUserKey: false,
+        usingUserKey: Boolean(userKey),
+        bypassLimits: false,
         isAdmin: false,
         isProActive: false,
         shouldResetDay: false,
@@ -105360,7 +105406,8 @@ async function enforceQuotaOrReject(req, res, userKey, quotaKind = "metadata") {
     }
     return {
       allowed: true,
-      usingUserKey: false,
+      usingUserKey: Boolean(userKey),
+      bypassLimits: false,
       isAdmin: false,
       isProActive: false,
       shouldResetDay: false,
@@ -105387,7 +105434,8 @@ async function enforceQuotaOrReject(req, res, userKey, quotaKind = "metadata") {
     });
     return {
       allowed: false,
-      usingUserKey: false,
+      usingUserKey: Boolean(userKey),
+      bypassLimits: false,
       isAdmin: false,
       isProActive: false,
       shouldResetDay: false,
@@ -105400,7 +105448,8 @@ async function enforceQuotaOrReject(req, res, userKey, quotaKind = "metadata") {
   }
   return {
     allowed: true,
-    usingUserKey: false,
+    usingUserKey: Boolean(userKey),
+    bypassLimits: false,
     isAdmin: false,
     isProActive: false,
     shouldResetDay: resetEligible,
@@ -105742,11 +105791,15 @@ app.get("/api/ai/status", async (_req, res) => {
     },
     features: {
       metadata: limits.featureMetadataEnabled,
+      seo: limits.featureSeoEnabled,
       tracker: limits.featureTrackerEnabled,
       motion: limits.featureMotionEnabled,
+      upscale: limits.featureUpscaleEnabled,
       trends: limits.featureTrendsEnabled,
+      calendar: limits.featureCalendarEnabled,
       checker: limits.featureCheckerEnabled
     },
+    allowOwnKeyBypassLimits: limits.allowOwnKeyBypassLimits,
     monthlyFreeVideoLimit: limits.freeMonthlyVideoLimit,
     maxBatchSize: MAX_BATCH_SIZE,
     todayDhaka: getTodayDhaka(),
@@ -105890,7 +105943,7 @@ app.post("/api/ai/metadata", requireAuth, async (req, res) => {
     const parsed = parseJsonSafe(rawText);
     const metadata = normalizeMetadata(parsed, assetType, maxTitleLength, keywordCount, bannedList);
     let updatedUsage = null;
-    if (!quota.usingUserKey && !quota.isAdmin && quota.userDoc && req.idToken) {
+    if (!quota.isAdmin && quota.userDoc && req.idToken && !(quota.usingUserKey && quota.limits.allowOwnKeyBypassLimits)) {
       try {
         updatedUsage = await recordJobUsageWithToken(
           quota.userDoc,
@@ -105902,6 +105955,13 @@ app.post("/api/ai/metadata", requireAuth, async (req, res) => {
         );
       } catch (usageErr) {
         console.error("Usage update error:", usageErr);
+        if (!quota.bypassLimits) {
+          res.status(503).json({
+            code: "QUOTA_RECORD_FAILED",
+            message: "\u0995\u09CB\u099F\u09BE \u0986\u09AA\u09A1\u09C7\u099F \u0995\u09B0\u09BE \u09AF\u09BE\u09DF\u09A8\u09BF\u0964 \u09AA\u09C7\u099C\u099F\u09BF \u09B0\u09BF\u09B2\u09CB\u09A1 \u0995\u09B0\u09C7 \u0986\u09AC\u09BE\u09B0 \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09C1\u09A8\u0964"
+          });
+          return;
+        }
       }
     }
     res.json({
@@ -105918,7 +105978,7 @@ app.post("/api/ai/metadata", requireAuth, async (req, res) => {
         totalJobsCompleted: updatedUsage.totalJobsCompleted,
         limit: quota.limits.freeDailyMetadataLimit,
         scope: "metadata",
-        unlimited: quota.isAdmin || quota.isProActive || quota.usingUserKey
+        unlimited: quota.bypassLimits
       } : null
     });
   } catch (err) {
@@ -105938,10 +105998,10 @@ app.post("/api/ai/metadata-batch", requireAuth, async (req, res) => {
       res.status(400).json({ code: "EMPTY_BATCH", message: "\u0995\u09CB\u09A8\u09CB \u09AB\u09BE\u0987\u09B2 \u09AA\u09BE\u09A0\u09BE\u09A8\u09CB \u09B9\u09DF\u09A8\u09BF\u0964" });
       return;
     }
-    if (!quota.usingUserKey && !quota.isAdmin && !quota.isProActive && rawItems.length > 1) {
+    if (!quota.bypassLimits && rawItems.length > 1) {
       res.status(400).json({
         code: "FREE_BATCH_LIMIT",
-        message: "\u09AB\u09CD\u09B0\u09BF \u09AA\u09CD\u09B2\u09CD\u09AF\u09BE\u09A8\u09C7 \u098F\u0995\u09AC\u09BE\u09B0\u09C7 \u09E7\u099F\u09BF \u09AB\u09BE\u0987\u09B2 \u09AA\u09CD\u09B0\u09B8\u09C7\u09B8 \u09B9\u09DF\u0964 \u09AB\u09BE\u09B8\u09CD\u099F \u09AC\u09CD\u09AF\u09BE\u099A\u09C7\u09B0 \u099C\u09A8\u09CD\u09AF \u09A8\u09BF\u099C\u09C7\u09B0 Google API Key \u09A6\u09BF\u09A8 \u0985\u09A5\u09AC\u09BE \u09AA\u09CD\u09B0\u09CB \u09A8\u09BF\u09A8\u0964"
+        message: "\u09AB\u09CD\u09B0\u09BF \u09AA\u09CD\u09B2\u09CD\u09AF\u09BE\u09A8\u09C7 \u098F\u0995\u09AC\u09BE\u09B0\u09C7 \u09E7\u099F\u09BF \u09AB\u09BE\u0987\u09B2 \u09AA\u09CD\u09B0\u09B8\u09C7\u09B8 \u09B9\u09DF\u0964 \u09AB\u09BE\u09B8\u09CD\u099F \u09AC\u09CD\u09AF\u09BE\u099A\u09C7\u09B0 \u099C\u09A8\u09CD\u09AF \u09AA\u09CD\u09B0\u09CB \u09AA\u09BE\u09B8-\u0995\u09BF \u09A8\u09BF\u09A8\u0964"
       });
       return;
     }
@@ -106080,7 +106140,7 @@ app.post("/api/ai/metadata-batch", requireAuth, async (req, res) => {
       };
     });
     let updatedUsage = null;
-    if (!quota.usingUserKey && !quota.isAdmin && quota.userDoc && req.idToken) {
+    if (!quota.isAdmin && quota.userDoc && req.idToken && !(quota.usingUserKey && quota.limits.allowOwnKeyBypassLimits)) {
       try {
         updatedUsage = await recordJobUsageWithToken(
           quota.userDoc,
@@ -106092,6 +106152,13 @@ app.post("/api/ai/metadata-batch", requireAuth, async (req, res) => {
         );
       } catch (usageErr) {
         console.error("Usage update error:", usageErr);
+        if (!quota.bypassLimits) {
+          res.status(503).json({
+            code: "QUOTA_RECORD_FAILED",
+            message: "\u0995\u09CB\u099F\u09BE \u0986\u09AA\u09A1\u09C7\u099F \u0995\u09B0\u09BE \u09AF\u09BE\u09DF\u09A8\u09BF\u0964 \u09AA\u09C7\u099C\u099F\u09BF \u09B0\u09BF\u09B2\u09CB\u09A1 \u0995\u09B0\u09C7 \u0986\u09AC\u09BE\u09B0 \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09C1\u09A8\u0964"
+          });
+          return;
+        }
       }
     }
     res.json({
@@ -106108,7 +106175,7 @@ app.post("/api/ai/metadata-batch", requireAuth, async (req, res) => {
         totalJobsCompleted: updatedUsage.totalJobsCompleted,
         limit: quota.limits.freeDailyMetadataLimit,
         scope: "metadata",
-        unlimited: quota.isAdmin || quota.isProActive || quota.usingUserKey
+        unlimited: quota.bypassLimits
       } : null
     });
   } catch (err) {
@@ -106218,7 +106285,7 @@ app.post("/api/ai/prompt", requireAuth, async (req, res) => {
     const rawText = interaction.output_text?.trim() || "";
     const parsed = parseJsonSafe(rawText);
     let updatedUsage = null;
-    if (!quota.usingUserKey && !quota.isAdmin && quota.userDoc && req.idToken) {
+    if (!quota.isAdmin && quota.userDoc && req.idToken && !(quota.usingUserKey && quota.limits.allowOwnKeyBypassLimits)) {
       try {
         updatedUsage = await recordJobUsageWithToken(
           quota.userDoc,
@@ -106230,6 +106297,13 @@ app.post("/api/ai/prompt", requireAuth, async (req, res) => {
         );
       } catch (usageErr) {
         console.error("Usage update error:", usageErr);
+        if (!quota.bypassLimits) {
+          res.status(503).json({
+            code: "QUOTA_RECORD_FAILED",
+            message: "\u0995\u09CB\u099F\u09BE \u0986\u09AA\u09A1\u09C7\u099F \u0995\u09B0\u09BE \u09AF\u09BE\u09DF\u09A8\u09BF\u0964 \u09AA\u09C7\u099C\u099F\u09BF \u09B0\u09BF\u09B2\u09CB\u09A1 \u0995\u09B0\u09C7 \u0986\u09AC\u09BE\u09B0 \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09C1\u09A8\u0964"
+          });
+          return;
+        }
       }
     }
     res.json({
@@ -106248,7 +106322,7 @@ app.post("/api/ai/prompt", requireAuth, async (req, res) => {
         totalJobsCompleted: updatedUsage.totalJobsCompleted,
         limit: quota.limits.freeDailyPromptLimit,
         scope: "prompt",
-        unlimited: quota.isAdmin || quota.isProActive || quota.usingUserKey
+        unlimited: quota.bypassLimits
       } : null
     });
   } catch (err) {
@@ -106369,7 +106443,7 @@ app.post("/api/ai/rejection-scan", requireAuth, async (req, res) => {
     const verdict = rawVerdict === "likely_reject" || rawVerdict === "borderline" || rawVerdict === "pass" ? rawVerdict : scoreAdjustment >= 50 ? "likely_reject" : scoreAdjustment >= 26 ? "borderline" : "pass";
     const alternativePrompt = String(parsed.alternativePrompt || "").trim().slice(0, 1200);
     let updatedUsage = null;
-    if (!quota.usingUserKey && !quota.isAdmin && quota.userDoc && req.idToken) {
+    if (!quota.isAdmin && quota.userDoc && req.idToken && !(quota.usingUserKey && quota.limits.allowOwnKeyBypassLimits)) {
       try {
         updatedUsage = await recordJobUsageWithToken(
           quota.userDoc,
@@ -106381,6 +106455,13 @@ app.post("/api/ai/rejection-scan", requireAuth, async (req, res) => {
         );
       } catch (usageErr) {
         console.error("Usage update error:", usageErr);
+        if (!quota.bypassLimits) {
+          res.status(503).json({
+            code: "QUOTA_RECORD_FAILED",
+            message: "\u0995\u09CB\u099F\u09BE \u0986\u09AA\u09A1\u09C7\u099F \u0995\u09B0\u09BE \u09AF\u09BE\u09DF\u09A8\u09BF\u0964 \u09AA\u09C7\u099C\u099F\u09BF \u09B0\u09BF\u09B2\u09CB\u09A1 \u0995\u09B0\u09C7 \u0986\u09AC\u09BE\u09B0 \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09C1\u09A8\u0964"
+          });
+          return;
+        }
       }
     }
     res.json({
@@ -106409,7 +106490,7 @@ app.post("/api/ai/rejection-scan", requireAuth, async (req, res) => {
         totalJobsCompleted: updatedUsage.totalJobsCompleted,
         limit: quota.limits.freeDailyCheckerLimit,
         scope: "checker",
-        unlimited: quota.isAdmin || quota.isProActive || quota.usingUserKey
+        unlimited: quota.bypassLimits
       } : null
     });
   } catch (err) {
@@ -106693,7 +106774,7 @@ ${retryNote}` : [...compactInputContent, { type: "text", text: retryNote }];
       createdAt: Date.now()
     });
     let updatedUsage = null;
-    if (!quota.usingUserKey && !quota.isAdmin && quota.userDoc && req.idToken) {
+    if (!quota.isAdmin && quota.userDoc && req.idToken && !(quota.usingUserKey && quota.limits.allowOwnKeyBypassLimits)) {
       try {
         updatedUsage = await recordVideoUsageWithToken(
           quota.userDoc,
@@ -106704,7 +106785,7 @@ ${retryNote}` : [...compactInputContent, { type: "text", text: retryNote }];
         );
       } catch (usageErr) {
         console.error("Video usage update error:", usageErr);
-        if (!quota.isProActive) {
+        if (!quota.bypassLimits) {
           res.status(503).json({
             code: "QUOTA_RECORD_FAILED",
             message: "\u09AD\u09BF\u09A1\u09BF\u0993 \u0995\u09CB\u099F\u09BE \u0986\u09AA\u09A1\u09C7\u099F \u0995\u09B0\u09BE \u09AF\u09BE\u09DF\u09A8\u09BF\u0964 \u09AA\u09C7\u099C\u099F\u09BF \u09B0\u09BF\u09B2\u09CB\u09A1 \u0995\u09B0\u09C7 \u0986\u09AC\u09BE\u09B0 \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09C1\u09A8\u0964"
@@ -106725,7 +106806,7 @@ ${retryNote}` : [...compactInputContent, { type: "text", text: retryNote }];
         monthlyVideoLimit: quota.limits.freeMonthlyVideoLimit,
         totalJobsCompleted: updatedUsage.totalJobsCompleted,
         limit: quota.limits.freeDailyMetadataLimit,
-        unlimited: quota.isAdmin || quota.isProActive || quota.usingUserKey
+        unlimited: quota.bypassLimits
       } : null
     });
   } catch (err) {
@@ -106736,6 +106817,8 @@ ${retryNote}` : [...compactInputContent, { type: "text", text: retryNote }];
 app.post("/api/ai/trending-niches", requireAuth, async (req, res) => {
   const userKeys = readUserApiKeys(req);
   try {
+    const allowed = await enforceFeatureOnlyOrReject(req, res, "trends");
+    if (!allowed) return;
     const body = req.body || {};
     const windowDays = parseTrendWindow(body.windowDays);
     const assetFilter = parseTrendAssetFilter(body.assetFilter);
@@ -106999,7 +107082,7 @@ app.post("/api/ai/niche-prompts", requireAuth, async (req, res) => {
       prompts.map((p) => p.title)
     );
     let updatedUsage = null;
-    if (!quota.usingUserKey && !quota.isAdmin && quota.userDoc && req.idToken) {
+    if (!quota.isAdmin && quota.userDoc && req.idToken && !(quota.usingUserKey && quota.limits.allowOwnKeyBypassLimits)) {
       try {
         updatedUsage = await recordJobUsageWithToken(
           quota.userDoc,
@@ -107011,6 +107094,13 @@ app.post("/api/ai/niche-prompts", requireAuth, async (req, res) => {
         );
       } catch (usageErr) {
         console.error("Usage update error:", usageErr);
+        if (!quota.bypassLimits) {
+          res.status(503).json({
+            code: "QUOTA_RECORD_FAILED",
+            message: "\u0995\u09CB\u099F\u09BE \u0986\u09AA\u09A1\u09C7\u099F \u0995\u09B0\u09BE \u09AF\u09BE\u09DF\u09A8\u09BF\u0964 \u09AA\u09C7\u099C\u099F\u09BF \u09B0\u09BF\u09B2\u09CB\u09A1 \u0995\u09B0\u09C7 \u0986\u09AC\u09BE\u09B0 \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09C1\u09A8\u0964"
+          });
+          return;
+        }
       }
     }
     res.json({
@@ -107029,7 +107119,7 @@ app.post("/api/ai/niche-prompts", requireAuth, async (req, res) => {
         totalJobsCompleted: updatedUsage.totalJobsCompleted,
         limit: quota.limits.freeDailyTrendsLimit,
         scope: "trends",
-        unlimited: quota.isAdmin || quota.isProActive || quota.usingUserKey
+        unlimited: quota.bypassLimits
       } : null
     });
   } catch (err) {

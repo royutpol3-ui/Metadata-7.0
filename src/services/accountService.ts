@@ -659,6 +659,10 @@ export async function saveFreeQuotaSettings(
       settings.featureMetadataEnabled,
       DEFAULT_FREE_QUOTA_SETTINGS.featureMetadataEnabled
     ),
+    featureSeoEnabled: normalizeFeatureFlag(
+      settings.featureSeoEnabled,
+      DEFAULT_FREE_QUOTA_SETTINGS.featureSeoEnabled
+    ),
     featureTrackerEnabled: normalizeFeatureFlag(
       settings.featureTrackerEnabled,
       DEFAULT_FREE_QUOTA_SETTINGS.featureTrackerEnabled
@@ -667,13 +671,25 @@ export async function saveFreeQuotaSettings(
       settings.featureMotionEnabled,
       DEFAULT_FREE_QUOTA_SETTINGS.featureMotionEnabled
     ),
+    featureUpscaleEnabled: normalizeFeatureFlag(
+      settings.featureUpscaleEnabled,
+      DEFAULT_FREE_QUOTA_SETTINGS.featureUpscaleEnabled
+    ),
     featureTrendsEnabled: normalizeFeatureFlag(
       settings.featureTrendsEnabled,
       DEFAULT_FREE_QUOTA_SETTINGS.featureTrendsEnabled
     ),
+    featureCalendarEnabled: normalizeFeatureFlag(
+      settings.featureCalendarEnabled,
+      DEFAULT_FREE_QUOTA_SETTINGS.featureCalendarEnabled
+    ),
     featureCheckerEnabled: normalizeFeatureFlag(
       settings.featureCheckerEnabled,
       DEFAULT_FREE_QUOTA_SETTINGS.featureCheckerEnabled
+    ),
+    allowOwnKeyBypassLimits: normalizeFeatureFlag(
+      settings.allowOwnKeyBypassLimits,
+      DEFAULT_FREE_QUOTA_SETTINGS.allowOwnKeyBypassLimits
     ),
   };
   try {

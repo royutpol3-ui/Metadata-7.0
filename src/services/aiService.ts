@@ -41,7 +41,19 @@ export interface AiServerStatus {
     prompt: number;
     tracker: number;
     trends: number;
+    checker?: number;
   };
+  features?: {
+    metadata: boolean;
+    seo: boolean;
+    tracker: boolean;
+    motion: boolean;
+    upscale: boolean;
+    trends: boolean;
+    calendar: boolean;
+    checker: boolean;
+  };
+  allowOwnKeyBypassLimits?: boolean;
   monthlyFreeVideoLimit?: number;
   maxBatchSize?: number;
   todayDhaka: string;

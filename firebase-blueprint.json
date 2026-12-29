@@ -347,6 +347,10 @@
           "type": "boolean",
           "description": "Global ON/OFF toggle for Metadata & Prompt module."
         },
+        "featureSeoEnabled": {
+          "type": "boolean",
+          "description": "Global ON/OFF toggle for Offline SEO module."
+        },
         "featureTrackerEnabled": {
           "type": "boolean",
           "description": "Global ON/OFF toggle for Adobe Tracker module."
@@ -355,13 +359,25 @@
           "type": "boolean",
           "description": "Global ON/OFF toggle for 4K Motion Studio module."
         },
+        "featureUpscaleEnabled": {
+          "type": "boolean",
+          "description": "Global ON/OFF toggle for AI Upscale module."
+        },
         "featureTrendsEnabled": {
           "type": "boolean",
           "description": "Global ON/OFF toggle for Trending Niches module."
         },
+        "featureCalendarEnabled": {
+          "type": "boolean",
+          "description": "Global ON/OFF toggle for Event Calendar module."
+        },
         "featureCheckerEnabled": {
           "type": "boolean",
           "description": "Global ON/OFF toggle for Rejection Checker module."
+        },
+        "allowOwnKeyBypassLimits": {
+          "type": "boolean",
+          "description": "When false (default strict mode), free users cannot bypass daily/monthly quota limits by supplying their own Gemini API key."
         },
         "updatedByUid": {
           "type": "string",

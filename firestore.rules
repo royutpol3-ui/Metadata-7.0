@@ -246,9 +246,10 @@ service cloud.firestore {
           'freeDailyMetadataLimit', 'freeDailyPromptLimit',
           'freeDailyTrackerLimit', 'freeDailyTrendsLimit',
           'freeDailyCheckerLimit', 'freeMonthlyVideoLimit',
-          'featureMetadataEnabled', 'featureTrackerEnabled',
-          'featureMotionEnabled', 'featureTrendsEnabled',
-          'featureCheckerEnabled',
+          'featureMetadataEnabled', 'featureSeoEnabled', 'featureTrackerEnabled',
+          'featureMotionEnabled', 'featureUpscaleEnabled', 'featureTrendsEnabled',
+          'featureCalendarEnabled', 'featureCheckerEnabled',
+          'allowOwnKeyBypassLimits',
           'updatedByUid', 'updatedAt'
         ])
         && data.freeDailyMetadataLimit is int && data.freeDailyMetadataLimit >= 0 && data.freeDailyMetadataLimit <= 1000
@@ -259,10 +260,14 @@ service cloud.firestore {
           || (data.freeDailyCheckerLimit is int && data.freeDailyCheckerLimit >= 0 && data.freeDailyCheckerLimit <= 1000))
         && data.freeMonthlyVideoLimit is int && data.freeMonthlyVideoLimit >= 0 && data.freeMonthlyVideoLimit <= 1000
         && (!('featureMetadataEnabled' in data) || data.featureMetadataEnabled is bool)
+        && (!('featureSeoEnabled' in data) || data.featureSeoEnabled is bool)
         && (!('featureTrackerEnabled' in data) || data.featureTrackerEnabled is bool)
         && (!('featureMotionEnabled' in data) || data.featureMotionEnabled is bool)
+        && (!('featureUpscaleEnabled' in data) || data.featureUpscaleEnabled is bool)
         && (!('featureTrendsEnabled' in data) || data.featureTrendsEnabled is bool)
+        && (!('featureCalendarEnabled' in data) || data.featureCalendarEnabled is bool)
         && (!('featureCheckerEnabled' in data) || data.featureCheckerEnabled is bool)
+        && (!('allowOwnKeyBypassLimits' in data) || data.allowOwnKeyBypassLimits is bool)
         && isValidId(data.updatedByUid)
         && data.updatedAt is timestamp;
     }

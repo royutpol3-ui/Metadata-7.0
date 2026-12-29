@@ -9,10 +9,18 @@ export interface FreeQuotaSettingsShape {
   freeDailyCheckerLimit: number;
   freeMonthlyVideoLimit: number;
   featureMetadataEnabled: boolean;
+  featureSeoEnabled: boolean;
   featureTrackerEnabled: boolean;
   featureMotionEnabled: boolean;
+  featureUpscaleEnabled: boolean;
   featureTrendsEnabled: boolean;
+  featureCalendarEnabled: boolean;
   featureCheckerEnabled: boolean;
+  /**
+   * Strict control switch: when false (default), free users CANNOT bypass
+   * daily/monthly limits or module locks by entering their own Gemini API key.
+   */
+  allowOwnKeyBypassLimits: boolean;
 }
 
 export const DEFAULT_FREE_QUOTA_SETTINGS: FreeQuotaSettingsShape = {
@@ -23,10 +31,14 @@ export const DEFAULT_FREE_QUOTA_SETTINGS: FreeQuotaSettingsShape = {
   freeDailyCheckerLimit: 5,
   freeMonthlyVideoLimit: 3,
   featureMetadataEnabled: true,
+  featureSeoEnabled: true,
   featureTrackerEnabled: true,
   featureMotionEnabled: true,
+  featureUpscaleEnabled: true,
   featureTrendsEnabled: true,
+  featureCalendarEnabled: true,
   featureCheckerEnabled: true,
+  allowOwnKeyBypassLimits: false,
 };
 
 export function clampQuotaLimit(value: unknown, fallback: number): number {
@@ -83,6 +95,10 @@ export function normalizeFreeQuotaSettings<T extends FreeQuotaSettingsShape>(
       src.featureMetadataEnabled,
       defaults.featureMetadataEnabled
     ),
+    featureSeoEnabled: normalizeFeatureFlag(
+      src.featureSeoEnabled,
+      defaults.featureSeoEnabled
+    ),
     featureTrackerEnabled: normalizeFeatureFlag(
       src.featureTrackerEnabled,
       defaults.featureTrackerEnabled
@@ -91,13 +107,25 @@ export function normalizeFreeQuotaSettings<T extends FreeQuotaSettingsShape>(
       src.featureMotionEnabled,
       defaults.featureMotionEnabled
     ),
+    featureUpscaleEnabled: normalizeFeatureFlag(
+      src.featureUpscaleEnabled,
+      defaults.featureUpscaleEnabled
+    ),
     featureTrendsEnabled: normalizeFeatureFlag(
       src.featureTrendsEnabled,
       defaults.featureTrendsEnabled
     ),
+    featureCalendarEnabled: normalizeFeatureFlag(
+      src.featureCalendarEnabled,
+      defaults.featureCalendarEnabled
+    ),
     featureCheckerEnabled: normalizeFeatureFlag(
       src.featureCheckerEnabled,
       defaults.featureCheckerEnabled
+    ),
+    allowOwnKeyBypassLimits: normalizeFeatureFlag(
+      src.allowOwnKeyBypassLimits,
+      defaults.allowOwnKeyBypassLimits
     ),
   };
 }

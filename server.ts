@@ -544,7 +544,7 @@ interface FirestoreUserState {
 }
 
 const FIRESTORE_BASE = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents`;
-const QUOTA_SETTINGS_CACHE_TTL_MS = 5 * 1000;
+const QUOTA_SETTINGS_CACHE_TTL_MS = 2 * 1000;
 let freeQuotaSettingsCache: { expiresAtMs: number; value: FreeQuotaSettingsShape } | null = null;
 
 async function fetchFreeQuotaSettingsServer(): Promise<FreeQuotaSettingsShape> {
@@ -564,7 +564,7 @@ async function fetchFreeQuotaSettingsServer(): Promise<FreeQuotaSettingsShape> {
       return DEFAULT_FREE_QUOTA_SETTINGS;
     }
     if (!res.ok) {
-      return DEFAULT_FREE_QUOTA_SETTINGS;
+      return freeQuotaSettingsCache?.value ?? DEFAULT_FREE_QUOTA_SETTINGS;
     }
     const doc = (await res.json()) as FirestoreDocResponse;
     const f = doc.fields ?? {};
@@ -577,10 +577,14 @@ async function fetchFreeQuotaSettingsServer(): Promise<FreeQuotaSettingsShape> {
         freeDailyCheckerLimit: f.freeDailyCheckerLimit?.integerValue as unknown as number,
         freeMonthlyVideoLimit: f.freeMonthlyVideoLimit?.integerValue as unknown as number,
         featureMetadataEnabled: f.featureMetadataEnabled?.booleanValue,
+        featureSeoEnabled: f.featureSeoEnabled?.booleanValue,
         featureTrackerEnabled: f.featureTrackerEnabled?.booleanValue,
         featureMotionEnabled: f.featureMotionEnabled?.booleanValue,
+        featureUpscaleEnabled: f.featureUpscaleEnabled?.booleanValue,
         featureTrendsEnabled: f.featureTrendsEnabled?.booleanValue,
+        featureCalendarEnabled: f.featureCalendarEnabled?.booleanValue,
         featureCheckerEnabled: f.featureCheckerEnabled?.booleanValue,
+        allowOwnKeyBypassLimits: f.allowOwnKeyBypassLimits?.booleanValue,
       },
       DEFAULT_FREE_QUOTA_SETTINGS
     );
@@ -590,7 +594,7 @@ async function fetchFreeQuotaSettingsServer(): Promise<FreeQuotaSettingsShape> {
     };
     return parsed;
   } catch {
-    return DEFAULT_FREE_QUOTA_SETTINGS;
+    return freeQuotaSettingsCache?.value ?? DEFAULT_FREE_QUOTA_SETTINGS;
   }
 }
 
@@ -1065,6 +1069,7 @@ async function requireAuth(
 interface QuotaCheckResult {
   allowed: boolean;
   usingUserKey: boolean;
+  bypassLimits: boolean;
   isAdmin: boolean;
   isProActive: boolean;
   shouldResetDay: boolean;
@@ -1073,6 +1078,26 @@ interface QuotaCheckResult {
   currentMonthDhaka: string;
   userDoc: FirestoreUserState | null;
   limits: FreeQuotaSettingsShape;
+}
+
+async function enforceFeatureOnlyOrReject(
+  req: AuthedRequest,
+  res: Response,
+  quotaKind: QuotaKind
+): Promise<boolean> {
+  const decoded = req.authUser!;
+  if (isAdminUser(decoded)) return true;
+  const limits = await fetchFreeQuotaSettingsServer();
+  if (!isFeatureEnabledForQuotaKind(limits, quotaKind)) {
+    const label = getFeatureLabelBn(quotaKind);
+    res.status(403).json({
+      code: 'FEATURE_DISABLED',
+      feature: quotaKind,
+      message: `অ্যাডমিন সাময়িকভাবে "${label}" ফিচারটি বন্ধ রেখেছেন। চালু হলে আপনি আবার ব্যবহার করতে পারবেন।`,
+    });
+    return false;
+  }
+  return true;
 }
 
 async function enforceQuotaOrReject(
@@ -1092,6 +1117,7 @@ async function enforceQuotaOrReject(
     return {
       allowed: true,
       usingUserKey: Boolean(userKey),
+      bypassLimits: true,
       isAdmin: true,
       isProActive: true,
       shouldResetDay: false,
@@ -1114,6 +1140,7 @@ async function enforceQuotaOrReject(
     return {
       allowed: false,
       usingUserKey: false,
+      bypassLimits: false,
       isAdmin: false,
       isProActive: false,
       shouldResetDay: false,
@@ -1125,11 +1152,13 @@ async function enforceQuotaOrReject(
     };
   }
 
-  // Users supplying their own Google API key bypass shared server quota (when feature is ON)
-  if (userKey) {
+  // Only allow users' own Google API key to bypass limits when admin EXPLICITLY enables allowOwnKeyBypassLimits.
+  // Default is FALSE (strict admin control: every free user is counted & capped even with their own API key).
+  if (userKey && limits.allowOwnKeyBypassLimits) {
     return {
       allowed: true,
       usingUserKey: true,
+      bypassLimits: true,
       isAdmin: false,
       isProActive: true,
       shouldResetDay: false,
@@ -1155,7 +1184,8 @@ async function enforceQuotaOrReject(
     if (quotaKind === 'video' ? cachedVideoActive : cachedMetadataActive) {
       return {
         allowed: true,
-        usingUserKey: false,
+        usingUserKey: Boolean(userKey),
+        bypassLimits: true,
         isAdmin: false,
         isProActive: true,
         shouldResetDay: false,
@@ -1177,6 +1207,7 @@ async function enforceQuotaOrReject(
     return {
       allowed: false,
       usingUserKey: false,
+      bypassLimits: false,
       isAdmin: false,
       isProActive: false,
       shouldResetDay: false,
@@ -1210,7 +1241,8 @@ async function enforceQuotaOrReject(
   if (entitledForThisKind) {
     return {
       allowed: true,
-      usingUserKey: false,
+      usingUserKey: Boolean(userKey),
+      bypassLimits: true,
       isAdmin: false,
       isProActive: true,
       shouldResetDay: false,
@@ -1246,7 +1278,8 @@ async function enforceQuotaOrReject(
       });
       return {
         allowed: false,
-        usingUserKey: false,
+        usingUserKey: Boolean(userKey),
+        bypassLimits: false,
         isAdmin: false,
         isProActive: false,
         shouldResetDay: false,
@@ -1260,7 +1293,8 @@ async function enforceQuotaOrReject(
 
     return {
       allowed: true,
-      usingUserKey: false,
+      usingUserKey: Boolean(userKey),
+      bypassLimits: false,
       isAdmin: false,
       isProActive: false,
       shouldResetDay: false,
@@ -1291,7 +1325,8 @@ async function enforceQuotaOrReject(
     });
     return {
       allowed: false,
-      usingUserKey: false,
+      usingUserKey: Boolean(userKey),
+      bypassLimits: false,
       isAdmin: false,
       isProActive: false,
       shouldResetDay: false,
@@ -1305,7 +1340,8 @@ async function enforceQuotaOrReject(
 
   return {
     allowed: true,
-    usingUserKey: false,
+    usingUserKey: Boolean(userKey),
+    bypassLimits: false,
     isAdmin: false,
     isProActive: false,
     shouldResetDay: resetEligible,
@@ -1762,11 +1798,15 @@ app.get('/api/ai/status', async (_req, res) => {
     },
     features: {
       metadata: limits.featureMetadataEnabled,
+      seo: limits.featureSeoEnabled,
       tracker: limits.featureTrackerEnabled,
       motion: limits.featureMotionEnabled,
+      upscale: limits.featureUpscaleEnabled,
       trends: limits.featureTrendsEnabled,
+      calendar: limits.featureCalendarEnabled,
       checker: limits.featureCheckerEnabled,
     },
+    allowOwnKeyBypassLimits: limits.allowOwnKeyBypassLimits,
     monthlyFreeVideoLimit: limits.freeMonthlyVideoLimit,
     maxBatchSize: MAX_BATCH_SIZE,
     todayDhaka: getTodayDhaka(),
@@ -1968,7 +2008,7 @@ app.post('/api/ai/metadata', requireAuth, async (req: AuthedRequest, res: Respon
 
     let updatedUsage: DailyUsageResult | null = null;
 
-    if (!quota.usingUserKey && !quota.isAdmin && quota.userDoc && req.idToken) {
+    if (!quota.isAdmin && quota.userDoc && req.idToken && !(quota.usingUserKey && quota.limits.allowOwnKeyBypassLimits)) {
       try {
         updatedUsage = await recordJobUsageWithToken(
           quota.userDoc,
@@ -1980,6 +2020,13 @@ app.post('/api/ai/metadata', requireAuth, async (req: AuthedRequest, res: Respon
         );
       } catch (usageErr) {
         console.error('Usage update error:', usageErr);
+        if (!quota.bypassLimits) {
+          res.status(503).json({
+            code: 'QUOTA_RECORD_FAILED',
+            message: 'কোটা আপডেট করা যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।',
+          });
+          return;
+        }
       }
     }
 
@@ -1998,7 +2045,7 @@ app.post('/api/ai/metadata', requireAuth, async (req: AuthedRequest, res: Respon
             totalJobsCompleted: updatedUsage.totalJobsCompleted,
             limit: quota.limits.freeDailyMetadataLimit,
             scope: 'metadata',
-            unlimited: quota.isAdmin || quota.isProActive || quota.usingUserKey,
+            unlimited: quota.bypassLimits,
           }
         : null,
     });
@@ -2036,11 +2083,11 @@ app.post('/api/ai/metadata-batch', requireAuth, async (req: AuthedRequest, res: 
       return;
     }
 
-    // Free users on shared server quota are capped to 1 item per request so rules stay strictly enforced
-    if (!quota.usingUserKey && !quota.isAdmin && !quota.isProActive && rawItems.length > 1) {
+    // Free users (including own-key users in strict mode) are capped to 1 item per request
+    if (!quota.bypassLimits && rawItems.length > 1) {
       res.status(400).json({
         code: 'FREE_BATCH_LIMIT',
-        message: 'ফ্রি প্ল্যানে একবারে ১টি ফাইল প্রসেস হয়। ফাস্ট ব্যাচের জন্য নিজের Google API Key দিন অথবা প্রো নিন।',
+        message: 'ফ্রি প্ল্যানে একবারে ১টি ফাইল প্রসেস হয়। ফাস্ট ব্যাচের জন্য প্রো পাস-কি নিন।',
       });
       return;
     }
@@ -2222,7 +2269,7 @@ app.post('/api/ai/metadata-batch', requireAuth, async (req: AuthedRequest, res: 
 
     let updatedUsage: DailyUsageResult | null = null;
 
-    if (!quota.usingUserKey && !quota.isAdmin && quota.userDoc && req.idToken) {
+    if (!quota.isAdmin && quota.userDoc && req.idToken && !(quota.usingUserKey && quota.limits.allowOwnKeyBypassLimits)) {
       try {
         updatedUsage = await recordJobUsageWithToken(
           quota.userDoc,
@@ -2234,6 +2281,13 @@ app.post('/api/ai/metadata-batch', requireAuth, async (req: AuthedRequest, res: 
         );
       } catch (usageErr) {
         console.error('Usage update error:', usageErr);
+        if (!quota.bypassLimits) {
+          res.status(503).json({
+            code: 'QUOTA_RECORD_FAILED',
+            message: 'কোটা আপডেট করা যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।',
+          });
+          return;
+        }
       }
     }
 
@@ -2252,7 +2306,7 @@ app.post('/api/ai/metadata-batch', requireAuth, async (req: AuthedRequest, res: 
             totalJobsCompleted: updatedUsage.totalJobsCompleted,
             limit: quota.limits.freeDailyMetadataLimit,
             scope: 'metadata',
-            unlimited: quota.isAdmin || quota.isProActive || quota.usingUserKey,
+            unlimited: quota.bypassLimits,
           }
         : null,
     });
@@ -2404,7 +2458,7 @@ app.post('/api/ai/prompt', requireAuth, async (req: AuthedRequest, res: Response
 
     let updatedUsage: DailyUsageResult | null = null;
 
-    if (!quota.usingUserKey && !quota.isAdmin && quota.userDoc && req.idToken) {
+    if (!quota.isAdmin && quota.userDoc && req.idToken && !(quota.usingUserKey && quota.limits.allowOwnKeyBypassLimits)) {
       try {
         updatedUsage = await recordJobUsageWithToken(
           quota.userDoc,
@@ -2416,6 +2470,13 @@ app.post('/api/ai/prompt', requireAuth, async (req: AuthedRequest, res: Response
         );
       } catch (usageErr) {
         console.error('Usage update error:', usageErr);
+        if (!quota.bypassLimits) {
+          res.status(503).json({
+            code: 'QUOTA_RECORD_FAILED',
+            message: 'কোটা আপডেট করা যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।',
+          });
+          return;
+        }
       }
     }
 
@@ -2436,7 +2497,7 @@ app.post('/api/ai/prompt', requireAuth, async (req: AuthedRequest, res: Response
             totalJobsCompleted: updatedUsage.totalJobsCompleted,
             limit: quota.limits.freeDailyPromptLimit,
             scope: 'prompt',
-            unlimited: quota.isAdmin || quota.isProActive || quota.usingUserKey,
+            unlimited: quota.bypassLimits,
           }
         : null,
     });
@@ -2619,7 +2680,7 @@ app.post('/api/ai/rejection-scan', requireAuth, async (req: AuthedRequest, res: 
     const alternativePrompt = String(parsed.alternativePrompt || '').trim().slice(0, 1200);
 
     let updatedUsage: DailyUsageResult | null = null;
-    if (!quota.usingUserKey && !quota.isAdmin && quota.userDoc && req.idToken) {
+    if (!quota.isAdmin && quota.userDoc && req.idToken && !(quota.usingUserKey && quota.limits.allowOwnKeyBypassLimits)) {
       try {
         updatedUsage = await recordJobUsageWithToken(
           quota.userDoc,
@@ -2631,6 +2692,13 @@ app.post('/api/ai/rejection-scan', requireAuth, async (req: AuthedRequest, res: 
         );
       } catch (usageErr) {
         console.error('Usage update error:', usageErr);
+        if (!quota.bypassLimits) {
+          res.status(503).json({
+            code: 'QUOTA_RECORD_FAILED',
+            message: 'কোটা আপডেট করা যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।',
+          });
+          return;
+        }
       }
     }
 
@@ -2661,7 +2729,7 @@ app.post('/api/ai/rejection-scan', requireAuth, async (req: AuthedRequest, res: 
             totalJobsCompleted: updatedUsage.totalJobsCompleted,
             limit: quota.limits.freeDailyCheckerLimit,
             scope: 'checker',
-            unlimited: quota.isAdmin || quota.isProActive || quota.usingUserKey,
+            unlimited: quota.bypassLimits,
           }
         : null,
     });
@@ -3057,7 +3125,7 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
       totalJobsCompleted: number;
     } | null = null;
 
-    if (!quota.usingUserKey && !quota.isAdmin && quota.userDoc && req.idToken) {
+    if (!quota.isAdmin && quota.userDoc && req.idToken && !(quota.usingUserKey && quota.limits.allowOwnKeyBypassLimits)) {
       try {
         updatedUsage = await recordVideoUsageWithToken(
           quota.userDoc,
@@ -3069,7 +3137,7 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
       } catch (usageErr) {
         console.error('Video usage update error:', usageErr);
         // CRITICAL: Never return an uncounted free video when quota persistence fails.
-        if (!quota.isProActive) {
+        if (!quota.bypassLimits) {
           res.status(503).json({
             code: 'QUOTA_RECORD_FAILED',
             message: 'ভিডিও কোটা আপডেট করা যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।',
@@ -3092,7 +3160,7 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
             monthlyVideoLimit: quota.limits.freeMonthlyVideoLimit,
             totalJobsCompleted: updatedUsage.totalJobsCompleted,
             limit: quota.limits.freeDailyMetadataLimit,
-            unlimited: quota.isAdmin || quota.isProActive || quota.usingUserKey,
+            unlimited: quota.bypassLimits,
           }
         : null,
     });
@@ -3102,10 +3170,12 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
   }
 });
 
-// Server-side Microstock Market Trend Analyzer (30 / 60 days, strictly 5 canonical shared niches)
+// Server-side Microstock Market Trend Analyzer (upcoming 30 / 60 days, strictly 5 canonical shared niches)
 app.post('/api/ai/trending-niches', requireAuth, async (req: AuthedRequest, res: Response) => {
   const userKeys = readUserApiKeys(req);
   try {
+    const allowed = await enforceFeatureOnlyOrReject(req, res, 'trends');
+    if (!allowed) return;
     const body = (req.body || {}) as {
       windowDays?: unknown;
       assetFilter?: unknown;
@@ -3451,7 +3521,7 @@ app.post('/api/ai/niche-prompts', requireAuth, async (req: AuthedRequest, res: R
 
     let updatedUsage: DailyUsageResult | null = null;
 
-    if (!quota.usingUserKey && !quota.isAdmin && quota.userDoc && req.idToken) {
+    if (!quota.isAdmin && quota.userDoc && req.idToken && !(quota.usingUserKey && quota.limits.allowOwnKeyBypassLimits)) {
       try {
         updatedUsage = await recordJobUsageWithToken(
           quota.userDoc,
@@ -3463,6 +3533,13 @@ app.post('/api/ai/niche-prompts', requireAuth, async (req: AuthedRequest, res: R
         );
       } catch (usageErr) {
         console.error('Usage update error:', usageErr);
+        if (!quota.bypassLimits) {
+          res.status(503).json({
+            code: 'QUOTA_RECORD_FAILED',
+            message: 'কোটা আপডেট করা যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।',
+          });
+          return;
+        }
       }
     }
 
@@ -3483,7 +3560,7 @@ app.post('/api/ai/niche-prompts', requireAuth, async (req: AuthedRequest, res: R
             totalJobsCompleted: updatedUsage.totalJobsCompleted,
             limit: quota.limits.freeDailyTrendsLimit,
             scope: 'trends',
-            unlimited: quota.isAdmin || quota.isProActive || quota.usingUserKey,
+            unlimited: quota.bypassLimits,
           }
         : null,
     });

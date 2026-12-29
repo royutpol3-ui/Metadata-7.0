@@ -339,10 +339,14 @@ export default function App() {
         ch: next.freeDailyCheckerLimit,
         v: next.freeMonthlyVideoLimit,
         fm: next.featureMetadataEnabled,
+        fse: next.featureSeoEnabled,
         ftr: next.featureTrackerEnabled,
         fmo: next.featureMotionEnabled,
+        fup: next.featureUpscaleEnabled,
         ftn: next.featureTrendsEnabled,
+        fca: next.featureCalendarEnabled,
         fch: next.featureCheckerEnabled,
+        byok: next.allowOwnKeyBypassLimits,
       });
       setQuotaSettings(next);
       if (quotaSnapshotSigRef.current !== null && quotaSnapshotSigRef.current !== sig) {
@@ -895,7 +899,8 @@ export default function App() {
 
       const hasOwnKey =
         userApiKey.trim().length >= 20 || getUserGeminiApiKeys().activeKeys.length > 0;
-      const canBatch = hasOwnKey || isProActive || isAdmin;
+      const ownKeyBypassesLimits = Boolean(quotaSettings.allowOwnKeyBypassLimits) && hasOwnKey;
+      const canBatch = ownKeyBypassesLimits || isProActive || isAdmin;
       const controller = new AbortController();
       aiAbortControllerRef.current = controller;
       aiAbortRef.current = false;
@@ -905,7 +910,7 @@ export default function App() {
       let totalFailed = 0;
       let totalCompleted = 0;
 
-      const label = hasOwnKey
+      const label = ownKeyBypassesLimits
         ? 'নিজের API Key দিয়ে আল্ট্রা-ফাস্ট ব্যাচ তৈরি হচ্ছে...'
         : canBatch
           ? 'ফাস্ট ব্যাচ মোডে SEO টাইটেল ও কিওয়ার্ড তৈরি হচ্ছে...'
@@ -1186,6 +1191,7 @@ export default function App() {
       showToast,
       isProActive,
       isAdmin,
+      quotaSettings.allowOwnKeyBypassLimits,
       remainingFreeToday,
       flushDraftsNow,
       userApiKey,
@@ -2123,12 +2129,12 @@ export default function App() {
         <div className="flex items-center gap-1 min-w-max lg:min-w-0 lg:justify-between">
           {[
             { id: 'metadata' as const, label: '01. Metadata & Prompt', shortLabel: '01. Metadata & Prompt', icon: Wand2, enabled: quotaSettings.featureMetadataEnabled },
-            { id: 'seo' as const, label: '02. Offline SEO', shortLabel: '02. Offline SEO', icon: FileImage, enabled: true },
+            { id: 'seo' as const, label: '02. Offline SEO', shortLabel: '02. Offline SEO', icon: FileImage, enabled: quotaSettings.featureSeoEnabled },
             { id: 'tracker' as const, label: '03. Adobe Tracker', shortLabel: '03. Tracker', icon: BarChart3, enabled: quotaSettings.featureTrackerEnabled },
             { id: 'motion' as const, label: '04. 4K Motion Studio', shortLabel: '04. Motion', icon: Film, enabled: quotaSettings.featureMotionEnabled },
-            { id: 'upscale' as const, label: '05. AI Upscale', shortLabel: '05. Upscale', icon: Maximize2, enabled: true },
+            { id: 'upscale' as const, label: '05. AI Upscale', shortLabel: '05. Upscale', icon: Maximize2, enabled: quotaSettings.featureUpscaleEnabled },
             { id: 'trends' as const, label: '06. Trending Niches', shortLabel: '06. Trends', icon: TrendingUp, enabled: quotaSettings.featureTrendsEnabled },
-            { id: 'calendar' as const, label: '07. Event Calendar', shortLabel: '07. Calendar', icon: CalendarDays, enabled: true },
+            { id: 'calendar' as const, label: '07. Event Calendar', shortLabel: '07. Calendar', icon: CalendarDays, enabled: quotaSettings.featureCalendarEnabled },
             { id: 'checker' as const, label: '08. Rejection Checker', shortLabel: '08. Checker', icon: ShieldCheck, enabled: quotaSettings.featureCheckerEnabled },
           ].map((t) => {
             const Icon = t.icon;
@@ -2177,31 +2183,50 @@ export default function App() {
       {!isAdmin &&
         ((activeTab === 'metadata' && !quotaSettings.featureMetadataEnabled) ||
           (activeTab === 'prompt' && !quotaSettings.featureMetadataEnabled) ||
+          (activeTab === 'seo' && !quotaSettings.featureSeoEnabled) ||
           (activeTab === 'tracker' && !quotaSettings.featureTrackerEnabled) ||
           (activeTab === 'motion' && !quotaSettings.featureMotionEnabled) ||
+          (activeTab === 'upscale' && !quotaSettings.featureUpscaleEnabled) ||
           (activeTab === 'trends' && !quotaSettings.featureTrendsEnabled) ||
-          (activeTab === 'checker' && !quotaSettings.featureCheckerEnabled)) && (
-          <main className="flex-1 max-w-xl w-full mx-auto px-4 py-16 flex items-center justify-center">
-            <div className="surface-card rounded-2xl border border-rose-500/35 bg-rose-500/5 p-8 text-center space-y-3 w-full">
-              <div className="mx-auto w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/35 flex items-center justify-center text-rose-500">
-                <Lock className="w-6 h-6" aria-hidden="true" />
+          (activeTab === 'calendar' && !quotaSettings.featureCalendarEnabled) ||
+          (activeTab === 'checker' && !quotaSettings.featureCheckerEnabled)) && (() => {
+          const firstOpenTab = (
+            [
+              { id: 'metadata' as const, ok: quotaSettings.featureMetadataEnabled },
+              { id: 'seo' as const, ok: quotaSettings.featureSeoEnabled },
+              { id: 'tracker' as const, ok: quotaSettings.featureTrackerEnabled },
+              { id: 'motion' as const, ok: quotaSettings.featureMotionEnabled },
+              { id: 'upscale' as const, ok: quotaSettings.featureUpscaleEnabled },
+              { id: 'trends' as const, ok: quotaSettings.featureTrendsEnabled },
+              { id: 'calendar' as const, ok: quotaSettings.featureCalendarEnabled },
+              { id: 'checker' as const, ok: quotaSettings.featureCheckerEnabled },
+            ] as const
+          ).find((x) => x.ok)?.id;
+          return (
+            <main className="flex-1 max-w-xl w-full mx-auto px-4 py-16 flex items-center justify-center">
+              <div className="surface-card rounded-2xl border border-rose-500/35 bg-rose-500/5 p-8 text-center space-y-3 w-full">
+                <div className="mx-auto w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/35 flex items-center justify-center text-rose-500">
+                  <Lock className="w-6 h-6" aria-hidden="true" />
+                </div>
+                <h2 className="text-lg font-bold text-ink">
+                  এই ফিচারটি সাময়িকভাবে বন্ধ আছে
+                </h2>
+                <p className="text-xs text-ink-muted leading-relaxed">
+                  অ্যাডমিন সাময়িকভাবে এই টুলটি বন্ধ রেখেছেন। চালু করার সাথে সাথেই আপনার স্ক্রিনে অটোমেটিক খুলে যাবে।
+                </p>
+                {firstOpenTab && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab(firstOpenTab)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-surface border border-line hover:bg-surface-hover text-xs font-semibold text-ink cursor-pointer"
+                  >
+                    চালু থাকা অন্য টুল ব্যবহার করুন
+                  </button>
+                )}
               </div>
-              <h2 className="text-lg font-bold text-ink">
-                এই ফিচারটি সাময়িকভাবে বন্ধ আছে
-              </h2>
-              <p className="text-xs text-ink-muted leading-relaxed">
-                অ্যাডমিন সাময়িকভাবে এই টুলটি বন্ধ রেখেছেন। চালু করার সাথে সাথেই আপনার স্ক্রিনে অটোমেটিক খুলে যাবে।
-              </p>
-              <button
-                type="button"
-                onClick={() => setActiveTab('seo')}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-surface border border-line hover:bg-surface-hover text-xs font-semibold text-ink cursor-pointer"
-              >
-                অন্য টুল ব্যবহার করুন
-              </button>
-            </div>
-          </main>
-        )}
+            </main>
+          );
+        })()}
 
       {activeTab === 'metadata' && (isAdmin || quotaSettings.featureMetadataEnabled) && (
         <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-5 pb-24">
@@ -2561,7 +2586,7 @@ export default function App() {
         </main>
       )}
 
-      {activeTab === 'seo' && (
+      {activeTab === 'seo' && (isAdmin || quotaSettings.featureSeoEnabled) && (
         <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6">
           <SeoEmbedTab
             items={items}
@@ -2594,8 +2619,8 @@ export default function App() {
             isUnlimited={
               isAdmin ||
               isVideoProActive ||
-              userApiKey.trim().length >= 20 ||
-              getUserGeminiApiKeys().activeKeys.length > 0
+              (quotaSettings.allowOwnKeyBypassLimits &&
+                (userApiKey.trim().length >= 20 || getUserGeminiApiKeys().activeKeys.length > 0))
             }
             onQuotaUpdate={handleQuotaUpdate}
             onConsumeLocalVideo={handleConsumeLocalVideo}
@@ -2605,7 +2630,7 @@ export default function App() {
         </main>
       )}
 
-      {activeTab === 'upscale' && (
+      {activeTab === 'upscale' && (isAdmin || quotaSettings.featureUpscaleEnabled) && (
         <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-6">
           <UpscaleTab />
         </main>
@@ -2624,7 +2649,7 @@ export default function App() {
         </main>
       )}
 
-      {activeTab === 'calendar' && (
+      {activeTab === 'calendar' && (isAdmin || quotaSettings.featureCalendarEnabled) && (
         <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6">
           <EventCalendarTab
             onToast={(m, t) => showToast(m, t ?? 'success')}
