@@ -775,6 +775,8 @@ export interface TrendingNichesResponse {
   windowDays: TrendWindowDays;
   assetFilter: TrendAssetFilter;
   focusTopic: string;
+  forecastStart?: string;
+  forecastEnd?: string;
   analyzedAt: string;
   marketSummary: string;
   niches: TrendingNicheItem[];
@@ -840,6 +842,8 @@ export async function fetchTrendingStockNiches(params: {
     windowDays: payload.windowDays ?? params.windowDays,
     assetFilter: payload.assetFilter ?? params.assetFilter,
     focusTopic: payload.focusTopic ?? (params.focusTopic || ''),
+    forecastStart: payload.forecastStart,
+    forecastEnd: payload.forecastEnd,
     analyzedAt: payload.analyzedAt ?? new Date().toISOString(),
     marketSummary: payload.marketSummary ?? '',
     niches: payload.niches.slice(0, 5),

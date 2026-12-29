@@ -1068,47 +1068,230 @@ const CURATED_TREND_CATALOG: Array<
   },
 ];
 
+const UPCOMING_SEASONAL_CATALOG: Array<
+  TrendingNicheItem & { peakMonths: number[] }
+> = [
+  {
+    id: 'upcoming-new-year-goals-q1',
+    name: 'New Year Goals & Q1 Planning',
+    nameBn: 'নতুন বছরের পরিকল্পনা ও Q1 বিজনেস',
+    category: 'Seasonal & Business',
+    demandLevel: 'high',
+    competitionLevel: 'medium',
+    bestAssetTypes: ['photo', 'vector', 'video'],
+    marketSignal: 'আগামী ৩০ দিনে নতুন বছরের লক্ষ্য, বাজেট প্ল্যানিং ও Q1 মার্কেটিং ক্যাম্পেইনের জন্য বায়ারদের চাহিদা সর্বোচ্চ থাকে — এখনই আপলোড করে রাখুন।',
+    keywords: ['new year goals', 'q1 planning', 'fresh start', 'yearly planner', 'business roadmap', 'copy space'],
+    peakMonths: [12, 1],
+  },
+  {
+    id: 'upcoming-valentines-minimal-love',
+    name: 'Modern Valentine & Minimal Romance',
+    nameBn: 'ভ্যালেন্টাইন ও মিনিমাল রোমান্টিক কনসেপ্ট',
+    category: 'Seasonal & Holidays',
+    demandLevel: 'high',
+    competitionLevel: 'medium',
+    bestAssetTypes: ['photo', 'vector', 'video'],
+    marketSignal: 'ফেব্রুয়ারির ভ্যালেন্টাইনস ডে-র জন্য ই-কমার্স ও অ্যাড এজেন্সিগুলো ৩০–৪৫ দিন আগে থেকেই মিনিমাল লাভ, গিফট ও ব্যানার ফাইল কেনা শুরু করে।',
+    keywords: ['valentines day', 'minimal heart', 'romantic gift', 'pink aesthetic', 'love banner', 'february sale'],
+    peakMonths: [1, 2],
+  },
+  {
+    id: 'upcoming-lunar-new-year-gold',
+    name: 'Lunar New Year Festive Red & Gold',
+    nameBn: 'লুনার নিউ ইয়ার রেড ও গোল্ড উৎসব',
+    category: 'Seasonal & Culture',
+    demandLevel: 'rising',
+    competitionLevel: 'low',
+    bestAssetTypes: ['vector', 'video', 'photo'],
+    marketSignal: 'এশিয়ান ও গ্লোবাল ব্র্যান্ডগুলো আগামী কয়েক সপ্তাহে লুনার নিউ ইয়ারের লাল-সোনালি লণ্ঠন, প্যাটার্ন ও ব্যানার অ্যাসেট প্রচুর ডাউনলোড করবে।',
+    keywords: ['lunar new year', 'red gold', 'festive lantern', 'asian celebration', 'greeting card', 'seamless pattern'],
+    peakMonths: [1, 2],
+  },
+  {
+    id: 'upcoming-ramadan-eid-prep',
+    name: 'Ramadan & Eid Modern Festive Assets',
+    nameBn: 'রমজান ও ঈদের আধুনিক উৎসব ডিজাইন',
+    category: 'Seasonal & Culture',
+    demandLevel: 'high',
+    competitionLevel: 'low',
+    bestAssetTypes: ['vector', 'video', 'photo'],
+    marketSignal: 'রমজান ও ঈদের ক্যাম্পেইনের জন্য এজেন্সিগুলো ৪৫–৬০ দিন আগেই ক্লিন এমারেল্ড-গোল্ড লণ্ঠন, ক্রিসেন্ট ও কপি-স্পেস ফ্রেম কিনে রাখে।',
+    keywords: ['ramadan kareem', 'eid greeting', 'islamic lantern', 'crescent moon', 'emerald gold', 'festive background'],
+    peakMonths: [1, 2, 3],
+  },
+  {
+    id: 'upcoming-womens-day-empower',
+    name: 'International Women Day Editorial',
+    nameBn: 'আন্তর্জাতিক নারী দিবস এডিটোরিয়াল ভিজ্যুয়াল',
+    category: 'Seasonal & Lifestyle',
+    demandLevel: 'rising',
+    competitionLevel: 'low',
+    bestAssetTypes: ['photo', 'vector'],
+    marketSignal: 'মার্চ মাসের আন্তর্জাতিক নারী দিবসের সোশ্যাল মিডিয়া ও কর্পোরেট ক্যাম্পেইনের জন্য আগেভাগেই বৈচিত্র্যময় ও ক্লিন ভিজ্যুয়াল তৈরি করে রাখুন।',
+    keywords: ['womens day', 'female leadership', 'diverse women', 'march 8', 'empowerment', 'floral frame'],
+    peakMonths: [2, 3],
+  },
+  {
+    id: 'upcoming-spring-bloom-fresh',
+    name: 'Spring Renewal & Botanical Launch',
+    nameBn: 'বসন্তের ফ্রেশ লঞ্চ ও বোটানিক্যাল ডিজাইন',
+    category: 'Seasonal & Nature',
+    demandLevel: 'high',
+    competitionLevel: 'low',
+    bestAssetTypes: ['photo', 'vector', 'video'],
+    marketSignal: 'আগামী বসন্তকালীন সেল, স্কিনকেয়ার ও লাইফস্টাইল ব্র্যান্ডের জন্য প্যাস্টেল ফ্লোরাল, ফ্রেশ গ্রিনারি ও হালকা রোদের ছবি/ভিডিওর চাহিদা বাড়বে।',
+    keywords: ['spring sale', 'pastel bloom', 'fresh botanical', 'floral mockup', 'spring background', 'sunlit leaves'],
+    peakMonths: [2, 3, 4],
+  },
+  {
+    id: 'upcoming-tax-finance-prep',
+    name: 'Tax Season & Smart Personal Finance',
+    nameBn: 'ট্যাক্স সিজন ও পার্সোনাল ফাইন্যান্স প্ল্যানিং',
+    category: 'Business & Finance',
+    demandLevel: 'rising',
+    competitionLevel: 'low',
+    bestAssetTypes: ['photo', 'vector'],
+    marketSignal: 'বছরের শুরু ও ট্যাক্স সিজনে ব্যাংক, ফিনটেক অ্যাপ ও অ্যাকাউন্টিং ফার্মগুলো ক্লিন বাজেটিং, ইনভয়েস ও সঞ্চয়ের ভিজ্যুয়াল বেশি কিনে।',
+    keywords: ['tax season', 'personal finance', 'budget planning', 'savings growth', 'accounting desk', 'fintech concept'],
+    peakMonths: [1, 2, 3, 4],
+  },
+  {
+    id: 'upcoming-earth-day-eco',
+    name: 'Earth Day & Green Sustainability',
+    nameBn: 'আর্থ ডে ও পরিবেশবান্ধব টেকসই ক্যাম্পেইন',
+    category: 'Sustainability',
+    demandLevel: 'rising',
+    competitionLevel: 'low',
+    bestAssetTypes: ['photo', 'vector', 'video'],
+    marketSignal: 'এপ্রিলের আর্থ ডে ও ESG রিপোর্টের জন্য কর্পোরেট বায়াররা রিসাইক্লিং, সোলার ও প্রকৃতি-রক্ষার ফাইল আগে থেকেই সংগ্রহ করে।',
+    keywords: ['earth day', 'sustainability', 'green energy', 'eco friendly', 'clean planet', 'esg report'],
+    peakMonths: [3, 4],
+  },
+  {
+    id: 'upcoming-summer-travel-escape',
+    name: 'Summer Travel & Coastal Getaways',
+    nameBn: 'সামার ট্রাভেল ও কোস্টাল ভ্যাকেশন',
+    category: 'Travel & Lifestyle',
+    demandLevel: 'high',
+    competitionLevel: 'medium',
+    bestAssetTypes: ['photo', 'video', 'vector'],
+    marketSignal: 'গ্রীষ্মকালীন ট্যুর, এয়ারলাইন্স ও হোটেল বিজ্ঞাপনের জন্য ৩০–৬০ দিন আগেই ব্রাইট বিচ, লাগেজ ও রোড-ট্রিপ ভিজ্যুয়াল আপলোড রাখা লাভজনক।',
+    keywords: ['summer travel', 'coastal getaway', 'beach vacation', 'tropical resort', 'sunny holiday', 'road trip'],
+    peakMonths: [4, 5, 6, 7],
+  },
+  {
+    id: 'upcoming-back-to-school',
+    name: 'Back to School & EdTech Learning',
+    nameBn: 'ব্যাক টু স্কুল ও ডিজিটাল লার্নিং',
+    category: 'Education & Tech',
+    demandLevel: 'high',
+    competitionLevel: 'low',
+    bestAssetTypes: ['photo', 'vector', 'video'],
+    marketSignal: 'নতুন শিক্ষাবর্ষের প্রচারে স্টেশনারি, ই-লার্নিং প্ল্যাটফর্ম ও স্কুলগুলোর জন্য ক্লিন ডেস্ক ও স্টুডেন্ট ভিজ্যুয়ালের চাহিদা দ্রুত বাড়ে।',
+    keywords: ['back to school', 'online learning', 'study desk', 'education banner', 'edtech app', 'minimal stationery'],
+    peakMonths: [7, 8, 9],
+  },
+  {
+    id: 'upcoming-autumn-cozy-season',
+    name: 'Autumn Cozy Lifestyle & Harvest',
+    nameBn: 'শরতের উষ্ণ লাইফস্টাইল ও হার্ভেস্ট থিম',
+    category: 'Seasonal & Lifestyle',
+    demandLevel: 'high',
+    competitionLevel: 'medium',
+    bestAssetTypes: ['photo', 'vector', 'video'],
+    marketSignal: 'ফল/অটাম ক্যাম্পেইনের জন্য ক্যাফে, ফ্যাশন ও ডেকর ব্র্যান্ডগুলো ওয়ার্ম অ্যাম্বার, কফি ও পাতার ব্যাকগ্রাউন্ড আগেভাগেই ডাউনলোড করে।',
+    keywords: ['autumn aesthetic', 'cozy fall', 'warm amber', 'seasonal cafe', 'harvest leaves', 'fall banner'],
+    peakMonths: [8, 9, 10],
+  },
+  {
+    id: 'upcoming-black-friday-holiday-sales',
+    name: 'Holiday Sales & Gift E-Commerce',
+    nameBn: 'ব্ল্যাক ফ্রাইডে ও হলিডে সেল ক্যাম্পেইন',
+    category: 'E-Commerce & Seasonal',
+    demandLevel: 'high',
+    competitionLevel: 'medium',
+    bestAssetTypes: ['vector', 'photo', 'video'],
+    marketSignal: 'বছরশেষের সেল ও গিফট শপিং ক্যাম্পেইনের জন্য ব্র্যান্ডগুলো অক্টোবর–নভেম্বরেই প্রমোশনাল ব্যানার ও মিনিমাল গিফট ভিজ্যুয়াল কিনে রাখে।',
+    keywords: ['holiday sale', 'black friday', 'gift box', 'shopping promo', 'winter discount', 'minimal banner'],
+    peakMonths: [10, 11, 12],
+  },
+];
+
+function getUpcomingMonths(referenceDateIso: string, windowDays: TrendWindowDays): number[] {
+  const parsed = Date.parse(`${referenceDateIso}T00:00:00Z`);
+  const baseMs = Number.isFinite(parsed) ? parsed : Date.now();
+  const months = new Set<number>();
+  for (let offset = 0; offset <= windowDays; offset += 15) {
+    const dt = new Date(baseMs + offset * 24 * 60 * 60 * 1000);
+    months.add(dt.getUTCMonth() + 1);
+  }
+  const endDt = new Date(baseMs + windowDays * 24 * 60 * 60 * 1000);
+  months.add(endDt.getUTCMonth() + 1);
+  return Array.from(months);
+}
+
 export function buildLocalTrendingNiches(params: {
   windowDays: TrendWindowDays;
   assetFilter: TrendAssetFilter;
   focusTopic?: string;
+  referenceDateIso?: string;
 }): {
   windowDays: TrendWindowDays;
   assetFilter: TrendAssetFilter;
   focusTopic: string;
+  forecastStart: string;
+  forecastEnd: string;
   analyzedAt: string;
   marketSummary: string;
   niches: TrendingNicheItem[];
   model: string;
 } {
   const focus = (params.focusTopic || '').trim().toLowerCase();
-  let filtered = CURATED_TREND_CATALOG.filter((n) => n.windows.includes(params.windowDays));
+  const todayIso =
+    params.referenceDateIso && /^\d{4}-\d{2}-\d{2}$/.test(params.referenceDateIso)
+      ? params.referenceDateIso
+      : new Date().toISOString().slice(0, 10);
+  const endMs = Date.parse(`${todayIso}T00:00:00Z`) + params.windowDays * 24 * 60 * 60 * 1000;
+  const forecastEnd = new Date(endMs).toISOString().slice(0, 10);
+  const upcomingMonths = getUpcomingMonths(todayIso, params.windowDays);
+
+  const seasonalMatches: TrendingNicheItem[] = UPCOMING_SEASONAL_CATALOG.filter((n) =>
+    n.peakMonths.some((m) => upcomingMonths.includes(m))
+  ).map(({ peakMonths: _pm, ...rest }) => rest);
+
+  const evergreenMatches: TrendingNicheItem[] = CURATED_TREND_CATALOG.filter((n) =>
+    n.windows.includes(params.windowDays)
+  ).map(({ windows: _w, ...rest }) => rest);
+
+  let combined: TrendingNicheItem[] = [...seasonalMatches, ...evergreenMatches];
+
   if (params.assetFilter !== 'all') {
-    filtered = filtered.filter((n) => n.bestAssetTypes.includes(params.assetFilter as NicheAssetType));
+    combined = combined.filter((n) =>
+      n.bestAssetTypes.includes(params.assetFilter as NicheAssetType)
+    );
   }
   if (focus) {
-    const matched = filtered.filter((n) =>
+    const matched = combined.filter((n) =>
       `${n.name} ${n.nameBn} ${n.category} ${n.keywords.join(' ')}`.toLowerCase().includes(focus)
     );
     if (matched.length > 0) {
-      filtered = matched;
+      combined = matched;
     } else {
       const topicTitle = params.focusTopic!.trim();
-      filtered = [
+      combined = [
         {
-          id: `local-custom-${topicTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 24)}`,
-          name: `${topicTitle} Commercial Assets`,
-          nameBn: `${topicTitle} কমার্শিয়াল নিস`,
-          category: 'Custom Topic',
+          id: `upcoming-custom-${topicTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 24)}`,
+          name: `Upcoming ${topicTitle} Assets`,
+          nameBn: `আগামী দিনের ${topicTitle} কনসেপ্ট`,
+          category: 'Upcoming Focus',
           demandLevel: 'rising',
           competitionLevel: 'low',
           bestAssetTypes:
             params.assetFilter === 'all' ? ['photo', 'vector', 'video'] : [params.assetFilter],
-          marketSignal: `Curated evergreen stock angles focused on "${topicTitle}" with clean copy space and commercial lighting.`,
-          keywords: [topicTitle.toLowerCase(), 'commercial', 'copy space', 'minimal', 'modern', 'concept'],
-          windows: [30, 60],
+          marketSignal: `আগামী ${params.windowDays} দিনে "${topicTitle}" টপিকে কপি-স্পেসসহ ক্লিন ও কমার্শিয়াল ভিজ্যুয়াল আগেভাগে আপলোড রাখলে বায়ারদের নজরে পড়ার সম্ভাবনা বেশি।`,
+          keywords: [topicTitle.toLowerCase(), 'upcoming trend', 'commercial', 'copy space', 'minimal', 'modern'],
         },
-        ...filtered.slice(0, 4),
+        ...combined.slice(0, 4),
       ];
     }
   }
@@ -1117,10 +1300,12 @@ export function buildLocalTrendingNiches(params: {
     windowDays: params.windowDays,
     assetFilter: params.assetFilter,
     focusTopic: params.focusTopic || '',
+    forecastStart: todayIso,
+    forecastEnd,
     analyzedAt: new Date().toISOString(),
     marketSummary:
-      `গত ${params.windowDays} দিনের যাচাইকৃত সেরা ৫টি ট্রেন্ডিং নিস দেখানো হচ্ছে। যেকোনো নিসে ক্লিক করলেই প্রতিবার আপনার জন্য সম্পূর্ণ ইউনিক ৫টি অটো প্রম্পট তৈরি হবে।`,
-    niches: filtered.slice(0, 5).map(({ windows: _w, ...rest }) => rest),
+      `আগামী ${params.windowDays} দিনের (${todayIso} থেকে ${forecastEnd}) সম্ভাব্য সেরা ৫টি ট্রেন্ডিং নিস দেখানো হচ্ছে — আগেভাগে ফাইল বানিয়ে আপলোড করে রাখুন। যেকোনো নিসে ক্লিক করলেই প্রতিবার আপনার জন্য সম্পূর্ণ ইউনিক ৫টি অটো প্রম্পট তৈরি হবে।`,
+    niches: combined.slice(0, 5),
     model: 'local-curated',
   };
 }

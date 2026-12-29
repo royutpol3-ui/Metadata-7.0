@@ -50,7 +50,7 @@ import {
   buildUniquePromptDirectives,
   extractGroundedSources,
   extractJsonBlockFromText,
-  getWindowStartDateIso,
+  getWindowEndDateIso,
   parseNicheAssetType,
   parseTrendAssetFilter,
   parseTrendWindow,
@@ -3115,14 +3115,15 @@ app.post('/api/ai/trending-niches', requireAuth, async (req: AuthedRequest, res:
     const windowDays = parseTrendWindow(body.windowDays);
     const assetFilter = parseTrendAssetFilter(body.assetFilter);
     const focusTopic = String(body.focusTopic || '').replace(/\s+/g, ' ').trim().slice(0, 100);
+    const forceRefresh = Boolean((body as { forceRefresh?: unknown }).forceRefresh);
     const todayDhaka = getTodayDhaka();
-    const startDate = getWindowStartDateIso(todayDhaka, windowDays);
-    const cacheKey = `${todayDhaka}|${windowDays}|${assetFilter}|${focusTopic.toLowerCase()}`;
+    const endDate = getWindowEndDateIso(todayDhaka, windowDays);
+    const cacheKey = `upcoming|${todayDhaka}|${windowDays}|${assetFilter}|${focusTopic.toLowerCase()}`;
     const canonicalSeed = computeCanonicalTrendSeed(cacheKey);
 
-    // Canonical 24h shared cache: ALL users searching the same (date, 30|60, format, topic) ALWAYS receive the exact same 5 niches
+    // Canonical 24h shared cache: ALL users searching the same (date, upcoming 30|60, format, topic) receive the exact same 5 upcoming niches
     const cached = trendAnalysisCache.get(cacheKey);
-    if (cached && cached.expiresAtMs > Date.now()) {
+    if (!forceRefresh && cached && cached.expiresAtMs > Date.now()) {
       res.json({
         ...cached.payload,
         niches: cached.payload.niches.slice(0, 5),
@@ -3139,17 +3140,19 @@ app.post('/api/ai/trending-niches', requireAuth, async (req: AuthedRequest, res:
 
     const promptText = [
       `Today's exact date: ${todayDhaka}.`,
-      `Use LIVE Google Search to research REAL, currently verified global microstock market trends (Adobe Stock Creative Trends, Shutterstock Creative Trends, Freepik trending searches, Google Trends seasonal spikes, and upcoming commercial events/holidays) for the exact ${windowDays}-day window (${startDate} to ${todayDhaka}).`,
+      `Forecast window: UPCOMING NEXT ${windowDays} DAYS (${todayDhaka} to ${endDate}).`,
+      `Use LIVE Google Search to forecast what microstock buyers (brands, ad agencies, editors, e-commerce marketers) WILL search for and download on Adobe Stock, Shutterstock, and Freepik during the UPCOMING ${windowDays} days (${todayDhaka} to ${endDate}) — so contributors can produce and upload files AHEAD OF TIME.`,
+      `DO NOT report past trends or holidays/events that have ALREADY ended before ${todayDhaka}. Focus 100% on upcoming seasonal transitions, approaching global holidays/cultural events, upcoming commercial ad campaigns, early buyer prep (30-60 days lead time), and rising forward-looking industry forecasts.`,
       assetFocusLine,
-      focusTopic ? `Special focus topic: "${focusTopic}". Keep every niche strictly relevant to this topic.` : '',
-      `ACCURACY RULES:`,
-      `- ONLY include niches backed by real seasonal events, verified industry reports, or genuine buyer demand trends for this exact ${windowDays}-day period.`,
-      `- Return the single most authoritative, consistent top 5 ranking so every contributor sees the exact same top 5 niches.`,
+      focusTopic ? `Special focus topic: "${focusTopic}". Keep every upcoming niche strictly relevant to this topic.` : '',
+      `FORECAST ACCURACY RULES:`,
+      `- ONLY include niches backed by real upcoming holidays, calendar events, seasonal shifts, or verified forward-looking creative/commercial trends inside or peaking immediately after ${todayDhaka} to ${endDate}.`,
+      `- Return the single most authoritative, consistent top 5 upcoming ranking so every contributor sees the exact same top 5 forward-looking niches.`,
       `- NEVER invent fake download counts, fake exact percentages, or fabricated statistics in marketSignal.`,
-      `- Keep marketSummary (1-2 crisp Bengali sentences grounded in real findings), nameBn (3-6 natural Bengali words), and marketSignal (1 accurate Bengali sentence explaining WHY buyers need this right now).`,
+      `- Keep marketSummary (1-2 crisp Bengali sentences summarizing what will trend in the upcoming ${windowDays} days from ${todayDhaka} to ${endDate} and reminding contributors to upload ahead), nameBn (3-6 natural Bengali words), and marketSignal (1 accurate Bengali sentence explaining WHY buyers will buy this in the upcoming ${windowDays} days and why uploading now matters).`,
       `Return ONLY valid JSON (no markdown commentary outside JSON) matching this exact shape:`,
-      `{"marketSummary":"string","niches":[{"name":"English niche title","nameBn":"বাংলা নাম","category":"Category","demandLevel":"high|rising|steady","competitionLevel":"low|medium|high","bestAssetTypes":["photo","vector","video"],"marketSignal":"accurate Bengali reason","keywords":["kw1","kw2","kw3","kw4","kw5"]}]}`,
-      `Include EXACTLY 5 distinct, high-commercial-value niches (strictly 5, no more, no fewer).`,
+      `{"marketSummary":"string","niches":[{"name":"English niche title","nameBn":"বাংলা নাম","category":"Category","demandLevel":"high|rising|steady","competitionLevel":"low|medium|high","bestAssetTypes":["photo","vector","video"],"marketSignal":"accurate Bengali forward-looking reason","keywords":["kw1","kw2","kw3","kw4","kw5"]}]}`,
+      `Include EXACTLY 5 distinct, high-commercial-value upcoming niches (strictly 5, no more, no fewer).`,
     ]
       .filter(Boolean)
       .join('\n');
@@ -3176,7 +3179,7 @@ app.post('/api/ai/trending-niches', requireAuth, async (req: AuthedRequest, res:
                 max_output_tokens: 2048,
               },
               system_instruction:
-                'You are a senior Microstock Market Research Analyst for Adobe Stock, Shutterstock, and Freepik. Always ground trend analysis in live Google Search results. Return strictly 5 accurate commercial niches as valid JSON with zero fabricated stats.',
+                'You are a senior Microstock Market Forecast Analyst for Adobe Stock, Shutterstock, and Freepik. Always forecast UPCOMING buyer demand for the next 30-60 days using live Google Search — never list past/ended events. Return strictly 5 accurate forward-looking commercial niches as valid JSON with zero fabricated stats.',
             }),
           { timeoutMs: 14_000, maxAttempts: 1 }
         );
@@ -3192,7 +3195,7 @@ app.post('/api/ai/trending-niches', requireAuth, async (req: AuthedRequest, res:
           (ai) =>
             ai.interactions.create({
               model: GEMINI_MODEL,
-              input: promptText.replace('Use LIVE Google Search to research', 'Carefully analyze'),
+              input: promptText.replace('Use LIVE Google Search to forecast', 'Carefully forecast'),
               store: false,
               generation_config: {
                 seed: canonicalSeed,
@@ -3200,7 +3203,7 @@ app.post('/api/ai/trending-niches', requireAuth, async (req: AuthedRequest, res:
                 max_output_tokens: 2048,
               },
               system_instruction:
-                'You are a senior Microstock Market Research Analyst for Adobe Stock, Shutterstock, and Freepik. Never fabricate exact percentages or fake download stats. Output ONLY raw valid JSON (no markdown fences) with EXACTLY 5 accurate commercial niches tailored to the exact date and 30/60-day window.',
+                'You are a senior Microstock Market Forecast Analyst for Adobe Stock, Shutterstock, and Freepik. Never list past/ended events and never fabricate exact percentages or fake download stats. Output ONLY raw valid JSON (no markdown fences) with EXACTLY 5 accurate UPCOMING commercial niches for the next 30-60 days from the given date.',
             }),
           { timeoutMs: 12_000, maxAttempts: 1 }
         );
@@ -3225,20 +3228,27 @@ app.post('/api/ai/trending-niches', requireAuth, async (req: AuthedRequest, res:
     }
 
     if (niches.length === 0) {
-      const curated = buildLocalTrendingNiches({ windowDays, assetFilter, focusTopic });
+      const curated = buildLocalTrendingNiches({
+        windowDays,
+        assetFilter,
+        focusTopic,
+        referenceDateIso: todayDhaka,
+      });
       niches = curated.niches.slice(0, 5);
       marketSummary = curated.marketSummary;
       sources = [];
       usedModel = 'curated-canonical';
       usedFallback = true;
     } else if (!marketSummary) {
-      marketSummary = `গত ${windowDays} দিনের যাচাইকৃত সেরা ${niches.length}টি ট্রেন্ডিং নিস দেখানো হচ্ছে। যেকোনো নিসে ক্লিক করলেই প্রতিবার আপনার জন্য সম্পূর্ণ ইউনিক ৫টি অটো প্রম্পট তৈরি হবে।`;
+      marketSummary = `আগামী ${windowDays} দিনের (${todayDhaka} থেকে ${endDate}) সম্ভাব্য সেরা ${niches.length}টি ট্রেন্ডিং নিস দেখানো হচ্ছে — আগেভাগে ফাইল বানিয়ে আপলোড করে রাখুন। যেকোনো নিসে ক্লিক করলেই প্রতিবার আপনার জন্য সম্পূর্ণ ইউনিক ৫টি অটো প্রম্পট তৈরি হবে।`;
     }
 
     const payload = {
       windowDays,
       assetFilter,
       focusTopic,
+      forecastStart: todayDhaka,
+      forecastEnd: endDate,
       analyzedAt: new Date().toISOString(),
       marketSummary,
       niches: niches.slice(0, 5),
@@ -3268,7 +3278,12 @@ app.post('/api/ai/trending-niches', requireAuth, async (req: AuthedRequest, res:
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, 100);
-    const curated = buildLocalTrendingNiches({ windowDays, assetFilter, focusTopic });
+    const curated = buildLocalTrendingNiches({
+      windowDays,
+      assetFilter,
+      focusTopic,
+      referenceDateIso: getTodayDhaka(),
+    });
     console.warn('Trending niches route recovered via curated fallback:', err instanceof Error ? err.message : err);
     res.json({
       ...curated,
@@ -3356,10 +3371,10 @@ app.post('/api/ai/niche-prompts', requireAuth, async (req: AuthedRequest, res: R
           : 'All 5 prompts must describe authentic, high-commercial-value PHOTOGRAPHY scenes with natural lighting, realistic textures, zero AI-plastic look, and buyer copy space.';
 
     const promptText = [
-      `Create EXACTLY 5 completely original, ready-to-paste commercial microstock generation prompts for this trending niche (last ${windowDays} days):`,
+      `Create EXACTLY 5 completely original, ready-to-paste commercial microstock generation prompts for this UPCOMING trending niche (prepare and upload ahead for the next ${windowDays} days):`,
       `Niche: "${nicheName}"`,
       nicheCategory ? `Category: ${nicheCategory}` : '',
-      marketSignal ? `Market trend context: ${marketSignal}` : '',
+      marketSignal ? `Upcoming demand forecast context: ${marketSignal}` : '',
       keywords.length ? `Target keywords: ${keywords.join(', ')}` : '',
       `Asset medium: ${assetType.toUpperCase()}`,
       mediumGuidance,

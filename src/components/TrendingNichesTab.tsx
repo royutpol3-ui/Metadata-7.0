@@ -38,8 +38,8 @@ interface TrendingNichesTabProps {
 }
 
 const WINDOW_OPTIONS: Array<{ value: TrendWindowDays; label: string; sub: string }> = [
-  { value: 30, label: '৩০ দিন', sub: 'Last 30d' },
-  { value: 60, label: '৬০ দিন', sub: 'Last 60d' },
+  { value: 30, label: 'আগামী ৩০ দিন', sub: 'Next 30d' },
+  { value: 60, label: 'আগামী ৬০ দিন', sub: 'Next 60d' },
 ];
 
 const ASSET_FILTER_OPTIONS: Array<{ value: TrendAssetFilter; label: string }> = [
@@ -93,8 +93,8 @@ const COMP_BADGE: Record<
   },
 };
 
-const TREND_CLIENT_CACHE_KEY = 'roy-metadata-pro:trending-niches-cache:v3';
-const PROMPT_CLIENT_CACHE_KEY = 'roy-metadata-pro:niche-prompts-cache:v3';
+const TREND_CLIENT_CACHE_KEY = 'roy-metadata-pro:trending-niches-cache:v4';
+const PROMPT_CLIENT_CACHE_KEY = 'roy-metadata-pro:niche-prompts-cache:v4';
 const CLIENT_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
 interface CachedTrendEntry {
@@ -356,7 +356,7 @@ export function TrendingNichesTab({
         setPromptError('');
         if (res.quota) onQuotaUpdate(res.quota);
         onToast(
-          `${targetWindow} দিনের সেরা ${normalizedRes.niches.length}টি ট্রেন্ডিং নিস পাওয়া গেছে — যেকোনো নিসে ক্লিক করলেই ইউনিক প্রম্পট তৈরি হবে।`,
+          `আগামী ${targetWindow} দিনের সেরা ${normalizedRes.niches.length}টি ট্রেন্ডিং নিস পাওয়া গেছে — আগেভাগে ফাইল বানাতে যেকোনো নিসে ক্লিক করে ইউনিক প্রম্পট নিন।`,
           'success'
         );
       } catch (err) {
@@ -475,10 +475,10 @@ export function TrendingNichesTab({
             </div>
             <div>
               <h2 className="text-[16px] font-bold text-ink leading-tight">
-                স্টক মার্কেট ট্রেন্ডিং নিস ও অটো প্রম্পট
+                আগামী দিনের ট্রেন্ডিং নিস ও অটো প্রম্পট
               </h2>
               <p className="text-[12.5px] text-ink-muted mt-0.5">
-                গত ৩০ ও ৬০ দিনের Adobe Stock, Shutterstock ও Freepik ট্রেন্ড — সবার জন্য একই সেরা ৫টি নিস, আর যেকোনো নিসে ক্লিক করলেই প্রতিবার সম্পূর্ণ ইউনিক ৫টি অটো প্রম্পট!
+                বিগত ট্রেন্ড নয় — আগামী ৩০ ও ৬০ দিনে Adobe Stock, Shutterstock ও Freepik-এ যেসব ফাইল ট্রেন্ড করবে তার পূর্বাভাস! আগেভাগে ফাইল বানিয়ে রাখুন, আর যেকোনো নিসে ক্লিক করলেই প্রতিবার সম্পূর্ণ ইউনিক ৫টি অটো প্রম্পট পান।
               </p>
             </div>
           </div>
@@ -514,7 +514,7 @@ export function TrendingNichesTab({
           {/* 30 / 60 day toggle */}
           <div className="space-y-1.5">
             <span className="block text-[11px] font-semibold text-ink-secondary">
-              সময়কাল (Days)
+              আগামী সময়কাল (Forecast)
             </span>
             <div className="inline-flex rounded-lg border border-line bg-surface-subtle p-1 gap-1">
               {WINDOW_OPTIONS.map((opt) => {
@@ -603,7 +603,7 @@ export function TrendingNichesTab({
                     void handleAnalyze();
                   }
                 }}
-                placeholder="যেমন: Fintech, Ramadan, Minimal Icons, Sustainability..."
+                placeholder="যেমন: Valentine's, Ramadan, Spring, Tax Season, Minimal Icons..."
                 className="cosmic-input w-full h-10 rounded-xl pl-8 pr-8 text-[12.5px] text-ink placeholder:text-ink-muted/65"
               />
               {focusTopic && (
@@ -635,7 +635,7 @@ export function TrendingNichesTab({
               ) : (
                 <>
                   <TrendingUp className="w-3.5 h-3.5" aria-hidden="true" />
-                  {windowDays} দিনের ট্রেন্ড দেখুন
+                  আগামী {windowDays} দিনের ট্রেন্ড দেখুন
                 </>
               )}
             </button>
@@ -665,16 +665,21 @@ export function TrendingNichesTab({
           <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/5 px-3.5 py-3 space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11px] font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">
-                গত {analysis.windowDays} দিনের মার্কেট সারসংক্ষেপ
+                আগামী {analysis.windowDays} দিনের মার্কেট পূর্বাভাস
                 {analysis.cached
                   ? ' · Cached'
                   : analysis.sources.length > 0
-                    ? ' · Live Web Research'
-                    : ' · AI Market Analysis'}
+                    ? ' · Live Web Forecast'
+                    : ' · AI Market Forecast'}
               </span>
-              <span className="text-[11px] text-ink-muted font-mono tabular-nums">
-                সেরা {analysis.niches.slice(0, 5).length}টি ট্রেন্ডিং নিস
-              </span>
+              <div className="flex items-center gap-2 text-[11px] text-ink-muted font-mono tabular-nums">
+                {analysis.forecastStart && analysis.forecastEnd && (
+                  <span className="rounded border border-emerald-500/25 bg-surface px-1.5 py-0.5 text-[10.5px] text-emerald-700 dark:text-emerald-300">
+                    {analysis.forecastStart} → {analysis.forecastEnd}
+                  </span>
+                )}
+                <span>সেরা {analysis.niches.slice(0, 5).length}টি নিস</span>
+              </div>
             </div>
             {analysis.marketSummary && (
               <p className="text-[12.5px] text-ink leading-relaxed">
@@ -719,10 +724,10 @@ export function TrendingNichesTab({
             <TrendingUp className="w-6 h-6 text-ink-secondary" aria-hidden="true" />
           </div>
           <h3 className="text-[16px] font-bold text-ink">
-            রিসেন্ট ৩০ বা ৬০ দিনের সেরা ৫টি ট্রেন্ডিং নিস বের করুন
+            আগামী ৩০ বা ৬০ দিনে কী ট্রেন্ড করবে আগে থেকেই জানুন
           </h3>
           <p className="text-[13px] text-ink-muted max-w-xl mx-auto leading-relaxed">
-            উপর থেকে সময়কাল (৩০ / ৬০ দিন) ও ফরম্যাট সিলেক্ট করে <strong className="text-ink">“ট্রেন্ড দেখুন”</strong> বাটনে ক্লিক করুন। সবার জন্য একই একুরেট সেরা ৫টি নিস চলে আসবে এবং যেকোনো নিসে ক্লিক করলেই প্রতিবার ভিন্ন ভিন্ন ইউনিক ৫টি অটো প্রম্পট তৈরি হয়ে যাবে।
+            উপর থেকে সময়কাল (আগামী ৩০ / ৬০ দিন) ও ফরম্যাট সিলেক্ট করে <strong className="text-ink">“ট্রেন্ড দেখুন”</strong> বাটনে ক্লিক করুন। আগামী দিনের সম্ভাব্য সেরা ৫টি নিস দেখে আগেভাগেই ফাইল বানিয়ে আপলোড করে রাখুন — আর যেকোনো নিসে ক্লিক করলেই প্রতিবার ভিন্ন ভিন্ন ইউনিক ৫টি অটো প্রম্পট তৈরি হয়ে যাবে।
           </p>
         </section>
       ) : (
@@ -730,10 +735,10 @@ export function TrendingNichesTab({
           {/* Left Column: Niche List */}
           <div className="space-y-3">
             {loadingTrends && !analysis ? (
-              <div className="space-y-3" aria-busy="true" aria-label="Analyzing trending niches">
+              <div className="space-y-3" aria-busy="true" aria-label="Analyzing upcoming trending niches">
                 <div className="surface-card rounded-xl px-4 py-3 flex items-center gap-2.5 text-[12.5px] font-medium text-emerald-700 dark:text-emerald-300">
                   <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
-                  <span>গত {windowDays} দিনের স্টক মার্কেট দ্রুত এনালাইসিস হচ্ছে...</span>
+                  <span>আগামী {windowDays} দিনের স্টক মার্কেট পূর্বাভাস তৈরি হচ্ছে...</span>
                 </div>
                 {[1, 2, 3, 4, 5].map((n) => (
                   <div

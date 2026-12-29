@@ -103795,11 +103795,11 @@ function extractGroundedSources(interaction, maxSources = 6) {
   }
   return out;
 }
-function getWindowStartDateIso(referenceDateIso, windowDays) {
+function getWindowEndDateIso(referenceDateIso, windowDays) {
   const parsed = Date.parse(`${referenceDateIso}T00:00:00Z`);
   const baseMs = Number.isFinite(parsed) ? parsed : Date.now();
-  const startMs = baseMs - windowDays * 24 * 60 * 60 * 1e3;
-  return new Date(startMs).toISOString().slice(0, 10);
+  const endMs = baseMs + windowDays * 24 * 60 * 60 * 1e3;
+  return new Date(endMs).toISOString().slice(0, 10);
 }
 var DIVERSITY_ANGLES = [
   "low-angle heroic perspective looking slightly upward",
@@ -104096,34 +104096,203 @@ var CURATED_TREND_CATALOG = [
     windows: [60]
   }
 ];
+var UPCOMING_SEASONAL_CATALOG = [
+  {
+    id: "upcoming-new-year-goals-q1",
+    name: "New Year Goals & Q1 Planning",
+    nameBn: "\u09A8\u09A4\u09C1\u09A8 \u09AC\u099B\u09B0\u09C7\u09B0 \u09AA\u09B0\u09BF\u0995\u09B2\u09CD\u09AA\u09A8\u09BE \u0993 Q1 \u09AC\u09BF\u099C\u09A8\u09C7\u09B8",
+    category: "Seasonal & Business",
+    demandLevel: "high",
+    competitionLevel: "medium",
+    bestAssetTypes: ["photo", "vector", "video"],
+    marketSignal: "\u0986\u0997\u09BE\u09AE\u09C0 \u09E9\u09E6 \u09A6\u09BF\u09A8\u09C7 \u09A8\u09A4\u09C1\u09A8 \u09AC\u099B\u09B0\u09C7\u09B0 \u09B2\u0995\u09CD\u09B7\u09CD\u09AF, \u09AC\u09BE\u099C\u09C7\u099F \u09AA\u09CD\u09B2\u09CD\u09AF\u09BE\u09A8\u09BF\u0982 \u0993 Q1 \u09AE\u09BE\u09B0\u09CD\u0995\u09C7\u099F\u09BF\u0982 \u0995\u09CD\u09AF\u09BE\u09AE\u09CD\u09AA\u09C7\u0987\u09A8\u09C7\u09B0 \u099C\u09A8\u09CD\u09AF \u09AC\u09BE\u09DF\u09BE\u09B0\u09A6\u09C7\u09B0 \u099A\u09BE\u09B9\u09BF\u09A6\u09BE \u09B8\u09B0\u09CD\u09AC\u09CB\u099A\u09CD\u099A \u09A5\u09BE\u0995\u09C7 \u2014 \u098F\u0996\u09A8\u0987 \u0986\u09AA\u09B2\u09CB\u09A1 \u0995\u09B0\u09C7 \u09B0\u09BE\u0996\u09C1\u09A8\u0964",
+    keywords: ["new year goals", "q1 planning", "fresh start", "yearly planner", "business roadmap", "copy space"],
+    peakMonths: [12, 1]
+  },
+  {
+    id: "upcoming-valentines-minimal-love",
+    name: "Modern Valentine & Minimal Romance",
+    nameBn: "\u09AD\u09CD\u09AF\u09BE\u09B2\u09C7\u09A8\u09CD\u099F\u09BE\u0987\u09A8 \u0993 \u09AE\u09BF\u09A8\u09BF\u09AE\u09BE\u09B2 \u09B0\u09CB\u09AE\u09BE\u09A8\u09CD\u099F\u09BF\u0995 \u0995\u09A8\u09B8\u09C7\u09AA\u09CD\u099F",
+    category: "Seasonal & Holidays",
+    demandLevel: "high",
+    competitionLevel: "medium",
+    bestAssetTypes: ["photo", "vector", "video"],
+    marketSignal: "\u09AB\u09C7\u09AC\u09CD\u09B0\u09C1\u09DF\u09BE\u09B0\u09BF\u09B0 \u09AD\u09CD\u09AF\u09BE\u09B2\u09C7\u09A8\u09CD\u099F\u09BE\u0987\u09A8\u09B8 \u09A1\u09C7-\u09B0 \u099C\u09A8\u09CD\u09AF \u0987-\u0995\u09AE\u09BE\u09B0\u09CD\u09B8 \u0993 \u0985\u09CD\u09AF\u09BE\u09A1 \u098F\u099C\u09C7\u09A8\u09CD\u09B8\u09BF\u0997\u09C1\u09B2\u09CB \u09E9\u09E6\u2013\u09EA\u09EB \u09A6\u09BF\u09A8 \u0986\u0997\u09C7 \u09A5\u09C7\u0995\u09C7\u0987 \u09AE\u09BF\u09A8\u09BF\u09AE\u09BE\u09B2 \u09B2\u09BE\u09AD, \u0997\u09BF\u09AB\u099F \u0993 \u09AC\u09CD\u09AF\u09BE\u09A8\u09BE\u09B0 \u09AB\u09BE\u0987\u09B2 \u0995\u09C7\u09A8\u09BE \u09B6\u09C1\u09B0\u09C1 \u0995\u09B0\u09C7\u0964",
+    keywords: ["valentines day", "minimal heart", "romantic gift", "pink aesthetic", "love banner", "february sale"],
+    peakMonths: [1, 2]
+  },
+  {
+    id: "upcoming-lunar-new-year-gold",
+    name: "Lunar New Year Festive Red & Gold",
+    nameBn: "\u09B2\u09C1\u09A8\u09BE\u09B0 \u09A8\u09BF\u0989 \u0987\u09DF\u09BE\u09B0 \u09B0\u09C7\u09A1 \u0993 \u0997\u09CB\u09B2\u09CD\u09A1 \u0989\u09CE\u09B8\u09AC",
+    category: "Seasonal & Culture",
+    demandLevel: "rising",
+    competitionLevel: "low",
+    bestAssetTypes: ["vector", "video", "photo"],
+    marketSignal: "\u098F\u09B6\u09BF\u09DF\u09BE\u09A8 \u0993 \u0997\u09CD\u09B2\u09CB\u09AC\u09BE\u09B2 \u09AC\u09CD\u09B0\u09CD\u09AF\u09BE\u09A8\u09CD\u09A1\u0997\u09C1\u09B2\u09CB \u0986\u0997\u09BE\u09AE\u09C0 \u0995\u09DF\u09C7\u0995 \u09B8\u09AA\u09CD\u09A4\u09BE\u09B9\u09C7 \u09B2\u09C1\u09A8\u09BE\u09B0 \u09A8\u09BF\u0989 \u0987\u09DF\u09BE\u09B0\u09C7\u09B0 \u09B2\u09BE\u09B2-\u09B8\u09CB\u09A8\u09BE\u09B2\u09BF \u09B2\u09A3\u09CD\u09A0\u09A8, \u09AA\u09CD\u09AF\u09BE\u099F\u09BE\u09B0\u09CD\u09A8 \u0993 \u09AC\u09CD\u09AF\u09BE\u09A8\u09BE\u09B0 \u0985\u09CD\u09AF\u09BE\u09B8\u09C7\u099F \u09AA\u09CD\u09B0\u099A\u09C1\u09B0 \u09A1\u09BE\u0989\u09A8\u09B2\u09CB\u09A1 \u0995\u09B0\u09AC\u09C7\u0964",
+    keywords: ["lunar new year", "red gold", "festive lantern", "asian celebration", "greeting card", "seamless pattern"],
+    peakMonths: [1, 2]
+  },
+  {
+    id: "upcoming-ramadan-eid-prep",
+    name: "Ramadan & Eid Modern Festive Assets",
+    nameBn: "\u09B0\u09AE\u099C\u09BE\u09A8 \u0993 \u0988\u09A6\u09C7\u09B0 \u0986\u09A7\u09C1\u09A8\u09BF\u0995 \u0989\u09CE\u09B8\u09AC \u09A1\u09BF\u099C\u09BE\u0987\u09A8",
+    category: "Seasonal & Culture",
+    demandLevel: "high",
+    competitionLevel: "low",
+    bestAssetTypes: ["vector", "video", "photo"],
+    marketSignal: "\u09B0\u09AE\u099C\u09BE\u09A8 \u0993 \u0988\u09A6\u09C7\u09B0 \u0995\u09CD\u09AF\u09BE\u09AE\u09CD\u09AA\u09C7\u0987\u09A8\u09C7\u09B0 \u099C\u09A8\u09CD\u09AF \u098F\u099C\u09C7\u09A8\u09CD\u09B8\u09BF\u0997\u09C1\u09B2\u09CB \u09EA\u09EB\u2013\u09EC\u09E6 \u09A6\u09BF\u09A8 \u0986\u0997\u09C7\u0987 \u0995\u09CD\u09B2\u09BF\u09A8 \u098F\u09AE\u09BE\u09B0\u09C7\u09B2\u09CD\u09A1-\u0997\u09CB\u09B2\u09CD\u09A1 \u09B2\u09A3\u09CD\u09A0\u09A8, \u0995\u09CD\u09B0\u09BF\u09B8\u09C7\u09A8\u09CD\u099F \u0993 \u0995\u09AA\u09BF-\u09B8\u09CD\u09AA\u09C7\u09B8 \u09AB\u09CD\u09B0\u09C7\u09AE \u0995\u09BF\u09A8\u09C7 \u09B0\u09BE\u0996\u09C7\u0964",
+    keywords: ["ramadan kareem", "eid greeting", "islamic lantern", "crescent moon", "emerald gold", "festive background"],
+    peakMonths: [1, 2, 3]
+  },
+  {
+    id: "upcoming-womens-day-empower",
+    name: "International Women Day Editorial",
+    nameBn: "\u0986\u09A8\u09CD\u09A4\u09B0\u09CD\u099C\u09BE\u09A4\u09BF\u0995 \u09A8\u09BE\u09B0\u09C0 \u09A6\u09BF\u09AC\u09B8 \u098F\u09A1\u09BF\u099F\u09CB\u09B0\u09BF\u09DF\u09BE\u09B2 \u09AD\u09BF\u099C\u09CD\u09AF\u09C1\u09DF\u09BE\u09B2",
+    category: "Seasonal & Lifestyle",
+    demandLevel: "rising",
+    competitionLevel: "low",
+    bestAssetTypes: ["photo", "vector"],
+    marketSignal: "\u09AE\u09BE\u09B0\u09CD\u099A \u09AE\u09BE\u09B8\u09C7\u09B0 \u0986\u09A8\u09CD\u09A4\u09B0\u09CD\u099C\u09BE\u09A4\u09BF\u0995 \u09A8\u09BE\u09B0\u09C0 \u09A6\u09BF\u09AC\u09B8\u09C7\u09B0 \u09B8\u09CB\u09B6\u09CD\u09AF\u09BE\u09B2 \u09AE\u09BF\u09A1\u09BF\u09DF\u09BE \u0993 \u0995\u09B0\u09CD\u09AA\u09CB\u09B0\u09C7\u099F \u0995\u09CD\u09AF\u09BE\u09AE\u09CD\u09AA\u09C7\u0987\u09A8\u09C7\u09B0 \u099C\u09A8\u09CD\u09AF \u0986\u0997\u09C7\u09AD\u09BE\u0997\u09C7\u0987 \u09AC\u09C8\u099A\u09BF\u09A4\u09CD\u09B0\u09CD\u09AF\u09AE\u09DF \u0993 \u0995\u09CD\u09B2\u09BF\u09A8 \u09AD\u09BF\u099C\u09CD\u09AF\u09C1\u09DF\u09BE\u09B2 \u09A4\u09C8\u09B0\u09BF \u0995\u09B0\u09C7 \u09B0\u09BE\u0996\u09C1\u09A8\u0964",
+    keywords: ["womens day", "female leadership", "diverse women", "march 8", "empowerment", "floral frame"],
+    peakMonths: [2, 3]
+  },
+  {
+    id: "upcoming-spring-bloom-fresh",
+    name: "Spring Renewal & Botanical Launch",
+    nameBn: "\u09AC\u09B8\u09A8\u09CD\u09A4\u09C7\u09B0 \u09AB\u09CD\u09B0\u09C7\u09B6 \u09B2\u099E\u09CD\u099A \u0993 \u09AC\u09CB\u099F\u09BE\u09A8\u09BF\u0995\u09CD\u09AF\u09BE\u09B2 \u09A1\u09BF\u099C\u09BE\u0987\u09A8",
+    category: "Seasonal & Nature",
+    demandLevel: "high",
+    competitionLevel: "low",
+    bestAssetTypes: ["photo", "vector", "video"],
+    marketSignal: "\u0986\u0997\u09BE\u09AE\u09C0 \u09AC\u09B8\u09A8\u09CD\u09A4\u0995\u09BE\u09B2\u09C0\u09A8 \u09B8\u09C7\u09B2, \u09B8\u09CD\u0995\u09BF\u09A8\u0995\u09C7\u09DF\u09BE\u09B0 \u0993 \u09B2\u09BE\u0987\u09AB\u09B8\u09CD\u099F\u09BE\u0987\u09B2 \u09AC\u09CD\u09B0\u09CD\u09AF\u09BE\u09A8\u09CD\u09A1\u09C7\u09B0 \u099C\u09A8\u09CD\u09AF \u09AA\u09CD\u09AF\u09BE\u09B8\u09CD\u099F\u09C7\u09B2 \u09AB\u09CD\u09B2\u09CB\u09B0\u09BE\u09B2, \u09AB\u09CD\u09B0\u09C7\u09B6 \u0997\u09CD\u09B0\u09BF\u09A8\u09BE\u09B0\u09BF \u0993 \u09B9\u09BE\u09B2\u0995\u09BE \u09B0\u09CB\u09A6\u09C7\u09B0 \u099B\u09AC\u09BF/\u09AD\u09BF\u09A1\u09BF\u0993\u09B0 \u099A\u09BE\u09B9\u09BF\u09A6\u09BE \u09AC\u09BE\u09DC\u09AC\u09C7\u0964",
+    keywords: ["spring sale", "pastel bloom", "fresh botanical", "floral mockup", "spring background", "sunlit leaves"],
+    peakMonths: [2, 3, 4]
+  },
+  {
+    id: "upcoming-tax-finance-prep",
+    name: "Tax Season & Smart Personal Finance",
+    nameBn: "\u099F\u09CD\u09AF\u09BE\u0995\u09CD\u09B8 \u09B8\u09BF\u099C\u09A8 \u0993 \u09AA\u09BE\u09B0\u09CD\u09B8\u09CB\u09A8\u09BE\u09B2 \u09AB\u09BE\u0987\u09A8\u09CD\u09AF\u09BE\u09A8\u09CD\u09B8 \u09AA\u09CD\u09B2\u09CD\u09AF\u09BE\u09A8\u09BF\u0982",
+    category: "Business & Finance",
+    demandLevel: "rising",
+    competitionLevel: "low",
+    bestAssetTypes: ["photo", "vector"],
+    marketSignal: "\u09AC\u099B\u09B0\u09C7\u09B0 \u09B6\u09C1\u09B0\u09C1 \u0993 \u099F\u09CD\u09AF\u09BE\u0995\u09CD\u09B8 \u09B8\u09BF\u099C\u09A8\u09C7 \u09AC\u09CD\u09AF\u09BE\u0982\u0995, \u09AB\u09BF\u09A8\u099F\u09C7\u0995 \u0985\u09CD\u09AF\u09BE\u09AA \u0993 \u0985\u09CD\u09AF\u09BE\u0995\u09BE\u0989\u09A8\u09CD\u099F\u09BF\u0982 \u09AB\u09BE\u09B0\u09CD\u09AE\u0997\u09C1\u09B2\u09CB \u0995\u09CD\u09B2\u09BF\u09A8 \u09AC\u09BE\u099C\u09C7\u099F\u09BF\u0982, \u0987\u09A8\u09AD\u09DF\u09C7\u09B8 \u0993 \u09B8\u099E\u09CD\u099A\u09DF\u09C7\u09B0 \u09AD\u09BF\u099C\u09CD\u09AF\u09C1\u09DF\u09BE\u09B2 \u09AC\u09C7\u09B6\u09BF \u0995\u09BF\u09A8\u09C7\u0964",
+    keywords: ["tax season", "personal finance", "budget planning", "savings growth", "accounting desk", "fintech concept"],
+    peakMonths: [1, 2, 3, 4]
+  },
+  {
+    id: "upcoming-earth-day-eco",
+    name: "Earth Day & Green Sustainability",
+    nameBn: "\u0986\u09B0\u09CD\u09A5 \u09A1\u09C7 \u0993 \u09AA\u09B0\u09BF\u09AC\u09C7\u09B6\u09AC\u09BE\u09A8\u09CD\u09A7\u09AC \u099F\u09C7\u0995\u09B8\u0987 \u0995\u09CD\u09AF\u09BE\u09AE\u09CD\u09AA\u09C7\u0987\u09A8",
+    category: "Sustainability",
+    demandLevel: "rising",
+    competitionLevel: "low",
+    bestAssetTypes: ["photo", "vector", "video"],
+    marketSignal: "\u098F\u09AA\u09CD\u09B0\u09BF\u09B2\u09C7\u09B0 \u0986\u09B0\u09CD\u09A5 \u09A1\u09C7 \u0993 ESG \u09B0\u09BF\u09AA\u09CB\u09B0\u09CD\u099F\u09C7\u09B0 \u099C\u09A8\u09CD\u09AF \u0995\u09B0\u09CD\u09AA\u09CB\u09B0\u09C7\u099F \u09AC\u09BE\u09DF\u09BE\u09B0\u09B0\u09BE \u09B0\u09BF\u09B8\u09BE\u0987\u0995\u09CD\u09B2\u09BF\u0982, \u09B8\u09CB\u09B2\u09BE\u09B0 \u0993 \u09AA\u09CD\u09B0\u0995\u09C3\u09A4\u09BF-\u09B0\u0995\u09CD\u09B7\u09BE\u09B0 \u09AB\u09BE\u0987\u09B2 \u0986\u0997\u09C7 \u09A5\u09C7\u0995\u09C7\u0987 \u09B8\u0982\u0997\u09CD\u09B0\u09B9 \u0995\u09B0\u09C7\u0964",
+    keywords: ["earth day", "sustainability", "green energy", "eco friendly", "clean planet", "esg report"],
+    peakMonths: [3, 4]
+  },
+  {
+    id: "upcoming-summer-travel-escape",
+    name: "Summer Travel & Coastal Getaways",
+    nameBn: "\u09B8\u09BE\u09AE\u09BE\u09B0 \u099F\u09CD\u09B0\u09BE\u09AD\u09C7\u09B2 \u0993 \u0995\u09CB\u09B8\u09CD\u099F\u09BE\u09B2 \u09AD\u09CD\u09AF\u09BE\u0995\u09C7\u09B6\u09A8",
+    category: "Travel & Lifestyle",
+    demandLevel: "high",
+    competitionLevel: "medium",
+    bestAssetTypes: ["photo", "video", "vector"],
+    marketSignal: "\u0997\u09CD\u09B0\u09C0\u09B7\u09CD\u09AE\u0995\u09BE\u09B2\u09C0\u09A8 \u099F\u09CD\u09AF\u09C1\u09B0, \u098F\u09DF\u09BE\u09B0\u09B2\u09BE\u0987\u09A8\u09CD\u09B8 \u0993 \u09B9\u09CB\u099F\u09C7\u09B2 \u09AC\u09BF\u099C\u09CD\u099E\u09BE\u09AA\u09A8\u09C7\u09B0 \u099C\u09A8\u09CD\u09AF \u09E9\u09E6\u2013\u09EC\u09E6 \u09A6\u09BF\u09A8 \u0986\u0997\u09C7\u0987 \u09AC\u09CD\u09B0\u09BE\u0987\u099F \u09AC\u09BF\u099A, \u09B2\u09BE\u0997\u09C7\u099C \u0993 \u09B0\u09CB\u09A1-\u099F\u09CD\u09B0\u09BF\u09AA \u09AD\u09BF\u099C\u09CD\u09AF\u09C1\u09DF\u09BE\u09B2 \u0986\u09AA\u09B2\u09CB\u09A1 \u09B0\u09BE\u0996\u09BE \u09B2\u09BE\u09AD\u099C\u09A8\u0995\u0964",
+    keywords: ["summer travel", "coastal getaway", "beach vacation", "tropical resort", "sunny holiday", "road trip"],
+    peakMonths: [4, 5, 6, 7]
+  },
+  {
+    id: "upcoming-back-to-school",
+    name: "Back to School & EdTech Learning",
+    nameBn: "\u09AC\u09CD\u09AF\u09BE\u0995 \u099F\u09C1 \u09B8\u09CD\u0995\u09C1\u09B2 \u0993 \u09A1\u09BF\u099C\u09BF\u099F\u09BE\u09B2 \u09B2\u09BE\u09B0\u09CD\u09A8\u09BF\u0982",
+    category: "Education & Tech",
+    demandLevel: "high",
+    competitionLevel: "low",
+    bestAssetTypes: ["photo", "vector", "video"],
+    marketSignal: "\u09A8\u09A4\u09C1\u09A8 \u09B6\u09BF\u0995\u09CD\u09B7\u09BE\u09AC\u09B0\u09CD\u09B7\u09C7\u09B0 \u09AA\u09CD\u09B0\u099A\u09BE\u09B0\u09C7 \u09B8\u09CD\u099F\u09C7\u09B6\u09A8\u09BE\u09B0\u09BF, \u0987-\u09B2\u09BE\u09B0\u09CD\u09A8\u09BF\u0982 \u09AA\u09CD\u09B2\u09CD\u09AF\u09BE\u099F\u09AB\u09B0\u09CD\u09AE \u0993 \u09B8\u09CD\u0995\u09C1\u09B2\u0997\u09C1\u09B2\u09CB\u09B0 \u099C\u09A8\u09CD\u09AF \u0995\u09CD\u09B2\u09BF\u09A8 \u09A1\u09C7\u09B8\u09CD\u0995 \u0993 \u09B8\u09CD\u099F\u09C1\u09A1\u09C7\u09A8\u09CD\u099F \u09AD\u09BF\u099C\u09CD\u09AF\u09C1\u09DF\u09BE\u09B2\u09C7\u09B0 \u099A\u09BE\u09B9\u09BF\u09A6\u09BE \u09A6\u09CD\u09B0\u09C1\u09A4 \u09AC\u09BE\u09DC\u09C7\u0964",
+    keywords: ["back to school", "online learning", "study desk", "education banner", "edtech app", "minimal stationery"],
+    peakMonths: [7, 8, 9]
+  },
+  {
+    id: "upcoming-autumn-cozy-season",
+    name: "Autumn Cozy Lifestyle & Harvest",
+    nameBn: "\u09B6\u09B0\u09A4\u09C7\u09B0 \u0989\u09B7\u09CD\u09A3 \u09B2\u09BE\u0987\u09AB\u09B8\u09CD\u099F\u09BE\u0987\u09B2 \u0993 \u09B9\u09BE\u09B0\u09CD\u09AD\u09C7\u09B8\u09CD\u099F \u09A5\u09BF\u09AE",
+    category: "Seasonal & Lifestyle",
+    demandLevel: "high",
+    competitionLevel: "medium",
+    bestAssetTypes: ["photo", "vector", "video"],
+    marketSignal: "\u09AB\u09B2/\u0985\u099F\u09BE\u09AE \u0995\u09CD\u09AF\u09BE\u09AE\u09CD\u09AA\u09C7\u0987\u09A8\u09C7\u09B0 \u099C\u09A8\u09CD\u09AF \u0995\u09CD\u09AF\u09BE\u09AB\u09C7, \u09AB\u09CD\u09AF\u09BE\u09B6\u09A8 \u0993 \u09A1\u09C7\u0995\u09B0 \u09AC\u09CD\u09B0\u09CD\u09AF\u09BE\u09A8\u09CD\u09A1\u0997\u09C1\u09B2\u09CB \u0993\u09DF\u09BE\u09B0\u09CD\u09AE \u0985\u09CD\u09AF\u09BE\u09AE\u09CD\u09AC\u09BE\u09B0, \u0995\u09AB\u09BF \u0993 \u09AA\u09BE\u09A4\u09BE\u09B0 \u09AC\u09CD\u09AF\u09BE\u0995\u0997\u09CD\u09B0\u09BE\u0989\u09A8\u09CD\u09A1 \u0986\u0997\u09C7\u09AD\u09BE\u0997\u09C7\u0987 \u09A1\u09BE\u0989\u09A8\u09B2\u09CB\u09A1 \u0995\u09B0\u09C7\u0964",
+    keywords: ["autumn aesthetic", "cozy fall", "warm amber", "seasonal cafe", "harvest leaves", "fall banner"],
+    peakMonths: [8, 9, 10]
+  },
+  {
+    id: "upcoming-black-friday-holiday-sales",
+    name: "Holiday Sales & Gift E-Commerce",
+    nameBn: "\u09AC\u09CD\u09B2\u09CD\u09AF\u09BE\u0995 \u09AB\u09CD\u09B0\u09BE\u0987\u09A1\u09C7 \u0993 \u09B9\u09B2\u09BF\u09A1\u09C7 \u09B8\u09C7\u09B2 \u0995\u09CD\u09AF\u09BE\u09AE\u09CD\u09AA\u09C7\u0987\u09A8",
+    category: "E-Commerce & Seasonal",
+    demandLevel: "high",
+    competitionLevel: "medium",
+    bestAssetTypes: ["vector", "photo", "video"],
+    marketSignal: "\u09AC\u099B\u09B0\u09B6\u09C7\u09B7\u09C7\u09B0 \u09B8\u09C7\u09B2 \u0993 \u0997\u09BF\u09AB\u099F \u09B6\u09AA\u09BF\u0982 \u0995\u09CD\u09AF\u09BE\u09AE\u09CD\u09AA\u09C7\u0987\u09A8\u09C7\u09B0 \u099C\u09A8\u09CD\u09AF \u09AC\u09CD\u09B0\u09CD\u09AF\u09BE\u09A8\u09CD\u09A1\u0997\u09C1\u09B2\u09CB \u0985\u0995\u09CD\u099F\u09CB\u09AC\u09B0\u2013\u09A8\u09AD\u09C7\u09AE\u09CD\u09AC\u09B0\u09C7\u0987 \u09AA\u09CD\u09B0\u09AE\u09CB\u09B6\u09A8\u09BE\u09B2 \u09AC\u09CD\u09AF\u09BE\u09A8\u09BE\u09B0 \u0993 \u09AE\u09BF\u09A8\u09BF\u09AE\u09BE\u09B2 \u0997\u09BF\u09AB\u099F \u09AD\u09BF\u099C\u09CD\u09AF\u09C1\u09DF\u09BE\u09B2 \u0995\u09BF\u09A8\u09C7 \u09B0\u09BE\u0996\u09C7\u0964",
+    keywords: ["holiday sale", "black friday", "gift box", "shopping promo", "winter discount", "minimal banner"],
+    peakMonths: [10, 11, 12]
+  }
+];
+function getUpcomingMonths(referenceDateIso, windowDays) {
+  const parsed = Date.parse(`${referenceDateIso}T00:00:00Z`);
+  const baseMs = Number.isFinite(parsed) ? parsed : Date.now();
+  const months = /* @__PURE__ */ new Set();
+  for (let offset = 0; offset <= windowDays; offset += 15) {
+    const dt = new Date(baseMs + offset * 24 * 60 * 60 * 1e3);
+    months.add(dt.getUTCMonth() + 1);
+  }
+  const endDt = new Date(baseMs + windowDays * 24 * 60 * 60 * 1e3);
+  months.add(endDt.getUTCMonth() + 1);
+  return Array.from(months);
+}
 function buildLocalTrendingNiches(params) {
   const focus = (params.focusTopic || "").trim().toLowerCase();
-  let filtered = CURATED_TREND_CATALOG.filter((n) => n.windows.includes(params.windowDays));
+  const todayIso = params.referenceDateIso && /^\d{4}-\d{2}-\d{2}$/.test(params.referenceDateIso) ? params.referenceDateIso : (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+  const endMs = Date.parse(`${todayIso}T00:00:00Z`) + params.windowDays * 24 * 60 * 60 * 1e3;
+  const forecastEnd = new Date(endMs).toISOString().slice(0, 10);
+  const upcomingMonths = getUpcomingMonths(todayIso, params.windowDays);
+  const seasonalMatches = UPCOMING_SEASONAL_CATALOG.filter(
+    (n) => n.peakMonths.some((m2) => upcomingMonths.includes(m2))
+  ).map(({ peakMonths: _pm, ...rest }) => rest);
+  const evergreenMatches = CURATED_TREND_CATALOG.filter(
+    (n) => n.windows.includes(params.windowDays)
+  ).map(({ windows: _w, ...rest }) => rest);
+  let combined = [...seasonalMatches, ...evergreenMatches];
   if (params.assetFilter !== "all") {
-    filtered = filtered.filter((n) => n.bestAssetTypes.includes(params.assetFilter));
+    combined = combined.filter(
+      (n) => n.bestAssetTypes.includes(params.assetFilter)
+    );
   }
   if (focus) {
-    const matched = filtered.filter(
+    const matched = combined.filter(
       (n) => `${n.name} ${n.nameBn} ${n.category} ${n.keywords.join(" ")}`.toLowerCase().includes(focus)
     );
     if (matched.length > 0) {
-      filtered = matched;
+      combined = matched;
     } else {
       const topicTitle = params.focusTopic.trim();
-      filtered = [
+      combined = [
         {
-          id: `local-custom-${topicTitle.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 24)}`,
-          name: `${topicTitle} Commercial Assets`,
-          nameBn: `${topicTitle} \u0995\u09AE\u09BE\u09B0\u09CD\u09B6\u09BF\u09DF\u09BE\u09B2 \u09A8\u09BF\u09B8`,
-          category: "Custom Topic",
+          id: `upcoming-custom-${topicTitle.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 24)}`,
+          name: `Upcoming ${topicTitle} Assets`,
+          nameBn: `\u0986\u0997\u09BE\u09AE\u09C0 \u09A6\u09BF\u09A8\u09C7\u09B0 ${topicTitle} \u0995\u09A8\u09B8\u09C7\u09AA\u09CD\u099F`,
+          category: "Upcoming Focus",
           demandLevel: "rising",
           competitionLevel: "low",
           bestAssetTypes: params.assetFilter === "all" ? ["photo", "vector", "video"] : [params.assetFilter],
-          marketSignal: `Curated evergreen stock angles focused on "${topicTitle}" with clean copy space and commercial lighting.`,
-          keywords: [topicTitle.toLowerCase(), "commercial", "copy space", "minimal", "modern", "concept"],
-          windows: [30, 60]
+          marketSignal: `\u0986\u0997\u09BE\u09AE\u09C0 ${params.windowDays} \u09A6\u09BF\u09A8\u09C7 "${topicTitle}" \u099F\u09AA\u09BF\u0995\u09C7 \u0995\u09AA\u09BF-\u09B8\u09CD\u09AA\u09C7\u09B8\u09B8\u09B9 \u0995\u09CD\u09B2\u09BF\u09A8 \u0993 \u0995\u09AE\u09BE\u09B0\u09CD\u09B6\u09BF\u09DF\u09BE\u09B2 \u09AD\u09BF\u099C\u09CD\u09AF\u09C1\u09DF\u09BE\u09B2 \u0986\u0997\u09C7\u09AD\u09BE\u0997\u09C7 \u0986\u09AA\u09B2\u09CB\u09A1 \u09B0\u09BE\u0996\u09B2\u09C7 \u09AC\u09BE\u09DF\u09BE\u09B0\u09A6\u09C7\u09B0 \u09A8\u099C\u09B0\u09C7 \u09AA\u09DC\u09BE\u09B0 \u09B8\u09AE\u09CD\u09AD\u09BE\u09AC\u09A8\u09BE \u09AC\u09C7\u09B6\u09BF\u0964`,
+          keywords: [topicTitle.toLowerCase(), "upcoming trend", "commercial", "copy space", "minimal", "modern"]
         },
-        ...filtered.slice(0, 4)
+        ...combined.slice(0, 4)
       ];
     }
   }
@@ -104131,9 +104300,11 @@ function buildLocalTrendingNiches(params) {
     windowDays: params.windowDays,
     assetFilter: params.assetFilter,
     focusTopic: params.focusTopic || "",
+    forecastStart: todayIso,
+    forecastEnd,
     analyzedAt: (/* @__PURE__ */ new Date()).toISOString(),
-    marketSummary: `\u0997\u09A4 ${params.windowDays} \u09A6\u09BF\u09A8\u09C7\u09B0 \u09AF\u09BE\u099A\u09BE\u0987\u0995\u09C3\u09A4 \u09B8\u09C7\u09B0\u09BE \u09EB\u099F\u09BF \u099F\u09CD\u09B0\u09C7\u09A8\u09CD\u09A1\u09BF\u0982 \u09A8\u09BF\u09B8 \u09A6\u09C7\u0996\u09BE\u09A8\u09CB \u09B9\u099A\u09CD\u099B\u09C7\u0964 \u09AF\u09C7\u0995\u09CB\u09A8\u09CB \u09A8\u09BF\u09B8\u09C7 \u0995\u09CD\u09B2\u09BF\u0995 \u0995\u09B0\u09B2\u09C7\u0987 \u09AA\u09CD\u09B0\u09A4\u09BF\u09AC\u09BE\u09B0 \u0986\u09AA\u09A8\u09BE\u09B0 \u099C\u09A8\u09CD\u09AF \u09B8\u09AE\u09CD\u09AA\u09C2\u09B0\u09CD\u09A3 \u0987\u0989\u09A8\u09BF\u0995 \u09EB\u099F\u09BF \u0985\u099F\u09CB \u09AA\u09CD\u09B0\u09AE\u09CD\u09AA\u099F \u09A4\u09C8\u09B0\u09BF \u09B9\u09AC\u09C7\u0964`,
-    niches: filtered.slice(0, 5).map(({ windows: _w, ...rest }) => rest),
+    marketSummary: `\u0986\u0997\u09BE\u09AE\u09C0 ${params.windowDays} \u09A6\u09BF\u09A8\u09C7\u09B0 (${todayIso} \u09A5\u09C7\u0995\u09C7 ${forecastEnd}) \u09B8\u09AE\u09CD\u09AD\u09BE\u09AC\u09CD\u09AF \u09B8\u09C7\u09B0\u09BE \u09EB\u099F\u09BF \u099F\u09CD\u09B0\u09C7\u09A8\u09CD\u09A1\u09BF\u0982 \u09A8\u09BF\u09B8 \u09A6\u09C7\u0996\u09BE\u09A8\u09CB \u09B9\u099A\u09CD\u099B\u09C7 \u2014 \u0986\u0997\u09C7\u09AD\u09BE\u0997\u09C7 \u09AB\u09BE\u0987\u09B2 \u09AC\u09BE\u09A8\u09BF\u09DF\u09C7 \u0986\u09AA\u09B2\u09CB\u09A1 \u0995\u09B0\u09C7 \u09B0\u09BE\u0996\u09C1\u09A8\u0964 \u09AF\u09C7\u0995\u09CB\u09A8\u09CB \u09A8\u09BF\u09B8\u09C7 \u0995\u09CD\u09B2\u09BF\u0995 \u0995\u09B0\u09B2\u09C7\u0987 \u09AA\u09CD\u09B0\u09A4\u09BF\u09AC\u09BE\u09B0 \u0986\u09AA\u09A8\u09BE\u09B0 \u099C\u09A8\u09CD\u09AF \u09B8\u09AE\u09CD\u09AA\u09C2\u09B0\u09CD\u09A3 \u0987\u0989\u09A8\u09BF\u0995 \u09EB\u099F\u09BF \u0985\u099F\u09CB \u09AA\u09CD\u09B0\u09AE\u09CD\u09AA\u099F \u09A4\u09C8\u09B0\u09BF \u09B9\u09AC\u09C7\u0964`,
+    niches: combined.slice(0, 5),
     model: "local-curated"
   };
 }
@@ -106569,12 +106740,13 @@ app.post("/api/ai/trending-niches", requireAuth, async (req, res) => {
     const windowDays = parseTrendWindow(body.windowDays);
     const assetFilter = parseTrendAssetFilter(body.assetFilter);
     const focusTopic = String(body.focusTopic || "").replace(/\s+/g, " ").trim().slice(0, 100);
+    const forceRefresh = Boolean(body.forceRefresh);
     const todayDhaka = getTodayDhaka();
-    const startDate = getWindowStartDateIso(todayDhaka, windowDays);
-    const cacheKey = `${todayDhaka}|${windowDays}|${assetFilter}|${focusTopic.toLowerCase()}`;
+    const endDate = getWindowEndDateIso(todayDhaka, windowDays);
+    const cacheKey = `upcoming|${todayDhaka}|${windowDays}|${assetFilter}|${focusTopic.toLowerCase()}`;
     const canonicalSeed = computeCanonicalTrendSeed(cacheKey);
     const cached = trendAnalysisCache.get(cacheKey);
-    if (cached && cached.expiresAtMs > Date.now()) {
+    if (!forceRefresh && cached && cached.expiresAtMs > Date.now()) {
       res.json({
         ...cached.payload,
         niches: cached.payload.niches.slice(0, 5),
@@ -106586,17 +106758,19 @@ app.post("/api/ai/trending-niches", requireAuth, async (req, res) => {
     const assetFocusLine = assetFilter === "all" ? "Cover the full microstock market across Photo, Vector/Illustration, and Stock Video." : `Focus strongly on microstock demand for ${assetFilter.toUpperCase()} assets.`;
     const promptText = [
       `Today's exact date: ${todayDhaka}.`,
-      `Use LIVE Google Search to research REAL, currently verified global microstock market trends (Adobe Stock Creative Trends, Shutterstock Creative Trends, Freepik trending searches, Google Trends seasonal spikes, and upcoming commercial events/holidays) for the exact ${windowDays}-day window (${startDate} to ${todayDhaka}).`,
+      `Forecast window: UPCOMING NEXT ${windowDays} DAYS (${todayDhaka} to ${endDate}).`,
+      `Use LIVE Google Search to forecast what microstock buyers (brands, ad agencies, editors, e-commerce marketers) WILL search for and download on Adobe Stock, Shutterstock, and Freepik during the UPCOMING ${windowDays} days (${todayDhaka} to ${endDate}) \u2014 so contributors can produce and upload files AHEAD OF TIME.`,
+      `DO NOT report past trends or holidays/events that have ALREADY ended before ${todayDhaka}. Focus 100% on upcoming seasonal transitions, approaching global holidays/cultural events, upcoming commercial ad campaigns, early buyer prep (30-60 days lead time), and rising forward-looking industry forecasts.`,
       assetFocusLine,
-      focusTopic ? `Special focus topic: "${focusTopic}". Keep every niche strictly relevant to this topic.` : "",
-      `ACCURACY RULES:`,
-      `- ONLY include niches backed by real seasonal events, verified industry reports, or genuine buyer demand trends for this exact ${windowDays}-day period.`,
-      `- Return the single most authoritative, consistent top 5 ranking so every contributor sees the exact same top 5 niches.`,
+      focusTopic ? `Special focus topic: "${focusTopic}". Keep every upcoming niche strictly relevant to this topic.` : "",
+      `FORECAST ACCURACY RULES:`,
+      `- ONLY include niches backed by real upcoming holidays, calendar events, seasonal shifts, or verified forward-looking creative/commercial trends inside or peaking immediately after ${todayDhaka} to ${endDate}.`,
+      `- Return the single most authoritative, consistent top 5 upcoming ranking so every contributor sees the exact same top 5 forward-looking niches.`,
       `- NEVER invent fake download counts, fake exact percentages, or fabricated statistics in marketSignal.`,
-      `- Keep marketSummary (1-2 crisp Bengali sentences grounded in real findings), nameBn (3-6 natural Bengali words), and marketSignal (1 accurate Bengali sentence explaining WHY buyers need this right now).`,
+      `- Keep marketSummary (1-2 crisp Bengali sentences summarizing what will trend in the upcoming ${windowDays} days from ${todayDhaka} to ${endDate} and reminding contributors to upload ahead), nameBn (3-6 natural Bengali words), and marketSignal (1 accurate Bengali sentence explaining WHY buyers will buy this in the upcoming ${windowDays} days and why uploading now matters).`,
       `Return ONLY valid JSON (no markdown commentary outside JSON) matching this exact shape:`,
-      `{"marketSummary":"string","niches":[{"name":"English niche title","nameBn":"\u09AC\u09BE\u0982\u09B2\u09BE \u09A8\u09BE\u09AE","category":"Category","demandLevel":"high|rising|steady","competitionLevel":"low|medium|high","bestAssetTypes":["photo","vector","video"],"marketSignal":"accurate Bengali reason","keywords":["kw1","kw2","kw3","kw4","kw5"]}]}`,
-      `Include EXACTLY 5 distinct, high-commercial-value niches (strictly 5, no more, no fewer).`
+      `{"marketSummary":"string","niches":[{"name":"English niche title","nameBn":"\u09AC\u09BE\u0982\u09B2\u09BE \u09A8\u09BE\u09AE","category":"Category","demandLevel":"high|rising|steady","competitionLevel":"low|medium|high","bestAssetTypes":["photo","vector","video"],"marketSignal":"accurate Bengali forward-looking reason","keywords":["kw1","kw2","kw3","kw4","kw5"]}]}`,
+      `Include EXACTLY 5 distinct, high-commercial-value upcoming niches (strictly 5, no more, no fewer).`
     ].filter(Boolean).join("\n");
     let usedModel = GEMINI_SEARCH_MODEL;
     let sources = [];
@@ -106617,7 +106791,7 @@ app.post("/api/ai/trending-niches", requireAuth, async (req, res) => {
               thinking_level: "low",
               max_output_tokens: 2048
             },
-            system_instruction: "You are a senior Microstock Market Research Analyst for Adobe Stock, Shutterstock, and Freepik. Always ground trend analysis in live Google Search results. Return strictly 5 accurate commercial niches as valid JSON with zero fabricated stats."
+            system_instruction: "You are a senior Microstock Market Forecast Analyst for Adobe Stock, Shutterstock, and Freepik. Always forecast UPCOMING buyer demand for the next 30-60 days using live Google Search \u2014 never list past/ended events. Return strictly 5 accurate forward-looking commercial niches as valid JSON with zero fabricated stats."
           }),
           { timeoutMs: 14e3, maxAttempts: 1 }
         );
@@ -106632,14 +106806,14 @@ app.post("/api/ai/trending-niches", requireAuth, async (req, res) => {
           userKeys,
           (ai) => ai.interactions.create({
             model: GEMINI_MODEL,
-            input: promptText.replace("Use LIVE Google Search to research", "Carefully analyze"),
+            input: promptText.replace("Use LIVE Google Search to forecast", "Carefully forecast"),
             store: false,
             generation_config: {
               seed: canonicalSeed,
               thinking_level: "low",
               max_output_tokens: 2048
             },
-            system_instruction: "You are a senior Microstock Market Research Analyst for Adobe Stock, Shutterstock, and Freepik. Never fabricate exact percentages or fake download stats. Output ONLY raw valid JSON (no markdown fences) with EXACTLY 5 accurate commercial niches tailored to the exact date and 30/60-day window."
+            system_instruction: "You are a senior Microstock Market Forecast Analyst for Adobe Stock, Shutterstock, and Freepik. Never list past/ended events and never fabricate exact percentages or fake download stats. Output ONLY raw valid JSON (no markdown fences) with EXACTLY 5 accurate UPCOMING commercial niches for the next 30-60 days from the given date."
           }),
           { timeoutMs: 12e3, maxAttempts: 1 }
         );
@@ -106659,19 +106833,26 @@ app.post("/api/ai/trending-niches", requireAuth, async (req, res) => {
       );
     }
     if (niches.length === 0) {
-      const curated = buildLocalTrendingNiches({ windowDays, assetFilter, focusTopic });
+      const curated = buildLocalTrendingNiches({
+        windowDays,
+        assetFilter,
+        focusTopic,
+        referenceDateIso: todayDhaka
+      });
       niches = curated.niches.slice(0, 5);
       marketSummary = curated.marketSummary;
       sources = [];
       usedModel = "curated-canonical";
       usedFallback = true;
     } else if (!marketSummary) {
-      marketSummary = `\u0997\u09A4 ${windowDays} \u09A6\u09BF\u09A8\u09C7\u09B0 \u09AF\u09BE\u099A\u09BE\u0987\u0995\u09C3\u09A4 \u09B8\u09C7\u09B0\u09BE ${niches.length}\u099F\u09BF \u099F\u09CD\u09B0\u09C7\u09A8\u09CD\u09A1\u09BF\u0982 \u09A8\u09BF\u09B8 \u09A6\u09C7\u0996\u09BE\u09A8\u09CB \u09B9\u099A\u09CD\u099B\u09C7\u0964 \u09AF\u09C7\u0995\u09CB\u09A8\u09CB \u09A8\u09BF\u09B8\u09C7 \u0995\u09CD\u09B2\u09BF\u0995 \u0995\u09B0\u09B2\u09C7\u0987 \u09AA\u09CD\u09B0\u09A4\u09BF\u09AC\u09BE\u09B0 \u0986\u09AA\u09A8\u09BE\u09B0 \u099C\u09A8\u09CD\u09AF \u09B8\u09AE\u09CD\u09AA\u09C2\u09B0\u09CD\u09A3 \u0987\u0989\u09A8\u09BF\u0995 \u09EB\u099F\u09BF \u0985\u099F\u09CB \u09AA\u09CD\u09B0\u09AE\u09CD\u09AA\u099F \u09A4\u09C8\u09B0\u09BF \u09B9\u09AC\u09C7\u0964`;
+      marketSummary = `\u0986\u0997\u09BE\u09AE\u09C0 ${windowDays} \u09A6\u09BF\u09A8\u09C7\u09B0 (${todayDhaka} \u09A5\u09C7\u0995\u09C7 ${endDate}) \u09B8\u09AE\u09CD\u09AD\u09BE\u09AC\u09CD\u09AF \u09B8\u09C7\u09B0\u09BE ${niches.length}\u099F\u09BF \u099F\u09CD\u09B0\u09C7\u09A8\u09CD\u09A1\u09BF\u0982 \u09A8\u09BF\u09B8 \u09A6\u09C7\u0996\u09BE\u09A8\u09CB \u09B9\u099A\u09CD\u099B\u09C7 \u2014 \u0986\u0997\u09C7\u09AD\u09BE\u0997\u09C7 \u09AB\u09BE\u0987\u09B2 \u09AC\u09BE\u09A8\u09BF\u09DF\u09C7 \u0986\u09AA\u09B2\u09CB\u09A1 \u0995\u09B0\u09C7 \u09B0\u09BE\u0996\u09C1\u09A8\u0964 \u09AF\u09C7\u0995\u09CB\u09A8\u09CB \u09A8\u09BF\u09B8\u09C7 \u0995\u09CD\u09B2\u09BF\u0995 \u0995\u09B0\u09B2\u09C7\u0987 \u09AA\u09CD\u09B0\u09A4\u09BF\u09AC\u09BE\u09B0 \u0986\u09AA\u09A8\u09BE\u09B0 \u099C\u09A8\u09CD\u09AF \u09B8\u09AE\u09CD\u09AA\u09C2\u09B0\u09CD\u09A3 \u0987\u0989\u09A8\u09BF\u0995 \u09EB\u099F\u09BF \u0985\u099F\u09CB \u09AA\u09CD\u09B0\u09AE\u09CD\u09AA\u099F \u09A4\u09C8\u09B0\u09BF \u09B9\u09AC\u09C7\u0964`;
     }
     const payload = {
       windowDays,
       assetFilter,
       focusTopic,
+      forecastStart: todayDhaka,
+      forecastEnd: endDate,
       analyzedAt: (/* @__PURE__ */ new Date()).toISOString(),
       marketSummary,
       niches: niches.slice(0, 5),
@@ -106695,7 +106876,12 @@ app.post("/api/ai/trending-niches", requireAuth, async (req, res) => {
     const windowDays = parseTrendWindow(req.body?.windowDays);
     const assetFilter = parseTrendAssetFilter(req.body?.assetFilter);
     const focusTopic = String(req.body?.focusTopic || "").replace(/\s+/g, " ").trim().slice(0, 100);
-    const curated = buildLocalTrendingNiches({ windowDays, assetFilter, focusTopic });
+    const curated = buildLocalTrendingNiches({
+      windowDays,
+      assetFilter,
+      focusTopic,
+      referenceDateIso: getTodayDhaka()
+    });
     console.warn("Trending niches route recovered via curated fallback:", err instanceof Error ? err.message : err);
     res.json({
       ...curated,
@@ -106747,10 +106933,10 @@ app.post("/api/ai/niche-prompts", requireAuth, async (req, res) => {
     ).join("\n");
     const mediumGuidance = assetType === "vector" ? "All 5 prompts must describe clean commercial VECTOR/ILLUSTRATION artwork with crisp scalable shapes, zero garbled text, and clear buyer copy space." : assetType === "video" ? "All 5 prompts must describe smooth, slow, loop-friendly commercial STOCK VIDEO shots with realistic camera motion, clean lighting, and buyer copy space." : "All 5 prompts must describe authentic, high-commercial-value PHOTOGRAPHY scenes with natural lighting, realistic textures, zero AI-plastic look, and buyer copy space.";
     const promptText = [
-      `Create EXACTLY 5 completely original, ready-to-paste commercial microstock generation prompts for this trending niche (last ${windowDays} days):`,
+      `Create EXACTLY 5 completely original, ready-to-paste commercial microstock generation prompts for this UPCOMING trending niche (prepare and upload ahead for the next ${windowDays} days):`,
       `Niche: "${nicheName}"`,
       nicheCategory ? `Category: ${nicheCategory}` : "",
-      marketSignal ? `Market trend context: ${marketSignal}` : "",
+      marketSignal ? `Upcoming demand forecast context: ${marketSignal}` : "",
       keywords.length ? `Target keywords: ${keywords.join(", ")}` : "",
       `Asset medium: ${assetType.toUpperCase()}`,
       mediumGuidance,

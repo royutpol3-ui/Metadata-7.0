@@ -4,6 +4,7 @@ import {
   buildUniquePromptDirectives,
   extractGroundedSources,
   extractJsonBlockFromText,
+  getWindowEndDateIso,
   getWindowStartDateIso,
   parseNicheAssetType,
   parseTrendAssetFilter,
@@ -30,9 +31,11 @@ describe('trend parameter parsers', () => {
     assert.equal(parseNicheAssetType('unknown'), 'photo');
   });
 
-  it('computes accurate ISO start dates for 30 and 60 days', () => {
+  it('computes accurate ISO start and upcoming end dates for 30 and 60 days', () => {
     assert.equal(getWindowStartDateIso('2026-12-23', 30), '2026-11-23');
     assert.equal(getWindowStartDateIso('2026-12-23', 60), '2026-10-24');
+    assert.equal(getWindowEndDateIso('2026-12-29', 30), '2027-01-28');
+    assert.equal(getWindowEndDateIso('2026-12-29', 60), '2027-02-27');
   });
 });
 

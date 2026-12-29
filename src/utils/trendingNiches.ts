@@ -319,6 +319,13 @@ export function getWindowStartDateIso(referenceDateIso: string, windowDays: Tren
   return new Date(startMs).toISOString().slice(0, 10);
 }
 
+export function getWindowEndDateIso(referenceDateIso: string, windowDays: TrendWindowDays): string {
+  const parsed = Date.parse(`${referenceDateIso}T00:00:00Z`);
+  const baseMs = Number.isFinite(parsed) ? parsed : Date.now();
+  const endMs = baseMs + windowDays * 24 * 60 * 60 * 1000;
+  return new Date(endMs).toISOString().slice(0, 10);
+}
+
 export interface UniquePromptDirective {
   slot: number;
   angle: string;
