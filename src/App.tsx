@@ -17,6 +17,7 @@ import {
   FileImage,
   Film,
   Info,
+  Lock,
   Maximize2,
   Search,
   ShieldCheck,
@@ -26,7 +27,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdobeTrackerTab } from './components/AdobeTrackerTab';
 import { BatchProgressBar } from './components/BatchProgressBar';
 import { BulkApplyPanel } from './components/BulkApplyPanel';
@@ -47,7 +48,9 @@ import { PreviewModal } from './components/PreviewModal';
 import { PricingLandingPage } from './components/PricingLandingPage';
 import { ProModal } from './components/ProModal';
 import { PromptTab } from './components/PromptTab';
-import { RejectionCheckerTab } from './components/RejectionCheckerTab';
+const RejectionCheckerTab = lazy(() =>
+  import('./components/RejectionCheckerTab').then((m) => ({ default: m.RejectionCheckerTab }))
+);
 import { ReviewsModal } from './components/ReviewsModal';
 import { SeoEmbedTab } from './components/SeoEmbedTab';
 import { TrendingNichesTab } from './components/TrendingNichesTab';
@@ -82,6 +85,7 @@ import {
   SiteNotice,
   subscribeFreeQuotaSettings,
   subscribeSiteNotice,
+  subscribeUserProfile,
   UserProfile,
 } from './services/accountService';
 import { buildWhatsAppHelpUrl } from './utils/paymentPricing';
@@ -219,6 +223,7 @@ export default function App() {
   // Theme & Navigation
   const { theme, toggleTheme } = useTheme();
   const [activeTab, setActiveTab] = useState<WorkstationTab>('metadata');
+  const quotaSnapshotSigRef = useRef<string | null>(null);
 
   // AI Generation Settings
   const [assetMode, setAssetMode] = useState<AssetMode>('photo');
@@ -317,11 +322,42 @@ export default function App() {
     return () => unsub();
   }, []);
 
-  // Subscribe to live admin-configurable free quota limits from Firestore
+  // Subscribe to live admin-configurable free quota limits & module ON/OFF toggles from Firestore
   useEffect(() => {
-    const unsub = subscribeFreeQuotaSettings(setQuotaSettings);
+    const unsub = subscribeFreeQuotaSettings((next) => {
+      const sig = JSON.stringify({
+        m: next.freeDailyMetadataLimit,
+        p: next.freeDailyPromptLimit,
+        tr: next.freeDailyTrackerLimit,
+        tn: next.freeDailyTrendsLimit,
+        ch: next.freeDailyCheckerLimit,
+        v: next.freeMonthlyVideoLimit,
+        fm: next.featureMetadataEnabled,
+        ftr: next.featureTrackerEnabled,
+        fmo: next.featureMotionEnabled,
+        ftn: next.featureTrendsEnabled,
+        fch: next.featureCheckerEnabled,
+      });
+      setQuotaSettings(next);
+      if (quotaSnapshotSigRef.current !== null && quotaSnapshotSigRef.current !== sig) {
+        showToast(
+          'অ্যাডমিন নতুন লিমিট ও ফিচার সেটিংস আপডেট করেছেন — সাথে সাথেই কার্যকর হয়েছে!',
+          'info'
+        );
+      }
+      quotaSnapshotSigRef.current = sig;
+    });
     return () => unsub();
-  }, []);
+  }, [showToast]);
+
+  // Live single-doc listener on the signed-in user's profile so admin resets / Pro changes sync immediately
+  useEffect(() => {
+    if (!authUser?.uid) return;
+    const unsub = subscribeUserProfile(authUser.uid, (latest) => {
+      setProfile(latest);
+    });
+    return () => unsub();
+  }, [authUser?.uid]);
 
   // Subscribe to public non-PII user reviews (visible on LoginScreen & Header ReviewsModal)
   useEffect(() => {
@@ -457,6 +493,7 @@ export default function App() {
             ...(q.dailyPromptCount !== undefined ? { dailyPromptCount: q.dailyPromptCount } : {}),
             ...(q.dailyTrackerCount !== undefined ? { dailyTrackerCount: q.dailyTrackerCount } : {}),
             ...(q.dailyTrendsCount !== undefined ? { dailyTrendsCount: q.dailyTrendsCount } : {}),
+            ...(q.dailyCheckerCount !== undefined ? { dailyCheckerCount: q.dailyCheckerCount } : {}),
             ...(q.monthlyVideoMonth !== undefined ? { monthlyVideoMonth: q.monthlyVideoMonth } : {}),
             ...(q.monthlyVideoCount !== undefined ? { monthlyVideoCount: q.monthlyVideoCount } : {}),
             totalJobsCompleted: q.totalJobsCompleted,
@@ -1986,27 +2023,30 @@ export default function App() {
       >
         <div className="flex items-center gap-1 min-w-max lg:min-w-0 lg:justify-between">
           {[
-            { id: 'metadata' as const, label: '01. Metadata & Prompt', shortLabel: '01. Metadata & Prompt', icon: Wand2 },
-            { id: 'seo' as const, label: '02. Offline SEO', shortLabel: '02. Offline SEO', icon: FileImage },
-            { id: 'tracker' as const, label: '03. Adobe Tracker', shortLabel: '03. Tracker', icon: BarChart3 },
-            { id: 'motion' as const, label: '04. 4K Motion Studio', shortLabel: '04. Motion', icon: Film },
-            { id: 'upscale' as const, label: '05. AI Upscale', shortLabel: '05. Upscale', icon: Maximize2 },
-            { id: 'trends' as const, label: '06. Trending Niches', shortLabel: '06. Trends', icon: TrendingUp },
-            { id: 'calendar' as const, label: '07. Event Calendar', shortLabel: '07. Calendar', icon: CalendarDays },
-            { id: 'checker' as const, label: '08. Rejection Checker', shortLabel: '08. Checker', icon: ShieldCheck },
+            { id: 'metadata' as const, label: '01. Metadata & Prompt', shortLabel: '01. Metadata & Prompt', icon: Wand2, enabled: quotaSettings.featureMetadataEnabled },
+            { id: 'seo' as const, label: '02. Offline SEO', shortLabel: '02. Offline SEO', icon: FileImage, enabled: true },
+            { id: 'tracker' as const, label: '03. Adobe Tracker', shortLabel: '03. Tracker', icon: BarChart3, enabled: quotaSettings.featureTrackerEnabled },
+            { id: 'motion' as const, label: '04. 4K Motion Studio', shortLabel: '04. Motion', icon: Film, enabled: quotaSettings.featureMotionEnabled },
+            { id: 'upscale' as const, label: '05. AI Upscale', shortLabel: '05. Upscale', icon: Maximize2, enabled: true },
+            { id: 'trends' as const, label: '06. Trending Niches', shortLabel: '06. Trends', icon: TrendingUp, enabled: quotaSettings.featureTrendsEnabled },
+            { id: 'calendar' as const, label: '07. Event Calendar', shortLabel: '07. Calendar', icon: CalendarDays, enabled: true },
+            { id: 'checker' as const, label: '08. Rejection Checker', shortLabel: '08. Checker', icon: ShieldCheck, enabled: quotaSettings.featureCheckerEnabled },
           ].map((t) => {
             const Icon = t.icon;
             const active = t.id === 'metadata' ? activeTab === 'metadata' || activeTab === 'prompt' : activeTab === t.id;
+            const isLocked = !t.enabled;
             return (
               <button
                 key={t.id}
                 type="button"
-                title={t.label}
+                title={isLocked ? `${t.label} (বন্ধ আছে)` : t.label}
                 onClick={() => setActiveTab(t.id)}
                 className={`relative inline-flex items-center justify-center gap-1.5 px-2.5 xl:px-3 2xl:px-4 py-2.5 text-[11.5px] 2xl:text-[12.5px] whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   active
                     ? 'text-ink font-semibold'
-                    : 'text-ink-muted hover:text-ink font-medium'
+                    : isLocked && !isAdmin
+                      ? 'text-ink-muted/60 hover:text-ink-muted font-medium'
+                      : 'text-ink-muted hover:text-ink font-medium'
                 }`}
               >
                 <Icon
@@ -2017,6 +2057,12 @@ export default function App() {
                 />
                 <span className="xl:hidden">{t.shortLabel}</span>
                 <span className="hidden xl:inline">{t.label}</span>
+                {isLocked && (
+                  <Lock
+                    className="w-3 h-3 shrink-0 text-rose-500"
+                    aria-label="বন্ধ"
+                  />
+                )}
                 {active && (
                   <span
                     aria-hidden="true"
@@ -2029,7 +2075,36 @@ export default function App() {
         </div>
       </nav>
 
-      {activeTab === 'metadata' && (
+      {!isAdmin &&
+        ((activeTab === 'metadata' && !quotaSettings.featureMetadataEnabled) ||
+          (activeTab === 'prompt' && !quotaSettings.featureMetadataEnabled) ||
+          (activeTab === 'tracker' && !quotaSettings.featureTrackerEnabled) ||
+          (activeTab === 'motion' && !quotaSettings.featureMotionEnabled) ||
+          (activeTab === 'trends' && !quotaSettings.featureTrendsEnabled) ||
+          (activeTab === 'checker' && !quotaSettings.featureCheckerEnabled)) && (
+          <main className="flex-1 max-w-xl w-full mx-auto px-4 py-16 flex items-center justify-center">
+            <div className="surface-card rounded-2xl border border-rose-500/35 bg-rose-500/5 p-8 text-center space-y-3 w-full">
+              <div className="mx-auto w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/35 flex items-center justify-center text-rose-500">
+                <Lock className="w-6 h-6" aria-hidden="true" />
+              </div>
+              <h2 className="text-lg font-bold text-ink">
+                এই ফিচারটি সাময়িকভাবে বন্ধ আছে
+              </h2>
+              <p className="text-xs text-ink-muted leading-relaxed">
+                অ্যাডমিন সাময়িকভাবে এই টুলটি বন্ধ রেখেছেন। চালু করার সাথে সাথেই আপনার স্ক্রিনে অটোমেটিক খুলে যাবে।
+              </p>
+              <button
+                type="button"
+                onClick={() => setActiveTab('seo')}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-surface border border-line hover:bg-surface-hover text-xs font-semibold text-ink cursor-pointer"
+              >
+                অন্য টুল ব্যবহার করুন
+              </button>
+            </div>
+          </main>
+        )}
+
+      {activeTab === 'metadata' && (isAdmin || quotaSettings.featureMetadataEnabled) && (
         <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-5 pb-24">
           <div className="flex flex-col lg:flex-row gap-5 items-start">
             {/* Left Sticky Lightweight Controls Panel */}
@@ -2373,7 +2448,7 @@ export default function App() {
         </main>
       )}
 
-      {activeTab === 'prompt' && (
+      {activeTab === 'prompt' && (isAdmin || quotaSettings.featureMetadataEnabled) && (
         <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-5">
           <PromptTab
             sourceItems={items}
@@ -2398,7 +2473,7 @@ export default function App() {
         </main>
       )}
 
-      {activeTab === 'tracker' && (
+      {activeTab === 'tracker' && (isAdmin || quotaSettings.featureTrackerEnabled) && (
         <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6">
           <AdobeTrackerTab
             userId={authUser.uid}
@@ -2410,7 +2485,7 @@ export default function App() {
         </main>
       )}
 
-      {activeTab === 'motion' && (
+      {activeTab === 'motion' && (isAdmin || quotaSettings.featureMotionEnabled) && (
         <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-5">
           <MotionStudioTab
             userApiKey={userApiKey}
@@ -2437,7 +2512,7 @@ export default function App() {
         </main>
       )}
 
-      {activeTab === 'trends' && (
+      {activeTab === 'trends' && (isAdmin || quotaSettings.featureTrendsEnabled) && (
         <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
           <TrendingNichesTab
             userId={authUser.uid}
@@ -2458,16 +2533,24 @@ export default function App() {
         </main>
       )}
 
-      {activeTab === 'checker' && (
+      {activeTab === 'checker' && (isAdmin || quotaSettings.featureCheckerEnabled) && (
         <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6">
-          <RejectionCheckerTab
-            sourceItems={items}
-            userApiKey={userApiKey}
-            onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
-            onQuotaUpdate={handleQuotaUpdate}
-            onQuotaExceeded={handleQuotaExceeded}
-            onToast={(m, t) => showToast(m, t ?? 'success')}
-          />
+          <Suspense
+            fallback={
+              <div className="surface-card rounded-2xl p-8 text-center text-xs text-ink-muted">
+                Loading Rejection Checker...
+              </div>
+            }
+          >
+            <RejectionCheckerTab
+              sourceItems={items}
+              userApiKey={userApiKey}
+              onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
+              onQuotaUpdate={handleQuotaUpdate}
+              onQuotaExceeded={handleQuotaExceeded}
+              onToast={(m, t) => showToast(m, t ?? 'success')}
+            />
+          </Suspense>
         </main>
       )}
 

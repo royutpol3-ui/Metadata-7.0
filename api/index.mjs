@@ -104192,7 +104192,13 @@ var DEFAULT_FREE_QUOTA_SETTINGS = {
   freeDailyPromptLimit: 5,
   freeDailyTrackerLimit: 5,
   freeDailyTrendsLimit: 5,
-  freeMonthlyVideoLimit: 3
+  freeDailyCheckerLimit: 5,
+  freeMonthlyVideoLimit: 3,
+  featureMetadataEnabled: true,
+  featureTrackerEnabled: true,
+  featureMotionEnabled: true,
+  featureTrendsEnabled: true,
+  featureCheckerEnabled: true
 };
 function clampQuotaLimit(value, fallback) {
   if (value === "" || value === null || value === void 0) {
@@ -104203,6 +104209,12 @@ function clampQuotaLimit(value, fallback) {
     return fallback;
   }
   return Math.max(FREE_QUOTA_MIN, Math.min(FREE_QUOTA_MAX, Math.round(n)));
+}
+function normalizeFeatureFlag(value, fallback = true) {
+  if (typeof value === "boolean") return value;
+  if (value === "true") return true;
+  if (value === "false") return false;
+  return fallback;
 }
 function normalizeFreeQuotaSettings(raw, defaults = DEFAULT_FREE_QUOTA_SETTINGS) {
   const src = raw ?? {};
@@ -104225,9 +104237,33 @@ function normalizeFreeQuotaSettings(raw, defaults = DEFAULT_FREE_QUOTA_SETTINGS)
       src.freeDailyTrendsLimit,
       defaults.freeDailyTrendsLimit
     ),
+    freeDailyCheckerLimit: clampQuotaLimit(
+      src.freeDailyCheckerLimit,
+      defaults.freeDailyCheckerLimit
+    ),
     freeMonthlyVideoLimit: clampQuotaLimit(
       src.freeMonthlyVideoLimit,
       defaults.freeMonthlyVideoLimit
+    ),
+    featureMetadataEnabled: normalizeFeatureFlag(
+      src.featureMetadataEnabled,
+      defaults.featureMetadataEnabled
+    ),
+    featureTrackerEnabled: normalizeFeatureFlag(
+      src.featureTrackerEnabled,
+      defaults.featureTrackerEnabled
+    ),
+    featureMotionEnabled: normalizeFeatureFlag(
+      src.featureMotionEnabled,
+      defaults.featureMotionEnabled
+    ),
+    featureTrendsEnabled: normalizeFeatureFlag(
+      src.featureTrendsEnabled,
+      defaults.featureTrendsEnabled
+    ),
+    featureCheckerEnabled: normalizeFeatureFlag(
+      src.featureCheckerEnabled,
+      defaults.featureCheckerEnabled
     )
   };
 }
@@ -104240,6 +104276,7 @@ var FREE_DAILY_METADATA_LIMIT = DEFAULT_FREE_QUOTA_SETTINGS.freeDailyMetadataLim
 var FREE_DAILY_PROMPT_LIMIT = DEFAULT_FREE_QUOTA_SETTINGS.freeDailyPromptLimit;
 var FREE_DAILY_TRACKER_LIMIT = DEFAULT_FREE_QUOTA_SETTINGS.freeDailyTrackerLimit;
 var FREE_DAILY_TRENDS_LIMIT = DEFAULT_FREE_QUOTA_SETTINGS.freeDailyTrendsLimit;
+var FREE_DAILY_CHECKER_LIMIT = DEFAULT_FREE_QUOTA_SETTINGS.freeDailyCheckerLimit;
 var MONTHLY_FREE_VIDEO_LIMIT = DEFAULT_FREE_QUOTA_SETTINGS.freeMonthlyVideoLimit;
 var DAILY_SCOPE_CONFIG = {
   metadata: {
@@ -104261,6 +104298,11 @@ var DAILY_SCOPE_CONFIG = {
     field: "dailyTrendsCount",
     limit: FREE_DAILY_TRENDS_LIMIT,
     labelBn: "\u099F\u09CD\u09B0\u09C7\u09A8\u09CD\u09A1\u09BF\u0982 \u09A8\u09BF\u09B8 \u09B8\u09BF\u09B2\u09C7\u0995\u09B6\u09A8"
+  },
+  checker: {
+    field: "dailyCheckerCount",
+    limit: FREE_DAILY_CHECKER_LIMIT,
+    labelBn: "\u09B0\u09BF\u099C\u09C7\u0995\u09B6\u09A8 \u099A\u09C7\u0995\u09BE\u09B0"
   }
 };
 var GEMINI_MODEL = "gemini-3.5-flash-lite";
@@ -104379,7 +104421,7 @@ function getGeminiClientForKey(userKey) {
   }
   return cachedGeminiClient;
 }
-var PRO_CACHE_TTL_MS = 15e3;
+var PRO_CACHE_TTL_MS = 5e3;
 var activeProCache = /* @__PURE__ */ new Map();
 var ADOBE_CATEGORY_IDS = /* @__PURE__ */ new Set([
   1,
@@ -104514,7 +104556,7 @@ function isAdminUser(decoded) {
   return decoded.email_verified === true && typeof decoded.email === "string" && decoded.email.toLowerCase() === ADMIN_EMAIL;
 }
 var FIRESTORE_BASE = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents`;
-var QUOTA_SETTINGS_CACHE_TTL_MS = 20 * 1e3;
+var QUOTA_SETTINGS_CACHE_TTL_MS = 5 * 1e3;
 var freeQuotaSettingsCache = null;
 async function fetchFreeQuotaSettingsServer() {
   const now = Date.now();
@@ -104543,7 +104585,13 @@ async function fetchFreeQuotaSettingsServer() {
         freeDailyPromptLimit: f3.freeDailyPromptLimit?.integerValue,
         freeDailyTrackerLimit: f3.freeDailyTrackerLimit?.integerValue,
         freeDailyTrendsLimit: f3.freeDailyTrendsLimit?.integerValue,
-        freeMonthlyVideoLimit: f3.freeMonthlyVideoLimit?.integerValue
+        freeDailyCheckerLimit: f3.freeDailyCheckerLimit?.integerValue,
+        freeMonthlyVideoLimit: f3.freeMonthlyVideoLimit?.integerValue,
+        featureMetadataEnabled: f3.featureMetadataEnabled?.booleanValue,
+        featureTrackerEnabled: f3.featureTrackerEnabled?.booleanValue,
+        featureMotionEnabled: f3.featureMotionEnabled?.booleanValue,
+        featureTrendsEnabled: f3.featureTrendsEnabled?.booleanValue,
+        featureCheckerEnabled: f3.featureCheckerEnabled?.booleanValue
       },
       DEFAULT_FREE_QUOTA_SETTINGS
     );
@@ -104566,6 +104614,38 @@ function getLiveScopeLimit(limits, scope) {
       return limits.freeDailyTrackerLimit;
     case "trends":
       return limits.freeDailyTrendsLimit;
+    case "checker":
+      return limits.freeDailyCheckerLimit;
+  }
+}
+function isFeatureEnabledForQuotaKind(limits, quotaKind) {
+  switch (quotaKind) {
+    case "metadata":
+    case "prompt":
+      return limits.featureMetadataEnabled;
+    case "tracker":
+      return limits.featureTrackerEnabled;
+    case "video":
+      return limits.featureMotionEnabled;
+    case "trends":
+      return limits.featureTrendsEnabled;
+    case "checker":
+      return limits.featureCheckerEnabled;
+  }
+}
+function getFeatureLabelBn(quotaKind) {
+  switch (quotaKind) {
+    case "metadata":
+    case "prompt":
+      return "\u09AE\u09C7\u099F\u09BE\u09A1\u09C7\u099F\u09BE \u0993 \u09AA\u09CD\u09B0\u09AE\u09CD\u09AA\u099F";
+    case "tracker":
+      return "Adobe Stock \u099F\u09CD\u09B0\u09CD\u09AF\u09BE\u0995\u09BE\u09B0";
+    case "video":
+      return "\u09AE\u09CB\u09B6\u09A8 \u09AD\u09BF\u09A1\u09BF\u0993 \u09B8\u09CD\u099F\u09C1\u09A1\u09BF\u0993";
+    case "trends":
+      return "\u099F\u09CD\u09B0\u09C7\u09A8\u09CD\u09A1\u09BF\u0982 \u09A8\u09BF\u09B8";
+    case "checker":
+      return "\u09B0\u09BF\u099C\u09C7\u0995\u09B6\u09A8 \u099A\u09C7\u0995\u09BE\u09B0";
   }
 }
 function parseFirestoreUser(doc) {
@@ -104588,6 +104668,7 @@ function parseFirestoreUser(doc) {
     dailyPromptCount: Number(f3.dailyPromptCount?.integerValue ?? "0"),
     dailyTrackerCount: Number(f3.dailyTrackerCount?.integerValue ?? "0"),
     dailyTrendsCount: Number(f3.dailyTrendsCount?.integerValue ?? "0"),
+    dailyCheckerCount: Number(f3.dailyCheckerCount?.integerValue ?? "0"),
     lastUsageResetAtMs: resetRaw ? Date.parse(resetRaw) : 0,
     monthlyVideoMonth: f3.monthlyVideoMonth?.stringValue ?? "",
     monthlyVideoCount: Number(f3.monthlyVideoCount?.integerValue ?? "0"),
@@ -104646,6 +104727,7 @@ async function recordJobUsageWithToken(user, idToken, isProActive, todayDhaka, s
       dailyPromptCount: user.dailyPromptCount,
       dailyTrackerCount: user.dailyTrackerCount,
       dailyTrendsCount: user.dailyTrendsCount,
+      dailyCheckerCount: user.dailyCheckerCount,
       totalJobsCompleted: totalFromServer2
     };
   }
@@ -104686,6 +104768,7 @@ async function recordJobUsageWithToken(user, idToken, isProActive, todayDhaka, s
       dailyPromptCount: scope === "prompt" ? nextScopeValue : user.dailyPromptCount,
       dailyTrackerCount: scope === "tracker" ? nextScopeValue : user.dailyTrackerCount,
       dailyTrendsCount: scope === "trends" ? nextScopeValue : user.dailyTrendsCount,
+      dailyCheckerCount: scope === "checker" ? nextScopeValue : user.dailyCheckerCount,
       totalJobsCompleted: Number(transforms[2]?.integerValue ?? user.totalJobsCompleted + 1)
     };
   }
@@ -104693,7 +104776,8 @@ async function recordJobUsageWithToken(user, idToken, isProActive, todayDhaka, s
     dailyMetadataCount: scope === "metadata" ? 1 : 0,
     dailyPromptCount: scope === "prompt" ? 1 : 0,
     dailyTrackerCount: scope === "tracker" ? 1 : 0,
-    dailyTrendsCount: scope === "trends" ? 1 : 0
+    dailyTrendsCount: scope === "trends" ? 1 : 0,
+    dailyCheckerCount: scope === "checker" ? 1 : 0
   };
   const res = await fetch(`${FIRESTORE_BASE}:commit`, {
     method: "POST",
@@ -104712,7 +104796,8 @@ async function recordJobUsageWithToken(user, idToken, isProActive, todayDhaka, s
               dailyMetadataCount: { integerValue: String(nextCounts.dailyMetadataCount) },
               dailyPromptCount: { integerValue: String(nextCounts.dailyPromptCount) },
               dailyTrackerCount: { integerValue: String(nextCounts.dailyTrackerCount) },
-              dailyTrendsCount: { integerValue: String(nextCounts.dailyTrendsCount) }
+              dailyTrendsCount: { integerValue: String(nextCounts.dailyTrendsCount) },
+              dailyCheckerCount: { integerValue: String(nextCounts.dailyCheckerCount) }
             }
           },
           updateMask: {
@@ -104722,7 +104807,8 @@ async function recordJobUsageWithToken(user, idToken, isProActive, todayDhaka, s
               "dailyMetadataCount",
               "dailyPromptCount",
               "dailyTrackerCount",
-              "dailyTrendsCount"
+              "dailyTrendsCount",
+              "dailyCheckerCount"
             ]
           },
           updateTransforms: [
@@ -104908,11 +104994,12 @@ async function enforceQuotaOrReject(req, res, userKey, quotaKind = "metadata") {
   const todayDhaka = getTodayDhaka();
   const currentMonthDhaka = getCurrentMonthDhaka();
   const limits = await fetchFreeQuotaSettingsServer();
-  if (userKey) {
+  const admin = isAdminUser(decoded);
+  if (admin) {
     return {
       allowed: true,
-      usingUserKey: true,
-      isAdmin: isAdminUser(decoded),
+      usingUserKey: Boolean(userKey),
+      isAdmin: true,
       isProActive: true,
       shouldResetDay: false,
       shouldResetMonth: false,
@@ -104922,12 +105009,31 @@ async function enforceQuotaOrReject(req, res, userKey, quotaKind = "metadata") {
       limits
     };
   }
-  const admin = isAdminUser(decoded);
-  if (admin) {
+  if (!isFeatureEnabledForQuotaKind(limits, quotaKind)) {
+    const label = getFeatureLabelBn(quotaKind);
+    res.status(403).json({
+      code: "FEATURE_DISABLED",
+      feature: quotaKind,
+      message: `\u0985\u09CD\u09AF\u09BE\u09A1\u09AE\u09BF\u09A8 \u09B8\u09BE\u09AE\u09DF\u09BF\u0995\u09AD\u09BE\u09AC\u09C7 "${label}" \u09AB\u09BF\u099A\u09BE\u09B0\u099F\u09BF \u09AC\u09A8\u09CD\u09A7 \u09B0\u09C7\u0996\u09C7\u099B\u09C7\u09A8\u0964 \u099A\u09BE\u09B2\u09C1 \u09B9\u09B2\u09C7 \u0986\u09AA\u09A8\u09BF \u0986\u09AC\u09BE\u09B0 \u09AC\u09CD\u09AF\u09AC\u09B9\u09BE\u09B0 \u0995\u09B0\u09A4\u09C7 \u09AA\u09BE\u09B0\u09AC\u09C7\u09A8\u0964`
+    });
+    return {
+      allowed: false,
+      usingUserKey: false,
+      isAdmin: false,
+      isProActive: false,
+      shouldResetDay: false,
+      shouldResetMonth: false,
+      todayDhaka,
+      currentMonthDhaka,
+      userDoc: null,
+      limits
+    };
+  }
+  if (userKey) {
     return {
       allowed: true,
-      usingUserKey: false,
-      isAdmin: true,
+      usingUserKey: true,
+      isAdmin: false,
       isProActive: true,
       shouldResetDay: false,
       shouldResetMonth: false,
@@ -105005,7 +105111,7 @@ async function enforceQuotaOrReject(req, res, userKey, quotaKind = "metadata") {
     const videoLimit = limits.freeMonthlyVideoLimit;
     const isMissingMonth = !userDoc.monthlyVideoMonth;
     const isNewMonth = currentMonthDhaka > userDoc.monthlyVideoMonth;
-    const resetEligible2 = isMissingMonth || isNewMonth && (userDoc.lastVideoResetAtMs === 0 || nowMs >= userDoc.lastVideoResetAtMs + 27 * 24 * 60 * 60 * 1e3);
+    const resetEligible2 = isMissingMonth || isNewMonth && (userDoc.monthlyVideoCount === 0 || userDoc.lastVideoResetAtMs === 0 || nowMs >= userDoc.lastVideoResetAtMs + 27 * 24 * 60 * 60 * 1e3);
     const effectiveVideoUsed = resetEligible2 ? 0 : userDoc.monthlyVideoCount;
     if (effectiveVideoUsed >= videoLimit) {
       res.status(402).json({
@@ -105344,7 +105450,15 @@ app.get("/api/ai/status", async (_req, res) => {
       metadata: limits.freeDailyMetadataLimit,
       prompt: limits.freeDailyPromptLimit,
       tracker: limits.freeDailyTrackerLimit,
-      trends: limits.freeDailyTrendsLimit
+      trends: limits.freeDailyTrendsLimit,
+      checker: limits.freeDailyCheckerLimit
+    },
+    features: {
+      metadata: limits.featureMetadataEnabled,
+      tracker: limits.featureTrackerEnabled,
+      motion: limits.featureMotionEnabled,
+      trends: limits.featureTrendsEnabled,
+      checker: limits.featureCheckerEnabled
     },
     monthlyFreeVideoLimit: limits.freeMonthlyVideoLimit,
     maxBatchSize: MAX_BATCH_SIZE,
@@ -105512,6 +105626,7 @@ app.post("/api/ai/metadata", requireAuth, async (req, res) => {
         dailyPromptCount: updatedUsage.dailyPromptCount,
         dailyTrackerCount: updatedUsage.dailyTrackerCount,
         dailyTrendsCount: updatedUsage.dailyTrendsCount,
+        dailyCheckerCount: updatedUsage.dailyCheckerCount,
         totalJobsCompleted: updatedUsage.totalJobsCompleted,
         limit: quota.limits.freeDailyMetadataLimit,
         scope: "metadata",
@@ -105701,6 +105816,7 @@ app.post("/api/ai/metadata-batch", requireAuth, async (req, res) => {
         dailyPromptCount: updatedUsage.dailyPromptCount,
         dailyTrackerCount: updatedUsage.dailyTrackerCount,
         dailyTrendsCount: updatedUsage.dailyTrendsCount,
+        dailyCheckerCount: updatedUsage.dailyCheckerCount,
         totalJobsCompleted: updatedUsage.totalJobsCompleted,
         limit: quota.limits.freeDailyMetadataLimit,
         scope: "metadata",
@@ -105840,6 +105956,7 @@ app.post("/api/ai/prompt", requireAuth, async (req, res) => {
         dailyPromptCount: updatedUsage.dailyPromptCount,
         dailyTrackerCount: updatedUsage.dailyTrackerCount,
         dailyTrendsCount: updatedUsage.dailyTrendsCount,
+        dailyCheckerCount: updatedUsage.dailyCheckerCount,
         totalJobsCompleted: updatedUsage.totalJobsCompleted,
         limit: quota.limits.freeDailyPromptLimit,
         scope: "prompt",
@@ -105855,7 +105972,7 @@ app.post("/api/ai/rejection-scan", requireAuth, async (req, res) => {
   const userKey = readUserApiKey(req);
   const userKeys = readUserApiKeys(req);
   try {
-    const quota = await enforceQuotaOrReject(req, res, userKey, "metadata");
+    const quota = await enforceQuotaOrReject(req, res, userKey, "checker");
     if (!quota.allowed) return;
     const body = req.body;
     if (typeof body.imageBase64 !== "string" || body.imageBase64.length < 100 || body.imageBase64.length > 1e7 || typeof body.mimeType !== "string" || !isAllowedImageMime(body.mimeType)) {
@@ -105972,7 +106089,7 @@ app.post("/api/ai/rejection-scan", requireAuth, async (req, res) => {
           quota.isProActive,
           quota.todayDhaka,
           quota.shouldResetDay,
-          "metadata"
+          "checker"
         );
       } catch (usageErr) {
         console.error("Usage update error:", usageErr);
@@ -106000,9 +106117,10 @@ app.post("/api/ai/rejection-scan", requireAuth, async (req, res) => {
         dailyPromptCount: updatedUsage.dailyPromptCount,
         dailyTrackerCount: updatedUsage.dailyTrackerCount,
         dailyTrendsCount: updatedUsage.dailyTrendsCount,
+        dailyCheckerCount: updatedUsage.dailyCheckerCount,
         totalJobsCompleted: updatedUsage.totalJobsCompleted,
-        limit: quota.limits.freeDailyMetadataLimit,
-        scope: "metadata",
+        limit: quota.limits.freeDailyCheckerLimit,
+        scope: "checker",
         unlimited: quota.isAdmin || quota.isProActive || quota.usingUserKey
       } : null
     });
@@ -106298,6 +106416,13 @@ ${retryNote}` : [...compactInputContent, { type: "text", text: retryNote }];
         );
       } catch (usageErr) {
         console.error("Video usage update error:", usageErr);
+        if (!quota.isProActive) {
+          res.status(503).json({
+            code: "QUOTA_RECORD_FAILED",
+            message: "\u09AD\u09BF\u09A1\u09BF\u0993 \u0995\u09CB\u099F\u09BE \u0986\u09AA\u09A1\u09C7\u099F \u0995\u09B0\u09BE \u09AF\u09BE\u09DF\u09A8\u09BF\u0964 \u09AA\u09C7\u099C\u099F\u09BF \u09B0\u09BF\u09B2\u09CB\u09A1 \u0995\u09B0\u09C7 \u0986\u09AC\u09BE\u09B0 \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09C1\u09A8\u0964"
+          });
+          return;
+        }
       }
     }
     res.json({
@@ -106597,6 +106722,7 @@ app.post("/api/ai/niche-prompts", requireAuth, async (req, res) => {
         dailyPromptCount: updatedUsage.dailyPromptCount,
         dailyTrackerCount: updatedUsage.dailyTrackerCount,
         dailyTrendsCount: updatedUsage.dailyTrendsCount,
+        dailyCheckerCount: updatedUsage.dailyCheckerCount,
         totalJobsCompleted: updatedUsage.totalJobsCompleted,
         limit: quota.limits.freeDailyTrendsLimit,
         scope: "trends",
@@ -106841,6 +106967,7 @@ app.post("/api/adobe-tracker/search", requireAuth, async (req, res) => {
         dailyPromptCount: updatedUsage.dailyPromptCount,
         dailyTrackerCount: updatedUsage.dailyTrackerCount,
         dailyTrendsCount: updatedUsage.dailyTrendsCount,
+        dailyCheckerCount: updatedUsage.dailyCheckerCount,
         totalJobsCompleted: updatedUsage.totalJobsCompleted,
         limit: quota.limits.freeDailyTrackerLimit,
         scope: "tracker",

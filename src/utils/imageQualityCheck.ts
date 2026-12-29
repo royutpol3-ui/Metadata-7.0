@@ -166,7 +166,7 @@ export async function analyzeImageBlobQuality(blob: Blob): Promise<PixelQualityR
       el.src = objectUrl;
     });
 
-    const maxDim = 512;
+    const maxDim = 256;
     let w = img.naturalWidth || 0;
     let h = img.naturalHeight || 0;
     if (w < 16 || h < 16) return null;

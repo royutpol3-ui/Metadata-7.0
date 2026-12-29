@@ -77,16 +77,22 @@ const FREE_DAILY_METADATA_LIMIT = DEFAULT_FREE_QUOTA_SETTINGS.freeDailyMetadataL
 const FREE_DAILY_PROMPT_LIMIT = DEFAULT_FREE_QUOTA_SETTINGS.freeDailyPromptLimit;
 const FREE_DAILY_TRACKER_LIMIT = DEFAULT_FREE_QUOTA_SETTINGS.freeDailyTrackerLimit;
 const FREE_DAILY_TRENDS_LIMIT = DEFAULT_FREE_QUOTA_SETTINGS.freeDailyTrendsLimit;
+const FREE_DAILY_CHECKER_LIMIT = DEFAULT_FREE_QUOTA_SETTINGS.freeDailyCheckerLimit;
 const DAILY_FREE_LIMIT = FREE_DAILY_METADATA_LIMIT;
 const MONTHLY_FREE_VIDEO_LIMIT = DEFAULT_FREE_QUOTA_SETTINGS.freeMonthlyVideoLimit;
 
-type DailyQuotaScope = 'metadata' | 'prompt' | 'tracker' | 'trends';
+type DailyQuotaScope = 'metadata' | 'prompt' | 'tracker' | 'trends' | 'checker';
 type QuotaKind = DailyQuotaScope | 'video';
 
 const DAILY_SCOPE_CONFIG: Record<
   DailyQuotaScope,
   {
-    field: 'dailyMetadataCount' | 'dailyPromptCount' | 'dailyTrackerCount' | 'dailyTrendsCount';
+    field:
+      | 'dailyMetadataCount'
+      | 'dailyPromptCount'
+      | 'dailyTrackerCount'
+      | 'dailyTrendsCount'
+      | 'dailyCheckerCount';
     limit: number;
     labelBn: string;
   }
@@ -110,6 +116,11 @@ const DAILY_SCOPE_CONFIG: Record<
     field: 'dailyTrendsCount',
     limit: FREE_DAILY_TRENDS_LIMIT,
     labelBn: 'ট্রেন্ডিং নিস সিলেকশন',
+  },
+  checker: {
+    field: 'dailyCheckerCount',
+    limit: FREE_DAILY_CHECKER_LIMIT,
+    labelBn: 'রিজেকশন চেকার',
   },
 };
 // gemini-3.5-flash-lite runs with no thinking by default (~0.7s latency, far higher free-tier quota than gemini-helium)
@@ -304,7 +315,7 @@ function getGeminiClientForKey(userKey: string | null): GoogleGenAI {
 
 // Short TTL cache strictly for active Pro users so rapid Pro batches skip redundant GETs.
 // Free users are NEVER cached so the 10/day and 5/month video limits remain strictly enforced.
-const PRO_CACHE_TTL_MS = 15_000;
+const PRO_CACHE_TTL_MS = 5_000;
 const activeProCache = new Map<string, { expiresAtMs: number; state: FirestoreUserState }>();
 
 const ADOBE_CATEGORY_IDS = new Set([
@@ -447,6 +458,7 @@ interface FirestoreUserState {
   dailyPromptCount: number;
   dailyTrackerCount: number;
   dailyTrendsCount: number;
+  dailyCheckerCount: number;
   lastUsageResetAtMs: number;
   monthlyVideoMonth: string;
   monthlyVideoCount: number;
@@ -455,7 +467,7 @@ interface FirestoreUserState {
 }
 
 const FIRESTORE_BASE = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents`;
-const QUOTA_SETTINGS_CACHE_TTL_MS = 20 * 1000;
+const QUOTA_SETTINGS_CACHE_TTL_MS = 5 * 1000;
 let freeQuotaSettingsCache: { expiresAtMs: number; value: FreeQuotaSettingsShape } | null = null;
 
 async function fetchFreeQuotaSettingsServer(): Promise<FreeQuotaSettingsShape> {
@@ -485,7 +497,13 @@ async function fetchFreeQuotaSettingsServer(): Promise<FreeQuotaSettingsShape> {
         freeDailyPromptLimit: f.freeDailyPromptLimit?.integerValue as unknown as number,
         freeDailyTrackerLimit: f.freeDailyTrackerLimit?.integerValue as unknown as number,
         freeDailyTrendsLimit: f.freeDailyTrendsLimit?.integerValue as unknown as number,
+        freeDailyCheckerLimit: f.freeDailyCheckerLimit?.integerValue as unknown as number,
         freeMonthlyVideoLimit: f.freeMonthlyVideoLimit?.integerValue as unknown as number,
+        featureMetadataEnabled: f.featureMetadataEnabled?.booleanValue,
+        featureTrackerEnabled: f.featureTrackerEnabled?.booleanValue,
+        featureMotionEnabled: f.featureMotionEnabled?.booleanValue,
+        featureTrendsEnabled: f.featureTrendsEnabled?.booleanValue,
+        featureCheckerEnabled: f.featureCheckerEnabled?.booleanValue,
       },
       DEFAULT_FREE_QUOTA_SETTINGS
     );
@@ -509,12 +527,50 @@ function getLiveScopeLimit(limits: FreeQuotaSettingsShape, scope: DailyQuotaScop
       return limits.freeDailyTrackerLimit;
     case 'trends':
       return limits.freeDailyTrendsLimit;
+    case 'checker':
+      return limits.freeDailyCheckerLimit;
+  }
+}
+
+function isFeatureEnabledForQuotaKind(
+  limits: FreeQuotaSettingsShape,
+  quotaKind: QuotaKind
+): boolean {
+  switch (quotaKind) {
+    case 'metadata':
+    case 'prompt':
+      return limits.featureMetadataEnabled;
+    case 'tracker':
+      return limits.featureTrackerEnabled;
+    case 'video':
+      return limits.featureMotionEnabled;
+    case 'trends':
+      return limits.featureTrendsEnabled;
+    case 'checker':
+      return limits.featureCheckerEnabled;
+  }
+}
+
+function getFeatureLabelBn(quotaKind: QuotaKind): string {
+  switch (quotaKind) {
+    case 'metadata':
+    case 'prompt':
+      return 'মেটাডেটা ও প্রম্পট';
+    case 'tracker':
+      return 'Adobe Stock ট্র্যাকার';
+    case 'video':
+      return 'মোশন ভিডিও স্টুডিও';
+    case 'trends':
+      return 'ট্রেন্ডিং নিস';
+    case 'checker':
+      return 'রিজেকশন চেকার';
   }
 }
 
 interface FirestoreValue {
   stringValue?: string;
   integerValue?: string;
+  booleanValue?: boolean;
   timestampValue?: string;
   nullValue?: null;
 }
@@ -549,6 +605,7 @@ function parseFirestoreUser(doc: FirestoreDocResponse): FirestoreUserState {
     dailyPromptCount: Number(f.dailyPromptCount?.integerValue ?? '0'),
     dailyTrackerCount: Number(f.dailyTrackerCount?.integerValue ?? '0'),
     dailyTrendsCount: Number(f.dailyTrendsCount?.integerValue ?? '0'),
+    dailyCheckerCount: Number(f.dailyCheckerCount?.integerValue ?? '0'),
     lastUsageResetAtMs: resetRaw ? Date.parse(resetRaw) : 0,
     monthlyVideoMonth: f.monthlyVideoMonth?.stringValue ?? '',
     monthlyVideoCount: Number(f.monthlyVideoCount?.integerValue ?? '0'),
@@ -580,6 +637,7 @@ interface DailyUsageResult {
   dailyPromptCount: number;
   dailyTrackerCount: number;
   dailyTrendsCount: number;
+  dailyCheckerCount: number;
   totalJobsCompleted: number;
 }
 
@@ -630,6 +688,7 @@ async function recordJobUsageWithToken(
       dailyPromptCount: user.dailyPromptCount,
       dailyTrackerCount: user.dailyTrackerCount,
       dailyTrendsCount: user.dailyTrendsCount,
+      dailyCheckerCount: user.dailyCheckerCount,
       totalJobsCompleted: totalFromServer,
     };
   }
@@ -671,6 +730,7 @@ async function recordJobUsageWithToken(
       dailyPromptCount: scope === 'prompt' ? nextScopeValue : user.dailyPromptCount,
       dailyTrackerCount: scope === 'tracker' ? nextScopeValue : user.dailyTrackerCount,
       dailyTrendsCount: scope === 'trends' ? nextScopeValue : user.dailyTrendsCount,
+      dailyCheckerCount: scope === 'checker' ? nextScopeValue : user.dailyCheckerCount,
       totalJobsCompleted: Number(transforms[2]?.integerValue ?? user.totalJobsCompleted + 1),
     };
   }
@@ -680,6 +740,7 @@ async function recordJobUsageWithToken(
     dailyPromptCount: scope === 'prompt' ? 1 : 0,
     dailyTrackerCount: scope === 'tracker' ? 1 : 0,
     dailyTrendsCount: scope === 'trends' ? 1 : 0,
+    dailyCheckerCount: scope === 'checker' ? 1 : 0,
   };
 
   const res = await fetch(`${FIRESTORE_BASE}:commit`, {
@@ -700,6 +761,7 @@ async function recordJobUsageWithToken(
               dailyPromptCount: { integerValue: String(nextCounts.dailyPromptCount) },
               dailyTrackerCount: { integerValue: String(nextCounts.dailyTrackerCount) },
               dailyTrendsCount: { integerValue: String(nextCounts.dailyTrendsCount) },
+              dailyCheckerCount: { integerValue: String(nextCounts.dailyCheckerCount) },
             },
           },
           updateMask: {
@@ -710,6 +772,7 @@ async function recordJobUsageWithToken(
               'dailyPromptCount',
               'dailyTrackerCount',
               'dailyTrendsCount',
+              'dailyCheckerCount',
             ],
           },
           updateTransforms: [
@@ -947,12 +1010,12 @@ async function enforceQuotaOrReject(
   const currentMonthDhaka = getCurrentMonthDhaka();
   const limits = await fetchFreeQuotaSettingsServer();
 
-  // Users supplying their own Google API key bypass shared server quota completely
-  if (userKey) {
+  const admin = isAdminUser(decoded);
+  if (admin) {
     return {
       allowed: true,
-      usingUserKey: true,
-      isAdmin: isAdminUser(decoded),
+      usingUserKey: Boolean(userKey),
+      isAdmin: true,
       isProActive: true,
       shouldResetDay: false,
       shouldResetMonth: false,
@@ -963,12 +1026,34 @@ async function enforceQuotaOrReject(
     };
   }
 
-  const admin = isAdminUser(decoded);
-  if (admin) {
+  // Strictly enforce admin ON/OFF feature toggle for all non-admin users (live from settings/quotas)
+  if (!isFeatureEnabledForQuotaKind(limits, quotaKind)) {
+    const label = getFeatureLabelBn(quotaKind);
+    res.status(403).json({
+      code: 'FEATURE_DISABLED',
+      feature: quotaKind,
+      message: `অ্যাডমিন সাময়িকভাবে "${label}" ফিচারটি বন্ধ রেখেছেন। চালু হলে আপনি আবার ব্যবহার করতে পারবেন।`,
+    });
+    return {
+      allowed: false,
+      usingUserKey: false,
+      isAdmin: false,
+      isProActive: false,
+      shouldResetDay: false,
+      shouldResetMonth: false,
+      todayDhaka,
+      currentMonthDhaka,
+      userDoc: null,
+      limits,
+    };
+  }
+
+  // Users supplying their own Google API key bypass shared server quota (when feature is ON)
+  if (userKey) {
     return {
       allowed: true,
-      usingUserKey: false,
-      isAdmin: true,
+      usingUserKey: true,
+      isAdmin: false,
       isProActive: true,
       shouldResetDay: false,
       shouldResetMonth: false,
@@ -1067,7 +1152,8 @@ async function enforceQuotaOrReject(
     const resetEligible =
       isMissingMonth ||
       (isNewMonth &&
-        (userDoc.lastVideoResetAtMs === 0 ||
+        (userDoc.monthlyVideoCount === 0 ||
+          userDoc.lastVideoResetAtMs === 0 ||
           nowMs >= userDoc.lastVideoResetAtMs + 27 * 24 * 60 * 60 * 1000));
     const effectiveVideoUsed = resetEligible ? 0 : userDoc.monthlyVideoCount;
 
@@ -1520,6 +1606,14 @@ app.get('/api/ai/status', async (_req, res) => {
       prompt: limits.freeDailyPromptLimit,
       tracker: limits.freeDailyTrackerLimit,
       trends: limits.freeDailyTrendsLimit,
+      checker: limits.freeDailyCheckerLimit,
+    },
+    features: {
+      metadata: limits.featureMetadataEnabled,
+      tracker: limits.featureTrackerEnabled,
+      motion: limits.featureMotionEnabled,
+      trends: limits.featureTrendsEnabled,
+      checker: limits.featureCheckerEnabled,
     },
     monthlyFreeVideoLimit: limits.freeMonthlyVideoLimit,
     maxBatchSize: MAX_BATCH_SIZE,
@@ -1747,6 +1841,7 @@ app.post('/api/ai/metadata', requireAuth, async (req: AuthedRequest, res: Respon
             dailyPromptCount: updatedUsage.dailyPromptCount,
             dailyTrackerCount: updatedUsage.dailyTrackerCount,
             dailyTrendsCount: updatedUsage.dailyTrendsCount,
+            dailyCheckerCount: updatedUsage.dailyCheckerCount,
             totalJobsCompleted: updatedUsage.totalJobsCompleted,
             limit: quota.limits.freeDailyMetadataLimit,
             scope: 'metadata',
@@ -2000,6 +2095,7 @@ app.post('/api/ai/metadata-batch', requireAuth, async (req: AuthedRequest, res: 
             dailyPromptCount: updatedUsage.dailyPromptCount,
             dailyTrackerCount: updatedUsage.dailyTrackerCount,
             dailyTrendsCount: updatedUsage.dailyTrendsCount,
+            dailyCheckerCount: updatedUsage.dailyCheckerCount,
             totalJobsCompleted: updatedUsage.totalJobsCompleted,
             limit: quota.limits.freeDailyMetadataLimit,
             scope: 'metadata',
@@ -2183,6 +2279,7 @@ app.post('/api/ai/prompt', requireAuth, async (req: AuthedRequest, res: Response
             dailyPromptCount: updatedUsage.dailyPromptCount,
             dailyTrackerCount: updatedUsage.dailyTrackerCount,
             dailyTrendsCount: updatedUsage.dailyTrendsCount,
+            dailyCheckerCount: updatedUsage.dailyCheckerCount,
             totalJobsCompleted: updatedUsage.totalJobsCompleted,
             limit: quota.limits.freeDailyPromptLimit,
             scope: 'prompt',
@@ -2201,7 +2298,7 @@ app.post('/api/ai/rejection-scan', requireAuth, async (req: AuthedRequest, res: 
   const userKey = readUserApiKey(req);
   const userKeys = readUserApiKeys(req);
   try {
-    const quota = await enforceQuotaOrReject(req, res, userKey, 'metadata');
+    const quota = await enforceQuotaOrReject(req, res, userKey, 'checker');
     if (!quota.allowed) return;
 
     const body = req.body as {
@@ -2377,7 +2474,7 @@ app.post('/api/ai/rejection-scan', requireAuth, async (req: AuthedRequest, res: 
           quota.isProActive,
           quota.todayDhaka,
           quota.shouldResetDay,
-          'metadata'
+          'checker'
         );
       } catch (usageErr) {
         console.error('Usage update error:', usageErr);
@@ -2407,9 +2504,10 @@ app.post('/api/ai/rejection-scan', requireAuth, async (req: AuthedRequest, res: 
             dailyPromptCount: updatedUsage.dailyPromptCount,
             dailyTrackerCount: updatedUsage.dailyTrackerCount,
             dailyTrendsCount: updatedUsage.dailyTrendsCount,
+            dailyCheckerCount: updatedUsage.dailyCheckerCount,
             totalJobsCompleted: updatedUsage.totalJobsCompleted,
-            limit: quota.limits.freeDailyMetadataLimit,
-            scope: 'metadata',
+            limit: quota.limits.freeDailyCheckerLimit,
+            scope: 'checker',
             unlimited: quota.isAdmin || quota.isProActive || quota.usingUserKey,
           }
         : null,
@@ -2817,6 +2915,14 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
         );
       } catch (usageErr) {
         console.error('Video usage update error:', usageErr);
+        // CRITICAL: Never return an uncounted free video when quota persistence fails.
+        if (!quota.isProActive) {
+          res.status(503).json({
+            code: 'QUOTA_RECORD_FAILED',
+            message: 'ভিডিও কোটা আপডেট করা যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।',
+          });
+          return;
+        }
       }
     }
 
@@ -3205,6 +3311,7 @@ app.post('/api/ai/niche-prompts', requireAuth, async (req: AuthedRequest, res: R
             dailyPromptCount: updatedUsage.dailyPromptCount,
             dailyTrackerCount: updatedUsage.dailyTrackerCount,
             dailyTrendsCount: updatedUsage.dailyTrendsCount,
+            dailyCheckerCount: updatedUsage.dailyCheckerCount,
             totalJobsCompleted: updatedUsage.totalJobsCompleted,
             limit: quota.limits.freeDailyTrendsLimit,
             scope: 'trends',
@@ -3525,6 +3632,7 @@ app.post('/api/adobe-tracker/search', requireAuth, async (req: AuthedRequest, re
             dailyPromptCount: updatedUsage.dailyPromptCount,
             dailyTrackerCount: updatedUsage.dailyTrackerCount,
             dailyTrendsCount: updatedUsage.dailyTrendsCount,
+            dailyCheckerCount: updatedUsage.dailyCheckerCount,
             totalJobsCompleted: updatedUsage.totalJobsCompleted,
             limit: quota.limits.freeDailyTrackerLimit,
             scope: 'tracker',

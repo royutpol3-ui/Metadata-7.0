@@ -82,15 +82,13 @@ export function extractPostScriptBody(bytes: Uint8Array): {
 }
 
 function decodeLatin1(bytes: Uint8Array): string {
-  // Read in chunks to avoid call-stack limits on large EPS files.
-  // Cap inspection window at 6 MB head + 2 MB tail if a file is gigantic.
-  if (bytes.length <= 8 * 1024 * 1024) {
-    const decoder = new TextDecoder('latin1');
+  // Keep decoding fast and light by capping at 1.5 MB head + 512 KB tail on huge EPS files.
+  const decoder = new TextDecoder('latin1');
+  if (bytes.length <= 2 * 1024 * 1024) {
     return decoder.decode(bytes);
   }
-  const decoder = new TextDecoder('latin1');
-  const head = decoder.decode(bytes.subarray(0, 6 * 1024 * 1024));
-  const tail = decoder.decode(bytes.subarray(bytes.length - 2 * 1024 * 1024));
+  const head = decoder.decode(bytes.subarray(0, 1_536 * 1024));
+  const tail = decoder.decode(bytes.subarray(bytes.length - 512 * 1024));
   return `${head}\n%__ROY_TRUNCATED_MIDDLE__\n${tail}`;
 }
 

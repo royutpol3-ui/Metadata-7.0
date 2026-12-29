@@ -25,7 +25,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PLATFORM_ORDER } from '../data/presets';
 import {
   extractVideoFramePreview,
@@ -70,58 +70,93 @@ function getFileExt(name: string): string {
   return (name.split('.').pop() || '').toLowerCase();
 }
 
-function readImageDimensions(file: File): Promise<{ width: number; height: number; previewUrl: string }> {
+/**
+ * Reads natural image dimensions and generates a lightweight <=220px JPEG thumbnail URL,
+ * immediately freeing the full-resolution object URL so multi-file queues stay fast & low-RAM.
+ */
+function readImageMetaAndThumb(
+  file: File
+): Promise<{ width: number; height: number; previewUrl: string | null }> {
   return new Promise((resolve) => {
-    const previewUrl = URL.createObjectURL(file);
+    const rawUrl = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
-      resolve({
-        width: img.naturalWidth || 0,
-        height: img.naturalHeight || 0,
-        previewUrl,
-      });
+      const naturalW = img.naturalWidth || 0;
+      const naturalH = img.naturalHeight || 0;
+      const maxThumb = 220;
+      let w = naturalW;
+      let h = naturalH;
+      if (w > maxThumb || h > maxThumb) {
+        if (w >= h) {
+          h = Math.max(1, Math.round((h * maxThumb) / w));
+          w = maxThumb;
+        } else {
+          w = Math.max(1, Math.round((w * maxThumb) / h));
+          h = maxThumb;
+        }
+      }
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          URL.revokeObjectURL(rawUrl);
+          resolve({ width: naturalW, height: naturalH, previewUrl: null });
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        canvas.toBlob(
+          (thumbBlob) => {
+            URL.revokeObjectURL(rawUrl);
+            if (thumbBlob) {
+              resolve({ width: naturalW, height: naturalH, previewUrl: URL.createObjectURL(thumbBlob) });
+            } else {
+              resolve({ width: naturalW, height: naturalH, previewUrl: null });
+            }
+          },
+          'image/jpeg',
+          0.72
+        );
+      } catch {
+        URL.revokeObjectURL(rawUrl);
+        resolve({ width: naturalW, height: naturalH, previewUrl: null });
+      }
     };
     img.onerror = () => {
-      resolve({ width: 0, height: 0, previewUrl });
+      URL.revokeObjectURL(rawUrl);
+      resolve({ width: 0, height: 0, previewUrl: null });
     };
-    img.src = previewUrl;
+    img.src = rawUrl;
   });
+}
+
+/** Reads only a lightweight head+tail slice for large EPS files instead of buffering 40 MB in RAM. */
+async function readEpsSampleBytes(file: File): Promise<Uint8Array> {
+  const MAX_FULL = 2 * 1024 * 1024;
+  if (file.size <= MAX_FULL) {
+    return new Uint8Array(await file.arrayBuffer());
+  }
+  const HEAD_SIZE = 1_536 * 1024;
+  const TAIL_SIZE = 256 * 1024;
+  const [headBuf, tailBuf] = await Promise.all([
+    file.slice(0, HEAD_SIZE).arrayBuffer(),
+    file.slice(Math.max(0, file.size - TAIL_SIZE), file.size).arrayBuffer(),
+  ]);
+  const head = new Uint8Array(headBuf);
+  const tail = new Uint8Array(tailBuf);
+  const sep = new TextEncoder().encode('\n%__ROY_SLICE__\n');
+  const combined = new Uint8Array(head.length + sep.length + tail.length);
+  combined.set(head, 0);
+  combined.set(sep, head.length);
+  combined.set(tail, head.length + sep.length);
+  return combined;
 }
 
 function formatBytesShort(bytes: number): string {
   if (!bytes || bytes <= 0) return '—';
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
-function riskBadgeStyles(tier: RejectionCheckEntry['riskTier']): {
-  wrap: string;
-  text: string;
-  score: string;
-  label: string;
-} {
-  if (tier === 'safe') {
-    return {
-      wrap: 'bg-emerald-50 border-emerald-200 dark:bg-emerald-950/40 dark:border-emerald-800/60',
-      text: 'text-emerald-700 dark:text-emerald-300',
-      score: 'text-emerald-700 dark:text-emerald-300',
-      label: getRiskTierLabel(tier),
-    };
-  }
-  if (tier === 'review') {
-    return {
-      wrap: 'bg-amber-50 border-amber-200 dark:bg-amber-950/40 dark:border-amber-800/60',
-      text: 'text-amber-800 dark:text-amber-300',
-      score: 'text-amber-700 dark:text-amber-300',
-      label: getRiskTierLabel(tier),
-    };
-  }
-  return {
-    wrap: 'bg-rose-50 border-rose-200 dark:bg-rose-950/40 dark:border-rose-800/60',
-    text: 'text-rose-700 dark:text-rose-300',
-    score: 'text-rose-700 dark:text-rose-300',
-    label: getRiskTierLabel(tier),
-  };
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function reEvaluate(entry: RejectionCheckEntry): RejectionCheckEntry {
@@ -155,13 +190,457 @@ function reEvaluate(entry: RejectionCheckEntry): RejectionCheckEntry {
 }
 
 function isEntryVerifiedSafe(entry: RejectionCheckEntry): boolean {
-  if (!entry.checked) return false;
-  if (entry.riskTier !== 'safe') return false;
+  if (!entry.checked || entry.riskTier !== 'safe') return false;
   if (entry.assetType === 'vector_pack') return true;
-  if (entry.aiVisionStatus !== 'verified') return false;
-  if (entry.aiScan?.verdict && entry.aiScan.verdict !== 'pass') return false;
-  return true;
+  return entry.aiVisionStatus === 'verified' && (!entry.aiScan?.verdict || entry.aiScan.verdict === 'pass');
 }
+
+function riskColorClass(tier: RejectionCheckEntry['riskTier']): string {
+  if (tier === 'safe') return 'text-emerald-700 dark:text-emerald-300';
+  if (tier === 'review') return 'text-amber-700 dark:text-amber-300';
+  return 'text-rose-700 dark:text-rose-300';
+}
+
+interface CheckerEntryCardProps {
+  entry: RejectionCheckEntry;
+  variation: number;
+  copied: boolean;
+  metaExpanded: boolean;
+  onToggleMeta: (id: string) => void;
+  onUpdate: (id: string, patch: Partial<RejectionCheckEntry>) => void;
+  onRemove: (id: string) => void;
+  onCheckNow: (entry: RejectionCheckEntry, forcePrompt: boolean) => void;
+  onCycleVariation: (id: string) => void;
+  onCopyPrompt: (id: string, prompt: string) => void;
+}
+
+const CheckerEntryCard = memo(function CheckerEntryCard({
+  entry,
+  variation,
+  copied,
+  metaExpanded,
+  onToggleMeta,
+  onUpdate,
+  onRemove,
+  onCheckNow,
+  onCycleVariation,
+  onCopyPrompt,
+}: CheckerEntryCardProps) {
+  const isChecked = Boolean(entry.checked);
+  const isEpsSide = entry.assetType === 'vector_pack';
+  const isVideo = entry.assetType === 'video';
+  const isEpsParsed = Boolean(entry.epsInspection);
+  const verifiedSafe = isEntryVerifiedSafe(entry);
+  const partialNoAi =
+    isChecked && !isEpsSide && entry.aiVisionStatus !== 'verified' && entry.riskScore < 50;
+  const kwCount = splitCheckerKeywords(entry.keywords).length;
+  const rule = PLATFORM_CHECK_RULES[entry.platform];
+  const isHighRisk = entry.riskTier === 'high' || entry.aiScan?.verdict === 'likely_reject';
+
+  const TierIcon = !isChecked ? Clock : verifiedSafe ? CheckCircle2 : isHighRisk ? ShieldAlert : AlertTriangle;
+
+  const showFixPrompt =
+    isChecked && (entry.riskScore >= RISK_PROMPT_THRESHOLD || entry.aiScan?.verdict === 'likely_reject');
+  const fixPrompt = showFixPrompt ? buildRiskFixPrompt(entry, variation) : null;
+
+  return (
+    <article className="surface-card rounded-xl p-3.5 space-y-2.5">
+      {/* Compact Header Row */}
+      <div className="flex items-start justify-between gap-2.5">
+        <div className="flex items-start gap-2.5 min-w-0">
+          <div className="relative w-14 h-12 rounded-lg overflow-hidden border border-line bg-surface-subtle shrink-0 flex items-center justify-center">
+            {entry.previewUrl ? (
+              <img
+                src={entry.previewUrl}
+                alt={entry.filename}
+                loading="lazy"
+                decoding="async"
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover"
+              />
+            ) : isEpsSide ? (
+              <FileCode2 className="w-5 h-5 text-ink-secondary" aria-hidden="true" />
+            ) : isVideo ? (
+              <Film className="w-5 h-5 text-ink-secondary" aria-hidden="true" />
+            ) : (
+              <span className="text-[10px] font-semibold text-ink-muted uppercase">
+                {entry.format || 'FILE'}
+              </span>
+            )}
+            {isVideo && entry.previewUrl && entry.durationSec ? (
+              <span className="absolute bottom-0.5 right-0.5 rounded bg-ink/80 text-surface px-1 py-0.5 text-[9px] font-semibold leading-none tabular-nums">
+                {entry.durationSec.toFixed(0)}s
+              </span>
+            ) : null}
+          </div>
+
+          <div className="min-w-0 space-y-0.5">
+            <h3 className="text-xs font-semibold text-ink truncate" title={entry.filename}>
+              {entry.filename}
+            </h3>
+
+            <div className="flex flex-wrap items-center gap-x-1.5 text-[10.5px] text-ink-muted tabular-nums">
+              {entry.epsInspection?.boundingBox ? (
+                <span>
+                  {Math.round(entry.epsInspection.boundingBox.width)}×
+                  {Math.round(entry.epsInspection.boundingBox.height)} pt
+                </span>
+              ) : entry.width > 0 && entry.height > 0 ? (
+                <span>
+                  {entry.width}×{entry.height}
+                </span>
+              ) : (
+                <span>{isEpsSide ? 'EPS' : 'No dims'}</span>
+              )}
+              {isVideo && entry.durationSec ? (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{entry.durationSec.toFixed(1)}s</span>
+                </>
+              ) : !isEpsSide && entry.megapixels > 0 ? (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{entry.megapixels.toFixed(1)} MP</span>
+                </>
+              ) : null}
+              <span aria-hidden="true">·</span>
+              <span>{formatBytesShort(entry.fileSizeBytes)}</span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              {!isChecked ? (
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-line bg-surface-subtle text-[10.5px] font-medium text-ink-secondary">
+                  <Clock className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                  চেক বাকি
+                </span>
+              ) : partialNoAi ? (
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-amber-200 dark:border-amber-800/60 bg-amber-50 dark:bg-amber-950/40 text-[10.5px] font-semibold text-amber-800 dark:text-amber-300">
+                  <AlertTriangle className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                  আংশিক চেক ({entry.riskScore}%)
+                </span>
+              ) : (
+                <>
+                  <span
+                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10.5px] font-semibold ${
+                      verifiedSafe
+                        ? 'bg-emerald-50 border-emerald-200 dark:bg-emerald-950/40 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300'
+                        : isHighRisk
+                          ? 'bg-rose-50 border-rose-200 dark:bg-rose-950/40 dark:border-rose-800/60 text-rose-700 dark:text-rose-300'
+                          : 'bg-amber-50 border-amber-200 dark:bg-amber-950/40 dark:border-amber-800/60 text-amber-800 dark:text-amber-300'
+                    }`}
+                  >
+                    <TierIcon className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                    {verifiedSafe ? 'Safe' : isHighRisk ? 'High Risk' : 'Review'}
+                  </span>
+                  <span className={`text-[10.5px] font-semibold tabular-nums ${riskColorClass(entry.riskTier)}`}>
+                    {entry.riskScore}%
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => onRemove(entry.id)}
+          aria-label={`Remove ${entry.filename}`}
+          className="p-1 rounded-md border border-line hover:bg-rose-50 dark:hover:bg-rose-950/40 text-ink-muted hover:text-rose-600 transition-colors cursor-pointer shrink-0"
+        >
+          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+        </button>
+      </div>
+
+      {/* Compact Action Row: Check Now + Toggle Title/Tags */}
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          disabled={entry.aiScanning}
+          onClick={() => onCheckNow(entry, false)}
+          className={`flex-1 inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-lg text-[11.5px] font-semibold transition-colors cursor-pointer disabled:opacity-60 ${
+            !isChecked
+              ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+              : 'border border-line bg-surface hover:bg-surface-subtle text-ink'
+          }`}
+        >
+          {entry.aiScanning ? (
+            <>
+              <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+              <span>{isEpsSide ? 'চেক হচ্ছে...' : 'AI চেক হচ্ছে...'}</span>
+            </>
+          ) : !isChecked ? (
+            <>
+              <Play className="w-3 h-3 fill-current" aria-hidden="true" />
+              <span>চেক নাও</span>
+            </>
+          ) : (
+            <>
+              <RefreshCw className="w-3 h-3" aria-hidden="true" />
+              <span>পুনরায় চেক</span>
+            </>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onToggleMeta(entry.id)}
+          className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-[11px] font-medium text-ink-secondary hover:text-ink whitespace-nowrap cursor-pointer"
+        >
+          <span>{entry.metadataProvided ? `টাইটেল/ট্যাগ (${kwCount})` : 'টাইটেল/ট্যাগ'}</span>
+          {metaExpanded ? (
+            <ChevronUp className="w-3 h-3" aria-hidden="true" />
+          ) : (
+            <ChevronDown className="w-3 h-3" aria-hidden="true" />
+          )}
+        </button>
+      </div>
+
+      {/* Collapsible Title / Keywords / Platform Editor */}
+      {metaExpanded && (
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-2 border-t border-line">
+          <label className="sm:col-span-6 space-y-0.5">
+            <span className="text-[10px] text-ink-muted">Platform</span>
+            <select
+              value={entry.platform}
+              onChange={(e) => onUpdate(entry.id, { platform: e.target.value as PlatformId })}
+              className="w-full h-8 rounded-lg border border-line bg-surface px-2 text-[11px] text-ink"
+            >
+              {PLATFORM_ORDER.map((pid) => (
+                <option key={pid} value={pid}>
+                  {PLATFORM_CHECK_RULES[pid].label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <div className="sm:col-span-6 flex flex-wrap items-end gap-x-3 gap-y-1 pb-1">
+            <label className="inline-flex items-center gap-1.5 text-[11px] text-ink cursor-pointer">
+              <input
+                type="checkbox"
+                checked={entry.containsGenerativeAI}
+                onChange={(e) =>
+                  onUpdate(entry.id, {
+                    containsGenerativeAI: e.target.checked,
+                    aiDisclosedConfirmed: e.target.checked ? entry.aiDisclosedConfirmed : false,
+                  })
+                }
+                className="h-3.5 w-3.5 rounded border-line accent-emerald-600"
+              />
+              <span>AI</span>
+            </label>
+            {entry.containsGenerativeAI && (
+              <label className="inline-flex items-center gap-1.5 text-[11px] text-ink cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={entry.aiDisclosedConfirmed}
+                  onChange={(e) => onUpdate(entry.id, { aiDisclosedConfirmed: e.target.checked })}
+                  className="h-3.5 w-3.5 rounded border-line accent-emerald-600"
+                />
+                <span>Disclosed</span>
+              </label>
+            )}
+          </div>
+
+          <label className="sm:col-span-12 space-y-0.5">
+            <div className="flex items-center justify-between text-[10px] text-ink-muted">
+              <span>Title</span>
+              <span className="tabular-nums">
+                {entry.title.trim().length}/{rule.titleMaxChars}
+              </span>
+            </div>
+            <input
+              type="text"
+              value={entry.title}
+              onChange={(e) => onUpdate(entry.id, { title: e.target.value })}
+              placeholder="Write or paste Title..."
+              className="w-full h-8 rounded-lg border border-line bg-surface px-2.5 text-[11px] text-ink"
+            />
+          </label>
+
+          <label className="sm:col-span-12 space-y-0.5">
+            <div className="flex items-center justify-between text-[10px] text-ink-muted">
+              <span>Keywords / Tags</span>
+              <span className="tabular-nums">
+                {kwCount}/{rule.maxKeywords}
+              </span>
+            </div>
+            <textarea
+              rows={2}
+              value={entry.keywords}
+              onChange={(e) => onUpdate(entry.id, { keywords: e.target.value })}
+              placeholder="keyword1, keyword2, ..."
+              className="w-full rounded-lg border border-line bg-surface px-2.5 py-1 text-[11px] text-ink"
+            />
+          </label>
+        </div>
+      )}
+
+      {/* Results — Shown ONLY after clicking Check Now */}
+      {isChecked && (
+        <div className="space-y-2 pt-2 border-t border-line">
+          {/* Compact EPS Specs Line */}
+          {entry.epsInspection && (
+            <div className="rounded-lg bg-surface-subtle/60 border border-line px-2.5 py-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[10.5px] tabular-nums">
+              <span className={entry.epsInspection.illustratorVersion && entry.epsInspection.illustratorVersion > 10.9 ? 'text-rose-700 dark:text-rose-300 font-semibold' : 'text-ink-secondary'}>
+                Ver:{' '}
+                {entry.epsInspection.illustratorVersion !== null
+                  ? `AI ${entry.epsInspection.illustratorVersion}`
+                  : entry.epsInspection.isValidEps
+                    ? 'EPS'
+                    : 'Invalid'}
+              </span>
+              <span className={entry.epsInspection.colorSpace === 'CMYK' ? 'text-amber-700 dark:text-amber-300 font-semibold' : 'text-ink-secondary'}>
+                {entry.epsInspection.colorSpace}
+              </span>
+              <span className={entry.epsInspection.embeddedRasterCount > 0 ? 'text-rose-700 dark:text-rose-300 font-semibold' : 'text-ink-secondary'}>
+                Rasters: {entry.epsInspection.embeddedRasterCount}
+              </span>
+              <span className={entry.epsInspection.liveFontNames.length > 0 || entry.epsInspection.liveTextOperatorCount > 0 ? 'text-rose-700 dark:text-rose-300 font-semibold' : 'text-ink-secondary'}>
+                Fonts: {entry.epsInspection.liveFontNames.length || entry.epsInspection.liveTextOperatorCount}
+              </span>
+              <span className={entry.epsInspection.transparencyEffectHits.length > 0 ? 'text-amber-700 dark:text-amber-300 font-semibold' : 'text-ink-secondary'}>
+                Effects: {entry.epsInspection.transparencyEffectHits.length}
+              </span>
+            </div>
+          )}
+
+          {/* Compact Pixel Quality Line */}
+          {entry.pixelQuality && !isEpsParsed && (
+            <div className="rounded-lg bg-surface-subtle/60 border border-line px-2.5 py-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[10.5px] tabular-nums text-ink-secondary">
+              <span>
+                Sharp:{' '}
+                <strong className={entry.pixelQuality.sharpnessScore < 42 ? 'text-rose-700 dark:text-rose-300' : 'text-ink'}>
+                  {Math.round(entry.pixelQuality.sharpnessScore)}
+                </strong>
+              </span>
+              <span>
+                Contrast: <strong className="text-ink">{entry.pixelQuality.contrastStd.toFixed(0)}</strong>
+              </span>
+              <span>
+                Clip W/B: <strong className="text-ink">{entry.pixelQuality.blownHighlightsPct}%/{entry.pixelQuality.crushedShadowsPct}%</strong>
+              </span>
+            </div>
+          )}
+
+          {/* AI Moderator Note */}
+          {entry.aiScan && (
+            <div className="rounded-lg border border-line bg-surface-subtle/50 px-2.5 py-1.5 text-[11px] space-y-0.5">
+              <div className="flex items-center justify-between gap-2 font-semibold text-ink">
+                <span className="inline-flex items-center gap-1">
+                  <ScanEye className="w-3 h-3" aria-hidden="true" />
+                  AI Review ({entry.aiScan.verdict || entry.aiScan.artifactRisk})
+                </span>
+                <span className="text-[10px] tabular-nums text-ink-muted">{entry.aiScan.scoreAdjustment}%</span>
+              </div>
+              <p className="text-ink-secondary leading-snug">{entry.aiScan.summary}</p>
+            </div>
+          )}
+
+          {entry.aiScanError && (
+            <p className="rounded-lg border border-amber-300/80 dark:border-amber-700/60 bg-amber-50/70 dark:bg-amber-950/30 px-2.5 py-1.5 text-[10.5px] text-amber-900 dark:text-amber-200">
+              AI স্ক্যান হয়নি (আংশিক চেক): {entry.aiScanError}
+            </p>
+          )}
+
+          {/* Flagged Issues */}
+          {entry.issues.length > 0 ? (
+            <ul className="space-y-1">
+              {entry.issues.map((issue) => (
+                <li
+                  key={issue.id}
+                  className="rounded-lg border border-line bg-surface-subtle/50 px-2.5 py-1.5 text-[10.5px] space-y-0.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={`font-semibold ${
+                        issue.severity === 'high'
+                          ? 'text-rose-700 dark:text-rose-300'
+                          : issue.severity === 'medium'
+                            ? 'text-amber-700 dark:text-amber-300'
+                            : 'text-ink-secondary'
+                      }`}
+                    >
+                      {issue.title}
+                    </span>
+                    <span className="text-[9.5px] uppercase text-ink-muted shrink-0">
+                      {issue.severity}
+                    </span>
+                  </div>
+                  <p className="text-ink-muted leading-snug">{issue.fix}</p>
+                </li>
+              ))}
+            </ul>
+          ) : verifiedSafe ? (
+            <p className="text-[11px] text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5 px-1">
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                {isEpsParsed ? 'EPS পরিষ্কার — সাবমিটের উপযোগী।' : 'AI ও পিক্সেল চেক সম্পন্ন — বড় কোনো রিস্ক নেই।'}
+              </span>
+            </p>
+          ) : null}
+
+          {/* Reference-Based Unique Passing Prompt (50%+ or likely_reject) */}
+          {fixPrompt && (
+            <div className="rounded-xl border border-amber-300/80 dark:border-amber-700/70 bg-amber-50/75 dark:bg-amber-950/30 p-2.5 space-y-2">
+              <p className="text-[11px] font-semibold text-amber-900 dark:text-amber-200">
+                নতুন পাশ-যোগ্য প্রম্পট ({fixPrompt.source === 'ai' ? 'AI Reference' : 'Auto Fix'})
+              </p>
+
+              <textarea
+                readOnly
+                rows={3}
+                value={fixPrompt.prompt}
+                onFocus={(e) => e.currentTarget.select()}
+                className="w-full rounded-lg border border-amber-200 dark:border-amber-800/60 bg-surface px-2.5 py-1.5 text-[11px] text-ink leading-relaxed resize-none"
+              />
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {!isEpsParsed && (entry.file || entry.previewUrl) && (
+                  <button
+                    type="button"
+                    disabled={entry.aiScanning}
+                    onClick={() => onCheckNow(entry, true)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-ink text-surface hover:opacity-90 disabled:opacity-50 text-[10.5px] font-semibold cursor-pointer"
+                  >
+                    <Sparkles className="w-3 h-3" aria-hidden="true" />
+                    <span>রেফারেন্স প্রম্পট</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => onCycleVariation(entry.id)}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-amber-300/80 dark:border-amber-700/70 bg-surface hover:bg-surface-subtle text-[10.5px] font-medium text-ink cursor-pointer"
+                >
+                  <RefreshCw className="w-3 h-3" aria-hidden="true" />
+                  <span>ভিন্ন</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onCopyPrompt(entry.id, fixPrompt.prompt)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[10.5px] font-semibold cursor-pointer ml-auto"
+                >
+                  {copied ? (
+                    <>
+                      <Check className="w-3 h-3" aria-hidden="true" />
+                      <span>Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3 h-3" aria-hidden="true" />
+                      <span>Copy</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </article>
+  );
+});
 
 export function RejectionCheckerTab({
   sourceItems = [],
@@ -189,7 +668,7 @@ export function RejectionCheckerTab({
   const [csvMatchNotice, setCsvMatchNotice] = useState<string | null>(null);
   const [promptVariations, setPromptVariations] = useState<Record<string, number>>({});
   const [copiedPromptId, setCopiedPromptId] = useState<string | null>(null);
-  const [expandedEpsMeta, setExpandedEpsMeta] = useState<Record<string, boolean>>({});
+  const [expandedMetaIds, setExpandedMetaIds] = useState<Record<string, boolean>>({});
 
   // Manual entry fields
   const [manualFilename, setManualFilename] = useState('');
@@ -202,34 +681,50 @@ export function RejectionCheckerTab({
   const epsInputRef = useRef<HTMLInputElement | null>(null);
   const mediaInputRef = useRef<HTMLInputElement | null>(null);
   const csvInputRef = useRef<HTMLInputElement | null>(null);
-  const createdUrlsRef = useRef<string[]>([]);
+  const ownedUrlsRef = useRef<Map<string, string>>(new Map());
   const videoFrameBlobsRef = useRef<Record<string, Blob>>({});
 
+  const revokeEntryUrl = useCallback((id: string) => {
+    const url = ownedUrlsRef.current.get(id);
+    if (url) {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        // ignore
+      }
+      ownedUrlsRef.current.delete(id);
+    }
+    delete videoFrameBlobsRef.current[id];
+  }, []);
+
   useEffect(() => {
-    const urls = createdUrlsRef.current;
+    const map = ownedUrlsRef.current;
     return () => {
-      urls.forEach((u) => {
+      map.forEach((url) => {
         try {
-          URL.revokeObjectURL(u);
+          URL.revokeObjectURL(url);
         } catch {
           // ignore
         }
       });
+      map.clear();
     };
   }, []);
 
   const updateEntry = useCallback((id: string, patch: Partial<RejectionCheckEntry>) => {
     setEntries((prev) =>
-      prev.map((item) => {
-        if (item.id !== id) return item;
-        return reEvaluate({ ...item, ...patch });
-      })
+      prev.map((item) => (item.id === id ? reEvaluate({ ...item, ...patch }) : item))
     );
   }, []);
 
-  /**
-   * Upload ONLY queues files in "Pending Check (চেক বাকি)" state — NO premature fake "Safe 0%" verdict!
-   */
+  const toggleMeta = useCallback((id: string) => {
+    setExpandedMetaIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  }, []);
+
+  const cycleVariation = useCallback((id: string) => {
+    setPromptVariations((prev) => ({ ...prev, [id]: ((prev[id] || 0) + 1) % 4 }));
+  }, []);
+
   const parseUploadedFiles = useCallback(
     async (fileList: FileList | File[], side: 'eps' | 'media' | 'csv') => {
       const files = Array.from(fileList);
@@ -240,17 +735,18 @@ export function RejectionCheckerTab({
 
       let parsedCsvRows: ReturnType<typeof parseMetadataCsvForChecker> = [];
       for (const cf of csvFiles) {
-        const text = await cf.text();
-        parsedCsvRows = parsedCsvRows.concat(parseMetadataCsvForChecker(text));
+        parsedCsvRows = parsedCsvRows.concat(parseMetadataCsvForChecker(await cf.text()));
       }
 
       const newEntries: RejectionCheckEntry[] = [];
+      const autoExpand: Record<string, boolean> = {};
+
       for (const file of assetFiles) {
         const ext = getFileExt(file.name);
         const isEps = ext === 'eps';
         const isVideo = VIDEO_EXTS.has(ext) || file.type.startsWith('video/');
         const isImg = IMAGE_EXTS.has(ext) || file.type.startsWith('image/');
-        const id = `rc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        const id = `rc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
         let width = 0;
         let height = 0;
@@ -267,27 +763,24 @@ export function RejectionCheckerTab({
           height = videoMeta.height || 0;
           durationSec = videoMeta.durationSec > 0 ? videoMeta.durationSec : undefined;
           previewUrl = videoMeta.previewUrl;
-          if (previewUrl) createdUrlsRef.current.push(previewUrl);
-          if (videoMeta.frameBlob) {
-            videoFrameBlobsRef.current[id] = videoMeta.frameBlob;
-          }
+          if (previewUrl) ownedUrlsRef.current.set(id, previewUrl);
+          if (videoMeta.frameBlob) videoFrameBlobsRef.current[id] = videoMeta.frameBlob;
         } else if (isImg) {
           assetType = side === 'eps' ? 'vector_pack' : 'photo_ai';
-          const dims = await readImageDimensions(file);
-          width = dims.width;
-          height = dims.height;
-          previewUrl = dims.previewUrl;
-          if (previewUrl) createdUrlsRef.current.push(previewUrl);
+          const meta = await readImageMetaAndThumb(file);
+          width = meta.width;
+          height = meta.height;
+          previewUrl = meta.previewUrl;
+          if (previewUrl) ownedUrlsRef.current.set(id, previewUrl);
         } else {
           assetType = side === 'eps' ? 'vector_pack' : 'photo_ai';
         }
 
         const base = normalizeBaseName(file.name);
         const match = parsedCsvRows.find(
-          (r) =>
-            r.filename.toLowerCase() === file.name.toLowerCase() ||
-            normalizeBaseName(r.filename) === base
+          (r) => r.filename.toLowerCase() === file.name.toLowerCase() || normalizeBaseName(r.filename) === base
         );
+        if (match?.title || match?.keywords) autoExpand[id] = true;
 
         newEntries.push(
           evaluateRejectionEntry({
@@ -314,6 +807,10 @@ export function RejectionCheckerTab({
         );
       }
 
+      if (Object.keys(autoExpand).length > 0) {
+        setExpandedMetaIds((prev) => ({ ...prev, ...autoExpand }));
+      }
+
       if (newEntries.length > 0 && parsedCsvRows.length > 0) {
         setEntries((prev) => {
           const updatedPrev = prev.map((existing) => {
@@ -333,14 +830,11 @@ export function RejectionCheckerTab({
           });
           return [...newEntries, ...updatedPrev];
         });
-        setCsvMatchNotice(`${newEntries.length}টি ফাইল ও CSV যুক্ত হয়েছে। এখন "চেক নাও" বাটনে ক্লিক করুন।`);
-        onToast(`${newEntries.length}টি ফাইল যুক্ত হয়েছে — চেক করতে "চেক নাও" চাপুন।`, 'info');
+        setCsvMatchNotice(`${newEntries.length}টি ফাইল ও CSV যুক্ত হয়েছে।`);
+        onToast(`${newEntries.length}টি ফাইল যুক্ত হয়েছে — "চেক নাও" চাপুন।`, 'info');
       } else if (newEntries.length > 0) {
         setEntries((prev) => [...newEntries, ...prev]);
-        onToast(
-          `${newEntries.length}টি ফাইল আপলোড হয়েছে। টাইটেল/ট্যাগ দিয়ে "চেক নাও" বাটনে ক্লিক করুন।`,
-          'info'
-        );
+        onToast(`${newEntries.length}টি ফাইল যোগ হয়েছে — "চেক নাও" চাপুন।`, 'info');
       } else if (parsedCsvRows.length > 0) {
         let matched = 0;
         setEntries((prev) =>
@@ -362,8 +856,8 @@ export function RejectionCheckerTab({
           })
         );
         if (matched > 0) {
-          setCsvMatchNotice(`${matched}টি ফাইলের সাথে CSV ম্যাচ হয়েছে। এখন "চেক নাও" বাটনে ক্লিক করুন।`);
-          onToast(`CSV থেকে ${matched}টি ফাইলের টাইটেল ও ট্যাগ বসানো হয়েছে।`, 'success');
+          setCsvMatchNotice(`${matched}টি ফাইলের CSV ম্যাচ হয়েছে।`);
+          onToast(`CSV থেকে ${matched}টি ফাইলের টাইটেল ও ট্যাগ যুক্ত হয়েছে।`, 'success');
         } else {
           const orphanRows: RejectionCheckEntry[] = parsedCsvRows.map((row, idx) => {
             const rowExt = getFileExt(row.filename);
@@ -396,7 +890,6 @@ export function RejectionCheckerTab({
           });
           setEntries((prev) => [...orphanRows, ...prev]);
           setCsvMatchNotice(`${orphanRows.length}টি CSV রো যুক্ত হয়েছে।`);
-          onToast(`${orphanRows.length}টি CSV রো যুক্ত হয়েছে — "চেক নাও" চাপুন।`, 'info');
         }
       }
     },
@@ -416,14 +909,14 @@ export function RejectionCheckerTab({
         i.sourceFile?.type?.startsWith('video/')
     );
     if (candidates.length === 0) {
-      onToast('01. Tab-এ এখনো কোনো JPG/PNG/EPS/VIDEO ফাইল নেই।', 'info');
+      onToast('01. Tab-এ কোনো ফাইল নেই।', 'info');
       return;
     }
 
     const existingNames = new Set(entries.map((e) => e.filename.toLowerCase()));
     const toImport = candidates.filter((i) => !existingNames.has(i.filename.toLowerCase()));
     if (toImport.length === 0) {
-      onToast('সব ফাইল আগেই চেকারে লোড করা আছে।', 'info');
+      onToast('সব ফাইল আগেই লোড আছে।', 'info');
       return;
     }
 
@@ -444,19 +937,12 @@ export function RejectionCheckerTab({
         durationSec = durationSec || (videoMeta.durationSec > 0 ? videoMeta.durationSec : undefined);
         if (!previewUrl && videoMeta.previewUrl) {
           previewUrl = videoMeta.previewUrl;
-          createdUrlsRef.current.push(previewUrl);
+          ownedUrlsRef.current.set(id, previewUrl);
         }
-        if (videoMeta.frameBlob) {
-          videoFrameBlobsRef.current[id] = videoMeta.frameBlob;
-        }
+        if (videoMeta.frameBlob) videoFrameBlobsRef.current[id] = videoMeta.frameBlob;
       }
 
-      const assetType: CheckerAssetType = isEps
-        ? 'vector_pack'
-        : isVideo
-          ? 'video'
-          : 'photo_ai';
-
+      const assetType: CheckerAssetType = isEps ? 'vector_pack' : isVideo ? 'video' : 'photo_ai';
       imported.push(
         evaluateRejectionEntry({
           id,
@@ -485,29 +971,25 @@ export function RejectionCheckerTab({
     }
 
     setEntries((prev) => [...imported, ...prev]);
-    onToast(`01. Tab থেকে ${imported.length}টি ফাইল আনা হয়েছে — এখন "চেক নাও" চাপুন।`, 'info');
+    onToast(`01. Tab থেকে ${imported.length}টি ফাইল আনা হয়েছে — "চেক নাও" চাপুন।`, 'info');
   };
 
   const handleAddManualEntry = () => {
     const cleanName =
       manualFilename.trim() ||
       (manualType === 'vector_pack'
-        ? `vector_pack_${entries.length + 1}.eps`
+        ? `vector_${entries.length + 1}.eps`
         : manualType === 'video'
-          ? `stock_clip_${entries.length + 1}.mp4`
-          : `photo_entry_${entries.length + 1}.jpg`);
-    const w = Number(manualWidth) || 0;
-    const h = Number(manualHeight) || 0;
-    const dur = manualType === 'video' ? Number(manualDuration) || 0 : undefined;
-
+          ? `clip_${entries.length + 1}.mp4`
+          : `photo_${entries.length + 1}.jpg`);
     const newItem = evaluateRejectionEntry({
       id: `rc-manual-${Date.now()}`,
       filename: cleanName,
       file: null,
       previewUrl: null,
-      width: w,
-      height: h,
-      durationSec: dur && dur > 0 ? dur : undefined,
+      width: Number(manualWidth) || 0,
+      height: Number(manualHeight) || 0,
+      durationSec: manualType === 'video' ? Number(manualDuration) || undefined : undefined,
       fileSizeBytes: 0,
       format: getFileExt(cleanName) || (manualType === 'video' ? 'mp4' : 'jpg'),
       mimeType: '',
@@ -526,18 +1008,13 @@ export function RejectionCheckerTab({
     setManualTitle('');
     setManualKeywords('');
     setManualOpen(false);
-    onToast('ম্যানুয়াল এন্ট্রি যুক্ত হয়েছে — চেক করতে "চেক নাও" চাপুন।', 'info');
+    onToast('ম্যানুয়াল এন্ট্রি যুক্ত হয়েছে।', 'info');
   };
 
   const getVisualBlobForEntry = async (entry: RejectionCheckEntry): Promise<Blob | null> => {
     if (entry.assetType === 'video') {
       const cached = videoFrameBlobsRef.current[entry.id];
       if (cached) return cached;
-      if (entry.previewUrl) {
-        const res = await fetch(entry.previewUrl);
-        return await res.blob();
-      }
-      return null;
     }
     if (entry.file) return entry.file;
     if (entry.previewUrl) {
@@ -547,127 +1024,116 @@ export function RejectionCheckerTab({
     return null;
   };
 
-  /**
-   * CORE ACTION: Runs the full honest check ONLY when user clicks "চেক নাও (Check Now)"!
-   * - EPS: Deep byte-level EPS inspection + Title/Keywords/Trademark audit
-   * - Image/Video: Technical check + Real pixel blur/exposure analysis + REAL Gemini Vision review of Image + Title + Keywords!
-   */
-  const handleCheckEntryNow = async (entry: RejectionCheckEntry, forcePrompt = false) => {
-    const isEpsFile = getFileExt(entry.filename) === 'eps' || entry.assetType === 'vector_pack';
+  const handleCheckEntryNow = useCallback(
+    async (entry: RejectionCheckEntry, forcePrompt = false) => {
+      const isEpsFile = getFileExt(entry.filename) === 'eps';
 
-    if (isEpsFile && getFileExt(entry.filename) === 'eps') {
-      updateEntry(entry.id, { aiScanning: true, aiScanError: null });
-      let epsInspection: EpsInspectionResult | null = entry.epsInspection ?? null;
-      let width = entry.width;
-      let height = entry.height;
-      if (entry.file) {
-        try {
-          const buf = await entry.file.arrayBuffer();
-          epsInspection = inspectEpsBytes(new Uint8Array(buf), entry.file.size);
-          if (epsInspection.boundingBox) {
-            width = Math.max(0, Math.round(epsInspection.boundingBox.width));
-            height = Math.max(0, Math.round(epsInspection.boundingBox.height));
+      if (isEpsFile) {
+        updateEntry(entry.id, { aiScanning: true, aiScanError: null });
+        let epsInspection: EpsInspectionResult | null = entry.epsInspection ?? null;
+        let width = entry.width;
+        let height = entry.height;
+        if (entry.file) {
+          try {
+            const sample = await readEpsSampleBytes(entry.file);
+            epsInspection = inspectEpsBytes(sample, entry.file.size);
+            if (epsInspection.boundingBox) {
+              width = Math.max(0, Math.round(epsInspection.boundingBox.width));
+              height = Math.max(0, Math.round(epsInspection.boundingBox.height));
+            }
+          } catch {
+            epsInspection = inspectEpsBytes(new Uint8Array(0), entry.file.size);
           }
-        } catch {
-          epsInspection = inspectEpsBytes(new Uint8Array(0), entry.file.size);
+        }
+        const updated = reEvaluate({
+          ...entry,
+          epsInspection,
+          width,
+          height,
+          checked: true,
+          aiScanning: false,
+          aiVisionStatus: 'skipped',
+        });
+        setEntries((prev) => prev.map((it) => (it.id === entry.id ? updated : it)));
+        onToast(
+          updated.issues.length > 0
+            ? `${entry.filename}: ${updated.issues.length}টি সমস্যা পাওয়া গেছে।`
+            : `${entry.filename}: EPS পরিষ্কার!`,
+          updated.issues.length > 0 ? 'info' : 'success'
+        );
+        return;
+      }
+
+      updateEntry(entry.id, { aiScanning: true, aiScanError: null });
+      let blob: Blob | null = null;
+      try {
+        blob = await getVisualBlobForEntry(entry);
+      } catch {
+        blob = null;
+      }
+
+      const pixelQuality = blob ? await analyzeImageBlobQuality(blob) : entry.pixelQuality ?? null;
+
+      if (blob) {
+        try {
+          const { scan, quota } = await runAiRejectionVisualScan({
+            imageBlob: blob,
+            title: entry.title,
+            keywords: entry.keywords,
+            platform: entry.platform,
+            assetType: entry.assetType,
+            containsGenerativeAI: entry.containsGenerativeAI,
+            forcePrompt,
+            userApiKey,
+          });
+          if (quota) onQuotaUpdate?.(quota);
+          setPromptVariations((prev) => ({ ...prev, [entry.id]: 0 }));
+          const updated = reEvaluate({
+            ...entry,
+            pixelQuality,
+            aiScan: scan,
+            aiScanning: false,
+            aiScanError: null,
+            aiVisionStatus: 'verified',
+            checked: true,
+          });
+          setEntries((prev) => prev.map((it) => (it.id === entry.id ? updated : it)));
+          onToast(
+            forcePrompt
+              ? `${entry.filename}: নতুন রেফারেন্স প্রম্পট তৈরি হয়েছে!`
+              : `${entry.filename}: চেক সম্পন্ন (${updated.riskScore}% — ${getRiskTierLabel(updated.riskTier)})`,
+            forcePrompt || updated.riskTier === 'safe' ? 'success' : updated.riskTier === 'high' ? 'error' : 'info'
+          );
+          return;
+        } catch (err) {
+          if (err instanceof QuotaExceededError) onQuotaExceeded?.(err.message);
+          const msg = err instanceof Error ? err.message : 'AI স্ক্যান ব্যর্থ হয়েছে।';
+          const updated = reEvaluate({
+            ...entry,
+            pixelQuality,
+            aiScanning: false,
+            aiScanError: msg,
+            aiVisionStatus: 'failed',
+            checked: true,
+          });
+          setEntries((prev) => prev.map((it) => (it.id === entry.id ? updated : it)));
+          onToast(`${entry.filename}: আংশিক চেক (${msg})`, 'error');
+          return;
         }
       }
+
       const updated = reEvaluate({
         ...entry,
-        epsInspection,
-        width,
-        height,
-        checked: true,
+        pixelQuality,
         aiScanning: false,
         aiVisionStatus: 'skipped',
+        checked: true,
       });
       setEntries((prev) => prev.map((it) => (it.id === entry.id ? updated : it)));
-      if (updated.issues.length > 0) {
-        onToast(`${entry.filename}: EPS এ ${updated.issues.length}টি সমস্যা পাওয়া গেছে।`, 'info');
-      } else {
-        onToast(`${entry.filename}: EPS স্ট্রাকচার পরিষ্কার পাওয়া গেছে!`, 'success');
-      }
-      return;
-    }
-
-    // Image / Video / Vector Preview Banner
-    updateEntry(entry.id, { aiScanning: true, aiScanError: null });
-
-    let blob: Blob | null = null;
-    try {
-      blob = await getVisualBlobForEntry(entry);
-    } catch {
-      blob = null;
-    }
-
-    // Step 1: Real local pixel quality analysis (blur/sharpness, exposure clipping, contrast)
-    const pixelQuality = blob ? await analyzeImageBlobQuality(blob) : entry.pixelQuality ?? null;
-
-    // Step 2: Real Gemini Vision review of ACTUAL Image + Title + Keywords
-    if (blob) {
-      try {
-        const { scan, quota } = await runAiRejectionVisualScan({
-          imageBlob: blob,
-          title: entry.title,
-          keywords: entry.keywords,
-          platform: entry.platform,
-          assetType: entry.assetType,
-          containsGenerativeAI: entry.containsGenerativeAI,
-          forcePrompt,
-          userApiKey,
-        });
-        if (quota) onQuotaUpdate?.(quota);
-        setPromptVariations((prev) => ({ ...prev, [entry.id]: 0 }));
-        const updated = reEvaluate({
-          ...entry,
-          pixelQuality,
-          aiScan: scan,
-          aiScanning: false,
-          aiScanError: null,
-          aiVisionStatus: 'verified',
-          checked: true,
-        });
-        setEntries((prev) => prev.map((it) => (it.id === entry.id ? updated : it)));
-        if (forcePrompt) {
-          onToast(`${entry.filename} এর রেফারেন্সে নতুন পাশ-যোগ্য প্রম্পট তৈরি হয়েছে!`, 'success');
-        } else if (updated.riskScore >= 50 || scan.verdict === 'likely_reject') {
-          onToast(`${entry.filename}: রিস্ক ${updated.riskScore}% — নিচে নতুন প্রম্পট দেওয়া হয়েছে।`, 'error');
-        } else if (updated.riskScore > 25 || scan.verdict === 'borderline') {
-          onToast(`${entry.filename}: সতর্কতা পাওয়া গেছে (${updated.riskScore}%)।`, 'info');
-        } else {
-          onToast(`${entry.filename}: AI ভিজ্যুয়াল ও মেটাডেটা চেক সম্পন্ন — Safe!`, 'success');
-        }
-        return;
-      } catch (err) {
-        if (err instanceof QuotaExceededError) {
-          onQuotaExceeded?.(err.message);
-        }
-        const msg = err instanceof Error ? err.message : 'AI ভিজ্যুয়াল স্ক্যান ব্যর্থ হয়েছে।';
-        const updated = reEvaluate({
-          ...entry,
-          pixelQuality,
-          aiScanning: false,
-          aiScanError: msg,
-          aiVisionStatus: 'failed',
-          checked: true,
-        });
-        setEntries((prev) => prev.map((it) => (it.id === entry.id ? updated : it)));
-        onToast(`${entry.filename}: AI ভিজ্যুয়াল স্ক্যান হয়নি (${msg})`, 'error');
-        return;
-      }
-    }
-
-    // No image preview available (e.g. manual or CSV-only row)
-    const updated = reEvaluate({
-      ...entry,
-      pixelQuality,
-      aiScanning: false,
-      aiVisionStatus: 'skipped',
-      checked: true,
-    });
-    setEntries((prev) => prev.map((it) => (it.id === entry.id ? updated : it)));
-    onToast(`${entry.filename}: টেকনিক্যাল ও মেটাডেটা চেক সম্পন্ন।`, 'info');
-  };
+      onToast(`${entry.filename}: টেকনিক্যাল চেক সম্পন্ন।`, 'info');
+    },
+    [onQuotaExceeded, onQuotaUpdate, onToast, updateEntry, userApiKey]
+  );
 
   const handleBatchCheckSide = async (side: 'eps' | 'media') => {
     const targets = entries.filter((e) =>
@@ -675,10 +1141,7 @@ export function RejectionCheckerTab({
     );
     const pendingFirst = targets.filter((e) => !e.checked && !e.aiScanning);
     const queue = pendingFirst.length > 0 ? pendingFirst : targets.filter((e) => !e.aiScanning);
-    if (queue.length === 0) {
-      onToast('চেক করার মতো কোনো ফাইল নেই।', 'info');
-      return;
-    }
+    if (queue.length === 0) return;
 
     setBatchCheckingSide(side);
     for (const item of queue.slice(0, 12)) {
@@ -690,10 +1153,11 @@ export function RejectionCheckerTab({
   const handleApplyVectorChecklistToAll = (nextChecklist: VectorChecklistState) => {
     setGlobalVectorChecklist(nextChecklist);
     setEntries((prev) =>
-      prev.map((item) => {
-        if (item.assetType !== 'vector_pack') return item;
-        return reEvaluate({ ...item, vectorChecklist: { ...nextChecklist } });
-      })
+      prev.map((item) =>
+        item.assetType === 'vector_pack'
+          ? reEvaluate({ ...item, vectorChecklist: { ...nextChecklist } })
+          : item
+      )
     );
   };
 
@@ -708,44 +1172,59 @@ export function RejectionCheckerTab({
         })
       )
     );
-    onToast('সব ফাইলে ডিফল্ট প্ল্যাটফর্ম ও AI সেটিংস অ্যাপ্লাই হয়েছে।', 'success');
+    onToast('ডিফল্ট সেটিংস সব ফাইলে অ্যাপ্লাই হয়েছে।', 'success');
   };
 
-  const handleRemoveEntry = (id: string) => {
-    delete videoFrameBlobsRef.current[id];
-    setEntries((prev) => prev.filter((item) => item.id !== id));
-  };
+  const handleRemoveEntry = useCallback(
+    (id: string) => {
+      revokeEntryUrl(id);
+      setEntries((prev) => prev.filter((item) => item.id !== id));
+    },
+    [revokeEntryUrl]
+  );
 
   const handleClearAll = () => {
+    ownedUrlsRef.current.forEach((url) => {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        // ignore
+      }
+    });
+    ownedUrlsRef.current.clear();
     videoFrameBlobsRef.current = {};
     setEntries([]);
     setCsvMatchNotice(null);
     setPromptVariations({});
+    setExpandedMetaIds({});
   };
 
   const handleExportReportCsv = () => {
-    if (entries.length === 0) {
-      onToast('রিপোর্ট এক্সপোর্ট করার আগে অন্তত ১টি ফাইল যোগ করুন।', 'info');
-      return;
-    }
+    if (entries.length === 0) return;
     const csv = '\uFEFF' + buildRejectionReportCsv(entries);
-    const dateTag = new Date().toISOString().slice(0, 10);
-    downloadTextFile(csv, `rejection-audit-report-${dateTag}.csv`, 'text/csv;charset=utf-8');
-    onToast(`${entries.length}টি ফাইলের অডিট রিপোর্ট (CSV) ডাউনলোড হয়েছে।`, 'success');
+    downloadTextFile(
+      csv,
+      `rejection-audit-report-${new Date().toISOString().slice(0, 10)}.csv`,
+      'text/csv;charset=utf-8'
+    );
+    onToast(`${entries.length}টি ফাইলের CSV রিপোর্ট ডাউনলোড হয়েছে।`, 'success');
   };
 
-  const handleCopyPrompt = async (entryId: string, promptText: string) => {
-    const ok = await copyTextToClipboard(promptText);
-    if (ok) {
-      setCopiedPromptId(entryId);
-      onToast('নতুন প্রম্পট কপি হয়েছে! ইমেজ জেনারেটরে পেস্ট করুন।', 'success');
-      window.setTimeout(() => {
-        setCopiedPromptId((cur) => (cur === entryId ? null : cur));
-      }, 1800);
-    } else {
-      onToast('কপি করা যায়নি, সিলেক্ট করে কপি করুন।', 'error');
-    }
-  };
+  const handleCopyPrompt = useCallback(
+    async (entryId: string, promptText: string) => {
+      const ok = await copyTextToClipboard(promptText);
+      if (ok) {
+        setCopiedPromptId(entryId);
+        onToast('প্রম্পট কপি হয়েছে!', 'success');
+        window.setTimeout(() => {
+          setCopiedPromptId((cur) => (cur === entryId ? null : cur));
+        }, 1600);
+      } else {
+        onToast('কপি করা যায়নি।', 'error');
+      }
+    },
+    [onToast]
+  );
 
   const counts = useMemo(() => {
     let pending = 0;
@@ -764,16 +1243,10 @@ export function RejectionCheckerTab({
         mediaCount += 1;
         if (!e.checked) mediaPending += 1;
       }
-
-      if (!e.checked) {
-        pending += 1;
-      } else if (isEntryVerifiedSafe(e)) {
-        safe += 1;
-      } else if (e.riskTier === 'high' || e.aiScan?.verdict === 'likely_reject') {
-        high += 1;
-      } else {
-        review += 1;
-      }
+      if (!e.checked) pending += 1;
+      else if (isEntryVerifiedSafe(e)) safe += 1;
+      else if (e.riskTier === 'high' || e.aiScan?.verdict === 'likely_reject') high += 1;
+      else review += 1;
     }
     return { total: entries.length, pending, safe, review, high, epsCount, mediaCount, epsPending, mediaPending };
   }, [entries]);
@@ -789,611 +1262,35 @@ export function RejectionCheckerTab({
       return (
         e.filename.toLowerCase().includes(q) ||
         e.title.toLowerCase().includes(q) ||
-        e.keywords.toLowerCase().includes(q) ||
-        e.issues.some((i) => i.title.toLowerCase().includes(q) || i.detail.toLowerCase().includes(q))
+        e.issues.some((i) => i.title.toLowerCase().includes(q))
       );
     });
   }, [entries, filterTier, searchQuery]);
 
-  const epsEntries = useMemo(
-    () => filteredEntries.filter((e) => e.assetType === 'vector_pack'),
-    [filteredEntries]
-  );
-  const mediaEntries = useMemo(
-    () => filteredEntries.filter((e) => e.assetType !== 'vector_pack'),
-    [filteredEntries]
-  );
-
+  const epsEntries = useMemo(() => filteredEntries.filter((e) => e.assetType === 'vector_pack'), [filteredEntries]);
+  const mediaEntries = useMemo(() => filteredEntries.filter((e) => e.assetType !== 'vector_pack'), [filteredEntries]);
   const checkedVectorCount = Object.values(globalVectorChecklist).filter(Boolean).length;
 
-  const renderEpsSpecs = (eps: EpsInspectionResult) => {
-    const verLabel =
-      eps.illustratorVersion !== null
-        ? `AI v${eps.illustratorVersion}${eps.illustratorVersion <= 10.9 ? ' (EPS 10)' : ' (New!)'}`
-        : eps.isValidEps
-          ? 'Valid EPS'
-          : 'Invalid';
-    const bboxLabel = eps.boundingBox
-      ? `${Math.round(eps.boundingBox.width)}×${Math.round(eps.boundingBox.height)} pt`
-      : 'Missing';
-
-    const stats: Array<{ label: string; value: string; warn?: boolean }> = [
-      {
-        label: 'Header / Ver',
-        value: verLabel,
-        warn: !eps.isValidEps || (eps.illustratorVersion !== null && eps.illustratorVersion > 10.9),
-      },
-      {
-        label: 'Artboard',
-        value: bboxLabel,
-        warn: !eps.boundingBox || eps.boundingBox.width <= 0 || eps.boundingBox.height <= 0,
-      },
-      { label: 'Color Mode', value: eps.colorSpace, warn: eps.colorSpace === 'CMYK' },
-      { label: 'Rasters', value: String(eps.embeddedRasterCount), warn: eps.embeddedRasterCount > 0 },
-      {
-        label: 'Live Fonts',
-        value: String(eps.liveFontNames.length || eps.liveTextOperatorCount),
-        warn: eps.liveFontNames.length > 0 || eps.liveTextOperatorCount > 0,
-      },
-      { label: 'Effects', value: String(eps.transparencyEffectHits.length), warn: eps.transparencyEffectHits.length > 0 },
-    ];
-
-    return (
-      <div className="rounded-xl border border-line bg-surface-subtle/50 p-2.5 space-y-1.5">
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-          {stats.map((s) => (
-            <div key={s.label} className="min-w-0">
-              <p className="text-[10px] text-ink-muted">{s.label}</p>
-              <p
-                className={`text-[11.5px] font-semibold truncate tabular-nums ${
-                  s.warn ? 'text-rose-700 dark:text-rose-300' : 'text-ink'
-                }`}
-              >
-                {s.value}
-              </p>
-            </div>
-          ))}
-        </div>
-        {eps.isDosBinaryEps && (
-          <p className="text-[10.5px] text-ink-muted">
-            DOS Binary EPS প্রিভিউ হেডার বাদ দিয়ে শুধু আসল ভেক্টর PostScript অংশ স্ক্যান করা হয়েছে।
-          </p>
-        )}
-      </div>
-    );
-  };
-
-  const renderEntryCard = (entry: RejectionCheckEntry) => {
-    const isChecked = Boolean(entry.checked);
-    const isEpsSide = entry.assetType === 'vector_pack';
-    const isVideo = entry.assetType === 'video';
-    const isEpsParsed = Boolean(entry.epsInspection);
-    const verifiedSafe = isEntryVerifiedSafe(entry);
-    const partialNoAi =
-      isChecked && !isEpsSide && entry.aiVisionStatus !== 'verified' && entry.riskScore < 50;
-    const badge = riskBadgeStyles(entry.riskTier);
-    const kwCount = splitCheckerKeywords(entry.keywords).length;
-    const rule = PLATFORM_CHECK_RULES[entry.platform];
-    const TierIcon = !isChecked
-      ? Clock
-      : verifiedSafe
-        ? CheckCircle2
-        : entry.riskTier === 'high' || entry.aiScan?.verdict === 'likely_reject'
-          ? ShieldAlert
-          : AlertTriangle;
-
-    const variation = promptVariations[entry.id] || 0;
-    const showFixPrompt =
-      isChecked &&
-      (entry.riskScore >= RISK_PROMPT_THRESHOLD || entry.aiScan?.verdict === 'likely_reject');
-    const fixPrompt = showFixPrompt ? buildRiskFixPrompt(entry, variation) : null;
-    const showEpsMetaFields = Boolean(expandedEpsMeta[entry.id]) || Boolean(entry.metadataProvided);
-
-    return (
-      <article key={entry.id} className="surface-card rounded-2xl p-4 space-y-3">
-        {/* Card Header */}
-        <div className="flex items-start justify-between gap-2.5">
-          <div className="flex items-start gap-3 min-w-0">
-            <div className="relative w-16 h-14 rounded-lg overflow-hidden border border-line bg-surface-subtle shrink-0 flex items-center justify-center">
-              {entry.previewUrl ? (
-                <img
-                  src={entry.previewUrl}
-                  alt={entry.filename}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-              ) : isEpsSide ? (
-                <FileCode2 className="w-6 h-6 text-ink-secondary" aria-hidden="true" />
-              ) : isVideo ? (
-                <Film className="w-6 h-6 text-ink-secondary" aria-hidden="true" />
-              ) : (
-                <span className="text-[10px] font-semibold text-ink-muted uppercase">
-                  {entry.format || 'FILE'}
-                </span>
-              )}
-              {isVideo && entry.previewUrl && (
-                <span className="absolute bottom-0.5 right-0.5 rounded bg-ink/80 text-surface px-1 py-0.5 text-[9px] font-semibold leading-none tabular-nums">
-                  {entry.durationSec ? `${entry.durationSec.toFixed(0)}s` : 'VID'}
-                </span>
-              )}
-            </div>
-
-            <div className="min-w-0 space-y-1">
-              <h3
-                className="text-xs sm:text-[13px] font-semibold text-ink truncate"
-                title={entry.filename}
-              >
-                {entry.filename}
-              </h3>
-
-              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-ink-muted tabular-nums">
-                {entry.epsInspection?.boundingBox ? (
-                  <span>
-                    {Math.round(entry.epsInspection.boundingBox.width)}×
-                    {Math.round(entry.epsInspection.boundingBox.height)} pt
-                  </span>
-                ) : entry.width > 0 && entry.height > 0 ? (
-                  <span>
-                    {entry.width}×{entry.height}
-                  </span>
-                ) : (
-                  <span>{isEpsSide ? 'EPS File' : 'No dims'}</span>
-                )}
-                {isVideo && entry.durationSec ? (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span>{entry.durationSec.toFixed(1)}s</span>
-                  </>
-                ) : !isEpsSide && entry.megapixels > 0 ? (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span>{entry.megapixels.toFixed(1)} MP</span>
-                  </>
-                ) : null}
-                <span aria-hidden="true">·</span>
-                <span>{formatBytesShort(entry.fileSizeBytes)}</span>
-              </div>
-
-              {/* Status Badge — Honest Pending vs Partial vs Verified */}
-              <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                {!isChecked ? (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-line bg-surface-subtle text-[11px] font-medium text-ink-secondary">
-                    <Clock className="w-3 h-3 shrink-0" aria-hidden="true" />
-                    <span>চেক বাকি (Pending)</span>
-                  </span>
-                ) : partialNoAi ? (
-                  <>
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-amber-200 dark:border-amber-800/60 bg-amber-50 dark:bg-amber-950/40 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
-                      <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" />
-                      <span>আংশিক চেক (AI স্ক্যান বাকি)</span>
-                    </span>
-                    <span className="text-[11px] text-ink-muted tabular-nums">
-                      Tech Risk: <strong>{entry.riskScore}%</strong>
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <span
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold ${
-                        verifiedSafe
-                          ? 'bg-emerald-50 border-emerald-200 dark:bg-emerald-950/40 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300'
-                          : entry.riskTier === 'high' || entry.aiScan?.verdict === 'likely_reject'
-                            ? 'bg-rose-50 border-rose-200 dark:bg-rose-950/40 dark:border-rose-800/60 text-rose-700 dark:text-rose-300'
-                            : 'bg-amber-50 border-amber-200 dark:bg-amber-950/40 dark:border-amber-800/60 text-amber-800 dark:text-amber-300'
-                      }`}
-                    >
-                      <TierIcon className="w-3 h-3 shrink-0" aria-hidden="true" />
-                      <span>
-                        {verifiedSafe
-                          ? 'Safe to Submit'
-                          : entry.riskTier === 'high' || entry.aiScan?.verdict === 'likely_reject'
-                            ? 'High Rejection Risk'
-                            : 'Review Needed'}
-                      </span>
-                    </span>
-                    <span className="text-[11px] text-ink-muted tabular-nums">
-                      Risk: <strong className={badge.score}>{entry.riskScore}%</strong>
-                    </span>
-                  </>
-                )}
-              </div>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => handleRemoveEntry(entry.id)}
-            aria-label={`Remove ${entry.filename}`}
-            className="p-1.5 rounded-lg border border-line hover:bg-rose-50 dark:hover:bg-rose-950/40 text-ink-muted hover:text-rose-600 transition-colors cursor-pointer shrink-0"
-          >
-            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-          </button>
-        </div>
-
-        {/* Title & Keywords Inputs (Directly visible for Media so user can enter BEFORE clicking Check Now!) */}
-        {!isEpsSide || showEpsMetaFields ? (
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 pt-2 border-t border-line">
-            <label className="sm:col-span-6 space-y-1">
-              <span className="text-[10.5px] text-ink-muted">Platform</span>
-              <select
-                value={entry.platform}
-                onChange={(e) => updateEntry(entry.id, { platform: e.target.value as PlatformId })}
-                className="w-full h-8 rounded-lg border border-line bg-surface px-2 text-[11.5px] text-ink"
-              >
-                {PLATFORM_ORDER.map((pid) => (
-                  <option key={pid} value={pid}>
-                    {PLATFORM_CHECK_RULES[pid].label}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <div className="sm:col-span-6 flex flex-wrap items-end gap-x-3 gap-y-1.5 pb-1">
-              <label className="inline-flex items-center gap-1.5 text-[11px] text-ink cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={entry.containsGenerativeAI}
-                  onChange={(e) =>
-                    updateEntry(entry.id, {
-                      containsGenerativeAI: e.target.checked,
-                      aiDisclosedConfirmed: e.target.checked ? entry.aiDisclosedConfirmed : false,
-                    })
-                  }
-                  className="h-3.5 w-3.5 rounded border-line accent-emerald-600"
-                />
-                <span>Generative AI</span>
-              </label>
-              {entry.containsGenerativeAI && (
-                <label className="inline-flex items-center gap-1.5 text-[11px] text-ink cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={entry.aiDisclosedConfirmed}
-                    onChange={(e) =>
-                      updateEntry(entry.id, { aiDisclosedConfirmed: e.target.checked })
-                    }
-                    className="h-3.5 w-3.5 rounded border-line accent-emerald-600"
-                  />
-                  <span>Disclosed</span>
-                </label>
-              )}
-            </div>
-
-            <label className="sm:col-span-12 space-y-1">
-              <div className="flex items-center justify-between text-[10.5px] text-ink-muted">
-                <span>Title (চেক করার আগে দিন)</span>
-                <span className="tabular-nums">
-                  {entry.title.trim().length}/{rule.titleMaxChars} chars
-                </span>
-              </div>
-              <input
-                type="text"
-                value={entry.title}
-                onChange={(e) => updateEntry(entry.id, { title: e.target.value })}
-                placeholder="Write or paste your stock Title..."
-                className="w-full h-8 rounded-lg border border-line bg-surface px-2.5 text-[11.5px] text-ink"
-              />
-            </label>
-
-            <label className="sm:col-span-12 space-y-1">
-              <div className="flex items-center justify-between text-[10.5px] text-ink-muted">
-                <span>Keywords / Tags (কমা দিয়ে দিন)</span>
-                <span className="tabular-nums">
-                  {kwCount}/{rule.maxKeywords}
-                </span>
-              </div>
-              <textarea
-                rows={2}
-                value={entry.keywords}
-                onChange={(e) => updateEntry(entry.id, { keywords: e.target.value })}
-                placeholder="keyword1, keyword2, keyword3..."
-                className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[11.5px] text-ink"
-              />
-            </label>
-          </div>
-        ) : (
-          <div className="flex items-center justify-between text-[11px] text-ink-muted">
-            <span>EPS টাইটেল ও কিওয়ার্ডও চেক করতে চান?</span>
-            <button
-              type="button"
-              onClick={() =>
-                setExpandedEpsMeta((prev) => ({ ...prev, [entry.id]: true }))
-              }
-              className="text-ink font-medium underline underline-offset-2 cursor-pointer"
-            >
-              টাইটেল/ট্যাগ যোগ করুন
-            </button>
-          </div>
-        )}
-
-        {/* Prominent "চেক নাও (Check Now)" Button */}
-        <button
-          type="button"
-          disabled={entry.aiScanning}
-          onClick={() => void handleCheckEntryNow(entry, false)}
-          className={`w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60 ${
-            !isChecked
-              ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-              : 'border border-line bg-surface hover:bg-surface-subtle text-ink'
-          }`}
-        >
-          {entry.aiScanning ? (
-            <>
-              <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-              <span>
-                {isEpsSide ? 'EPS ফাইল গভীরভাবে চেক হচ্ছে...' : 'ইমেজ, টাইটেল ও ট্যাগ চেক হচ্ছে...'}
-              </span>
-            </>
-          ) : !isChecked ? (
-            <>
-              <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
-              <span>চেক নাও (Check Now)</span>
-            </>
-          ) : (
-            <>
-              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>পুনরায় চেক নাও (Re-Check)</span>
-            </>
-          )}
-        </button>
-
-        {/* Results Section (ONLY shown AFTER user clicks Check Now!) */}
-        {isChecked && (
-          <div className="space-y-2.5 pt-2 border-t border-line">
-            {/* Real EPS Specs */}
-            {entry.epsInspection && renderEpsSpecs(entry.epsInspection)}
-
-            {/* Local Pixel Quality Readout (for images/video frames) */}
-            {entry.pixelQuality && !isEpsParsed && (
-              <div className="rounded-lg border border-line bg-surface-subtle/50 px-2.5 py-2 grid grid-cols-3 gap-2 text-[10.5px] tabular-nums">
-                <div>
-                  <span className="text-ink-muted block">Sharpness</span>
-                  <strong
-                    className={
-                      entry.pixelQuality.sharpnessScore < 42
-                        ? 'text-rose-700 dark:text-rose-300'
-                        : 'text-ink'
-                    }
-                  >
-                    {Math.round(entry.pixelQuality.sharpnessScore)}
-                  </strong>
-                </div>
-                <div>
-                  <span className="text-ink-muted block">Contrast</span>
-                  <strong className="text-ink">{entry.pixelQuality.contrastStd.toFixed(1)}</strong>
-                </div>
-                <div>
-                  <span className="text-ink-muted block">Clipped W/B</span>
-                  <strong
-                    className={
-                      entry.pixelQuality.blownHighlightsPct > 28 ||
-                      entry.pixelQuality.crushedShadowsPct > 35
-                        ? 'text-amber-700 dark:text-amber-300'
-                        : 'text-ink'
-                    }
-                  >
-                    {entry.pixelQuality.blownHighlightsPct}% / {entry.pixelQuality.crushedShadowsPct}%
-                  </strong>
-                </div>
-              </div>
-            )}
-
-            {/* Honest AI Vision Summary */}
-            {entry.aiScan && (
-              <div
-                className={`rounded-lg border px-2.5 py-2 text-[11.5px] space-y-1 ${
-                  entry.aiScan.verdict === 'likely_reject'
-                    ? 'border-rose-200 dark:border-rose-800/60 bg-rose-50/70 dark:bg-rose-950/30'
-                    : entry.aiScan.verdict === 'borderline'
-                      ? 'border-amber-200 dark:border-amber-800/60 bg-amber-50/70 dark:bg-amber-950/30'
-                      : 'border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/70 dark:bg-emerald-950/30'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2 font-semibold text-ink">
-                  <span className="inline-flex items-center gap-1">
-                    <ScanEye className="w-3.5 h-3.5" aria-hidden="true" />
-                    AI Moderator Review
-                  </span>
-                  <span className="text-[10px] uppercase tracking-wide tabular-nums">
-                    {entry.aiScan.verdict || entry.aiScan.artifactRisk} · AI {entry.aiScan.scoreAdjustment}%
-                  </span>
-                </div>
-                <p className="text-ink-secondary leading-relaxed">{entry.aiScan.summary}</p>
-              </div>
-            )}
-
-            {/* Honest warning if AI visual scan failed (never claim Safe silently!) */}
-            {entry.aiScanError && (
-              <div className="rounded-lg border border-amber-300/80 dark:border-amber-700/70 bg-amber-50/80 dark:bg-amber-950/30 px-2.5 py-2 text-[11px] text-amber-900 dark:text-amber-200 space-y-1">
-                <p className="font-semibold">AI ভিজ্যুয়াল স্ক্যান সম্পন্ন হয়নি — এটি শুধুমাত্র আংশিক টেকনিক্যাল চেক:</p>
-                <p className="text-amber-800/90 dark:text-amber-300/90">{entry.aiScanError}</p>
-              </div>
-            )}
-
-            {/* Flagged Issues List */}
-            {entry.issues.length > 0 ? (
-              <ul className="space-y-1.5">
-                {entry.issues.map((issue) => {
-                  const sevClass =
-                    issue.severity === 'high'
-                      ? 'text-rose-700 dark:text-rose-300'
-                      : issue.severity === 'medium'
-                        ? 'text-amber-700 dark:text-amber-300'
-                        : 'text-ink-muted';
-                  return (
-                    <li
-                      key={issue.id}
-                      className="rounded-lg border border-line bg-surface-subtle/60 px-2.5 py-2 text-[11px] space-y-0.5"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className={`font-semibold ${sevClass}`}>{issue.title}</span>
-                        <span className="text-[10px] text-ink-muted uppercase tabular-nums shrink-0">
-                          {issue.severity}
-                        </span>
-                      </div>
-                      <p className="text-ink-secondary leading-snug">{issue.detail}</p>
-                      <p className="text-ink-muted leading-snug">
-                        <strong className="text-ink-secondary font-medium">Fix:</strong> {issue.fix}
-                      </p>
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : verifiedSafe ? (
-              <p className="text-[11.5px] text-emerald-700 dark:text-emerald-300 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-800/50 rounded-lg px-2.5 py-2 flex items-center gap-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>
-                  {isEpsParsed
-                    ? 'Safe to submit — এই EPS ফাইলের ভেতরে কোনো টেকনিক্যাল ভুল পাওয়া যায়নি।'
-                    : 'AI ভিজ্যুয়াল, পিক্সেল ও মেটাডেটা চেক সম্পন্ন — আপাতত বড় কোনো রিজেকশন রিস্ক পাওয়া যায়নি।'}
-                </span>
-              </p>
-            ) : null}
-
-            {/* Unique Reference-Based Rejection-Passing Prompt (when risk >= 50% or likely_reject) */}
-            {fixPrompt && (
-              <div className="rounded-xl border border-amber-300/80 dark:border-amber-700/70 bg-amber-50/75 dark:bg-amber-950/30 p-3 space-y-2.5">
-                <div className="space-y-0.5">
-                  <p className="text-[11.5px] font-semibold text-amber-900 dark:text-amber-200">
-                    রিস্ক {entry.riskScore}% — এই ইমেজের রেফারেন্সে নতুন পাশ-যোগ্য প্রম্পট
-                  </p>
-                  <p className="text-[10.5px] text-amber-800/80 dark:text-amber-300/80">
-                    {fixPrompt.source === 'ai'
-                      ? 'AI ইমেজ, টাইটেল ও ট্যাগ দেখে এই ইউনিক প্রম্পট তৈরি করেছে।'
-                      : 'তাৎক্ষণিক সেফ প্রম্পট। আরও নির্ভুল রেফারেন্স প্রম্পটের জন্য নিচের বাটনে ক্লিক করুন।'}
-                  </p>
-                </div>
-
-                <textarea
-                  readOnly
-                  rows={3}
-                  value={fixPrompt.prompt}
-                  onFocus={(e) => e.currentTarget.select()}
-                  className="w-full rounded-lg border border-amber-200 dark:border-amber-800/60 bg-surface px-2.5 py-2 text-[11.5px] text-ink leading-relaxed resize-none"
-                />
-
-                <div className="flex flex-wrap items-center gap-2">
-                  {!isEpsParsed && (entry.file || entry.previewUrl) && (
-                    <button
-                      type="button"
-                      disabled={entry.aiScanning}
-                      onClick={() => void handleCheckEntryNow(entry, true)}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-ink text-surface hover:opacity-90 disabled:opacity-50 text-[11px] font-semibold transition-opacity whitespace-nowrap cursor-pointer"
-                    >
-                      {entry.aiScanning ? (
-                        <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
-                      ) : (
-                        <Sparkles className="w-3 h-3" aria-hidden="true" />
-                      )}
-                      <span>
-                        {entry.aiScanning ? 'তৈরি হচ্ছে...' : 'নতুন রেফারেন্স প্রম্পট বানান'}
-                      </span>
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setPromptVariations((prev) => ({
-                        ...prev,
-                        [entry.id]: ((prev[entry.id] || 0) + 1) % 4,
-                      }))
-                    }
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-amber-300/80 dark:border-amber-700/70 bg-surface hover:bg-surface-subtle text-[11px] font-medium text-ink transition-colors whitespace-nowrap cursor-pointer"
-                  >
-                    <RefreshCw className="w-3 h-3" aria-hidden="true" />
-                    <span>ভিন্ন প্রম্পট</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => void handleCopyPrompt(entry.id, fixPrompt.prompt)}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ml-auto"
-                  >
-                    {copiedPromptId === entry.id ? (
-                      <>
-                        <Check className="w-3 h-3" aria-hidden="true" />
-                        <span>Copied</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3 h-3" aria-hidden="true" />
-                        <span>Copy</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-      </article>
-    );
-  };
-
   return (
-    <div className="space-y-4 animate-fade-in">
-      {/* Compact Top Summary & Controls Header */}
-      <section className="surface-card rounded-2xl p-4 sm:p-5 space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+    <div className="space-y-3.5">
+      {/* Compact Header & Controls */}
+      <section className="surface-card rounded-2xl p-4 space-y-3">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
           <div>
-            <h1 className="text-lg sm:text-xl font-bold tracking-tight text-ink">
-              Pre-Submission File Rejection Checker
+            <h1 className="text-base sm:text-lg font-bold tracking-tight text-ink">
+              Rejection Checker
             </h1>
-            <p className="text-xs text-ink-muted mt-0.5">
-              ফাইল আপলোড করে টাইটেল/ট্যাগ দিন, তারপর <strong className="text-ink">“চেক নাও”</strong> বাটনে ক্লিক করুন — ইমেজ, পিক্সেল, টাইটেল ও ট্যাগ একসাথে যাচাই করে ভুল থাকলে নতুন প্রম্পট দেবে।
+            <p className="text-[11.5px] text-ink-muted">
+              ফাইল আপলোড করে <strong className="text-ink">“চেক নাও”</strong> চাপুন — EPS কোড অথবা ইমেজ + টাইটেল + ট্যাগ যাচাই করে ভুল থাকলে নতুন প্রম্পট দেবে।
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              disabled={entries.length === 0}
-              onClick={handleExportReportCsv}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Export CSV</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Summary Metrics (Pending separated cleanly from Safe!) + Global Settings */}
-        <div className="pt-3 border-t border-line flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 sm:gap-5">
-            <div>
-              <p className="text-[11px] text-ink-muted">Total</p>
-              <p className="text-xl font-bold text-ink tabular-nums">{counts.total}</p>
-            </div>
-            <div>
-              <p className="text-[11px] text-ink-secondary">Pending</p>
-              <p className="text-xl font-bold text-ink-secondary tabular-nums">{counts.pending}</p>
-            </div>
-            <div>
-              <p className="text-[11px] text-emerald-700 dark:text-emerald-400">Safe (Verified)</p>
-              <p className="text-xl font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                {counts.safe}
-              </p>
-            </div>
-            <div>
-              <p className="text-[11px] text-amber-700 dark:text-amber-400">Review</p>
-              <p className="text-xl font-bold text-amber-700 dark:text-amber-400 tabular-nums">
-                {counts.review}
-              </p>
-            </div>
-            <div>
-              <p className="text-[11px] text-rose-700 dark:text-rose-400">High Risk</p>
-              <p className="text-xl font-bold text-rose-700 dark:text-rose-400 tabular-nums">
-                {counts.high}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3">
             <select
               aria-label="Target Platform"
               value={defaultPlatform}
               onChange={(e) => setDefaultPlatform(e.target.value as PlatformId)}
-              className="h-9 rounded-lg border border-line bg-surface px-2.5 text-xs text-ink"
+              className="h-8 rounded-lg border border-line bg-surface px-2 text-xs text-ink"
             >
               {PLATFORM_ORDER.map((pid) => (
                 <option key={pid} value={pid}>
@@ -1411,18 +1308,18 @@ export function RejectionCheckerTab({
                   setDefaultContainsAI(checked);
                   if (!checked) setDefaultAiDisclosed(false);
                 }}
-                className="h-4 w-4 rounded border-line accent-emerald-600"
+                className="h-3.5 w-3.5 rounded border-line accent-emerald-600"
               />
-              <span>Generative AI</span>
+              <span>AI</span>
             </label>
 
             {defaultContainsAI && (
-              <label className="inline-flex items-center gap-1.5 text-xs text-ink cursor-pointer">
+              <label className="inline-flex items-center gap-1 text-xs text-ink cursor-pointer">
                 <input
                   type="checkbox"
                   checked={defaultAiDisclosed}
                   onChange={(e) => setDefaultAiDisclosed(e.target.checked)}
-                  className="h-4 w-4 rounded border-line accent-emerald-600"
+                  className="h-3.5 w-3.5 rounded border-line accent-emerald-600"
                 />
                 <span>Disclosed</span>
               </label>
@@ -1432,72 +1329,77 @@ export function RejectionCheckerTab({
               <button
                 type="button"
                 onClick={handleApplyDefaultsToAll}
-                className="h-9 px-3 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-xs font-medium text-ink whitespace-nowrap cursor-pointer"
+                className="h-8 px-2.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-[11px] font-medium text-ink cursor-pointer"
               >
                 Apply All
               </button>
             )}
-          </div>
-        </div>
-      </section>
 
-      {/* Filter & Search Bar */}
-      {entries.length > 0 && (
-        <section className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg border border-line bg-surface-subtle w-fit">
-            {(
-              [
-                { id: 'all', label: `All (${counts.total})` },
-                { id: 'pending', label: `Pending (${counts.pending})` },
-                { id: 'high', label: `High (${counts.high})` },
-                { id: 'review', label: `Review (${counts.review})` },
-                { id: 'safe', label: `Safe (${counts.safe})` },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setFilterTier(tab.id)}
-                className={`px-2.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                  filterTier === tab.id
-                    ? 'bg-surface text-ink font-semibold shadow-sm'
-                    : 'text-ink-muted hover:text-ink'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex items-center gap-2">
-            <div className="relative flex-1 sm:flex-none">
-              <Search
-                className="w-3.5 h-3.5 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2"
-                aria-hidden="true"
-              />
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search file or error..."
-                className="h-9 pl-8 pr-3 rounded-lg border border-line bg-surface text-xs text-ink w-full sm:w-52"
-              />
-            </div>
             <button
               type="button"
-              onClick={handleClearAll}
-              className="inline-flex items-center gap-1 h-9 px-3 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-xs font-medium text-ink-muted hover:text-rose-600 cursor-pointer"
+              disabled={entries.length === 0}
+              onClick={handleExportReportCsv}
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-[11.5px] font-semibold cursor-pointer"
             >
-              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Clear</span>
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>CSV</span>
             </button>
           </div>
-        </section>
-      )}
+        </div>
 
-      {/* STRICT 2-SIDE SPLIT: LEFT = EPS INSPECTOR | RIGHT = JPG/JPEG/PNG/VIDEO */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
-        {/* ═══ LEFT SIDE: DEDICATED EPS FILE INSPECTOR ═══ */}
+        {/* Lightweight Inline Metrics + Filter Row */}
+        {entries.length > 0 && (
+          <div className="pt-2.5 border-t border-line flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1 p-0.5 rounded-lg border border-line bg-surface-subtle w-fit">
+              {(
+                [
+                  { id: 'all', label: `All ${counts.total}` },
+                  { id: 'pending', label: `Pending ${counts.pending}` },
+                  { id: 'high', label: `High ${counts.high}` },
+                  { id: 'review', label: `Review ${counts.review}` },
+                  { id: 'safe', label: `Safe ${counts.safe}` },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setFilterTier(tab.id)}
+                  className={`px-2 py-1 rounded-md text-[11px] font-medium tabular-nums cursor-pointer ${
+                    filterTier === tab.id ? 'bg-surface text-ink font-semibold shadow-sm' : 'text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1 sm:flex-none">
+                <Search className="w-3.5 h-3.5 text-ink-muted absolute left-2.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search..."
+                  className="h-8 pl-7 pr-2.5 rounded-lg border border-line bg-surface text-xs text-ink w-full sm:w-44"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={handleClearAll}
+                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-[11px] text-ink-muted hover:text-rose-600 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Clear</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* 2-SIDE SPLIT: EPS (LEFT) | JPG/JPEG/PNG/VIDEO (RIGHT) */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+        {/* LEFT: EPS INSPECTOR */}
         <section className="space-y-3 min-w-0">
           <div
             onDragOver={(e) => {
@@ -1508,28 +1410,28 @@ export function RejectionCheckerTab({
             onDrop={(e) => {
               e.preventDefault();
               setIsDraggingEps(false);
-              if (e.dataTransfer.files?.length) {
-                void parseUploadedFiles(e.dataTransfer.files, 'eps');
-              }
+              if (e.dataTransfer.files?.length) void parseUploadedFiles(e.dataTransfer.files, 'eps');
             }}
-            className={`surface-card rounded-2xl p-4 sm:p-5 space-y-3.5 transition-colors ${
+            className={`surface-card rounded-2xl p-4 space-y-2.5 transition-colors ${
               isDraggingEps ? 'border-emerald-500 bg-emerald-50/40 dark:bg-emerald-950/20' : ''
             }`}
           >
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-start gap-3">
-                <div className="w-9 h-9 rounded-lg border border-line bg-surface-subtle flex items-center justify-center shrink-0 text-ink-secondary">
-                  <FileCode2 className="w-4.5 h-4.5" aria-hidden="true" />
-                </div>
-                <div>
-                  <h2 className="text-sm font-bold text-ink">
-                    EPS File Inspector ({counts.epsCount})
-                  </h2>
-                  <p className="text-xs text-ink-muted mt-0.5 leading-snug">
-                    <code className="font-semibold text-ink">.eps</code> ফাইল আপলোড করে <strong className="text-ink">“চেক নাও”</strong> চাপুন — ভেতরের Illustrator ভার্সন, BoundingBox, Raster, Live Font, Effects ও Color Mode চেক হবে।
-                  </p>
-                </div>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <FileCode2 className="w-4 h-4 text-ink-secondary shrink-0" aria-hidden="true" />
+                <h2 className="text-sm font-bold text-ink">EPS Inspector ({counts.epsCount})</h2>
               </div>
+              {counts.epsCount > 0 && (
+                <button
+                  type="button"
+                  disabled={batchCheckingSide !== null}
+                  onClick={() => void handleBatchCheckSide('eps')}
+                  className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-[11px] font-semibold cursor-pointer"
+                >
+                  {batchCheckingSide === 'eps' ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3 fill-current" />}
+                  <span>{counts.epsPending > 0 ? `সব চেক (${counts.epsPending})` : 'Re-Check'}</span>
+                </button>
+              )}
             </div>
 
             <input
@@ -1544,95 +1446,75 @@ export function RejectionCheckerTab({
               }}
             />
 
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => epsInputRef.current?.click()}
-                className="flex-1 min-w-[160px] inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-ink text-surface text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer"
-              >
-                <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Upload .EPS File</span>
-              </button>
+            <button
+              type="button"
+              onClick={() => epsInputRef.current?.click()}
+              className="w-full inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg bg-ink text-surface text-xs font-semibold hover:opacity-90 cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Upload .EPS</span>
+            </button>
 
-              {counts.epsCount > 0 && (
-                <button
-                  type="button"
-                  disabled={batchCheckingSide !== null}
-                  onClick={() => void handleBatchCheckSide('eps')}
-                  className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
-                >
-                  {batchCheckingSide === 'eps' ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
-                  )}
-                  <span>
-                    {counts.epsPending > 0 ? `সব চেক (${counts.epsPending})` : 'Re-Check All'}
-                  </span>
-                </button>
-              )}
-            </div>
+            <button
+              type="button"
+              onClick={() => setChecklistOpen((v) => !v)}
+              className="w-full flex items-center justify-between text-[11px] text-ink-muted hover:text-ink pt-1 border-t border-line cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-1">
+                <ClipboardCheck className="w-3 h-3" aria-hidden="true" />
+                Vector Checklist ({checkedVectorCount}/4)
+              </span>
+              {checklistOpen ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+            </button>
 
-            <div className="pt-2 border-t border-line">
-              <button
-                type="button"
-                onClick={() => setChecklistOpen((v) => !v)}
-                className="w-full flex items-center justify-between text-[11.5px] font-medium text-ink-secondary hover:text-ink cursor-pointer"
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  <ClipboardCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                  Vector Preview Checklist (ঐচ্ছিক: 10×3 / 10×4 প্যাক)
-                </span>
-                <span className="inline-flex items-center gap-1 tabular-nums text-ink-muted">
-                  {checkedVectorCount}/4
-                  {checklistOpen ? (
-                    <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
-                  ) : (
-                    <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
-                  )}
-                </span>
-              </button>
-
-              {checklistOpen && (
-                <div className="mt-2.5 space-y-1.5 pl-0.5">
-                  {VECTOR_CHECKLIST_ITEMS.map((item) => (
-                    <label
-                      key={item.key}
-                      className="flex items-start gap-2 cursor-pointer text-[11px] text-ink-secondary hover:text-ink"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={globalVectorChecklist[item.key]}
-                        onChange={(e) =>
-                          handleApplyVectorChecklistToAll({
-                            ...globalVectorChecklist,
-                            [item.key]: e.target.checked,
-                          })
-                        }
-                        className="mt-0.5 h-3.5 w-3.5 rounded border-line accent-emerald-600 shrink-0"
-                      />
-                      <span className="leading-snug">{item.label}</span>
-                    </label>
-                  ))}
-                </div>
-              )}
-            </div>
+            {checklistOpen && (
+              <div className="space-y-1">
+                {VECTOR_CHECKLIST_ITEMS.map((item) => (
+                  <label key={item.key} className="flex items-start gap-2 cursor-pointer text-[11px] text-ink-secondary">
+                    <input
+                      type="checkbox"
+                      checked={globalVectorChecklist[item.key]}
+                      onChange={(e) =>
+                        handleApplyVectorChecklistToAll({
+                          ...globalVectorChecklist,
+                          [item.key]: e.target.checked,
+                        })
+                      }
+                      className="mt-0.5 h-3.5 w-3.5 rounded border-line accent-emerald-600 shrink-0"
+                    />
+                    <span>{item.label}</span>
+                  </label>
+                ))}
+              </div>
+            )}
           </div>
 
           {epsEntries.length > 0 ? (
-            <div className="space-y-3">{epsEntries.map(renderEntryCard)}</div>
+            <div className="space-y-2.5">
+              {epsEntries.map((entry) => (
+                <CheckerEntryCard
+                  key={entry.id}
+                  entry={entry}
+                  variation={promptVariations[entry.id] || 0}
+                  copied={copiedPromptId === entry.id}
+                  metaExpanded={Boolean(expandedMetaIds[entry.id])}
+                  onToggleMeta={toggleMeta}
+                  onUpdate={updateEntry}
+                  onRemove={handleRemoveEntry}
+                  onCheckNow={(e, force) => void handleCheckEntryNow(e, force)}
+                  onCycleVariation={cycleVariation}
+                  onCopyPrompt={(id, p) => void handleCopyPrompt(id, p)}
+                />
+              ))}
+            </div>
           ) : (
-            <div className="surface-card rounded-2xl p-8 text-center space-y-1.5">
-              <FileCode2 className="w-6 h-6 text-ink-muted mx-auto" aria-hidden="true" />
-              <p className="text-xs font-medium text-ink">কোনো EPS ফাইল এখনো দেওয়া হয়নি</p>
-              <p className="text-[11px] text-ink-muted">
-                আপলোড করে “চেক নাও” চাপলেই ফাইলের ভেতরের প্রতিটি আসল ভুল ও সমাধান দেখাবে।
-              </p>
+            <div className="surface-card rounded-2xl p-6 text-center text-[11.5px] text-ink-muted">
+              EPS ফাইল ড্রপ করে <strong className="text-ink">“চেক নাও”</strong> চাপুন।
             </div>
           )}
         </section>
 
-        {/* ═══ RIGHT SIDE: JPG / JPEG / PNG / VIDEO SUBMIT & CHECK ═══ */}
+        {/* RIGHT: JPG / JPEG / PNG / VIDEO */}
         <section className="space-y-3 min-w-0">
           <div
             onDragOver={(e) => {
@@ -1643,28 +1525,30 @@ export function RejectionCheckerTab({
             onDrop={(e) => {
               e.preventDefault();
               setIsDraggingMedia(false);
-              if (e.dataTransfer.files?.length) {
-                void parseUploadedFiles(e.dataTransfer.files, 'media');
-              }
+              if (e.dataTransfer.files?.length) void parseUploadedFiles(e.dataTransfer.files, 'media');
             }}
-            className={`surface-card rounded-2xl p-4 sm:p-5 space-y-3.5 transition-colors ${
+            className={`surface-card rounded-2xl p-4 space-y-2.5 transition-colors ${
               isDraggingMedia ? 'border-emerald-500 bg-emerald-50/40 dark:bg-emerald-950/20' : ''
             }`}
           >
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-start gap-3">
-                <div className="w-9 h-9 rounded-lg border border-line bg-surface-subtle flex items-center justify-center shrink-0 text-ink-secondary">
-                  <ImagePlus className="w-4.5 h-4.5" aria-hidden="true" />
-                </div>
-                <div>
-                  <h2 className="text-sm font-bold text-ink">
-                    JPG / JPEG / PNG / VIDEO ({counts.mediaCount})
-                  </h2>
-                  <p className="text-xs text-ink-muted mt-0.5 leading-snug">
-                    আপলোডের পর টাইটেল ও ট্যাগ দিয়ে <strong className="text-ink">“চেক নাও”</strong> চাপুন — AI আসল ইমেজ, পিক্সেল কোয়ালিটি, টাইটেল ও ট্যাগ মিলিয়ে রিপোর্ট দেবে।
-                  </p>
-                </div>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ImagePlus className="w-4 h-4 text-ink-secondary shrink-0" aria-hidden="true" />
+                <h2 className="text-sm font-bold text-ink">
+                  JPG / PNG / VIDEO ({counts.mediaCount})
+                </h2>
               </div>
+              {counts.mediaCount > 0 && (
+                <button
+                  type="button"
+                  disabled={batchCheckingSide !== null}
+                  onClick={() => void handleBatchCheckSide('media')}
+                  className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-[11px] font-semibold cursor-pointer"
+                >
+                  {batchCheckingSide === 'media' ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3 fill-current" />}
+                  <span>{counts.mediaPending > 0 ? `সব চেক (${counts.mediaPending})` : 'Re-Check'}</span>
+                </button>
+              )}
             </div>
 
             <input
@@ -1690,38 +1574,20 @@ export function RejectionCheckerTab({
               }}
             />
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => mediaInputRef.current?.click()}
-                className="flex-1 min-w-[160px] inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-ink text-surface text-xs font-semibold hover:opacity-90 transition-opacity whitespace-nowrap cursor-pointer"
+                className="flex-1 min-w-[140px] inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg bg-ink text-surface text-xs font-semibold hover:opacity-90 cursor-pointer"
               >
                 <Upload className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Upload Image / Video</span>
               </button>
 
-              {counts.mediaCount > 0 && (
-                <button
-                  type="button"
-                  disabled={batchCheckingSide !== null}
-                  onClick={() => void handleBatchCheckSide('media')}
-                  className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
-                >
-                  {batchCheckingSide === 'media' ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
-                  )}
-                  <span>
-                    {counts.mediaPending > 0 ? `সব চেক (${counts.mediaPending})` : 'Re-Check All'}
-                  </span>
-                </button>
-              )}
-
               <button
                 type="button"
                 onClick={() => csvInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-xs font-medium text-ink whitespace-nowrap cursor-pointer"
+                className="inline-flex items-center gap-1 h-9 px-2.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-[11px] font-medium text-ink cursor-pointer"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>CSV</span>
@@ -1731,16 +1597,16 @@ export function RejectionCheckerTab({
                 <button
                   type="button"
                   onClick={() => void handleImportFromWorkspace()}
-                  className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-xs font-medium text-ink whitespace-nowrap cursor-pointer"
+                  className="inline-flex items-center h-9 px-2.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-[11px] font-medium text-ink cursor-pointer"
                 >
-                  <span>01. Tab ({sourceItems.length})</span>
+                  01. Tab ({sourceItems.length})
                 </button>
               )}
 
               <button
                 type="button"
                 onClick={() => setManualOpen((v) => !v)}
-                className="inline-flex items-center gap-1 h-9 px-3 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-xs font-medium text-ink whitespace-nowrap cursor-pointer"
+                className="inline-flex items-center gap-1 h-9 px-2.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-[11px] font-medium text-ink cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Manual</span>
@@ -1748,134 +1614,121 @@ export function RejectionCheckerTab({
             </div>
 
             {csvMatchNotice && (
-              <p className="text-[11px] text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 rounded-lg px-2.5 py-1.5">
-                {csvMatchNotice}
-              </p>
+              <p className="text-[11px] text-emerald-700 dark:text-emerald-300">{csvMatchNotice}</p>
             )}
           </div>
 
           {manualOpen && (
-            <div className="surface-card rounded-2xl p-4 space-y-3">
+            <div className="surface-card rounded-xl p-3.5 space-y-2.5">
               <div className="flex items-center justify-between">
-                <h3 className="text-xs font-semibold text-ink">Manual Metadata Entry</h3>
+                <h3 className="text-xs font-semibold text-ink">Manual Entry</h3>
                 <button
                   type="button"
                   onClick={() => setManualOpen(false)}
-                  aria-label="Close manual entry"
-                  className="p-1 rounded-lg hover:bg-surface-subtle text-ink-muted cursor-pointer"
+                  aria-label="Close"
+                  className="p-1 rounded hover:bg-surface-subtle text-ink-muted cursor-pointer"
                 >
-                  <X className="w-4 h-4" />
+                  <X className="w-3.5 h-3.5" />
                 </button>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-                <label className="sm:col-span-4 space-y-1">
-                  <span className="text-[11px] text-ink-muted">Type</span>
-                  <select
-                    value={manualType}
-                    onChange={(e) => setManualType(e.target.value as CheckerAssetType)}
-                    className="w-full h-8 rounded-lg border border-line bg-surface px-2 text-xs text-ink"
-                  >
-                    <option value="photo_ai">JPG / PNG Image</option>
-                    <option value="video">Video (MP4/MOV)</option>
-                    <option value="vector_pack">EPS / Vector</option>
-                  </select>
-                </label>
-                <label className="sm:col-span-4 space-y-1">
-                  <span className="text-[11px] text-ink-muted">Filename</span>
-                  <input
-                    type="text"
-                    value={manualFilename}
-                    onChange={(e) => setManualFilename(e.target.value)}
-                    placeholder={
-                      manualType === 'vector_pack'
-                        ? 'icons.eps'
-                        : manualType === 'video'
-                          ? 'clip.mp4'
-                          : 'photo.jpg'
-                    }
-                    className="w-full h-8 rounded-lg border border-line bg-surface px-2 text-xs text-ink"
-                  />
-                </label>
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                <select
+                  value={manualType}
+                  onChange={(e) => setManualType(e.target.value as CheckerAssetType)}
+                  className="sm:col-span-4 h-8 rounded-lg border border-line bg-surface px-2 text-xs text-ink"
+                >
+                  <option value="photo_ai">JPG / PNG</option>
+                  <option value="video">Video</option>
+                  <option value="vector_pack">EPS</option>
+                </select>
+                <input
+                  type="text"
+                  value={manualFilename}
+                  onChange={(e) => setManualFilename(e.target.value)}
+                  placeholder="filename.jpg"
+                  className="sm:col-span-4 h-8 rounded-lg border border-line bg-surface px-2 text-xs text-ink"
+                />
                 <div className="sm:col-span-4 grid grid-cols-2 gap-1.5">
-                  <label className="space-y-1">
-                    <span className="text-[11px] text-ink-muted">Width</span>
-                    <input
-                      type="number"
-                      value={manualWidth}
-                      onChange={(e) => setManualWidth(e.target.value)}
-                      className="w-full h-8 rounded-lg border border-line bg-surface px-2 text-xs text-ink tabular-nums"
-                    />
-                  </label>
-                  <label className="space-y-1">
-                    <span className="text-[11px] text-ink-muted">Height</span>
-                    <input
-                      type="number"
-                      value={manualHeight}
-                      onChange={(e) => setManualHeight(e.target.value)}
-                      className="w-full h-8 rounded-lg border border-line bg-surface px-2 text-xs text-ink tabular-nums"
-                    />
-                  </label>
+                  <input
+                    type="number"
+                    value={manualWidth}
+                    onChange={(e) => setManualWidth(e.target.value)}
+                    placeholder="W"
+                    className="h-8 rounded-lg border border-line bg-surface px-2 text-xs text-ink tabular-nums"
+                  />
+                  <input
+                    type="number"
+                    value={manualHeight}
+                    onChange={(e) => setManualHeight(e.target.value)}
+                    placeholder="H"
+                    className="h-8 rounded-lg border border-line bg-surface px-2 text-xs text-ink tabular-nums"
+                  />
                 </div>
                 {manualType === 'video' && (
-                  <label className="sm:col-span-4 space-y-1">
-                    <span className="text-[11px] text-ink-muted">Duration (sec)</span>
-                    <input
-                      type="number"
-                      value={manualDuration}
-                      onChange={(e) => setManualDuration(e.target.value)}
-                      className="w-full h-8 rounded-lg border border-line bg-surface px-2 text-xs text-ink tabular-nums"
-                    />
-                  </label>
-                )}
-                <label className="sm:col-span-12 space-y-1">
-                  <span className="text-[11px] text-ink-muted">Title</span>
                   <input
-                    type="text"
-                    value={manualTitle}
-                    onChange={(e) => setManualTitle(e.target.value)}
-                    placeholder="Enter title..."
-                    className="w-full h-8 rounded-lg border border-line bg-surface px-2.5 text-xs text-ink"
+                    type="number"
+                    value={manualDuration}
+                    onChange={(e) => setManualDuration(e.target.value)}
+                    placeholder="Duration (s)"
+                    className="sm:col-span-4 h-8 rounded-lg border border-line bg-surface px-2 text-xs text-ink tabular-nums"
                   />
-                </label>
-                <label className="sm:col-span-12 space-y-1">
-                  <span className="text-[11px] text-ink-muted">Keywords</span>
-                  <textarea
-                    rows={2}
-                    value={manualKeywords}
-                    onChange={(e) => setManualKeywords(e.target.value)}
-                    placeholder="comma, separated, keywords..."
-                    className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs text-ink"
-                  />
-                </label>
+                )}
+                <input
+                  type="text"
+                  value={manualTitle}
+                  onChange={(e) => setManualTitle(e.target.value)}
+                  placeholder="Title..."
+                  className="sm:col-span-12 h-8 rounded-lg border border-line bg-surface px-2.5 text-xs text-ink"
+                />
+                <textarea
+                  rows={2}
+                  value={manualKeywords}
+                  onChange={(e) => setManualKeywords(e.target.value)}
+                  placeholder="keywords..."
+                  className="sm:col-span-12 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs text-ink"
+                />
               </div>
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setManualOpen(false)}
-                  className="px-3 py-1.5 rounded-lg border border-line text-xs font-medium text-ink cursor-pointer"
+                  className="px-3 py-1 rounded-lg border border-line text-xs text-ink cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
                   onClick={handleAddManualEntry}
-                  className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                  className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
                 >
-                  Add to Queue
+                  Add
                 </button>
               </div>
             </div>
           )}
 
           {mediaEntries.length > 0 ? (
-            <div className="space-y-3">{mediaEntries.map(renderEntryCard)}</div>
+            <div className="space-y-2.5">
+              {mediaEntries.map((entry) => (
+                <CheckerEntryCard
+                  key={entry.id}
+                  entry={entry}
+                  variation={promptVariations[entry.id] || 0}
+                  copied={copiedPromptId === entry.id}
+                  metaExpanded={Boolean(expandedMetaIds[entry.id])}
+                  onToggleMeta={toggleMeta}
+                  onUpdate={updateEntry}
+                  onRemove={handleRemoveEntry}
+                  onCheckNow={(e, force) => void handleCheckEntryNow(e, force)}
+                  onCycleVariation={cycleVariation}
+                  onCopyPrompt={(id, p) => void handleCopyPrompt(id, p)}
+                />
+              ))}
+            </div>
           ) : (
-            <div className="surface-card rounded-2xl p-8 text-center space-y-1.5">
-              <ShieldCheck className="w-6 h-6 text-ink-muted mx-auto" aria-hidden="true" />
-              <p className="text-xs font-medium text-ink">কোনো ইমেজ বা ভিডিও এখনো দেওয়া হয়নি</p>
-              <p className="text-[11px] text-ink-muted">
-                আপলোড → টাইটেল ও ট্যাগ → “চেক নাও” বাটন চাপলে আসল AI + পিক্সেল চেক করে রিপোর্ট ও নতুন প্রম্পট দেবে।
-              </p>
+            <div className="surface-card rounded-2xl p-6 text-center text-[11.5px] text-ink-muted space-y-1">
+              <ShieldCheck className="w-5 h-5 text-ink-muted mx-auto" aria-hidden="true" />
+              <p>ইমেজ বা ভিডিও ড্রপ করে <strong className="text-ink">“চেক নাও”</strong> চাপুন।</p>
             </div>
           )}
         </section>

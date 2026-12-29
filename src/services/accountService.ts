@@ -20,6 +20,7 @@ import {
   ADMIN_EMAIL,
   auth,
   db,
+  FREE_DAILY_CHECKER_LIMIT,
   FREE_DAILY_METADATA_LIMIT,
   FREE_DAILY_PROMPT_LIMIT,
   FREE_DAILY_TRACKER_LIMIT,
@@ -43,6 +44,7 @@ import {
 import {
   clampQuotaLimit,
   DEFAULT_FREE_QUOTA_SETTINGS,
+  normalizeFeatureFlag,
   normalizeFreeQuotaSettings,
   type FreeQuotaSettingsShape,
 } from '../utils/quotaSettings';
@@ -62,13 +64,14 @@ export interface FreeQuotaSettings extends FreeQuotaSettingsShape {
   updatedAt?: Timestamp | null;
 }
 
-export type DailyQuotaFeature = 'metadata' | 'prompt' | 'tracker' | 'trends';
+export type DailyQuotaFeature = 'metadata' | 'prompt' | 'tracker' | 'trends' | 'checker';
 
 export const DAILY_FEATURE_LIMITS: Record<DailyQuotaFeature, number> = {
   metadata: FREE_DAILY_METADATA_LIMIT,
   prompt: FREE_DAILY_PROMPT_LIMIT,
   tracker: FREE_DAILY_TRACKER_LIMIT,
   trends: FREE_DAILY_TRENDS_LIMIT,
+  checker: FREE_DAILY_CHECKER_LIMIT,
 };
 
 export interface UserProfile {
@@ -88,6 +91,7 @@ export interface UserProfile {
   dailyPromptCount?: number;
   dailyTrackerCount?: number;
   dailyTrendsCount?: number;
+  dailyCheckerCount?: number;
   lastUsageResetAt: Timestamp | null;
   monthlyVideoMonth?: string;
   monthlyVideoCount?: number;
@@ -288,6 +292,8 @@ export function getEffectiveFeatureUsedToday(
       return profile.dailyTrackerCount ?? 0;
     case 'trends':
       return profile.dailyTrendsCount ?? 0;
+    case 'checker':
+      return profile.dailyCheckerCount ?? 0;
   }
 }
 
@@ -305,6 +311,8 @@ function getLimitForFeature(
       return limits.freeDailyTrackerLimit;
     case 'trends':
       return limits.freeDailyTrendsLimit;
+    case 'checker':
+      return limits.freeDailyCheckerLimit;
   }
 }
 
@@ -335,7 +343,11 @@ export function getEffectiveUsedVideosThisMonth(profile: UserProfile | null): nu
   const currentMonth = getCurrentMonthDhaka();
   if (profile.monthlyVideoMonth !== currentMonth) {
     const resetMs = profile.lastVideoResetAt?.toMillis() ?? 0;
-    if (resetMs === 0 || Date.now() >= resetMs + 27 * 24 * 60 * 60 * 1000) {
+    if (
+      (profile.monthlyVideoCount ?? 0) === 0 ||
+      resetMs === 0 ||
+      Date.now() >= resetMs + 27 * 24 * 60 * 60 * 1000
+    ) {
       return 0;
     }
   }
@@ -366,7 +378,10 @@ export async function recordLocalVideoUsage(
   const resetMs = profile.lastVideoResetAt?.toMillis() ?? 0;
   const shouldReset =
     isMissingMonth ||
-    (isNewMonth && (resetMs === 0 || Date.now() >= resetMs + 27 * 24 * 60 * 60 * 1000));
+    (isNewMonth &&
+      ((profile.monthlyVideoCount ?? 0) === 0 ||
+        resetMs === 0 ||
+        Date.now() >= resetMs + 27 * 24 * 60 * 60 * 1000));
   const effectiveUsed = shouldReset ? 0 : (profile.monthlyVideoCount ?? 0);
   if (effectiveUsed >= videoLimit) {
     return null;
@@ -435,6 +450,7 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
     dailyPromptCount: 0,
     dailyTrackerCount: 0,
     dailyTrendsCount: 0,
+    dailyCheckerCount: 0,
     lastUsageResetAt: serverTimestamp(),
     monthlyVideoMonth: getCurrentMonthDhaka(),
     monthlyVideoCount: 0,
@@ -470,6 +486,24 @@ export async function fetchUserProfile(uid: string): Promise<UserProfile | null>
   } catch (err) {
     handleFirestoreError(err, OperationType.GET, path);
   }
+}
+
+export function subscribeUserProfile(
+  uid: string,
+  onUpdate: (profile: UserProfile) => void
+): () => void {
+  const ref = doc(db, 'users', uid);
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (snap.exists()) {
+        onUpdate(snap.data() as UserProfile);
+      }
+    },
+    (err) => {
+      console.warn('User profile live sync error:', err);
+    }
+  );
 }
 
 export async function fetchPaymentSettings(): Promise<PaymentSettings> {
@@ -613,9 +647,33 @@ export async function saveFreeQuotaSettings(
       settings.freeDailyTrendsLimit,
       DEFAULT_FREE_QUOTA_SETTINGS.freeDailyTrendsLimit
     ),
+    freeDailyCheckerLimit: clampQuotaLimit(
+      settings.freeDailyCheckerLimit,
+      DEFAULT_FREE_QUOTA_SETTINGS.freeDailyCheckerLimit
+    ),
     freeMonthlyVideoLimit: clampQuotaLimit(
       settings.freeMonthlyVideoLimit,
       DEFAULT_FREE_QUOTA_SETTINGS.freeMonthlyVideoLimit
+    ),
+    featureMetadataEnabled: normalizeFeatureFlag(
+      settings.featureMetadataEnabled,
+      DEFAULT_FREE_QUOTA_SETTINGS.featureMetadataEnabled
+    ),
+    featureTrackerEnabled: normalizeFeatureFlag(
+      settings.featureTrackerEnabled,
+      DEFAULT_FREE_QUOTA_SETTINGS.featureTrackerEnabled
+    ),
+    featureMotionEnabled: normalizeFeatureFlag(
+      settings.featureMotionEnabled,
+      DEFAULT_FREE_QUOTA_SETTINGS.featureMotionEnabled
+    ),
+    featureTrendsEnabled: normalizeFeatureFlag(
+      settings.featureTrendsEnabled,
+      DEFAULT_FREE_QUOTA_SETTINGS.featureTrendsEnabled
+    ),
+    featureCheckerEnabled: normalizeFeatureFlag(
+      settings.featureCheckerEnabled,
+      DEFAULT_FREE_QUOTA_SETTINGS.featureCheckerEnabled
     ),
   };
   try {
@@ -1056,12 +1114,14 @@ export async function adminResetUserDailyQuota(uid: string): Promise<void> {
       dailyPromptCount: 0,
       dailyTrackerCount: 0,
       dailyTrendsCount: 0,
+      dailyCheckerCount: 0,
       lastUsageResetAt: serverTimestamp(),
       monthlyVideoMonth: getCurrentMonthDhaka(),
       monthlyVideoCount: 0,
       lastVideoResetAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    await invalidateServerProCache(uid);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
@@ -1100,6 +1160,7 @@ export async function adminClearUserHistory(
       dailyPromptCount: 0,
       dailyTrackerCount: 0,
       dailyTrendsCount: 0,
+      dailyCheckerCount: 0,
       lastUsageResetAt: serverTimestamp(),
       monthlyVideoMonth: getCurrentMonthDhaka(),
       monthlyVideoCount: 0,

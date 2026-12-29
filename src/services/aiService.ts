@@ -67,12 +67,13 @@ export interface QuotaUpdate {
   dailyPromptCount?: number;
   dailyTrackerCount?: number;
   dailyTrendsCount?: number;
+  dailyCheckerCount?: number;
   monthlyVideoMonth?: string;
   monthlyVideoCount?: number;
   monthlyVideoLimit?: number;
   totalJobsCompleted: number;
   limit: number;
-  scope?: 'metadata' | 'prompt' | 'tracker' | 'trends' | 'video';
+  scope?: 'metadata' | 'prompt' | 'tracker' | 'trends' | 'checker' | 'video';
   unlimited: boolean;
 }
 
@@ -924,7 +925,7 @@ export async function runAiRejectionVisualScan(params: {
   userApiKey?: string;
 }): Promise<{ scan: AiVisionScanResult; quota: QuotaUpdate | null }> {
   const token = await getAuthBearerToken();
-  const compressed = await compressImageBlobToBase64(params.imageBlob, 1024, 0.86);
+  const compressed = await compressImageBlobToBase64(params.imageBlob, 768, 0.78);
 
   const { res, text } = await fetchJsonWithRetry(
     '/api/ai/rejection-scan',

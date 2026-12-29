@@ -293,6 +293,8 @@ export function MotionStudioTab({
   const [lastExportInfo, setLastExportInfo] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const exportAbortRef = useRef<AbortController | null>(null);
+  // Draft IDs that already consumed 1 server/local video credit and can be exported once without double-charging
+  const entitledSceneIdsRef = useRef<Set<string>>(new Set());
 
   // Draft library & Stock Uniqueness fingerprint history
   const [drafts, setDrafts] = useState<MotionDraft[]>(() => loadMotionDrafts());
@@ -809,24 +811,35 @@ export function MotionStudioTab({
             userApiKey,
           });
           scene = result.scene;
-          if (result.quota) onQuotaUpdate(result.quota);
+          if (result.quota) {
+            onQuotaUpdate(result.quota);
+          } else if (!isUnlimited) {
+            // Never grant an uncounted free video if server did not return a confirmed quota receipt
+            if (!onConsumeLocalVideo || !(await onConsumeLocalVideo())) {
+              throw new QuotaExceededError(
+                `এই মাসের ${monthlyFreeVideoLimit}টি ভিডিও লিমিট শেষ হয়ে গেছে অথবা কোটা আপডেট করা যায়নি!`
+              );
+            }
+          }
         } catch (aiErr) {
           if (aiErr instanceof QuotaExceededError) {
             throw aiErr;
           }
           if (
             aiErr instanceof MotionApiError &&
-            aiErr.code === 'EMPTY_PROMPT'
+            (aiErr.code === 'EMPTY_PROMPT' ||
+              aiErr.code === 'FEATURE_DISABLED' ||
+              aiErr.code === 'QUOTA_RECORD_FAILED' ||
+              aiErr.code === 'QUOTA_EXCEEDED')
           ) {
             throw aiErr;
           }
           if (hasOwnGeminiKey) {
             throw aiErr;
           }
-          // Only fall back to local motion engine when user has no API key configured
-          if (!isUnlimited && onConsumeLocalVideo) {
-            const ok = await onConsumeLocalVideo();
-            if (!ok) {
+          // Only fall back to local motion engine when user has remaining free quota
+          if (!isUnlimited) {
+            if (!onConsumeLocalVideo || !(await onConsumeLocalVideo())) {
               throw new QuotaExceededError(
                 `এই মাসের ${monthlyFreeVideoLimit}টি ভিডিও লিমিট শেষ হয়ে গেছে! আনলিমিটেড ভিডিও বানাতে আলাদা ভিডিও প্রো সাবস্ক্রিপশন নিন।`
               );
@@ -853,6 +866,9 @@ export function MotionStudioTab({
           notes: notes.trim(),
           refImg: useRefImg,
         });
+        if (!isUnlimited) {
+          entitledSceneIdsRef.current.add(draft.id);
+        }
         setActiveDraftId(draft.id);
         onToast(
           usedLocalFallback
@@ -899,9 +915,8 @@ export function MotionStudioTab({
           setGeneratingLabel(`বাল্ক জেনারেশন চলছে (${i + 1}/${tasks.length})...`);
           let scene: MotionScene;
           if (usedLocalFallback) {
-            if (!isUnlimited && onConsumeLocalVideo) {
-              const ok = await onConsumeLocalVideo();
-              if (!ok) {
+            if (!isUnlimited) {
+              if (!onConsumeLocalVideo || !(await onConsumeLocalVideo())) {
                 throw new QuotaExceededError(
                   `এই মাসের ${monthlyFreeVideoLimit}টি ভিডিও লিমিট শেষ হয়ে গেছে! আনলিমিটেড ভিডিও বানাতে আলাদা ভিডিও প্রো সাবস্ক্রিপশন নিন।`
                 );
@@ -929,20 +944,33 @@ export function MotionStudioTab({
                 userApiKey,
               });
               scene = result.scene;
-              if (result.quota) onQuotaUpdate(result.quota);
+              if (result.quota) {
+                onQuotaUpdate(result.quota);
+              } else if (!isUnlimited) {
+                if (!onConsumeLocalVideo || !(await onConsumeLocalVideo())) {
+                  throw new QuotaExceededError(
+                    `এই মাসের ${monthlyFreeVideoLimit}টি ভিডিও লিমিট শেষ হয়ে গেছে অথবা কোটা আপডেট করা যায়নি!`
+                  );
+                }
+              }
             } catch (aiErr) {
               if (aiErr instanceof QuotaExceededError) {
                 throw aiErr;
               }
-              if (aiErr instanceof MotionApiError && aiErr.code === 'EMPTY_PROMPT') {
+              if (
+                aiErr instanceof MotionApiError &&
+                (aiErr.code === 'EMPTY_PROMPT' ||
+                  aiErr.code === 'FEATURE_DISABLED' ||
+                  aiErr.code === 'QUOTA_RECORD_FAILED' ||
+                  aiErr.code === 'QUOTA_EXCEEDED')
+              ) {
                 throw aiErr;
               }
               if (hasOwnGeminiKey) {
                 throw aiErr;
               }
-              if (!isUnlimited && onConsumeLocalVideo) {
-                const ok = await onConsumeLocalVideo();
-                if (!ok) {
+              if (!isUnlimited) {
+                if (!onConsumeLocalVideo || !(await onConsumeLocalVideo())) {
                   throw new QuotaExceededError(
                     `এই মাসের ${monthlyFreeVideoLimit}টি ভিডিও লিমিট শেষ হয়ে গেছে! আনলিমিটেড ভিডিও বানাতে আলাদা ভিডিও প্রো সাবস্ক্রিপশন নিন।`
                   );
@@ -975,6 +1003,9 @@ export function MotionStudioTab({
             notes: notes.trim(),
             refImg: useRefImg,
           });
+          if (!isUnlimited) {
+            entitledSceneIdsRef.current.add(draft.id);
+          }
           lastScene = scene;
           lastDraftId = draft.id;
         }
@@ -1042,6 +1073,13 @@ export function MotionStudioTab({
 
   const handleExportVideo = async () => {
     if (!activeScene || exporting) return;
+    const isEntitled = Boolean(activeDraftId && entitledSceneIdsRef.current.has(activeDraftId));
+    if (!isUnlimited && !isEntitled && remainingFreeVideos !== undefined && remainingFreeVideos <= 0) {
+      const msg = `এই মাসের ${monthlyFreeVideoLimit}টি ফ্রি ভিডিও লিমিট শেষ হয়ে গেছে! আনলিমিটেড ভিডিও এক্সপোর্ট করতে ভিডিও প্রো পাস-কি নিন।`;
+      setErrorMsg(msg);
+      onQuotaExceeded(msg);
+      return;
+    }
     const ctrl = new AbortController();
     exportAbortRef.current = ctrl;
     setExporting(true);
@@ -1064,6 +1102,17 @@ export function MotionStudioTab({
         },
         signal: ctrl.signal,
       });
+      // Enforce video credit for non-entitled scenes (presets, restored drafts, or re-exports) BEFORE download
+      if (!isUnlimited) {
+        if (isEntitled && activeDraftId) {
+          entitledSceneIdsRef.current.delete(activeDraftId);
+        } else if (!onConsumeLocalVideo || !(await onConsumeLocalVideo())) {
+          const msg = `এই মাসের ${monthlyFreeVideoLimit}টি ফ্রি ভিডিও লিমিট শেষ হয়ে গেছে! আনলিমিটেড ভিডিও এক্সপোর্ট করতে ভিডিও প্রো পাস-কি নিন।`;
+          setErrorMsg(msg);
+          onQuotaExceeded(msg);
+          return;
+        }
+      }
       const filename = `${slugifyMotionTitle(activeScene.title)}-${resolution}-${res.bitrateMbps}mbps-${durationSec}s.${res.ext}`;
       downloadBlob(res.blob, filename);
       const exportHash = computeSceneDHash(activeScene, activeRefImage, activeVisualMatch, renderOverrides);
@@ -1098,13 +1147,24 @@ export function MotionStudioTab({
 
   const handleBulkExport = async () => {
     if (drafts.length === 0 || exporting) return;
+    const targets = drafts.slice(0, 5);
+    if (!isUnlimited) {
+      const unentitledCount = targets.filter((d) => !entitledSceneIdsRef.current.has(d.id)).length;
+      if (remainingFreeVideos !== undefined && unentitledCount > remainingFreeVideos) {
+        const msg = `এই মাসে আর মাত্র ${remainingFreeVideos}টি ফ্রি ভিডিও বাকি আছে। ${targets.length}টি একসাথে এক্সপোর্ট করতে ভিডিও প্রো পাস-কি নিন।`;
+        setErrorMsg(msg);
+        onQuotaExceeded(msg);
+        return;
+      }
+    }
     const ctrl = new AbortController();
     exportAbortRef.current = ctrl;
     setExporting(true);
     try {
-      const targets = drafts.slice(0, 5);
+      let exportedCount = 0;
       for (let i = 0; i < targets.length; i++) {
         const d = targets[i];
+        const isEntitled = entitledSceneIdsRef.current.has(d.id);
         setExportLabel(`বাল্ক ভিডিও (${i + 1}/${targets.length}): ${d.title}`);
         setExportProgress(0);
         const res = await exportMotionVideo({
@@ -1119,7 +1179,18 @@ export function MotionStudioTab({
           },
           signal: ctrl.signal,
         });
+        if (!isUnlimited) {
+          if (isEntitled) {
+            entitledSceneIdsRef.current.delete(d.id);
+          } else if (!onConsumeLocalVideo || !(await onConsumeLocalVideo())) {
+            const msg = `এই মাসের ${monthlyFreeVideoLimit}টি ফ্রি ভিডিও লিমিট শেষ হয়ে গেছে!`;
+            setErrorMsg(msg);
+            onQuotaExceeded(msg);
+            break;
+          }
+        }
         downloadBlob(res.blob, `${slugifyMotionTitle(d.title)}-${resolution}-${res.bitrateMbps}mbps.${res.ext}`);
+        exportedCount++;
         const dHash = computeSceneDHash(d.scene);
         const updatedPrints = saveMotionFingerprint({
           id: d.id,
@@ -1133,7 +1204,9 @@ export function MotionStudioTab({
         });
         setFingerprints(updatedPrints);
       }
-      onToast(`${targets.length}টি স্টুডিও ভিডিও এক্সপোর্ট সম্পন্ন হয়েছে!`, 'success');
+      if (exportedCount > 0) {
+        onToast(`${exportedCount}টি স্টুডিও ভিডিও এক্সপোর্ট সম্পন্ন হয়েছে!`, 'success');
+      }
     } catch (err) {
       if (!(err instanceof DOMException && err.name === 'AbortError')) {
         onToast(err instanceof Error ? err.message : 'বাল্ক এক্সপোর্ট ব্যর্থ হয়েছে।', 'error');

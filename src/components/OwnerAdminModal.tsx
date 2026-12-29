@@ -153,6 +153,24 @@ export function OwnerAdminModal({
   const [freeTrendsLimit, setFreeTrendsLimit] = useState(
     String(quotaSettings.freeDailyTrendsLimit)
   );
+  const [freeCheckerLimit, setFreeCheckerLimit] = useState(
+    String(quotaSettings.freeDailyCheckerLimit)
+  );
+  const [featureMetadataEnabled, setFeatureMetadataEnabled] = useState(
+    quotaSettings.featureMetadataEnabled
+  );
+  const [featureTrackerEnabled, setFeatureTrackerEnabled] = useState(
+    quotaSettings.featureTrackerEnabled
+  );
+  const [featureMotionEnabled, setFeatureMotionEnabled] = useState(
+    quotaSettings.featureMotionEnabled
+  );
+  const [featureTrendsEnabled, setFeatureTrendsEnabled] = useState(
+    quotaSettings.featureTrendsEnabled
+  );
+  const [featureCheckerEnabled, setFeatureCheckerEnabled] = useState(
+    quotaSettings.featureCheckerEnabled
+  );
   const [savingSettings, setSavingSettings] = useState(false);
 
   useEffect(() => {
@@ -173,6 +191,12 @@ export function OwnerAdminModal({
     setFreePromptLimit(String(quotaSettings.freeDailyPromptLimit));
     setFreeTrackerLimit(String(quotaSettings.freeDailyTrackerLimit));
     setFreeTrendsLimit(String(quotaSettings.freeDailyTrendsLimit));
+    setFreeCheckerLimit(String(quotaSettings.freeDailyCheckerLimit));
+    setFeatureMetadataEnabled(quotaSettings.featureMetadataEnabled);
+    setFeatureTrackerEnabled(quotaSettings.featureTrackerEnabled);
+    setFeatureMotionEnabled(quotaSettings.featureMotionEnabled);
+    setFeatureTrendsEnabled(quotaSettings.featureTrendsEnabled);
+    setFeatureCheckerEnabled(quotaSettings.featureCheckerEnabled);
   }, [quotaSettings]);
 
   const loadData = useCallback(async () => {
@@ -385,6 +409,15 @@ export function OwnerAdminModal({
           freeTrendsLimit,
           DEFAULT_FREE_QUOTA_SETTINGS.freeDailyTrendsLimit
         ),
+        freeDailyCheckerLimit: clampQuotaLimit(
+          freeCheckerLimit,
+          DEFAULT_FREE_QUOTA_SETTINGS.freeDailyCheckerLimit
+        ),
+        featureMetadataEnabled,
+        featureTrackerEnabled,
+        featureMotionEnabled,
+        featureTrendsEnabled,
+        featureCheckerEnabled,
       };
       await Promise.all([
         savePaymentSettings(next),
@@ -392,7 +425,7 @@ export function OwnerAdminModal({
       ]);
       onPaymentSettingsUpdated(next);
       onQuotaSettingsUpdated?.(nextQuotas);
-      onToast('পেমেন্ট তথ্য, ফ্রি ইউজার লিমিট ও WhatsApp নম্বর সেভ হয়েছে!', 'success');
+      onToast('পেমেন্ট তথ্য, ফ্রি ইউজার লিমিট ও ফিচার কন্ট্রোল সেভ হয়েছে! সব ইউজারের কাছে সাথে সাথেই আপডেট যাবে।', 'success');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'সেভ করা যায়নি।', 'error');
     } finally {
@@ -1104,6 +1137,7 @@ export function OwnerAdminModal({
                       const promptUsed = getEffectiveFeatureUsedToday(u, 'prompt');
                       const trackerUsed = getEffectiveFeatureUsedToday(u, 'tracker');
                       const trendsUsed = getEffectiveFeatureUsedToday(u, 'trends');
+                      const checkerUsed = getEffectiveFeatureUsedToday(u, 'checker');
                       const videoUsed = getEffectiveUsedVideosThisMonth(u);
                       const isSelf = isOwnerRow(u);
                       const isRowBusy = busyUid === u.uid || actionBusy;
@@ -1163,38 +1197,44 @@ export function OwnerAdminModal({
                             </div>
 
                             {/* Per-Feature Daily Free Quota & Total Chips */}
-                            <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 pl-11 lg:pl-0 shrink-0">
-                              <div className="rounded-lg border border-line bg-canvas-deep/40 dark:bg-[#0b1022]/65 px-2.5 py-1 text-center">
+                            <div className="grid grid-cols-4 sm:grid-cols-7 gap-1.5 pl-11 lg:pl-0 shrink-0">
+                              <div className="rounded-lg border border-line bg-canvas-deep/40 dark:bg-[#0b1022]/65 px-2 py-1 text-center">
                                 <p className="text-[9.5px] text-ink-muted">মেটা</p>
                                 <p className="text-[11px] font-bold font-mono tabular-nums text-ink">
                                   {metaUsed}/{quotaSettings.freeDailyMetadataLimit}
                                 </p>
                               </div>
-                              <div className="rounded-lg border border-line bg-canvas-deep/40 dark:bg-[#0b1022]/65 px-2.5 py-1 text-center">
+                              <div className="rounded-lg border border-line bg-canvas-deep/40 dark:bg-[#0b1022]/65 px-2 py-1 text-center">
                                 <p className="text-[9.5px] text-ink-muted">প্রম্পট</p>
                                 <p className="text-[11px] font-bold font-mono tabular-nums text-ink">
                                   {promptUsed}/{quotaSettings.freeDailyPromptLimit}
                                 </p>
                               </div>
-                              <div className="rounded-lg border border-line bg-canvas-deep/40 dark:bg-[#0b1022]/65 px-2.5 py-1 text-center">
+                              <div className="rounded-lg border border-line bg-canvas-deep/40 dark:bg-[#0b1022]/65 px-2 py-1 text-center">
                                 <p className="text-[9.5px] text-ink-muted">ট্র্যাকার</p>
                                 <p className="text-[11px] font-bold font-mono tabular-nums text-ink">
                                   {trackerUsed}/{quotaSettings.freeDailyTrackerLimit}
                                 </p>
                               </div>
-                              <div className="rounded-lg border border-line bg-canvas-deep/40 dark:bg-[#0b1022]/65 px-2.5 py-1 text-center">
+                              <div className="rounded-lg border border-line bg-canvas-deep/40 dark:bg-[#0b1022]/65 px-2 py-1 text-center">
                                 <p className="text-[9.5px] text-ink-muted">নিস</p>
                                 <p className="text-[11px] font-bold font-mono tabular-nums text-ink">
                                   {trendsUsed}/{quotaSettings.freeDailyTrendsLimit}
                                 </p>
                               </div>
-                              <div className="rounded-lg border border-line bg-canvas-deep/40 dark:bg-[#0b1022]/65 px-2.5 py-1 text-center">
+                              <div className="rounded-lg border border-line bg-canvas-deep/40 dark:bg-[#0b1022]/65 px-2 py-1 text-center">
+                                <p className="text-[9.5px] text-ink-muted">চেকার</p>
+                                <p className="text-[11px] font-bold font-mono tabular-nums text-ink">
+                                  {checkerUsed}/{quotaSettings.freeDailyCheckerLimit}
+                                </p>
+                              </div>
+                              <div className="rounded-lg border border-line bg-canvas-deep/40 dark:bg-[#0b1022]/65 px-2 py-1 text-center">
                                 <p className="text-[9.5px] text-ink-muted">ভিডিও</p>
                                 <p className="text-[11px] font-bold font-mono tabular-nums text-amber-700 dark:text-amber-300">
                                   {videoUsed}/{quotaSettings.freeMonthlyVideoLimit}
                                 </p>
                               </div>
-                              <div className="rounded-lg border border-line bg-canvas-deep/40 dark:bg-[#0b1022]/65 px-2.5 py-1 text-center">
+                              <div className="rounded-lg border border-line bg-canvas-deep/40 dark:bg-[#0b1022]/65 px-2 py-1 text-center">
                                 <p className="text-[9.5px] text-ink-muted">মোট</p>
                                 <p className="text-[11px] font-bold font-mono tabular-nums text-cyan-700 dark:text-cyan-300">
                                   {u.totalJobsCompleted}
@@ -1620,15 +1660,15 @@ export function OwnerAdminModal({
                 </div>
               </section>
 
-              {/* Step 05: Free User Quota Limits */}
-              <section className="rounded-2xl border border-line bg-surface/75 p-4 sm:p-5 space-y-3.5">
+              {/* Step 05: Free User Quota Limits & Module ON/OFF Controls */}
+              <section className="rounded-2xl border border-line bg-surface/75 p-4 sm:p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <span className="font-mono text-[10.5px] font-bold px-2 py-0.5 rounded-md bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border border-cyan-500/35">
                       05
                     </span>
                     <Settings2 className="w-4 h-4 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
-                    <h3 className="text-sm font-bold text-ink">ফ্রি ইউজার লিমিট কন্ট্রোল</h3>
+                    <h3 className="text-sm font-bold text-ink">ফ্রি ইউজার লিমিট ও ফিচার কন্ট্রোল</h3>
                   </div>
                   <button
                     type="button"
@@ -1638,18 +1678,98 @@ export function OwnerAdminModal({
                       setFreePromptLimit(String(DEFAULT_FREE_QUOTA_SETTINGS.freeDailyPromptLimit));
                       setFreeTrackerLimit(String(DEFAULT_FREE_QUOTA_SETTINGS.freeDailyTrackerLimit));
                       setFreeTrendsLimit(String(DEFAULT_FREE_QUOTA_SETTINGS.freeDailyTrendsLimit));
+                      setFreeCheckerLimit(String(DEFAULT_FREE_QUOTA_SETTINGS.freeDailyCheckerLimit));
+                      setFeatureMetadataEnabled(true);
+                      setFeatureTrackerEnabled(true);
+                      setFeatureMotionEnabled(true);
+                      setFeatureTrendsEnabled(true);
+                      setFeatureCheckerEnabled(true);
                     }}
                     className="text-[11px] font-medium text-ink-muted hover:text-ink underline underline-offset-2 cursor-pointer"
                   >
-                    ডিফল্ট (ভিডিও ৩ / অন্য ৫)
+                    ডিফল্ট (ভিডিও ৩ / অন্য ৫ / সব চালু)
                   </button>
                 </div>
 
                 <p className="text-[11px] text-ink-muted">
-                  ফ্রি ইউজাররা মাসে কতটি ভিডিও এবং দিনে অন্য প্রতিটি কাজ কতবার করতে পারবে এখান থেকে কমাতে বা বাড়াতে পারবেন (০–১০০০)।
+                  সেভ করলে সাথে সাথেই সকল ইউজারের স্ক্রিনে রিয়েল-টাইম আপডেট হবে। কোনো ফিচার বন্ধ (OFF) করলে অ্যাডমিন বাদে কেউ সেটি ব্যবহার করতে পারবে না।
                 </p>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                {/* Module ON/OFF Switches */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+                  {[
+                    {
+                      id: 'toggle-metadata',
+                      label: 'মেটাডেটা ও প্রম্পট',
+                      code: '01',
+                      enabled: featureMetadataEnabled,
+                      onToggle: () => setFeatureMetadataEnabled((v) => !v),
+                    },
+                    {
+                      id: 'toggle-tracker',
+                      label: 'Adobe Tracker',
+                      code: '03',
+                      enabled: featureTrackerEnabled,
+                      onToggle: () => setFeatureTrackerEnabled((v) => !v),
+                    },
+                    {
+                      id: 'toggle-motion',
+                      label: 'মোশন ভিডিও',
+                      code: '04',
+                      enabled: featureMotionEnabled,
+                      onToggle: () => setFeatureMotionEnabled((v) => !v),
+                    },
+                    {
+                      id: 'toggle-trends',
+                      label: 'ট্রেন্ডিং নিস',
+                      code: '06',
+                      enabled: featureTrendsEnabled,
+                      onToggle: () => setFeatureTrendsEnabled((v) => !v),
+                    },
+                    {
+                      id: 'toggle-checker',
+                      label: 'রিজেকশন চেকার',
+                      code: '08',
+                      enabled: featureCheckerEnabled,
+                      onToggle: () => setFeatureCheckerEnabled((v) => !v),
+                    },
+                  ].map((mod) => (
+                    <button
+                      key={mod.id}
+                      id={mod.id}
+                      type="button"
+                      role="switch"
+                      aria-checked={mod.enabled}
+                      onClick={mod.onToggle}
+                      className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left transition-colors cursor-pointer ${
+                        mod.enabled
+                          ? 'border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/15'
+                          : 'border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/15'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-mono text-ink-muted leading-none mb-0.5">
+                          {mod.code}
+                        </p>
+                        <p className="text-[11.5px] font-bold text-ink truncate">
+                          {mod.label}
+                        </p>
+                      </div>
+                      <span
+                        className={`shrink-0 px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                          mod.enabled
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-rose-600 text-white'
+                        }`}
+                      >
+                        {mod.enabled ? 'চালু' : 'বন্ধ'}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+
+                {/* Quota Limit Numeric Controls */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
                   {[
                     {
                       id: 'free-video-limit',
@@ -1689,6 +1809,14 @@ export function OwnerAdminModal({
                       value: freeTrendsLimit,
                       setValue: setFreeTrendsLimit,
                       fallback: DEFAULT_FREE_QUOTA_SETTINGS.freeDailyTrendsLimit,
+                      accent: 'text-ink-secondary',
+                    },
+                    {
+                      id: 'free-checker-limit',
+                      label: 'রিজেকশন চেকার (দৈনিক)',
+                      value: freeCheckerLimit,
+                      setValue: setFreeCheckerLimit,
+                      fallback: DEFAULT_FREE_QUOTA_SETTINGS.freeDailyCheckerLimit,
                       accent: 'text-ink-secondary',
                     },
                   ].map((item) => {
@@ -1744,7 +1872,7 @@ export function OwnerAdminModal({
               {/* Save Footer Bar */}
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                 <p className="text-[11.5px] text-ink-muted">
-                  সেভ করার সাথে সাথেই সকল ইউজারের প্রো মডাল, ফ্রি লিমিট ও Help বাটনে নতুন তথ্য আপডেট হবে।
+                  সেভ করার সাথে সাথেই সকল ইউজারের প্রো মডাল, ফ্রি লিমিট, ফিচার চালু/বন্ধ ও Help বাটনে অটো আপডেট হবে।
                 </p>
                 <button
                   type="submit"

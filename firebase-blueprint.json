@@ -81,6 +81,10 @@
           "type": "integer",
           "description": "Number of Trending Niche selections executed on dailyUsageDate (admin-configurable; default 5/day for free users)."
         },
+        "dailyCheckerCount": {
+          "type": "integer",
+          "description": "Number of Rejection Checker AI scans executed on dailyUsageDate (admin-configurable; default 5/day for free users)."
+        },
         "lastUsageResetAt": {
           "type": "string",
           "format": "date-time",
@@ -331,9 +335,33 @@
           "type": "integer",
           "description": "Free daily Trending Niche selections per user (0-1000, default 5)."
         },
+        "freeDailyCheckerLimit": {
+          "type": "integer",
+          "description": "Free daily Rejection Checker AI scans per user (0-1000, default 5)."
+        },
         "freeMonthlyVideoLimit": {
           "type": "integer",
           "description": "Free monthly AI motion videos per user (0-1000, default 3)."
+        },
+        "featureMetadataEnabled": {
+          "type": "boolean",
+          "description": "Global ON/OFF toggle for Metadata & Prompt module."
+        },
+        "featureTrackerEnabled": {
+          "type": "boolean",
+          "description": "Global ON/OFF toggle for Adobe Tracker module."
+        },
+        "featureMotionEnabled": {
+          "type": "boolean",
+          "description": "Global ON/OFF toggle for 4K Motion Studio module."
+        },
+        "featureTrendsEnabled": {
+          "type": "boolean",
+          "description": "Global ON/OFF toggle for Trending Niches module."
+        },
+        "featureCheckerEnabled": {
+          "type": "boolean",
+          "description": "Global ON/OFF toggle for Rejection Checker module."
         },
         "updatedByUid": {
           "type": "string",

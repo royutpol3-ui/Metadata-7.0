@@ -6,7 +6,13 @@ export interface FreeQuotaSettingsShape {
   freeDailyPromptLimit: number;
   freeDailyTrackerLimit: number;
   freeDailyTrendsLimit: number;
+  freeDailyCheckerLimit: number;
   freeMonthlyVideoLimit: number;
+  featureMetadataEnabled: boolean;
+  featureTrackerEnabled: boolean;
+  featureMotionEnabled: boolean;
+  featureTrendsEnabled: boolean;
+  featureCheckerEnabled: boolean;
 }
 
 export const DEFAULT_FREE_QUOTA_SETTINGS: FreeQuotaSettingsShape = {
@@ -14,7 +20,13 @@ export const DEFAULT_FREE_QUOTA_SETTINGS: FreeQuotaSettingsShape = {
   freeDailyPromptLimit: 5,
   freeDailyTrackerLimit: 5,
   freeDailyTrendsLimit: 5,
+  freeDailyCheckerLimit: 5,
   freeMonthlyVideoLimit: 3,
+  featureMetadataEnabled: true,
+  featureTrackerEnabled: true,
+  featureMotionEnabled: true,
+  featureTrendsEnabled: true,
+  featureCheckerEnabled: true,
 };
 
 export function clampQuotaLimit(value: unknown, fallback: number): number {
@@ -26,6 +38,13 @@ export function clampQuotaLimit(value: unknown, fallback: number): number {
     return fallback;
   }
   return Math.max(FREE_QUOTA_MIN, Math.min(FREE_QUOTA_MAX, Math.round(n)));
+}
+
+export function normalizeFeatureFlag(value: unknown, fallback = true): boolean {
+  if (typeof value === 'boolean') return value;
+  if (value === 'true') return true;
+  if (value === 'false') return false;
+  return fallback;
 }
 
 export function normalizeFreeQuotaSettings<T extends FreeQuotaSettingsShape>(
@@ -52,9 +71,33 @@ export function normalizeFreeQuotaSettings<T extends FreeQuotaSettingsShape>(
       src.freeDailyTrendsLimit,
       defaults.freeDailyTrendsLimit
     ),
+    freeDailyCheckerLimit: clampQuotaLimit(
+      src.freeDailyCheckerLimit,
+      defaults.freeDailyCheckerLimit
+    ),
     freeMonthlyVideoLimit: clampQuotaLimit(
       src.freeMonthlyVideoLimit,
       defaults.freeMonthlyVideoLimit
+    ),
+    featureMetadataEnabled: normalizeFeatureFlag(
+      src.featureMetadataEnabled,
+      defaults.featureMetadataEnabled
+    ),
+    featureTrackerEnabled: normalizeFeatureFlag(
+      src.featureTrackerEnabled,
+      defaults.featureTrackerEnabled
+    ),
+    featureMotionEnabled: normalizeFeatureFlag(
+      src.featureMotionEnabled,
+      defaults.featureMotionEnabled
+    ),
+    featureTrendsEnabled: normalizeFeatureFlag(
+      src.featureTrendsEnabled,
+      defaults.featureTrendsEnabled
+    ),
+    featureCheckerEnabled: normalizeFeatureFlag(
+      src.featureCheckerEnabled,
+      defaults.featureCheckerEnabled
     ),
   };
 }

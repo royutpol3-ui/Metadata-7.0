@@ -52,6 +52,7 @@ service cloud.firestore {
           'videoPlan', 'videoExpiresAt', 'videoStartedAt', 'lastVideoPassKeyCode',
           'dailyUsageDate', 'dailyUsageCount',
           'dailyMetadataCount', 'dailyPromptCount', 'dailyTrackerCount', 'dailyTrendsCount',
+          'dailyCheckerCount',
           'lastUsageResetAt',
           'monthlyVideoMonth', 'monthlyVideoCount', 'lastVideoResetAt',
           'totalJobsCompleted', 'lastPassKeyCode', 'createdAt', 'updatedAt'
@@ -79,6 +80,8 @@ service cloud.firestore {
           || (data.dailyTrackerCount is int && data.dailyTrackerCount >= 0 && data.dailyTrackerCount <= 10000))
         && (!('dailyTrendsCount' in data)
           || (data.dailyTrendsCount is int && data.dailyTrendsCount >= 0 && data.dailyTrendsCount <= 10000))
+        && (!('dailyCheckerCount' in data)
+          || (data.dailyCheckerCount is int && data.dailyCheckerCount >= 0 && data.dailyCheckerCount <= 10000))
         && data.lastUsageResetAt is timestamp
         && (!('monthlyVideoMonth' in data)
           || (data.monthlyVideoMonth is string && data.monthlyVideoMonth.size() == 7 && data.monthlyVideoMonth.matches('^[0-9]{4}-[0-9]{2}$')))
@@ -102,7 +105,8 @@ service cloud.firestore {
     }
 
     function getFreeQuotaLimit(field, fallback) {
-      return exists(/databases/$(database)/documents/settings/quotas)
+      return (exists(/databases/$(database)/documents/settings/quotas)
+        && (field in get(/databases/$(database)/documents/settings/quotas).data))
         ? get(/databases/$(database)/documents/settings/quotas).data[field]
         : fallback;
     }
@@ -118,21 +122,31 @@ service cloud.firestore {
         && isSameOrUnchangedFeature(oldData, newData, 'dailyPromptCount')
         && isSameOrUnchangedFeature(oldData, newData, 'dailyTrackerCount')
         && isSameOrUnchangedFeature(oldData, newData, 'dailyTrendsCount')
+        && isSameOrUnchangedFeature(oldData, newData, 'dailyCheckerCount')
       ) || (
         isFeatureIncrementedWithinLimit(oldData, newData, 'dailyPromptCount', 'freeDailyPromptLimit', 5)
         && isSameOrUnchangedFeature(oldData, newData, 'dailyMetadataCount')
         && isSameOrUnchangedFeature(oldData, newData, 'dailyTrackerCount')
         && isSameOrUnchangedFeature(oldData, newData, 'dailyTrendsCount')
+        && isSameOrUnchangedFeature(oldData, newData, 'dailyCheckerCount')
       ) || (
         isFeatureIncrementedWithinLimit(oldData, newData, 'dailyTrackerCount', 'freeDailyTrackerLimit', 5)
         && isSameOrUnchangedFeature(oldData, newData, 'dailyMetadataCount')
         && isSameOrUnchangedFeature(oldData, newData, 'dailyPromptCount')
         && isSameOrUnchangedFeature(oldData, newData, 'dailyTrendsCount')
+        && isSameOrUnchangedFeature(oldData, newData, 'dailyCheckerCount')
       ) || (
         isFeatureIncrementedWithinLimit(oldData, newData, 'dailyTrendsCount', 'freeDailyTrendsLimit', 5)
         && isSameOrUnchangedFeature(oldData, newData, 'dailyMetadataCount')
         && isSameOrUnchangedFeature(oldData, newData, 'dailyPromptCount')
         && isSameOrUnchangedFeature(oldData, newData, 'dailyTrackerCount')
+        && isSameOrUnchangedFeature(oldData, newData, 'dailyCheckerCount')
+      ) || (
+        isFeatureIncrementedWithinLimit(oldData, newData, 'dailyCheckerCount', 'freeDailyCheckerLimit', 5)
+        && isSameOrUnchangedFeature(oldData, newData, 'dailyMetadataCount')
+        && isSameOrUnchangedFeature(oldData, newData, 'dailyPromptCount')
+        && isSameOrUnchangedFeature(oldData, newData, 'dailyTrackerCount')
+        && isSameOrUnchangedFeature(oldData, newData, 'dailyTrendsCount')
       );
     }
 
@@ -145,15 +159,19 @@ service cloud.firestore {
         && newData.dailyPromptCount >= 0 && newData.dailyPromptCount <= 1
         && newData.dailyTrackerCount >= 0 && newData.dailyTrackerCount <= 1
         && newData.dailyTrendsCount >= 0 && newData.dailyTrendsCount <= 1
+        && countOrZero(newData, 'dailyCheckerCount') >= 0
+        && countOrZero(newData, 'dailyCheckerCount') <= 1
         && (newData.dailyMetadataCount
           + newData.dailyPromptCount
           + newData.dailyTrackerCount
-          + newData.dailyTrendsCount) == 1
+          + newData.dailyTrendsCount
+          + countOrZero(newData, 'dailyCheckerCount')) == 1
         && (
           (newData.dailyMetadataCount == 1 && getFreeQuotaLimit('freeDailyMetadataLimit', 5) >= 1)
           || (newData.dailyPromptCount == 1 && getFreeQuotaLimit('freeDailyPromptLimit', 5) >= 1)
           || (newData.dailyTrackerCount == 1 && getFreeQuotaLimit('freeDailyTrackerLimit', 5) >= 1)
           || (newData.dailyTrendsCount == 1 && getFreeQuotaLimit('freeDailyTrendsLimit', 5) >= 1)
+          || (countOrZero(newData, 'dailyCheckerCount') == 1 && getFreeQuotaLimit('freeDailyCheckerLimit', 5) >= 1)
         );
     }
 
@@ -227,13 +245,24 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'freeDailyMetadataLimit', 'freeDailyPromptLimit',
           'freeDailyTrackerLimit', 'freeDailyTrendsLimit',
-          'freeMonthlyVideoLimit', 'updatedByUid', 'updatedAt'
+          'freeDailyCheckerLimit', 'freeMonthlyVideoLimit',
+          'featureMetadataEnabled', 'featureTrackerEnabled',
+          'featureMotionEnabled', 'featureTrendsEnabled',
+          'featureCheckerEnabled',
+          'updatedByUid', 'updatedAt'
         ])
         && data.freeDailyMetadataLimit is int && data.freeDailyMetadataLimit >= 0 && data.freeDailyMetadataLimit <= 1000
         && data.freeDailyPromptLimit is int && data.freeDailyPromptLimit >= 0 && data.freeDailyPromptLimit <= 1000
         && data.freeDailyTrackerLimit is int && data.freeDailyTrackerLimit >= 0 && data.freeDailyTrackerLimit <= 1000
         && data.freeDailyTrendsLimit is int && data.freeDailyTrendsLimit >= 0 && data.freeDailyTrendsLimit <= 1000
+        && (!('freeDailyCheckerLimit' in data)
+          || (data.freeDailyCheckerLimit is int && data.freeDailyCheckerLimit >= 0 && data.freeDailyCheckerLimit <= 1000))
         && data.freeMonthlyVideoLimit is int && data.freeMonthlyVideoLimit >= 0 && data.freeMonthlyVideoLimit <= 1000
+        && (!('featureMetadataEnabled' in data) || data.featureMetadataEnabled is bool)
+        && (!('featureTrackerEnabled' in data) || data.featureTrackerEnabled is bool)
+        && (!('featureMotionEnabled' in data) || data.featureMotionEnabled is bool)
+        && (!('featureTrendsEnabled' in data) || data.featureTrendsEnabled is bool)
+        && (!('featureCheckerEnabled' in data) || data.featureCheckerEnabled is bool)
         && isValidId(data.updatedByUid)
         && data.updatedAt is timestamp;
     }
@@ -320,6 +349,7 @@ service cloud.firestore {
         && (!('dailyPromptCount' in incoming()) || incoming().dailyPromptCount == 0)
         && (!('dailyTrackerCount' in incoming()) || incoming().dailyTrackerCount == 0)
         && (!('dailyTrendsCount' in incoming()) || incoming().dailyTrendsCount == 0)
+        && (!('dailyCheckerCount' in incoming()) || incoming().dailyCheckerCount == 0)
         && incoming().lastUsageResetAt == request.time
         && (!('monthlyVideoCount' in incoming()) || incoming().monthlyVideoCount == 0)
         && (!('lastVideoResetAt' in incoming()) || incoming().lastVideoResetAt == request.time)
@@ -342,6 +372,7 @@ service cloud.firestore {
             'videoPlan', 'videoExpiresAt', 'videoStartedAt',
             'dailyUsageCount', 'dailyUsageDate',
             'dailyMetadataCount', 'dailyPromptCount', 'dailyTrackerCount', 'dailyTrendsCount',
+            'dailyCheckerCount',
             'lastUsageResetAt', 'monthlyVideoMonth', 'monthlyVideoCount',
             'lastVideoResetAt', 'totalJobsCompleted', 'lastPassKeyCode',
             'lastVideoPassKeyCode', 'displayName', 'updatedAt'
@@ -349,11 +380,12 @@ service cloud.firestore {
           // Action: Update display name only
           || (isOwner(userId)
             && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
-          // Action: Free user records 1 completed daily task (metadata 5, prompt 5, tracker 1, trends 1; reset gated by 18h server clock)
+          // Action: Free user records 1 completed daily task (admin-configurable limits; reset gated by 18h server clock)
           || (isOwner(userId)
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'dailyUsageDate', 'dailyUsageCount',
               'dailyMetadataCount', 'dailyPromptCount', 'dailyTrackerCount', 'dailyTrendsCount',
+              'dailyCheckerCount',
               'lastUsageResetAt', 'totalJobsCompleted', 'updatedAt'
             ])
             && incoming().totalJobsCompleted == existing().totalJobsCompleted + 1
@@ -380,14 +412,14 @@ service cloud.firestore {
             && ('monthlyVideoCount' in incoming())
             && (
               (('monthlyVideoMonth' in existing())
-                && ('monthlyVideoCount' in existing())
                 && incoming().monthlyVideoMonth == existing().monthlyVideoMonth
                 && (!('lastVideoResetAt' in existing()) || incoming().lastVideoResetAt == existing().lastVideoResetAt)
-                && incoming().monthlyVideoCount == existing().monthlyVideoCount + 1
-                && existing().monthlyVideoCount < getFreeQuotaLimit('freeMonthlyVideoLimit', 3))
+                && incoming().monthlyVideoCount == countOrZero(existing(), 'monthlyVideoCount') + 1
+                && countOrZero(existing(), 'monthlyVideoCount') < getFreeQuotaLimit('freeMonthlyVideoLimit', 3))
               || ((!('monthlyVideoMonth' in existing())
                   || (incoming().monthlyVideoMonth > existing().monthlyVideoMonth
-                    && (!('lastVideoResetAt' in existing())
+                    && (countOrZero(existing(), 'monthlyVideoCount') == 0
+                      || !('lastVideoResetAt' in existing())
                       || existing().lastVideoResetAt == null
                       || request.time >= existing().lastVideoResetAt + duration.value(27, 'd'))))
                 && incoming().lastVideoResetAt == request.time
