@@ -75,7 +75,7 @@ service cloud.firestore {
           || data.lastVideoPassKeyCode == null
           || (data.lastVideoPassKeyCode is string && isValidPassKeyCode(data.lastVideoPassKeyCode)))
         && data.dailyUsageDate is string && data.dailyUsageDate.size() == 10
-        && data.dailyUsageDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.dailyUsageDate.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$')
         && data.dailyUsageCount is int && data.dailyUsageCount >= 0 && data.dailyUsageCount <= 10000
         && (!('dailyMetadataCount' in data)
           || (data.dailyMetadataCount is int && data.dailyMetadataCount >= 0 && data.dailyMetadataCount <= 10000))
@@ -89,7 +89,7 @@ service cloud.firestore {
           || (data.dailyCheckerCount is int && data.dailyCheckerCount >= 0 && data.dailyCheckerCount <= 10000))
         && data.lastUsageResetAt is timestamp
         && (!('monthlyVideoMonth' in data)
-          || (data.monthlyVideoMonth is string && data.monthlyVideoMonth.size() == 7 && data.monthlyVideoMonth.matches('^[0-9]{4}-[0-9]{2}$')))
+          || (data.monthlyVideoMonth is string && data.monthlyVideoMonth.size() == 7 && data.monthlyVideoMonth.matches('^[0-9]{4}-(0[1-9]|1[0-2])$')))
         && (!('monthlyVideoCount' in data)
           || (data.monthlyVideoCount is int && data.monthlyVideoCount >= 0 && data.monthlyVideoCount <= 10000))
         && (!('lastVideoResetAt' in data)
@@ -135,43 +135,53 @@ service cloud.firestore {
 
     function getFreeQuotaLimit(field, fallback) {
       return (exists(/databases/$(database)/documents/settings/quotas)
-        && (field in get(/databases/$(database)/documents/settings/quotas).data))
+        && (field in get(/databases/$(database)/documents/settings/quotas).data)
+        && get(/databases/$(database)/documents/settings/quotas).data[field] is int)
         ? get(/databases/$(database)/documents/settings/quotas).data[field]
         : fallback;
     }
 
-    function isFeatureIncrementedWithinLimit(oldData, newData, field, limitField, fallbackLimit) {
-      return countOrZero(newData, field) == countOrZero(oldData, field) + 1
+    function getFeatureEnabled(field, fallback) {
+      return (exists(/databases/$(database)/documents/settings/quotas)
+        && (field in get(/databases/$(database)/documents/settings/quotas).data)
+        && get(/databases/$(database)/documents/settings/quotas).data[field] is bool)
+        ? get(/databases/$(database)/documents/settings/quotas).data[field]
+        : fallback;
+    }
+
+    function isFeatureIncrementedWithinLimit(oldData, newData, field, limitField, fallbackLimit, enabledField) {
+      return getFeatureEnabled(enabledField, true)
+        && countOrZero(newData, field) == countOrZero(oldData, field) + 1
         && countOrZero(oldData, field) < getFreeQuotaLimit(limitField, fallbackLimit);
     }
 
     function isValidDailySameDayIncrement(oldData, newData) {
       return (
-        isFeatureIncrementedWithinLimit(oldData, newData, 'dailyMetadataCount', 'freeDailyMetadataLimit', 5)
+        isFeatureIncrementedWithinLimit(oldData, newData, 'dailyMetadataCount', 'freeDailyMetadataLimit', 5, 'featureMetadataEnabled')
         && isSameOrUnchangedFeature(oldData, newData, 'dailyPromptCount')
         && isSameOrUnchangedFeature(oldData, newData, 'dailyTrackerCount')
         && isSameOrUnchangedFeature(oldData, newData, 'dailyTrendsCount')
         && isSameOrUnchangedFeature(oldData, newData, 'dailyCheckerCount')
       ) || (
-        isFeatureIncrementedWithinLimit(oldData, newData, 'dailyPromptCount', 'freeDailyPromptLimit', 5)
+        isFeatureIncrementedWithinLimit(oldData, newData, 'dailyPromptCount', 'freeDailyPromptLimit', 5, 'featureMetadataEnabled')
         && isSameOrUnchangedFeature(oldData, newData, 'dailyMetadataCount')
         && isSameOrUnchangedFeature(oldData, newData, 'dailyTrackerCount')
         && isSameOrUnchangedFeature(oldData, newData, 'dailyTrendsCount')
         && isSameOrUnchangedFeature(oldData, newData, 'dailyCheckerCount')
       ) || (
-        isFeatureIncrementedWithinLimit(oldData, newData, 'dailyTrackerCount', 'freeDailyTrackerLimit', 5)
+        isFeatureIncrementedWithinLimit(oldData, newData, 'dailyTrackerCount', 'freeDailyTrackerLimit', 5, 'featureTrackerEnabled')
         && isSameOrUnchangedFeature(oldData, newData, 'dailyMetadataCount')
         && isSameOrUnchangedFeature(oldData, newData, 'dailyPromptCount')
         && isSameOrUnchangedFeature(oldData, newData, 'dailyTrendsCount')
         && isSameOrUnchangedFeature(oldData, newData, 'dailyCheckerCount')
       ) || (
-        isFeatureIncrementedWithinLimit(oldData, newData, 'dailyTrendsCount', 'freeDailyTrendsLimit', 5)
+        isFeatureIncrementedWithinLimit(oldData, newData, 'dailyTrendsCount', 'freeDailyTrendsLimit', 5, 'featureTrendsEnabled')
         && isSameOrUnchangedFeature(oldData, newData, 'dailyMetadataCount')
         && isSameOrUnchangedFeature(oldData, newData, 'dailyPromptCount')
         && isSameOrUnchangedFeature(oldData, newData, 'dailyTrackerCount')
         && isSameOrUnchangedFeature(oldData, newData, 'dailyCheckerCount')
       ) || (
-        isFeatureIncrementedWithinLimit(oldData, newData, 'dailyCheckerCount', 'freeDailyCheckerLimit', 5)
+        isFeatureIncrementedWithinLimit(oldData, newData, 'dailyCheckerCount', 'freeDailyCheckerLimit', 5, 'featureCheckerEnabled')
         && isSameOrUnchangedFeature(oldData, newData, 'dailyMetadataCount')
         && isSameOrUnchangedFeature(oldData, newData, 'dailyPromptCount')
         && isSameOrUnchangedFeature(oldData, newData, 'dailyTrackerCount')
@@ -196,11 +206,11 @@ service cloud.firestore {
           + newData.dailyTrendsCount
           + countOrZero(newData, 'dailyCheckerCount')) == 1
         && (
-          (newData.dailyMetadataCount == 1 && getFreeQuotaLimit('freeDailyMetadataLimit', 5) >= 1)
-          || (newData.dailyPromptCount == 1 && getFreeQuotaLimit('freeDailyPromptLimit', 5) >= 1)
-          || (newData.dailyTrackerCount == 1 && getFreeQuotaLimit('freeDailyTrackerLimit', 5) >= 1)
-          || (newData.dailyTrendsCount == 1 && getFreeQuotaLimit('freeDailyTrendsLimit', 5) >= 1)
-          || (countOrZero(newData, 'dailyCheckerCount') == 1 && getFreeQuotaLimit('freeDailyCheckerLimit', 5) >= 1)
+          (newData.dailyMetadataCount == 1 && getFeatureEnabled('featureMetadataEnabled', true) && getFreeQuotaLimit('freeDailyMetadataLimit', 5) >= 1)
+          || (newData.dailyPromptCount == 1 && getFeatureEnabled('featureMetadataEnabled', true) && getFreeQuotaLimit('freeDailyPromptLimit', 5) >= 1)
+          || (newData.dailyTrackerCount == 1 && getFeatureEnabled('featureTrackerEnabled', true) && getFreeQuotaLimit('freeDailyTrackerLimit', 5) >= 1)
+          || (newData.dailyTrendsCount == 1 && getFeatureEnabled('featureTrendsEnabled', true) && getFreeQuotaLimit('freeDailyTrendsLimit', 5) >= 1)
+          || (countOrZero(newData, 'dailyCheckerCount') == 1 && getFeatureEnabled('featureCheckerEnabled', true) && getFreeQuotaLimit('freeDailyCheckerLimit', 5) >= 1)
         );
     }
 
@@ -324,10 +334,10 @@ service cloud.firestore {
         && keyDurationDays >= 1
         && keyDurationDays <= 365
         && (
-          (keyDurationDays <= 2 && proExpiresAt >= request.time)
-          || (keyDurationDays > 2 && proExpiresAt >= request.time + duration.value(keyDurationDays - 2, 'd'))
+          (keyDurationDays <= 1 && proExpiresAt >= request.time)
+          || (keyDurationDays > 1 && proExpiresAt >= request.time + duration.value(keyDurationDays - 1, 'd'))
         )
-        && proExpiresAt <= request.time + duration.value(keyDurationDays + 2, 'd');
+        && proExpiresAt <= request.time + duration.value(keyDurationDays + 1, 'd');
     }
 
     function isValidAdobeEntry(data, userId) {
@@ -470,6 +480,7 @@ service cloud.firestore {
               'activityTrendsToday', 'activityCalendarToday', 'activityCheckerToday',
               'updatedAt'
             ])
+            && getFeatureEnabled('featureMotionEnabled', true)
             && incoming().totalJobsCompleted == existing().totalJobsCompleted + 1
             && ('monthlyVideoMonth' in incoming())
             && ('monthlyVideoCount' in incoming())
@@ -482,9 +493,9 @@ service cloud.firestore {
               || ((!('monthlyVideoMonth' in existing())
                   || (incoming().monthlyVideoMonth > existing().monthlyVideoMonth
                     && (countOrZero(existing(), 'monthlyVideoCount') == 0
-                      || !('lastVideoResetAt' in existing())
-                      || existing().lastVideoResetAt == null
-                      || request.time >= existing().lastVideoResetAt + duration.value(27, 'd'))))
+                      || (('lastVideoResetAt' in existing())
+                        && existing().lastVideoResetAt != null
+                        && request.time >= existing().lastVideoResetAt + duration.value(27, 'd')))))
                 && incoming().lastVideoResetAt == request.time
                 && incoming().monthlyVideoCount == 1
                 && getFreeQuotaLimit('freeMonthlyVideoLimit', 3) >= 1)
@@ -528,7 +539,9 @@ service cloud.firestore {
               get(/databases/$(database)/documents/passKeys/$(incoming().lastPassKeyCode)).data.durationDays
             )
             && getAfter(/databases/$(database)/documents/passKeys/$(incoming().lastPassKeyCode)).data.status == 'used'
-            && getAfter(/databases/$(database)/documents/passKeys/$(incoming().lastPassKeyCode)).data.usedByUid == userId)
+            && getAfter(/databases/$(database)/documents/passKeys/$(incoming().lastPassKeyCode)).data.usedByUid == userId
+            && getAfter(/databases/$(database)/documents/passKeys/$(incoming().lastPassKeyCode)).data.usedByEmail == request.auth.token.email.lower()
+            && getAfter(/databases/$(database)/documents/passKeys/$(incoming().lastPassKeyCode)).data.usedAt == request.time)
           // Action: Atomic Video pass-key redemption (never unlocks Metadata Pro)
           || (isOwner(userId)
             && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -550,7 +563,9 @@ service cloud.firestore {
               get(/databases/$(database)/documents/passKeys/$(incoming().lastVideoPassKeyCode)).data.durationDays
             )
             && getAfter(/databases/$(database)/documents/passKeys/$(incoming().lastVideoPassKeyCode)).data.status == 'used'
-            && getAfter(/databases/$(database)/documents/passKeys/$(incoming().lastVideoPassKeyCode)).data.usedByUid == userId)
+            && getAfter(/databases/$(database)/documents/passKeys/$(incoming().lastVideoPassKeyCode)).data.usedByUid == userId
+            && getAfter(/databases/$(database)/documents/passKeys/$(incoming().lastVideoPassKeyCode)).data.usedByEmail == request.auth.token.email.lower()
+            && getAfter(/databases/$(database)/documents/passKeys/$(incoming().lastVideoPassKeyCode)).data.usedAt == request.time)
         );
 
       allow delete: if isValidId(userId) && isAdmin();
@@ -628,10 +643,12 @@ service cloud.firestore {
             && (
               ((!('passType' in existing()) || existing().passType == 'metadata')
                 && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastPassKeyCode == code
-                && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.plan == 'pro')
+                && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.plan == 'pro'
+                && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.proExpiresAt > request.time)
               || (('passType' in existing()) && existing().passType == 'video'
                 && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastVideoPassKeyCode == code
-                && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.videoPlan == 'pro')
+                && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.videoPlan == 'pro'
+                && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.videoExpiresAt > request.time)
             ))
         );
 

@@ -390,10 +390,30 @@ function getGeminiClientForKey(userKey: string | null): GoogleGenAI {
   return cachedGeminiClient;
 }
 
-// Short TTL cache strictly for active Pro users so rapid Pro batches skip redundant GETs.
-// Free users are NEVER cached so the 10/day and 5/month video limits remain strictly enforced.
-const PRO_CACHE_TTL_MS = 5_000;
+// Ultra-short TTL cache strictly for active Metadata Pro users so rapid Pro batches skip redundant GETs.
+// Free users and ALL Video requests are NEVER cached so limits and revocations stay strictly instant.
+const PRO_CACHE_TTL_MS = 1_500;
 const activeProCache = new Map<string, { expiresAtMs: number; state: FirestoreUserState }>();
+// Tracks concurrent in-flight free requests per (uid, quotaKind) to stop multi-tab burst bypasses before spending AI tokens.
+const inFlightFreeRequests = new Map<string, number>();
+
+function reserveInFlightFreeSlot(res: Response, uid: string, quotaKind: QuotaKind): void {
+  const key = `${uid}:${quotaKind}`;
+  inFlightFreeRequests.set(key, (inFlightFreeRequests.get(key) ?? 0) + 1);
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    const next = (inFlightFreeRequests.get(key) ?? 1) - 1;
+    if (next <= 0) {
+      inFlightFreeRequests.delete(key);
+    } else {
+      inFlightFreeRequests.set(key, next);
+    }
+  };
+  res.once('finish', release);
+  res.once('close', release);
+}
 
 const ADOBE_CATEGORY_IDS = new Set([
   1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21,
@@ -610,7 +630,7 @@ function buildActivityWriteParts(
 }
 
 const FIRESTORE_BASE = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents`;
-const QUOTA_SETTINGS_CACHE_TTL_MS = 2 * 1000;
+const QUOTA_SETTINGS_CACHE_TTL_MS = 500;
 let freeQuotaSettingsCache: { expiresAtMs: number; value: FreeQuotaSettingsShape } | null = null;
 
 async function fetchFreeQuotaSettingsServer(): Promise<FreeQuotaSettingsShape> {
@@ -1300,17 +1320,14 @@ async function enforceQuotaOrReject(
   }
 
   const nowMs = Date.now();
-  const cachedPro = activeProCache.get(decoded.uid);
+  // Never serve cached Pro status for video — Video Pro revocations and monthly limits are always verified live.
+  const cachedPro = quotaKind === 'video' ? undefined : activeProCache.get(decoded.uid);
   if (cachedPro && cachedPro.expiresAtMs > nowMs) {
     const cachedMetadataActive =
       cachedPro.state.plan === 'pro' &&
       cachedPro.state.proExpiresAtMs !== null &&
       cachedPro.state.proExpiresAtMs > nowMs;
-    const cachedVideoActive =
-      cachedPro.state.videoPlan === 'pro' &&
-      cachedPro.state.videoExpiresAtMs !== null &&
-      cachedPro.state.videoExpiresAtMs > nowMs;
-    if (quotaKind === 'video' ? cachedVideoActive : cachedMetadataActive) {
+    if (cachedMetadataActive) {
       return {
         allowed: true,
         usingUserKey: Boolean(userKey),
@@ -1394,8 +1411,9 @@ async function enforceQuotaOrReject(
           userDoc.lastVideoResetAtMs === 0 ||
           nowMs >= userDoc.lastVideoResetAtMs + 27 * 24 * 60 * 60 * 1000));
     const effectiveVideoUsed = resetEligible ? 0 : userDoc.monthlyVideoCount;
+    const inFlightVideos = inFlightFreeRequests.get(`${decoded.uid}:video`) ?? 0;
 
-    if (effectiveVideoUsed >= videoLimit) {
+    if (effectiveVideoUsed + inFlightVideos >= videoLimit) {
       res.status(402).json({
         code: 'QUOTA_EXCEEDED',
         quotaType: 'video',
@@ -1420,6 +1438,7 @@ async function enforceQuotaOrReject(
       };
     }
 
+    reserveInFlightFreeSlot(res, decoded.uid, 'video');
     return {
       allowed: true,
       usingUserKey: Boolean(userKey),
@@ -1441,8 +1460,9 @@ async function enforceQuotaOrReject(
   const isNewDay = todayDhaka > userDoc.dailyUsageDate;
   const resetEligible = isNewDay && nowMs >= userDoc.lastUsageResetAtMs + 18 * 60 * 60 * 1000;
   const effectiveUsed = resetEligible ? 0 : userDoc[scopeCfg.field];
+  const inFlightCount = inFlightFreeRequests.get(`${decoded.uid}:${scope}`) ?? 0;
 
-  if (effectiveUsed >= scopeLimit) {
+  if (effectiveUsed + inFlightCount >= scopeLimit) {
     res.status(402).json({
       code: 'QUOTA_EXCEEDED',
       quotaType: scope,
@@ -1467,6 +1487,7 @@ async function enforceQuotaOrReject(
     };
   }
 
+  reserveInFlightFreeSlot(res, decoded.uid, scope);
   return {
     allowed: true,
     usingUserKey: Boolean(userKey),
@@ -1912,6 +1933,7 @@ app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
 });
 
 app.get('/api/ai/status', async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store, max-age=0');
   const limits = await fetchFreeQuotaSettingsServer();
   res.json({
     ok: true,
@@ -3772,6 +3794,7 @@ app.post('/api/ai/niche-prompts', requireAuth, async (req: AuthedRequest, res: R
 });
 
 app.post('/api/admin/invalidate-pro-cache', requireAuth, (req: AuthedRequest, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, max-age=0');
   if (!req.authUser || !isAdminUser(req.authUser)) {
     res.status(403).json({ code: 'FORBIDDEN', message: 'Admin access required.' });
     return;
@@ -3786,11 +3809,13 @@ app.post('/api/admin/invalidate-pro-cache', requireAuth, (req: AuthedRequest, re
 });
 
 app.post('/api/admin/invalidate-quota-cache', requireAuth, (req: AuthedRequest, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, max-age=0');
   if (!req.authUser || !isAdminUser(req.authUser)) {
     res.status(403).json({ code: 'FORBIDDEN', message: 'Admin access required.' });
     return;
   }
   freeQuotaSettingsCache = null;
+  activeProCache.clear();
   res.json({ ok: true });
 });
 

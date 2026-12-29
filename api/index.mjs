@@ -104665,8 +104665,26 @@ function getGeminiClientForKey(userKey) {
   }
   return cachedGeminiClient;
 }
-var PRO_CACHE_TTL_MS = 5e3;
+var PRO_CACHE_TTL_MS = 1500;
 var activeProCache = /* @__PURE__ */ new Map();
+var inFlightFreeRequests = /* @__PURE__ */ new Map();
+function reserveInFlightFreeSlot(res, uid, quotaKind) {
+  const key = `${uid}:${quotaKind}`;
+  inFlightFreeRequests.set(key, (inFlightFreeRequests.get(key) ?? 0) + 1);
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    const next = (inFlightFreeRequests.get(key) ?? 1) - 1;
+    if (next <= 0) {
+      inFlightFreeRequests.delete(key);
+    } else {
+      inFlightFreeRequests.set(key, next);
+    }
+  };
+  res.once("finish", release);
+  res.once("close", release);
+}
 var ADOBE_CATEGORY_IDS = /* @__PURE__ */ new Set([
   1,
   2,
@@ -104842,7 +104860,7 @@ function buildActivityWriteParts(currentActivityDate, todayDhaka, tool, delta = 
   };
 }
 var FIRESTORE_BASE = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents`;
-var QUOTA_SETTINGS_CACHE_TTL_MS = 2 * 1e3;
+var QUOTA_SETTINGS_CACHE_TTL_MS = 500;
 var freeQuotaSettingsCache = null;
 async function fetchFreeQuotaSettingsServer() {
   const now = Date.now();
@@ -105407,11 +105425,10 @@ async function enforceQuotaOrReject(req, res, userKey, quotaKind = "metadata") {
     };
   }
   const nowMs = Date.now();
-  const cachedPro = activeProCache.get(decoded.uid);
+  const cachedPro = quotaKind === "video" ? void 0 : activeProCache.get(decoded.uid);
   if (cachedPro && cachedPro.expiresAtMs > nowMs) {
     const cachedMetadataActive = cachedPro.state.plan === "pro" && cachedPro.state.proExpiresAtMs !== null && cachedPro.state.proExpiresAtMs > nowMs;
-    const cachedVideoActive = cachedPro.state.videoPlan === "pro" && cachedPro.state.videoExpiresAtMs !== null && cachedPro.state.videoExpiresAtMs > nowMs;
-    if (quotaKind === "video" ? cachedVideoActive : cachedMetadataActive) {
+    if (cachedMetadataActive) {
       return {
         allowed: true,
         usingUserKey: Boolean(userKey),
@@ -105479,7 +105496,8 @@ async function enforceQuotaOrReject(req, res, userKey, quotaKind = "metadata") {
     const isNewMonth = currentMonthDhaka > userDoc.monthlyVideoMonth;
     const resetEligible2 = isMissingMonth || isNewMonth && (userDoc.monthlyVideoCount === 0 || userDoc.lastVideoResetAtMs === 0 || nowMs >= userDoc.lastVideoResetAtMs + 27 * 24 * 60 * 60 * 1e3);
     const effectiveVideoUsed = resetEligible2 ? 0 : userDoc.monthlyVideoCount;
-    if (effectiveVideoUsed >= videoLimit) {
+    const inFlightVideos = inFlightFreeRequests.get(`${decoded.uid}:video`) ?? 0;
+    if (effectiveVideoUsed + inFlightVideos >= videoLimit) {
       res.status(402).json({
         code: "QUOTA_EXCEEDED",
         quotaType: "video",
@@ -105501,6 +105519,7 @@ async function enforceQuotaOrReject(req, res, userKey, quotaKind = "metadata") {
         limits
       };
     }
+    reserveInFlightFreeSlot(res, decoded.uid, "video");
     return {
       allowed: true,
       usingUserKey: Boolean(userKey),
@@ -105521,7 +105540,8 @@ async function enforceQuotaOrReject(req, res, userKey, quotaKind = "metadata") {
   const isNewDay = todayDhaka > userDoc.dailyUsageDate;
   const resetEligible = isNewDay && nowMs >= userDoc.lastUsageResetAtMs + 18 * 60 * 60 * 1e3;
   const effectiveUsed = resetEligible ? 0 : userDoc[scopeCfg.field];
-  if (effectiveUsed >= scopeLimit) {
+  const inFlightCount = inFlightFreeRequests.get(`${decoded.uid}:${scope}`) ?? 0;
+  if (effectiveUsed + inFlightCount >= scopeLimit) {
     res.status(402).json({
       code: "QUOTA_EXCEEDED",
       quotaType: scope,
@@ -105543,6 +105563,7 @@ async function enforceQuotaOrReject(req, res, userKey, quotaKind = "metadata") {
       limits
     };
   }
+  reserveInFlightFreeSlot(res, decoded.uid, scope);
   return {
     allowed: true,
     usingUserKey: Boolean(userKey),
@@ -105873,6 +105894,7 @@ app.use((err, _req, res, next) => {
   next(err);
 });
 app.get("/api/ai/status", async (_req, res) => {
+  res.setHeader("Cache-Control", "no-store, max-age=0");
   const limits = await fetchFreeQuotaSettingsServer();
   res.json({
     ok: true,
@@ -107279,6 +107301,7 @@ app.post("/api/ai/niche-prompts", requireAuth, async (req, res) => {
   }
 });
 app.post("/api/admin/invalidate-pro-cache", requireAuth, (req, res) => {
+  res.setHeader("Cache-Control", "no-store, max-age=0");
   if (!req.authUser || !isAdminUser(req.authUser)) {
     res.status(403).json({ code: "FORBIDDEN", message: "Admin access required." });
     return;
@@ -107292,11 +107315,13 @@ app.post("/api/admin/invalidate-pro-cache", requireAuth, (req, res) => {
   res.json({ ok: true });
 });
 app.post("/api/admin/invalidate-quota-cache", requireAuth, (req, res) => {
+  res.setHeader("Cache-Control", "no-store, max-age=0");
   if (!req.authUser || !isAdminUser(req.authUser)) {
     res.status(403).json({ code: "FORBIDDEN", message: "Admin access required." });
     return;
   }
   freeQuotaSettingsCache = null;
+  activeProCache.clear();
   res.json({ ok: true });
 });
 var DEFAULT_APIFY_ACTOR_ID = "apimy~adobe-stock-scraper";

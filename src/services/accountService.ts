@@ -527,9 +527,15 @@ export async function recordLocalVideoUsage(
 
       let videoLimit = quotaLimits?.freeMonthlyVideoLimit ?? MONTHLY_FREE_VIDEO_LIMIT;
       if (quotasSnap.exists()) {
-        const raw = (quotasSnap.data() as { freeMonthlyVideoLimit?: unknown }).freeMonthlyVideoLimit;
-        if (typeof raw === 'number' && Number.isFinite(raw)) {
-          videoLimit = clampQuotaLimit(raw, videoLimit);
+        const qData = quotasSnap.data() as {
+          freeMonthlyVideoLimit?: unknown;
+          featureMotionEnabled?: unknown;
+        };
+        if (qData.featureMotionEnabled === false) {
+          return null;
+        }
+        if (typeof qData.freeMonthlyVideoLimit === 'number' && Number.isFinite(qData.freeMonthlyVideoLimit)) {
+          videoLimit = clampQuotaLimit(qData.freeMonthlyVideoLimit, videoLimit);
         }
       }
 
