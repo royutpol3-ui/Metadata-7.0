@@ -213,3 +213,33 @@ test('diversifyVectorScene rotates artStyle and applies fresh paletteOverride ac
   assert.deepEqual(next.bgColors, ['#fff7e6', '#fde1a3', '#ea580c']);
   assert.notEqual(next.cameraMode, 'orbit');
 });
+
+test('diversifyVectorScene preserveColors keeps prompt sunset/mood colors untouched while varying camera & motion', () => {
+  const sunsetBase = sanitizeVectorScene({
+    artStyle: '2d_vector',
+    cameraMode: 'orbit',
+    bgType: 'linear',
+    bgAngleDeg: 175,
+    bgColors: ['#2a0b05', '#c2410c', '#fbbf24'],
+    elements: [
+      { type: 'sun', cx: 960, cy: 480, r: 120, fill: '#fef08a', glowColor: '#f59e0b' },
+      { type: 'mountainRange', y: 580, h: 280, count: 4, fill: '#7c2d12', sideColor: '#431407' },
+      { type: 'water', y: 780, h: 300, fill: '#7c2d12', gradTo: '#fb923c', accentColor: '#fef08a' },
+      { type: 'particles', count: 20, shape: 'dust', colors: ['#fde68a'] },
+    ],
+  })!;
+
+  const diversified = diversifyVectorScene(sunsetBase, 9137, {
+    cameraModes: ['orbit'],
+    bgAngles: [175],
+    paletteOverride: ['#022c22', '#047857', '#10b981', '#a7f3d0'],
+    preserveColors: true,
+  });
+
+  assert.deepEqual(diversified.bgColors, sunsetBase.bgColors);
+  assert.equal(diversified.elements[0].fill, '#fef08a');
+  assert.equal(diversified.elements[2].gradTo, '#fb923c');
+  assert.notEqual(diversified.cameraMode, 'orbit');
+  assert.notEqual(diversified.bgAngleDeg, 175);
+});
+

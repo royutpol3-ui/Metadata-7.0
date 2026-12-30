@@ -101397,6 +101397,28 @@ function inferDefaultLayer(type) {
       return "Hero & Subjects";
   }
 }
+function getVectorSceneLayers(vs) {
+  if (!vs || !Array.isArray(vs.elements) || vs.elements.length === 0) return [];
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  if (Array.isArray(vs.layers)) {
+    for (const l of vs.layers) {
+      const name = cleanLayerName(l, "");
+      if (name && !seen.has(name) && vs.elements.some((e2) => (e2.layer || inferDefaultLayer(e2.type)) === name)) {
+        seen.add(name);
+        out.push(name);
+      }
+    }
+  }
+  for (const el of vs.elements) {
+    const name = cleanLayerName(el.layer, inferDefaultLayer(el.type));
+    if (!seen.has(name)) {
+      seen.add(name);
+      out.push(name);
+    }
+  }
+  return out;
+}
 function sanitizeVectorScene(raw) {
   if (!raw || typeof raw !== "object") return null;
   const obj = raw;
@@ -101674,6 +101696,7 @@ function scoreVectorSceneSimilarity(a, b) {
 }
 function diversifyVectorScene(vs, seed, avoid) {
   const safeSeed = Math.abs(Math.floor(seed)) || 1337;
+  const preserveColors = Boolean(avoid?.preserveColors);
   const blockedCams = new Set(avoid?.cameraModes ?? []);
   if (vs.cameraMode) blockedCams.add(vs.cameraMode);
   const freeCams = ALL_VECTOR_CAMERA_MODES.filter((m2) => !blockedCams.has(m2));
@@ -101704,11 +101727,11 @@ function diversifyVectorScene(vs, seed, avoid) {
       if (pool.length > 0) nextArtStyle = pool[safeSeed % pool.length];
     }
   }
-  const hueShift = avoid?.hueShiftDeg ?? (safeSeed % 2 === 0 ? 1 : -1) * (68 + safeSeed % 98);
-  const satDelta = (safeSeed % 11 - 5) * 0.022;
-  const lumDelta = (safeSeed % 7 - 3) * 0.015;
-  const paletteOverride = avoid?.paletteOverride && avoid.paletteOverride.length >= 2 ? avoid.paletteOverride.filter((c) => SAFE_HEX_RE.test(c)) : null;
-  const nextBgColors = paletteOverride && paletteOverride.length >= 2 ? paletteOverride.slice(0, 3) : vs.bgColors.map(
+  const hueShift = preserveColors ? 0 : avoid?.hueShiftDeg ?? (safeSeed % 2 === 0 ? 1 : -1) * (68 + safeSeed % 98);
+  const satDelta = preserveColors ? 0 : (safeSeed % 11 - 5) * 0.022;
+  const lumDelta = preserveColors ? 0 : (safeSeed % 7 - 3) * 0.015;
+  const paletteOverride = !preserveColors && avoid?.paletteOverride && avoid.paletteOverride.length >= 2 ? avoid.paletteOverride.filter((c) => SAFE_HEX_RE.test(c)) : null;
+  const nextBgColors = preserveColors ? [...vs.bgColors] : paletteOverride && paletteOverride.length >= 2 ? paletteOverride.slice(0, 3) : vs.bgColors.map(
     (hex, i2) => shiftHexSubtle(hex, hueShift * (i2 === 0 ? 0.78 : 1.08), satDelta, lumDelta)
   );
   const accentPool = paletteOverride && paletteOverride.length >= 3 ? paletteOverride : null;
@@ -101733,19 +101756,19 @@ function diversifyVectorScene(vs, seed, avoid) {
     const ovMid = accentPool ? accentPool[Math.min(2, accentPool.length - 1)] : void 0;
     return {
       ...el,
-      ...el.fill ? {
+      ...!preserveColors && el.fill ? {
         fill: ovFill && el.type !== "rain" && el.type !== "snow" && el.type !== "steam" ? ovFill : shiftHexSubtle(el.fill, hueShift * 0.92, satDelta * 0.8, 0)
       } : {},
-      ...el.gradTo ? {
+      ...!preserveColors && el.gradTo ? {
         gradTo: ovMid ?? shiftHexSubtle(el.gradTo, hueShift * 1.15, satDelta * 0.8, 0)
       } : {},
-      ...el.accentColor ? {
+      ...!preserveColors && el.accentColor ? {
         accentColor: ovAccent ?? shiftHexSubtle(el.accentColor, hueShift * 1.25, satDelta * 0.9, 0)
       } : {},
-      ...el.glowColor ? {
+      ...!preserveColors && el.glowColor ? {
         glowColor: ovAccent ?? shiftHexSubtle(el.glowColor, hueShift * 1.18, satDelta * 0.9, 0)
       } : {},
-      ...Array.isArray(el.colors) ? {
+      ...!preserveColors && Array.isArray(el.colors) ? {
         colors: accentPool ? accentPool.slice(1) : el.colors.map((c) => shiftHexSubtle(c, hueShift, satDelta * 0.8, 0))
       } : {},
       ...typeof el.seed === "number" ? { seed: (el.seed + safeSeed + idx * 71) % 99999 } : { seed: (safeSeed + idx * 97) % 99999 },
@@ -102645,20 +102668,22 @@ var GOLD_LED_TUNNEL_PRESET = {
   })
 };
 var LOCAL_PALETTE_KEYWORDS = [
-  { re: /\b(emerald|ramadan|eid|islamic|jade)\b/i, colors: ["#022c22", "#047857", "#fbbf24"] },
-  { re: /\b(gold|golden|luxury|champagne|amber|honey|brass)\b/i, colors: ["#120a02", "#92400e", "#fde68a"] },
-  { re: /\b(red|crimson|ruby|scarlet|valentine|love|blood)\b/i, colors: ["#1f0409", "#be123c", "#fda4af"] },
-  { re: /\b(pink|rose|magenta|sakura|cherry|blossom|pastel)\b/i, colors: ["#23071d", "#db2777", "#f9a8d4"] },
-  { re: /\b(purple|violet|lavender|indigo|synthwave|vaporwave)\b/i, colors: ["#0c0524", "#6d28d9", "#e879f9"] },
-  { re: /\b(cyan|aqua|turquoise|teal|ocean|underwater|ice|winter)\b/i, colors: ["#02131d", "#0284c7", "#5eead4"] },
-  { re: /\b(green|forest|nature|leaf|leaves|botanical|mint|lime)\b/i, colors: ["#04170c", "#15803d", "#86efac"] },
-  { re: /\b(orange|sunset|sunrise|autumn|fire|flame|warm|desert)\b/i, colors: ["#1c0b04", "#ea580c", "#fde047"] },
-  { re: /\b(blue|navy|midnight|cosmos|galaxy|space|night|cyber)\b/i, colors: ["#020617", "#1d4ed8", "#38bdf8"] },
-  { re: /\b(white|silver|minimal|minimalist|pearl|marble|clean|cream)\b/i, colors: ["#1e293b", "#64748b", "#f8fafc"] },
-  { re: /\b(black|obsidian|monochrome|noir|dark|shadow)\b/i, colors: ["#020617", "#334155", "#e2e8f0"] },
-  { re: /\b(copper|bronze|terracotta|rust|cinnamon|coffee|espresso)\b/i, colors: ["#180b06", "#9a3412", "#fdba74"] },
-  { re: /\b(yellow|sun|solar|bright|lemon|citrine)\b/i, colors: ["#171303", "#ca8a04", "#fef08a"] },
-  { re: /\b(coral|peach|salmon|tropical|flamingo)\b/i, colors: ["#200b0c", "#e11d48", "#fdba74"] }
+  { re: /\b(emerald|ramadan|eid|islamic|jade)\b|রমজান|ঈদ|সবুজ/i, colors: ["#022c22", "#047857", "#fbbf24"] },
+  { re: /\b(gold|golden|luxury|champagne|amber|honey|brass|royal)\b|সোনালী|সোনালি/i, colors: ["#120a02", "#92400e", "#fde68a"] },
+  { re: /\b(red|crimson|ruby|scarlet|valentine|love|blood|vermilion)\b|লাল/i, colors: ["#1f0409", "#be123c", "#fda4af"] },
+  { re: /\b(pink|rose|magenta|sakura|cherry|blossom|pastel|peony|blush)\b|গোলাপি|গোলাপী|বসন্ত/i, colors: ["#23071d", "#db2777", "#fbcfe8"] },
+  { re: /\b(purple|violet|lavender|indigo|synthwave|vaporwave|retrowave|amethyst|lilac)\b|বেগুনি/i, colors: ["#0c0524", "#6d28d9", "#e879f9"] },
+  { re: /\b(aurora|northern lights|polar|nebula|milky way)\b/i, colors: ["#030b1c", "#0f766e", "#5eead4"] },
+  { re: /\b(cyan|aqua|turquoise|teal|ocean|underwater|ice|winter|glacier|snow|frost|lagoon)\b|সমুদ্র|সাগর|তুষার|শীত/i, colors: ["#02131d", "#0284c7", "#67e8f9"] },
+  { re: /\b(green|forest|rainforest|jungle|nature|leaf|leaves|botanical|mint|lime|meadow|sage)\b|জঙ্গল|বন/i, colors: ["#04170c", "#15803d", "#86efac"] },
+  { re: /\b(orange|sunset|sunrise|golden hour|dawn|dusk|twilight|autumn|fire|flame|lava|warm|desert|dune)\b|সূর্যাস্ত|সূর্যোদয়|কমলা|শরৎ|আগুন|মরুভূমি/i, colors: ["#1c0b04", "#ea580c", "#fde047"] },
+  { re: /\b(rain|rainy|monsoon|storm|drizzle|wet street|cyberpunk)\b|বৃষ্টি|বর্ষা/i, colors: ["#070b18", "#1e3a5f", "#38bdf8"] },
+  { re: /\b(blue|navy|midnight|cosmos|galaxy|space|night|cyber|sapphire)\b|নীল|রাত|মহাকাশ/i, colors: ["#020617", "#1d4ed8", "#38bdf8"] },
+  { re: /\b(white|silver|minimal|minimalist|pearl|marble|clean|cream|ivory|medical|hospital|daylight)\b|সাদা|রূপালী|সকাল/i, colors: ["#1e293b", "#64748b", "#f8fafc"] },
+  { re: /\b(black|obsidian|monochrome|noir|dark|shadow)\b|কালো/i, colors: ["#020617", "#334155", "#e2e8f0"] },
+  { re: /\b(copper|bronze|terracotta|rust|cinnamon|coffee|espresso)\b|বাদামী|তামাটে/i, colors: ["#180b06", "#9a3412", "#fdba74"] },
+  { re: /\b(yellow|sun|solar|bright|lemon|citrine|sunny|saffron)\b|হলুদ|উজ্জ্বল/i, colors: ["#171303", "#ca8a04", "#fef08a"] },
+  { re: /\b(coral|peach|salmon|tropical|flamingo|reef)\b/i, colors: ["#200b0c", "#e11d48", "#fdba74"] }
 ];
 var LUXURY_COMMERCIAL_PALETTES = [
   { key: "obsidian-champagne", label: "Obsidian & Champagne Gold", colors: ["#07080d", "#2b2419", "#a68246", "#f7e5b7"], tags: ["gold", "luxury", "black", "corporate", "elegant"] },
@@ -102941,6 +102966,203 @@ function diversifyMotionScene(scene, stepNonce = Date.now(), opts) {
       peaks: 3 + (m2.peaks + 2 + newSeed % 3) % 8
     }))
   };
+}
+
+// src/utils/motionQualityGate.ts
+var EXPLICIT_COLOR_RE = /\b(black|white|dark|night|gold|golden|red|crimson|ruby|scarlet|blue|navy|sapphire|cobalt|green|emerald|jade|mint|olive|pink|rose|magenta|blush|purple|violet|lavender|indigo|orange|tangerine|peach|coral|yellow|amber|lemon|saffron|cyan|teal|turquoise|aqua|silver|platinum|grey|gray|brown|bronze|copper|beige|cream|ivory|maroon|burgundy|neon|pastel|monochrome|noir)\b|(কালো|সাদা|লাল|নীল|সবুজ|হলুদ|গোলাপি|গোলাপী|বেগুনি|কমলা|সোনালী|সোনালি|রূপালী|রুপালি|বাদামী|তামাটে|উজ্জ্বল)/i;
+var SEMANTIC_MOOD_BIOME_RE = /\b(sunset|sunrise|golden hour|dawn|dusk|twilight|midnight|daylight|sunny|moonlight|sakura|cherry blossom|autumn|fall leaves|winter|snow|snowy|frost|ice|glacial|ocean|underwater|deep sea|marine|coral|forest|rainforest|jungle|botanical|meadow|desert|dune|sahara|space|galaxy|cosmos|nebula|milky way|aurora|northern lights|polar|cyberpunk|synthwave|vaporwave|retrowave|rain|rainy|storm|monsoon|fire|flame|lava|volcano|ember|tropical|luxury|champagne|wedding|medical|hospital|ramadan|eid|halloween|christmas)\b|(সূর্যাস্ত|সূর্যোদয়|সকাল|ভোর|সন্ধ্যা|গোধূলি|রাত|জ্যোৎস্না|বৃষ্টি|বর্ষা|তুষার|শীত|সমুদ্র|সাগর|জঙ্গল|বন|মহাকাশ|নক্ষত্র|মরুভূমি|বসন্ত|শরৎ|আগুন|ঈদ|রমজান)/i;
+var KINETIC_ELEMENT_TYPES = /* @__PURE__ */ new Set([
+  "rain",
+  "snow",
+  "aurora",
+  "water",
+  "wetRoad",
+  "waveRibbon",
+  "particles",
+  "lanterns",
+  "helix",
+  "ringOrbit",
+  "umbrellaPerson",
+  "vehicle",
+  "rays",
+  "steam",
+  "smoke",
+  "lightning",
+  "bokeh",
+  "bird",
+  "boat"
+]);
+function parseHexRgb(hex) {
+  const clean = hex.trim().replace(/^#/, "");
+  if (!/^[0-9a-f]{6}$/i.test(clean)) return null;
+  return [
+    parseInt(clean.slice(0, 2), 16) / 255,
+    parseInt(clean.slice(2, 4), 16) / 255,
+    parseInt(clean.slice(4, 6), 16) / 255
+  ];
+}
+function rgbLuminance(rgb) {
+  return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+}
+function describeHueFamily(hex) {
+  const rgb = parseHexRgb(hex);
+  if (!rgb) return "custom";
+  const [r2, g, b] = rgb;
+  const max = Math.max(r2, g, b);
+  const min = Math.min(r2, g, b);
+  const l = (max + min) / 2;
+  const d = max - min;
+  if (d < 0.08) {
+    if (l < 0.2) return "obsidian";
+    if (l > 0.82) return "ivory/silver";
+    return "slate";
+  }
+  let h2 = 0;
+  if (max === r2) h2 = (g - b) / d + (g < b ? 6 : 0);
+  else if (max === g) h2 = (b - r2) / d + 2;
+  else h2 = (r2 - g) / d + 4;
+  h2 *= 60;
+  if (h2 < 22 || h2 >= 342) return "crimson/red";
+  if (h2 < 48) return "amber/orange";
+  if (h2 < 72) return "gold/yellow";
+  if (h2 < 155) return "emerald/green";
+  if (h2 < 195) return "cyan/teal";
+  if (h2 < 252) return "cobalt/blue";
+  if (h2 < 296) return "violet/purple";
+  return "rose/magenta";
+}
+function promptHasSemanticColorOrMood(prompt) {
+  const clean = prompt.trim();
+  if (!clean) return false;
+  return EXPLICIT_COLOR_RE.test(clean) || SEMANTIC_MOOD_BIOME_RE.test(clean);
+}
+function validateVectorSceneQualityAndFidelity(vs, prompt, mode, visualMatch) {
+  if (mode === "image" && visualMatch === "exact") {
+    return { ok: true, score: 100, issues: [] };
+  }
+  if (!vs || !Array.isArray(vs.elements) || vs.elements.length === 0) {
+    return {
+      ok: false,
+      score: 0,
+      issues: ["vectorScene is missing elements"]
+    };
+  }
+  const issues = [];
+  let score = 100;
+  const count = vs.elements.length;
+  if (count < 9) {
+    issues.push(`Too sparse (${count} elements); Adobe Stock scenes require 12-24 layered elements`);
+    score -= 28;
+  } else if (count < 12) {
+    score -= 8;
+  }
+  const resolvedLayers = getVectorSceneLayers(vs);
+  if (resolvedLayers.length < 3) {
+    issues.push(`Insufficient depth separation (${resolvedLayers.length} layers; need >= 3 named back-to-front layers)`);
+    score -= 16;
+  }
+  const kineticCount = vs.elements.filter(
+    (el) => el.anim && el.anim.kind !== "none" || KINETIC_ELEMENT_TYPES.has(el.type)
+  ).length;
+  if (kineticCount < 3) {
+    issues.push(`Insufficient animated motion (${kineticCount} kinetic layers; need >= 3 animated layers)`);
+    score -= 20;
+  }
+  const validBgRgbs = vs.bgColors.map(parseHexRgb).filter((x2) => Boolean(x2));
+  if (validBgRgbs.length < 2) {
+    issues.push("bgColors requires at least 2 distinct #RRGGBB colors");
+    score -= 14;
+  } else {
+    const lums = validBgRgbs.map(rgbLuminance);
+    const lumSpan = Math.max(...lums) - Math.min(...lums);
+    let maxChannelDelta = 0;
+    for (let i2 = 0; i2 < validBgRgbs.length; i2++) {
+      for (let j = i2 + 1; j < validBgRgbs.length; j++) {
+        const d = Math.abs(validBgRgbs[i2][0] - validBgRgbs[j][0]) + Math.abs(validBgRgbs[i2][1] - validBgRgbs[j][1]) + Math.abs(validBgRgbs[i2][2] - validBgRgbs[j][2]);
+        if (d > maxChannelDelta) maxChannelDelta = d;
+      }
+    }
+    if (lumSpan < 0.035 && maxChannelDelta < 0.14) {
+      issues.push("bgColors lack tonal contrast or gradient richness (flat/muddy backdrop)");
+      score -= 14;
+    }
+  }
+  const p = prompt.trim().toLowerCase();
+  if (p.length >= 3) {
+    const typeCounts = /* @__PURE__ */ new Map();
+    for (const el of vs.elements) {
+      typeCounts.set(el.type, (typeCounts.get(el.type) || 0) + 1);
+    }
+    const hasAny = (...types3) => types3.some((t2) => (typeCounts.get(t2) || 0) > 0);
+    if (/\b(rain|rainy|drizzle|monsoon|rainstorm)\b|বৃষ্টি/.test(p)) {
+      if (!hasAny("rain", "wetRoad", "lightning", "steam")) {
+        issues.push("Prompt requests rain/storm weather, but scene is missing rain/wetRoad streaks");
+        score -= 22;
+      }
+    }
+    if (/\b(snow|snowy|snowfall|blizzard|winter storm)\b|তুষার/.test(p)) {
+      if (!hasAny("snow", "particles", "fogBand", "pineRow", "mountainRange")) {
+        issues.push("Prompt requests snow/winter atmosphere, but snow/winter elements are missing");
+        score -= 18;
+      }
+    }
+    const asksSpace = /\b(space|galaxy|cosmos|nebula|milky way|deep space|starfield|astral)\b|মহাকাশ/.test(p);
+    const asksTreesOrTraffic = /\b(tree|forest|city|building|street|car|road|boat|jetty|harbor)\b/.test(p);
+    if (asksSpace && !asksTreesOrTraffic) {
+      if (hasAny("tree", "pineRow", "umbrellaPerson", "vehicle", "wetRoad", "jetty", "cityRow", "building")) {
+        issues.push("Off-prompt terrestrial objects (trees/buildings/roads) injected into outer-space scene");
+        score -= 26;
+      }
+      if (!hasAny("stars", "aurora", "ringOrbit", "particles", "moon", "bokeh", "circle", "ellipse")) {
+        issues.push("Space/galaxy prompt is missing cosmic elements (stars/nebula/orbit/particles)");
+        score -= 18;
+      }
+    }
+    const asksUnderwater = /\b(underwater|submerged|deep sea|coral reef|ocean floor|submarine)\b/.test(p);
+    if (asksUnderwater && !asksTreesOrTraffic) {
+      if (hasAny("cityRow", "building", "vehicle", "wetRoad", "umbrellaPerson", "rain")) {
+        issues.push("Off-prompt dry-land/urban elements injected into underwater scene");
+        score -= 26;
+      }
+      if (!hasAny("water", "particles", "waveRibbon", "rays", "bokeh")) {
+        issues.push("Underwater prompt needs aquatic rays/bubbles/waveRibbons");
+        score -= 18;
+      }
+    }
+    if (/\b(aurora|northern lights|polar lights)\b/.test(p) && !hasAny("aurora", "waveRibbon")) {
+      issues.push("Aurora prompt is missing aurora light curtains");
+      score -= 20;
+    }
+    if (/\b(mountain|mountains|valley|mountain range|alps|himalaya)\b|পাহাড়|পর্বত/.test(p)) {
+      if (!hasAny("mountain", "mountainRange", "pineRow")) {
+        issues.push("Mountain/valley prompt is missing mountain/mountainRange geometry");
+        score -= 20;
+      }
+    }
+    if (/\b(dna|helix|biotech|genome)\b/.test(p) && !hasAny("helix", "ringOrbit", "particles")) {
+      issues.push("DNA/biotech prompt is missing helix/molecular geometry");
+      score -= 20;
+    }
+    if (/\b(lantern|lanterns|ramadan|eid|eid mubarak)\b|ফানুস|ঈদ|রমজান/.test(p)) {
+      if (!hasAny("lanterns", "moon", "stars", "bokeh", "particles")) {
+        issues.push("Lantern/festive prompt is missing lanterns/moon/glow elements");
+        score -= 18;
+      }
+    }
+  }
+  const clampedScore = Math.max(0, Math.min(100, score));
+  return {
+    ok: issues.length === 0,
+    score: clampedScore,
+    issues
+  };
+}
+function summarizeRecentSceneBlueprints(sigs) {
+  return sigs.slice(0, 6).map((sig2, idx) => {
+    const families = Array.from(new Set(sig2.bgColors.map(describeHueFamily))).slice(0, 2).join("+");
+    const elems = sig2.elementKey.split(",").filter(Boolean).slice(0, 6).join(",");
+    return `#${idx + 1}: style=${sig2.artStyle}, cam=${sig2.cameraMode}, bg=${sig2.bgType}@${sig2.bgAngleDeg}deg (${families || "mixed"}), elements=[${elems}]`;
+  });
 }
 
 // src/utils/metadataQuality.ts
@@ -107541,14 +107763,17 @@ app.post("/api/ai/motion-scene", requireAuth, async (req, res) => {
       return;
     }
     const wantsVectorScene = !(mode === "image" && visualMatch === "exact");
+    const hasSemanticColorOrMood = mode === "image" || promptHasSemanticColorOrMood(prompt);
+    const recentBlueprintSummaries = summarizeRecentSceneBlueprints(combinedRecentVectorSigs);
     const vectorGuideLines = wantsVectorScene ? [
       `ART STYLE: ${artStyleMeta.label} \u2014 ${artStyleMeta.promptHint}`,
-      "You are designing a HIGH-CLASS, BESPOKE, 100% PROMPT-FAITHFUL 4K seamless-loop motion illustration on a 1920x1080 coordinate canvas (x: 0..1920, y: 0..1080).",
-      "CRITICAL FIDELITY RULES:",
-      "1. Read EVERY noun, adjective, setting, time of day, weather, light source, surface, and motion in the user prompt. Illustrate ALL of them faithfully.",
-      "2. NEVER insert unrequested elements! Do NOT add rivers, jetties, suns, generic blue waves, mountains, or buildings unless the prompt implies them.",
-      '3. Group your 14 to 24 high-impact elements (ordered back-to-front) into 3 to 5 clear, prompt-specific "layer" names (e.g. "Sky & Far City", "Rain Slicked Road", "Buildings & Pedestrians", "Rain & Steam" \u2014 list the ordered names in vectorScene.layers).',
-      '4. Every element may include: layer, label, blendMode ("source-over"|"screen"|"lighter"|"multiply"|"overlay"), fill, gradTo, gradDir ("v"|"h"|"r"), sideColor, accentColor, colors (array of #RRGGBB), stroke, strokeWidth, opacity (0..1), glow (0..1), glowColor, anim ({kind, ampX, ampY, ampDeg, ampOpacity, ampScale, cycles:1..4}).',
+      "You are designing an ADOBE STOCK & SHUTTERSTOCK APPROVAL-READY, BESPOKE, 100% PROMPT-FAITHFUL 4K seamless-loop motion artwork on a 1920x1080 coordinate canvas (x: 0..1920, y: 0..1080).",
+      "CRITICAL FIDELITY & COMMERCIAL QUALITY RULES:",
+      "1. Read EVERY noun, adjective, subject, time of day, weather, light source, material, and motion cue in the user prompt slowly and thoroughly before composing. Illustrate ALL requested elements faithfully \u2014 ZERO off-prompt hallucinations.",
+      "2. NEVER insert unrequested elements! Do NOT add trees/buildings/roads into space or underwater scenes, and do NOT add generic rivers/jetties/suns/mountains unless the prompt implies them.",
+      '3. Group your 14 to 24 high-impact elements (ordered back-to-front for rich 2.5D depth) into 3 to 5 clear, prompt-specific "layer" names (e.g. "Sky & Distant Glow", "Midground Atmosphere", "Hero Focal Subjects", "Foreground FX" \u2014 list the ordered names in vectorScene.layers).',
+      "4. Every scene MUST include at least 4 animated/kinetic elements (via anim: {kind, ampX, ampY, ampDeg, ampOpacity, ampScale, cycles:1..4} or kinetic weather/light/wave types) and multi-stop depth gradients so the 4K loop feels alive, luminous, and balanced.",
+      '5. Every element may include: layer, label, blendMode ("source-over"|"screen"|"lighter"|"multiply"|"overlay"), fill, gradTo, gradDir ("v"|"h"|"r"), sideColor, accentColor, colors (array of #RRGGBB), stroke, strokeWidth, opacity (0..1), glow (0..1), glowColor, anim ({kind, ampX, ampY, ampDeg, ampOpacity, ampScale, cycles:1..4}).',
       "AVAILABLE HIGH-CLASS PROCEDURAL & GEOMETRIC ELEMENT TYPES:",
       '- Sky & Atmospheric: "sun" (cx,cy,r,fill,gradTo,glowColor), "moon" (cx,cy,r,fill,shape:"full"|"crescent",sideColor,glowColor), "rays" (cx,cy,r,count,spreadDeg,angleDeg,fill,blendMode:"screen"), "stars" (count,h,fill), "aurora" (y,h,count,fill,gradTo,accentColor,blendMode:"screen"), "cloud" (cx,cy,rx,ry,fill,opacity), "fogBand" (x,y,w,h,fill,opacity), "lightning" (cx,y,fill)',
       '- Environments & Surfaces: "water" (x,y,w,h,fill,gradTo,accentColor,sunX,rippleCount), "wetRoad" (x,y,w,h,fill,gradTo,sideColor,colors:[neon reflection hexes],speed,direction), "grid" (y,stroke,count,speed), "mountainRange" (x,y,w,h,count,fill,sideColor,accentColor(snow)), "mountain" (x,y,w,h,fill,sideColor), "pineRow" (x,y,w,h,count,fill,sideColor,treeStyle:"pine"|"round"), "tree" (cx,y,h,fill,sideColor,treeStyle)',
@@ -107558,35 +107783,41 @@ app.post("/api/ai/motion-scene", requireAuth, async (req, res) => {
       '- Custom Drawing & Meta-Repeats: "repeat" (x,y,dx,dy,count,shape:"circle"|"rect"|"line",size,h,amp,freq,fill,stroke), "rect" (x,y,w,h,rx), "circle" (cx,cy,r), "ellipse" (cx,cy,rx,ry), "line" (x1,y1,x2,y2,stroke,strokeWidth), "polygon" (pts:"x1,y1 x2,y2 ..."), "path" (d: valid SVG path)',
       "DIVERSE COMPOSITION APPROACH (pick ONLY what fits the prompt):",
       "- Rainy neon night street -> dark twilight sky + cityRow + wetRoad (neon reflection colors) + 2-4 neonSign frames + 2-4 umbrellaPerson walking + steam rising from road + rain streaks + bokeh.",
-      '- Corporate frosted glass / silk abstract -> deep obsidian/teal bg + 3-6 layered waveRibbon (blendMode:"screen") + soft bokeh/particles + subtle grid/cards.',
-      "- Sunrise forest / misty peaks -> warm pastel/gold gradient bg + rotating rays + mountainRange with snow caps + 2-3 depth pineRow layers + fogBand + drifting dust particles.",
+      '- Corporate frosted glass / silk abstract -> rich tonal bg + 3-6 layered waveRibbon (blendMode:"screen") + soft bokeh/particles + subtle grid/cards.',
+      "- Sunrise forest / misty peaks -> warm gold/amber sky gradient + rotating rays + mountainRange with snow caps + 2-3 depth pineRow layers + fogBand + drifting dust particles.",
       "- Waterfront / harbor / coast -> sky gradient + sun/moon + clouds/birds + water with ripples aligned to sunX + structures/boats/jetty requested by prompt.",
-      "- Space / sci-fi / biotech -> deep cosmic radial bg + stars/aurora + ringOrbit or helix + glowing particles + subtle bokeh.",
-      "- ZERO text labels inside artwork! All colors MUST be valid #RRGGBB hex strings.",
-      `- MANDATORY UNIQUE VISUAL BLUEPRINT (run seed #${creativeSeed}; DO NOT reuse defaults or previous runs):`,
-      `  * artStyle: "${artStyleMeta.id}" (follow this exact rendering style \u2014 crisp geometry, lighting, and atmosphere)`,
-      `  * cameraMode: "${assignedCameraMode}" (MUST be strictly distinct from recent runs${blockedCamModes.size > 0 ? `: avoid ${Array.from(blockedCamModes).join(", ")}` : ""})`,
+      "- Space / sci-fi / biotech -> deep cosmic radial bg + stars/aurora + ringOrbit or helix + glowing particles + subtle bokeh (NEVER add trees/buildings/roads).",
+      "- ZERO text labels inside artwork! All colors MUST be valid #RRGGBB hex strings with clean Adobe Stock commercial contrast (never muddy/flat).",
+      `- MANDATORY UNIQUE VISUAL BLUEPRINT (run seed #${creativeSeed}; DO NOT copy defaults or prior runs):`,
+      `  * artStyle: "${artStyleMeta.id}" (deliver unmistakable ${artStyleMeta.label} craft, depth & lighting)`,
+      `  * cameraMode: "${assignedCameraMode}" (MUST differ from recent runs${blockedCamModes.size > 0 ? `: avoid ${Array.from(blockedCamModes).join(", ")}` : ""})`,
       `  * bgType: "${assignedBgType}", bgAngleDeg: ${assignedVecAngle} (never hardcode 180)`,
       `  * cameraDriftX: ${assignedDriftX}, cameraDriftY: ${assignedDriftY}, cameraZoom: ${assignedZoom}`,
       `  * Composition & framing: ${assignedFraming}`,
-      `  * Lighting mood: ${assignedLighting}`,
-      `  * MANDATORY Color Story (${assignedPaletteName}) unless prompt explicitly names exact colors: bgColors [${assignedPalette.slice(0, 3).join(", ")}], highlight accent ${assignedPalette[3] ?? assignedPalette[2]}. AVOID defaulting to generic dark navy/blue!`,
+      `  * Lighting & atmospheric polish: ${assignedLighting}`,
+      hasSemanticColorOrMood ? `  * COLOR STORY (PROMPT-DRIVEN HARMONY): Strictly extract & craft a rich, luminous 4-color #RRGGBB gradient & accent harmony matching the exact prompt colors, time-of-day, weather, and mood. Ensure clear luminance separation between deep shadow, midtone, and crisp highlights (never flatten into dark grey/navy unless requested).` : `  * SUGGESTED STUDIO COLOR STORY (${assignedPaletteName}) for generic prompt: bgColors [${assignedPalette.slice(0, 3).join(", ")}], luminous accent ${assignedPalette[3] ?? assignedPalette[2]}. AVOID collapsing into generic dark navy/blue!`,
+      ...recentBlueprintSummaries.length > 0 ? [
+        "  * RECENT SCENES TO ACTIVELY DIVERGE FROM (every video must look unmistakably original):",
+        ...recentBlueprintSummaries.map((line) => `    - ${line}`)
+      ] : [],
       ...recentElementCombos.length > 0 ? [`  * NEVER repeat these recent element/layer combinations verbatim: ${recentElementCombos.slice(0, 5).join(" || ")}`] : [],
-      "  * Vary horizon height, subject side (left vs right), object proportions, layer count, and motion speed so every single prompt looks like a completely original studio commission."
+      "  * Vary horizon height, focal quadrant, element scale, layer count, and motion rhythm so each prompt feels like an original studio commission."
     ] : [
       "EXACT MATCH mode: output dominant hex palette and concise title/description/matchedElements. Leave vectorScene empty."
     ];
     const instructionLines = [
       "You are an award-winning 4K procedural motion-graphics director for Adobe Stock & Shutterstock.",
       ...vectorGuideLines,
-      mode === "image" ? visualMatch === "exact" ? "Analyze the reference image palette and mood." : "Analyze the reference image mood, subjects, layout, lighting, and colors, then design a faithful bespoke layered vectorScene closely matching it." : `EXACT USER PROMPT (illustrate 100% faithfully \u2014 every subject, lighting, mood, color, and motion): "${prompt}".`,
+      mode === "image" ? visualMatch === "exact" ? "Analyze the reference image palette and mood." : "Analyze the reference image mood, subjects, layout, lighting, and exact colors, then design a faithful bespoke layered vectorScene closely matching it." : `EXACT USER PROMPT (comprehend deeply and illustrate 100% faithfully \u2014 every subject, setting, lighting, mood, color, and motion): "${prompt}".`,
       notes ? `Extra direction: ${notes}.` : "",
       variationHint ? `Variation direction: ${variationHint}.` : "",
       globalAvoidTitles.length > 0 ? `Avoid repeating previous titles verbatim: ${globalAvoidTitles.slice(0, 6).join(" | ")}.` : "",
       "Return ONLY valid JSON with: title (<=50 chars), description (1 concise sentence), archetype (best tag), palette (3-5 #RRGGBB hex strictly from the scene), promptMatchScore (92..99), matchedElements (4-6 exact drawn elements from the prompt), and vectorScene."
     ].filter(Boolean);
-    const primaryModel = GEMINI_MODEL;
-    const jsonContractHint = wantsVectorScene ? `JSON FORMAT (no markdown fences, compact valid JSON only): {"title":"<=45 chars","description":"1 sentence","archetype":"${assignedArchetype}","palette":${JSON.stringify(assignedPalette.slice(0, 4))},"promptMatchScore":95,"matchedElements":["obj1","obj2","obj3","obj4"],"vectorScene":{"artStyle":"${artStyleMeta.id}","bgType":"${assignedBgType}","bgAngleDeg":${assignedVecAngle},"bgColors":${JSON.stringify(assignedPalette.slice(0, 3))},"cameraMode":"${assignedCameraMode}","cameraRollDeg":${assignedRollDeg},"cameraDriftX":${assignedDriftX},"cameraDriftY":${assignedDriftY},"cameraZoom":${assignedZoom},"layers":["Layer 1","Layer 2","Layer 3","Layer 4"],"elements":[{"type":"...","layer":"Layer 1",...}]}}` : 'JSON FORMAT (no markdown fences, compact valid JSON only): {"title":"<=45 chars","description":"1 sentence","archetype":"tag","palette":["#hex","#hex","#hex"],"promptMatchScore":95,"matchedElements":["obj1","obj2"]}';
+    const primaryModel = GEMINI_SEARCH_MODEL;
+    const contractPalette = hasSemanticColorOrMood ? ["#HEX_DEEP_TONE", "#HEX_MID_TONE", "#HEX_KEY_COLOR", "#HEX_ACCENT_GLOW"] : assignedPalette.slice(0, 4);
+    const contractBgColors = hasSemanticColorOrMood ? ["#HEX_BG_STOP_1", "#HEX_BG_STOP_2", "#HEX_BG_STOP_3"] : assignedPalette.slice(0, 3);
+    const jsonContractHint = wantsVectorScene ? `JSON FORMAT (no markdown fences, compact valid JSON only; replace #HEX_* tokens with real #RRGGBB hex codes): {"title":"<=45 chars","description":"1 sentence","archetype":"${assignedArchetype}","palette":${JSON.stringify(contractPalette)},"promptMatchScore":96,"matchedElements":["obj1","obj2","obj3","obj4"],"vectorScene":{"artStyle":"${artStyleMeta.id}","bgType":"${assignedBgType}","bgAngleDeg":${assignedVecAngle},"bgColors":${JSON.stringify(contractBgColors)},"cameraMode":"${assignedCameraMode}","cameraRollDeg":${assignedRollDeg},"cameraDriftX":${assignedDriftX},"cameraDriftY":${assignedDriftY},"cameraZoom":${assignedZoom},"layers":["Layer 1","Layer 2","Layer 3","Layer 4"],"elements":[{"type":"...","layer":"Layer 1",...}]}}` : 'JSON FORMAT (no markdown fences, compact valid JSON only): {"title":"<=45 chars","description":"1 sentence","archetype":"tag","palette":["#hex","#hex","#hex"],"promptMatchScore":95,"matchedElements":["obj1","obj2"]}';
     const compactInputContent = hasImage ? [
       {
         type: "image",
@@ -107597,9 +107828,10 @@ app.post("/api/ai/motion-scene", requireAuth, async (req, res) => {
 ${jsonContractHint}` }
     ] : `${instructionLines.join("\n")}
 ${jsonContractHint}`;
-    const systemInstruction = "Output ONLY a single raw valid JSON object (no markdown fences, no commentary). You are a literal, faithful, cinema-grade 4K procedural motion-graphics director. Every video you design MUST match the exact objects, setting, lighting, weather, mood, and colors described in the prompt \u2014 never copy a fixed template or unrelated scene. Keep JSON compact by omitting unused properties.";
+    const systemInstruction = "Output ONLY a single raw valid JSON object (no markdown fences, no commentary). You are a meticulous, cinema-grade 4K Adobe Stock motion-graphics director. Think deeply about the user prompt so every single object, setting, lighting, color story, and motion fits 100% faithfully with rich commercial polish and zero repetitive templates.";
     let rawText = "{}";
     let parsed = {};
+    let auditIssuesText = "";
     try {
       const interaction = await callGeminiWithFailover(
         userKeys,
@@ -107609,47 +107841,77 @@ ${jsonContractHint}`;
           store: false,
           generation_config: {
             seed: creativeSeed % 2147483647,
-            thinking_level: "low",
-            max_output_tokens: 4096
+            thinking_level: "high",
+            max_output_tokens: 6144
           },
           system_instruction: systemInstruction
         }),
-        { timeoutMs: 32e3, maxAttempts: 1 }
+        { timeoutMs: 45e3, maxAttempts: 1 }
       );
       rawText = interaction.output_text?.trim() || "{}";
       parsed = parseJsonSafe(extractJsonBlockFromText(rawText) || rawText);
       if (wantsVectorScene) {
-        const checkVs = parsed.vectorScene;
-        if (!Array.isArray(checkVs?.elements) || checkVs.elements.length < 5) {
-          throw new Error("INCOMPLETE_VECTOR_SCENE");
+        const candidateVs = sanitizeVectorScene(parsed.vectorScene);
+        const audit = validateVectorSceneQualityAndFidelity(candidateVs, prompt, mode, visualMatch);
+        if (!audit.ok) {
+          auditIssuesText = audit.issues.join(" | ");
+          throw new Error(`QUALITY_AUDIT_FAILED: ${auditIssuesText}`);
         }
       }
     } catch (firstErr) {
       const errMsg = firstErr instanceof Error ? firstErr.message : "unknown";
-      const retryModel = GEMINI_MODEL;
+      const isQualityOrParseRetry = errMsg.includes("QUALITY_AUDIT_FAILED") || errMsg.includes("INCOMPLETE_VECTOR_SCENE") || errMsg.includes("JSON") || errMsg.includes("EMPTY_RESPONSE");
+      const retryModel = isQualityOrParseRetry ? GEMINI_SEARCH_MODEL : GEMINI_MODEL;
+      const retryThinking = retryModel === GEMINI_SEARCH_MODEL ? "medium" : "low";
       console.warn(
-        `Motion scene primary generation failed (${errMsg}), retrying compact JSON with ${retryModel}...`
+        `Motion scene primary pass failed (${errMsg}), retrying with ${retryModel} (${retryThinking})...`
       );
-      const retryNote = "Return ONLY a compact raw JSON object (no markdown, omit unused fields). Include vectorScene.layers (3-5 named layers) and vectorScene.elements (10 to 16 crisp elements matching every key subject in the prompt).";
+      const retryNote = auditIssuesText ? `PREVIOUS DRAFT FAILED QUALITY/FIDELITY AUDIT (${auditIssuesText}). Fix ALL listed issues strictly: output valid compact JSON only, 12-20 elements across 3-5 named layers matching the exact prompt with rich harmonious #RRGGBB colors and >= 4 animated elements.` : "Return ONLY a compact raw JSON object (no markdown, omit unused fields). Include vectorScene.layers (3-5 named layers) and vectorScene.elements (12 to 18 crisp prompt-faithful elements with harmonious #RRGGBB colors).";
       const retryInput = typeof compactInputContent === "string" ? `${compactInputContent}
 ${retryNote}` : [...compactInputContent, { type: "text", text: retryNote }];
-      const retryInteraction = await callGeminiWithFailover(
-        userKeys,
-        (ai) => ai.interactions.create({
-          model: retryModel,
-          input: retryInput,
-          store: false,
-          generation_config: {
-            seed: (creativeSeed + 137) % 2147483647,
-            thinking_level: "low",
-            max_output_tokens: 3072
-          },
-          system_instruction: systemInstruction
-        }),
-        { timeoutMs: 28e3, maxAttempts: 1 }
-      );
-      rawText = retryInteraction.output_text?.trim() || "{}";
-      parsed = parseJsonSafe(extractJsonBlockFromText(rawText) || rawText);
+      try {
+        const retryInteraction = await callGeminiWithFailover(
+          userKeys,
+          (ai) => ai.interactions.create({
+            model: retryModel,
+            input: retryInput,
+            store: false,
+            generation_config: {
+              seed: (creativeSeed + 137) % 2147483647,
+              thinking_level: retryThinking,
+              max_output_tokens: retryModel === GEMINI_SEARCH_MODEL ? 5120 : 4096
+            },
+            system_instruction: systemInstruction
+          }),
+          { timeoutMs: retryModel === GEMINI_SEARCH_MODEL ? 38e3 : 28e3, maxAttempts: 1 }
+        );
+        rawText = retryInteraction.output_text?.trim() || "{}";
+        parsed = parseJsonSafe(extractJsonBlockFromText(rawText) || rawText);
+      } catch (secondErr) {
+        if (retryModel !== GEMINI_MODEL) {
+          const secondMsg = secondErr instanceof Error ? secondErr.message : "unknown";
+          console.warn(`Retry with ${retryModel} failed (${secondMsg}), falling back to ${GEMINI_MODEL}...`);
+          const fallbackInteraction = await callGeminiWithFailover(
+            userKeys,
+            (ai) => ai.interactions.create({
+              model: GEMINI_MODEL,
+              input: retryInput,
+              store: false,
+              generation_config: {
+                seed: (creativeSeed + 271) % 2147483647,
+                thinking_level: "low",
+                max_output_tokens: 4096
+              },
+              system_instruction: systemInstruction
+            }),
+            { timeoutMs: 28e3, maxAttempts: 1 }
+          );
+          rawText = fallbackInteraction.output_text?.trim() || "{}";
+          parsed = parseJsonSafe(extractJsonBlockFromText(rawText) || rawText);
+        } else {
+          throw secondErr;
+        }
+      }
     }
     const normalizedInput = {
       ...parsed,
@@ -107689,11 +107951,11 @@ ${retryNote}` : [...compactInputContent, { type: "text", text: retryNote }];
       let bestSim = evalVsSim(bestVs);
       const mustDiversifyCam = blockedCamModes.has(bestVs.cameraMode ?? "orbit");
       const mustDiversifyStyle = !artStyleLocked && recentArtStyles.slice(0, 2).includes(bestVs.artStyle);
-      const hasExplicitColorInPrompt = /\b(black|white|dark|night|gold|golden|red|crimson|blue|navy|green|emerald|pink|rose|purple|violet|orange|yellow|amber|cyan|teal|silver|brown|beige|cream|neon|pastel)\b/i.test(prompt);
+      const preservePromptColors = mode === "image" || promptHasSemanticColorOrMood(prompt);
       if (bestSim >= 42 || mustDiversifyCam || mustDiversifyStyle) {
         const usedTrialPalettes = [...combinedAvoidPaletteKeys, paletteFamilyKey(bestVs.bgColors)];
         for (let attempt = 0; attempt < 6 && (bestSim >= 40 || attempt === 0); attempt++) {
-          const freshPal = !hasExplicitColorInPrompt || attempt >= 2 ? pickLuxuryCommercialPalette(
+          const freshPal = !preservePromptColors ? pickLuxuryCommercialPalette(
             attempt >= 2 ? "" : prompt,
             creativeSeed + (attempt + 1) * 5381,
             usedTrialPalettes
@@ -107704,6 +107966,7 @@ ${retryNote}` : [...compactInputContent, { type: "text", text: retryNote }];
             avoidArtStyles: artStyleLocked ? void 0 : recentArtStyles,
             artStyle: artStyleLocked ? requestedArtStyle : void 0,
             paletteOverride: freshPal,
+            preserveColors: preservePromptColors,
             flipMirror: attempt >= 1
           });
           if (freshPal) usedTrialPalettes.unshift(paletteFamilyKey(freshPal));

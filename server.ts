@@ -44,10 +44,16 @@ import {
   MOTION_ART_STYLES,
   type MotionArtStyle,
   normalizeMotionArtStyle,
+  sanitizeVectorScene,
   scoreVectorSceneSimilarity,
   type VectorCameraMode,
   type VectorSceneSignature,
 } from './src/utils/vectorSceneRenderer.ts';
+import {
+  promptHasSemanticColorOrMood,
+  summarizeRecentSceneBlueprints,
+  validateVectorSceneQualityAndFidelity,
+} from './src/utils/motionQualityGate.ts';
 import {
   isMeaninglessFilename,
   sanitizeAndRankKeywords,
@@ -3520,15 +3526,18 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
     }
 
       const wantsVectorScene = !(mode === 'image' && visualMatch === 'exact');
+      const hasSemanticColorOrMood = mode === 'image' || promptHasSemanticColorOrMood(prompt);
+      const recentBlueprintSummaries = summarizeRecentSceneBlueprints(combinedRecentVectorSigs);
       const vectorGuideLines = wantsVectorScene
         ? [
             `ART STYLE: ${artStyleMeta.label} — ${artStyleMeta.promptHint}`,
-            'You are designing a HIGH-CLASS, BESPOKE, 100% PROMPT-FAITHFUL 4K seamless-loop motion illustration on a 1920x1080 coordinate canvas (x: 0..1920, y: 0..1080).',
-            'CRITICAL FIDELITY RULES:',
-            '1. Read EVERY noun, adjective, setting, time of day, weather, light source, surface, and motion in the user prompt. Illustrate ALL of them faithfully.',
-            '2. NEVER insert unrequested elements! Do NOT add rivers, jetties, suns, generic blue waves, mountains, or buildings unless the prompt implies them.',
-            '3. Group your 14 to 24 high-impact elements (ordered back-to-front) into 3 to 5 clear, prompt-specific "layer" names (e.g. "Sky & Far City", "Rain Slicked Road", "Buildings & Pedestrians", "Rain & Steam" — list the ordered names in vectorScene.layers).',
-            '4. Every element may include: layer, label, blendMode ("source-over"|"screen"|"lighter"|"multiply"|"overlay"), fill, gradTo, gradDir ("v"|"h"|"r"), sideColor, accentColor, colors (array of #RRGGBB), stroke, strokeWidth, opacity (0..1), glow (0..1), glowColor, anim ({kind, ampX, ampY, ampDeg, ampOpacity, ampScale, cycles:1..4}).',
+            'You are designing an ADOBE STOCK & SHUTTERSTOCK APPROVAL-READY, BESPOKE, 100% PROMPT-FAITHFUL 4K seamless-loop motion artwork on a 1920x1080 coordinate canvas (x: 0..1920, y: 0..1080).',
+            'CRITICAL FIDELITY & COMMERCIAL QUALITY RULES:',
+            '1. Read EVERY noun, adjective, subject, time of day, weather, light source, material, and motion cue in the user prompt slowly and thoroughly before composing. Illustrate ALL requested elements faithfully — ZERO off-prompt hallucinations.',
+            '2. NEVER insert unrequested elements! Do NOT add trees/buildings/roads into space or underwater scenes, and do NOT add generic rivers/jetties/suns/mountains unless the prompt implies them.',
+            '3. Group your 14 to 24 high-impact elements (ordered back-to-front for rich 2.5D depth) into 3 to 5 clear, prompt-specific "layer" names (e.g. "Sky & Distant Glow", "Midground Atmosphere", "Hero Focal Subjects", "Foreground FX" — list the ordered names in vectorScene.layers).',
+            '4. Every scene MUST include at least 4 animated/kinetic elements (via anim: {kind, ampX, ampY, ampDeg, ampOpacity, ampScale, cycles:1..4} or kinetic weather/light/wave types) and multi-stop depth gradients so the 4K loop feels alive, luminous, and balanced.',
+            '5. Every element may include: layer, label, blendMode ("source-over"|"screen"|"lighter"|"multiply"|"overlay"), fill, gradTo, gradDir ("v"|"h"|"r"), sideColor, accentColor, colors (array of #RRGGBB), stroke, strokeWidth, opacity (0..1), glow (0..1), glowColor, anim ({kind, ampX, ampY, ampDeg, ampOpacity, ampScale, cycles:1..4}).',
             'AVAILABLE HIGH-CLASS PROCEDURAL & GEOMETRIC ELEMENT TYPES:',
             '- Sky & Atmospheric: "sun" (cx,cy,r,fill,gradTo,glowColor), "moon" (cx,cy,r,fill,shape:"full"|"crescent",sideColor,glowColor), "rays" (cx,cy,r,count,spreadDeg,angleDeg,fill,blendMode:"screen"), "stars" (count,h,fill), "aurora" (y,h,count,fill,gradTo,accentColor,blendMode:"screen"), "cloud" (cx,cy,rx,ry,fill,opacity), "fogBand" (x,y,w,h,fill,opacity), "lightning" (cx,y,fill)',
             '- Environments & Surfaces: "water" (x,y,w,h,fill,gradTo,accentColor,sunX,rippleCount), "wetRoad" (x,y,w,h,fill,gradTo,sideColor,colors:[neon reflection hexes],speed,direction), "grid" (y,stroke,count,speed), "mountainRange" (x,y,w,h,count,fill,sideColor,accentColor(snow)), "mountain" (x,y,w,h,fill,sideColor), "pineRow" (x,y,w,h,count,fill,sideColor,treeStyle:"pine"|"round"), "tree" (cx,y,h,fill,sideColor,treeStyle)',
@@ -3538,23 +3547,31 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
             '- Custom Drawing & Meta-Repeats: "repeat" (x,y,dx,dy,count,shape:"circle"|"rect"|"line",size,h,amp,freq,fill,stroke), "rect" (x,y,w,h,rx), "circle" (cx,cy,r), "ellipse" (cx,cy,rx,ry), "line" (x1,y1,x2,y2,stroke,strokeWidth), "polygon" (pts:"x1,y1 x2,y2 ..."), "path" (d: valid SVG path)',
             'DIVERSE COMPOSITION APPROACH (pick ONLY what fits the prompt):',
             '- Rainy neon night street -> dark twilight sky + cityRow + wetRoad (neon reflection colors) + 2-4 neonSign frames + 2-4 umbrellaPerson walking + steam rising from road + rain streaks + bokeh.',
-            '- Corporate frosted glass / silk abstract -> deep obsidian/teal bg + 3-6 layered waveRibbon (blendMode:"screen") + soft bokeh/particles + subtle grid/cards.',
-            '- Sunrise forest / misty peaks -> warm pastel/gold gradient bg + rotating rays + mountainRange with snow caps + 2-3 depth pineRow layers + fogBand + drifting dust particles.',
+            '- Corporate frosted glass / silk abstract -> rich tonal bg + 3-6 layered waveRibbon (blendMode:"screen") + soft bokeh/particles + subtle grid/cards.',
+            '- Sunrise forest / misty peaks -> warm gold/amber sky gradient + rotating rays + mountainRange with snow caps + 2-3 depth pineRow layers + fogBand + drifting dust particles.',
             '- Waterfront / harbor / coast -> sky gradient + sun/moon + clouds/birds + water with ripples aligned to sunX + structures/boats/jetty requested by prompt.',
-            '- Space / sci-fi / biotech -> deep cosmic radial bg + stars/aurora + ringOrbit or helix + glowing particles + subtle bokeh.',
-            '- ZERO text labels inside artwork! All colors MUST be valid #RRGGBB hex strings.',
-            `- MANDATORY UNIQUE VISUAL BLUEPRINT (run seed #${creativeSeed}; DO NOT reuse defaults or previous runs):`,
-            `  * artStyle: "${artStyleMeta.id}" (follow this exact rendering style — crisp geometry, lighting, and atmosphere)`,
-            `  * cameraMode: "${assignedCameraMode}" (MUST be strictly distinct from recent runs${blockedCamModes.size > 0 ? `: avoid ${Array.from(blockedCamModes).join(', ')}` : ''})`,
+            '- Space / sci-fi / biotech -> deep cosmic radial bg + stars/aurora + ringOrbit or helix + glowing particles + subtle bokeh (NEVER add trees/buildings/roads).',
+            '- ZERO text labels inside artwork! All colors MUST be valid #RRGGBB hex strings with clean Adobe Stock commercial contrast (never muddy/flat).',
+            `- MANDATORY UNIQUE VISUAL BLUEPRINT (run seed #${creativeSeed}; DO NOT copy defaults or prior runs):`,
+            `  * artStyle: "${artStyleMeta.id}" (deliver unmistakable ${artStyleMeta.label} craft, depth & lighting)`,
+            `  * cameraMode: "${assignedCameraMode}" (MUST differ from recent runs${blockedCamModes.size > 0 ? `: avoid ${Array.from(blockedCamModes).join(', ')}` : ''})`,
             `  * bgType: "${assignedBgType}", bgAngleDeg: ${assignedVecAngle} (never hardcode 180)`,
             `  * cameraDriftX: ${assignedDriftX}, cameraDriftY: ${assignedDriftY}, cameraZoom: ${assignedZoom}`,
             `  * Composition & framing: ${assignedFraming}`,
-            `  * Lighting mood: ${assignedLighting}`,
-            `  * MANDATORY Color Story (${assignedPaletteName}) unless prompt explicitly names exact colors: bgColors [${assignedPalette.slice(0, 3).join(', ')}], highlight accent ${assignedPalette[3] ?? assignedPalette[2]}. AVOID defaulting to generic dark navy/blue!`,
+            `  * Lighting & atmospheric polish: ${assignedLighting}`,
+            hasSemanticColorOrMood
+              ? `  * COLOR STORY (PROMPT-DRIVEN HARMONY): Strictly extract & craft a rich, luminous 4-color #RRGGBB gradient & accent harmony matching the exact prompt colors, time-of-day, weather, and mood. Ensure clear luminance separation between deep shadow, midtone, and crisp highlights (never flatten into dark grey/navy unless requested).`
+              : `  * SUGGESTED STUDIO COLOR STORY (${assignedPaletteName}) for generic prompt: bgColors [${assignedPalette.slice(0, 3).join(', ')}], luminous accent ${assignedPalette[3] ?? assignedPalette[2]}. AVOID collapsing into generic dark navy/blue!`,
+            ...(recentBlueprintSummaries.length > 0
+              ? [
+                  '  * RECENT SCENES TO ACTIVELY DIVERGE FROM (every video must look unmistakably original):',
+                  ...recentBlueprintSummaries.map((line) => `    - ${line}`),
+                ]
+              : []),
             ...(recentElementCombos.length > 0
               ? [`  * NEVER repeat these recent element/layer combinations verbatim: ${recentElementCombos.slice(0, 5).join(' || ')}`]
               : []),
-            '  * Vary horizon height, subject side (left vs right), object proportions, layer count, and motion speed so every single prompt looks like a completely original studio commission.',
+            '  * Vary horizon height, focal quadrant, element scale, layer count, and motion rhythm so each prompt feels like an original studio commission.',
           ]
         : [
             'EXACT MATCH mode: output dominant hex palette and concise title/description/matchedElements. Leave vectorScene empty.',
@@ -3566,8 +3583,8 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
       mode === 'image'
         ? visualMatch === 'exact'
           ? 'Analyze the reference image palette and mood.'
-          : 'Analyze the reference image mood, subjects, layout, lighting, and colors, then design a faithful bespoke layered vectorScene closely matching it.'
-        : `EXACT USER PROMPT (illustrate 100% faithfully — every subject, lighting, mood, color, and motion): "${prompt}".`,
+          : 'Analyze the reference image mood, subjects, layout, lighting, and exact colors, then design a faithful bespoke layered vectorScene closely matching it.'
+        : `EXACT USER PROMPT (comprehend deeply and illustrate 100% faithfully — every subject, setting, lighting, mood, color, and motion): "${prompt}".`,
       notes ? `Extra direction: ${notes}.` : '',
       variationHint ? `Variation direction: ${variationHint}.` : '',
       globalAvoidTitles.length > 0
@@ -3576,9 +3593,15 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
       'Return ONLY valid JSON with: title (<=50 chars), description (1 concise sentence), archetype (best tag), palette (3-5 #RRGGBB hex strictly from the scene), promptMatchScore (92..99), matchedElements (4-6 exact drawn elements from the prompt), and vectorScene.',
     ].filter(Boolean);
 
-    const primaryModel = GEMINI_MODEL;
+    const primaryModel = GEMINI_SEARCH_MODEL;
+    const contractPalette = hasSemanticColorOrMood
+      ? ['#HEX_DEEP_TONE', '#HEX_MID_TONE', '#HEX_KEY_COLOR', '#HEX_ACCENT_GLOW']
+      : assignedPalette.slice(0, 4);
+    const contractBgColors = hasSemanticColorOrMood
+      ? ['#HEX_BG_STOP_1', '#HEX_BG_STOP_2', '#HEX_BG_STOP_3']
+      : assignedPalette.slice(0, 3);
     const jsonContractHint = wantsVectorScene
-      ? `JSON FORMAT (no markdown fences, compact valid JSON only): {"title":"<=45 chars","description":"1 sentence","archetype":"${assignedArchetype}","palette":${JSON.stringify(assignedPalette.slice(0, 4))},"promptMatchScore":95,"matchedElements":["obj1","obj2","obj3","obj4"],"vectorScene":{"artStyle":"${artStyleMeta.id}","bgType":"${assignedBgType}","bgAngleDeg":${assignedVecAngle},"bgColors":${JSON.stringify(assignedPalette.slice(0, 3))},"cameraMode":"${assignedCameraMode}","cameraRollDeg":${assignedRollDeg},"cameraDriftX":${assignedDriftX},"cameraDriftY":${assignedDriftY},"cameraZoom":${assignedZoom},"layers":["Layer 1","Layer 2","Layer 3","Layer 4"],"elements":[{"type":"...","layer":"Layer 1",...}]}}`
+      ? `JSON FORMAT (no markdown fences, compact valid JSON only; replace #HEX_* tokens with real #RRGGBB hex codes): {"title":"<=45 chars","description":"1 sentence","archetype":"${assignedArchetype}","palette":${JSON.stringify(contractPalette)},"promptMatchScore":96,"matchedElements":["obj1","obj2","obj3","obj4"],"vectorScene":{"artStyle":"${artStyleMeta.id}","bgType":"${assignedBgType}","bgAngleDeg":${assignedVecAngle},"bgColors":${JSON.stringify(contractBgColors)},"cameraMode":"${assignedCameraMode}","cameraRollDeg":${assignedRollDeg},"cameraDriftX":${assignedDriftX},"cameraDriftY":${assignedDriftY},"cameraZoom":${assignedZoom},"layers":["Layer 1","Layer 2","Layer 3","Layer 4"],"elements":[{"type":"...","layer":"Layer 1",...}]}}`
       : 'JSON FORMAT (no markdown fences, compact valid JSON only): {"title":"<=45 chars","description":"1 sentence","archetype":"tag","palette":["#hex","#hex","#hex"],"promptMatchScore":95,"matchedElements":["obj1","obj2"]}';
 
     const compactInputContent = hasImage
@@ -3593,10 +3616,11 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
       : `${instructionLines.join('\n')}\n${jsonContractHint}`;
 
     const systemInstruction =
-      'Output ONLY a single raw valid JSON object (no markdown fences, no commentary). You are a literal, faithful, cinema-grade 4K procedural motion-graphics director. Every video you design MUST match the exact objects, setting, lighting, weather, mood, and colors described in the prompt — never copy a fixed template or unrelated scene. Keep JSON compact by omitting unused properties.';
+      'Output ONLY a single raw valid JSON object (no markdown fences, no commentary). You are a meticulous, cinema-grade 4K Adobe Stock motion-graphics director. Think deeply about the user prompt so every single object, setting, lighting, color story, and motion fits 100% faithfully with rich commercial polish and zero repetitive templates.';
 
     let rawText = '{}';
     let parsed: Record<string, unknown> = {};
+    let auditIssuesText = '';
 
     try {
       const interaction = await callGeminiWithFailover(
@@ -3608,52 +3632,89 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
             store: false,
             generation_config: {
               seed: creativeSeed % 2147483647,
-              thinking_level: 'low',
-              max_output_tokens: 4096,
+              thinking_level: 'high',
+              max_output_tokens: 6144,
             },
             system_instruction: systemInstruction,
           }),
-        { timeoutMs: 32_000, maxAttempts: 1 }
+        { timeoutMs: 45_000, maxAttempts: 1 }
       );
       rawText = interaction.output_text?.trim() || '{}';
       parsed = parseJsonSafe<Record<string, unknown>>(extractJsonBlockFromText(rawText) || rawText);
 
       if (wantsVectorScene) {
-        const checkVs = parsed.vectorScene as { elements?: unknown[] } | undefined;
-        if (!Array.isArray(checkVs?.elements) || checkVs.elements.length < 5) {
-          throw new Error('INCOMPLETE_VECTOR_SCENE');
+        const candidateVs = sanitizeVectorScene(parsed.vectorScene);
+        const audit = validateVectorSceneQualityAndFidelity(candidateVs, prompt, mode, visualMatch);
+        if (!audit.ok) {
+          auditIssuesText = audit.issues.join(' | ');
+          throw new Error(`QUALITY_AUDIT_FAILED: ${auditIssuesText}`);
         }
       }
     } catch (firstErr) {
       const errMsg = firstErr instanceof Error ? firstErr.message : 'unknown';
-      const retryModel = GEMINI_MODEL;
+      const isQualityOrParseRetry =
+        errMsg.includes('QUALITY_AUDIT_FAILED') ||
+        errMsg.includes('INCOMPLETE_VECTOR_SCENE') ||
+        errMsg.includes('JSON') ||
+        errMsg.includes('EMPTY_RESPONSE');
+      const retryModel = isQualityOrParseRetry ? GEMINI_SEARCH_MODEL : GEMINI_MODEL;
+      const retryThinking = retryModel === GEMINI_SEARCH_MODEL ? 'medium' : 'low';
       console.warn(
-        `Motion scene primary generation failed (${errMsg}), retrying compact JSON with ${retryModel}...`
+        `Motion scene primary pass failed (${errMsg}), retrying with ${retryModel} (${retryThinking})...`
       );
-      const retryNote =
-        'Return ONLY a compact raw JSON object (no markdown, omit unused fields). Include vectorScene.layers (3-5 named layers) and vectorScene.elements (10 to 16 crisp elements matching every key subject in the prompt).';
+      const retryNote = auditIssuesText
+        ? `PREVIOUS DRAFT FAILED QUALITY/FIDELITY AUDIT (${auditIssuesText}). Fix ALL listed issues strictly: output valid compact JSON only, 12-20 elements across 3-5 named layers matching the exact prompt with rich harmonious #RRGGBB colors and >= 4 animated elements.`
+        : 'Return ONLY a compact raw JSON object (no markdown, omit unused fields). Include vectorScene.layers (3-5 named layers) and vectorScene.elements (12 to 18 crisp prompt-faithful elements with harmonious #RRGGBB colors).';
       const retryInput =
         typeof compactInputContent === 'string'
           ? `${compactInputContent}\n${retryNote}`
           : [...compactInputContent, { type: 'text' as const, text: retryNote }];
-      const retryInteraction = await callGeminiWithFailover(
-        userKeys,
-        (ai) =>
-          ai.interactions.create({
-            model: retryModel,
-            input: retryInput,
-            store: false,
-            generation_config: {
-              seed: (creativeSeed + 137) % 2147483647,
-              thinking_level: 'low',
-              max_output_tokens: 3072,
-            },
-            system_instruction: systemInstruction,
-          }),
-        { timeoutMs: 28_000, maxAttempts: 1 }
-      );
-      rawText = retryInteraction.output_text?.trim() || '{}';
-      parsed = parseJsonSafe<Record<string, unknown>>(extractJsonBlockFromText(rawText) || rawText);
+
+      try {
+        const retryInteraction = await callGeminiWithFailover(
+          userKeys,
+          (ai) =>
+            ai.interactions.create({
+              model: retryModel,
+              input: retryInput,
+              store: false,
+              generation_config: {
+                seed: (creativeSeed + 137) % 2147483647,
+                thinking_level: retryThinking,
+                max_output_tokens: retryModel === GEMINI_SEARCH_MODEL ? 5120 : 4096,
+              },
+              system_instruction: systemInstruction,
+            }),
+          { timeoutMs: retryModel === GEMINI_SEARCH_MODEL ? 38_000 : 28_000, maxAttempts: 1 }
+        );
+        rawText = retryInteraction.output_text?.trim() || '{}';
+        parsed = parseJsonSafe<Record<string, unknown>>(extractJsonBlockFromText(rawText) || rawText);
+      } catch (secondErr) {
+        if (retryModel !== GEMINI_MODEL) {
+          const secondMsg = secondErr instanceof Error ? secondErr.message : 'unknown';
+          console.warn(`Retry with ${retryModel} failed (${secondMsg}), falling back to ${GEMINI_MODEL}...`);
+          const fallbackInteraction = await callGeminiWithFailover(
+            userKeys,
+            (ai) =>
+              ai.interactions.create({
+                model: GEMINI_MODEL,
+                input: retryInput,
+                store: false,
+                generation_config: {
+                  seed: (creativeSeed + 271) % 2147483647,
+                  thinking_level: 'low',
+                  max_output_tokens: 4096,
+                },
+                system_instruction: systemInstruction,
+              }),
+            { timeoutMs: 28_000, maxAttempts: 1 }
+          );
+          rawText = fallbackInteraction.output_text?.trim() || '{}';
+          parsed = parseJsonSafe<Record<string, unknown>>(extractJsonBlockFromText(rawText) || rawText);
+        } else {
+          throw secondErr;
+        }
+      }
     }
     const normalizedInput = {
       ...parsed,
@@ -3696,12 +3757,12 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
       let bestSim = evalVsSim(bestVs);
       const mustDiversifyCam = blockedCamModes.has(bestVs.cameraMode ?? 'orbit');
       const mustDiversifyStyle = !artStyleLocked && recentArtStyles.slice(0, 2).includes(bestVs.artStyle);
-      const hasExplicitColorInPrompt = /\b(black|white|dark|night|gold|golden|red|crimson|blue|navy|green|emerald|pink|rose|purple|violet|orange|yellow|amber|cyan|teal|silver|brown|beige|cream|neon|pastel)\b/i.test(prompt);
+      const preservePromptColors = mode === 'image' || promptHasSemanticColorOrMood(prompt);
       if (bestSim >= 42 || mustDiversifyCam || mustDiversifyStyle) {
         const usedTrialPalettes = [...combinedAvoidPaletteKeys, paletteFamilyKey(bestVs.bgColors)];
         for (let attempt = 0; attempt < 6 && (bestSim >= 40 || attempt === 0); attempt++) {
           const freshPal =
-            !hasExplicitColorInPrompt || attempt >= 2
+            !preservePromptColors
               ? pickLuxuryCommercialPalette(
                   attempt >= 2 ? '' : prompt,
                   creativeSeed + (attempt + 1) * 5381,
@@ -3714,6 +3775,7 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
             avoidArtStyles: artStyleLocked ? undefined : recentArtStyles,
             artStyle: artStyleLocked ? requestedArtStyle : undefined,
             paletteOverride: freshPal,
+            preserveColors: preservePromptColors,
             flipMirror: attempt >= 1,
           });
           if (freshPal) usedTrialPalettes.unshift(paletteFamilyKey(freshPal));

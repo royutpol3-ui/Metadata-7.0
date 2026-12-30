@@ -811,9 +811,11 @@ export function diversifyVectorScene(
     artStyle?: MotionArtStyle;
     avoidArtStyles?: MotionArtStyle[];
     paletteOverride?: string[];
+    preserveColors?: boolean;
   }
 ): MotionVectorScene {
   const safeSeed = Math.abs(Math.floor(seed)) || 1337;
+  const preserveColors = Boolean(avoid?.preserveColors);
   const blockedCams = new Set<VectorCameraMode>(avoid?.cameraModes ?? []);
   if (vs.cameraMode) blockedCams.add(vs.cameraMode);
   const freeCams = ALL_VECTOR_CAMERA_MODES.filter((m) => !blockedCams.has(m));
@@ -851,22 +853,25 @@ export function diversifyVectorScene(
   }
 
   const hueShift =
-    avoid?.hueShiftDeg ??
-    ((safeSeed % 2 === 0 ? 1 : -1) * (68 + (safeSeed % 98)));
-  const satDelta = ((safeSeed % 11) - 5) * 0.022;
-  const lumDelta = ((safeSeed % 7) - 3) * 0.015;
+    preserveColors
+      ? 0
+      : (avoid?.hueShiftDeg ?? ((safeSeed % 2 === 0 ? 1 : -1) * (68 + (safeSeed % 98))));
+  const satDelta = preserveColors ? 0 : ((safeSeed % 11) - 5) * 0.022;
+  const lumDelta = preserveColors ? 0 : ((safeSeed % 7) - 3) * 0.015;
 
   const paletteOverride =
-    avoid?.paletteOverride && avoid.paletteOverride.length >= 2
+    !preserveColors && avoid?.paletteOverride && avoid.paletteOverride.length >= 2
       ? avoid.paletteOverride.filter((c) => SAFE_HEX_RE.test(c))
       : null;
 
   const nextBgColors =
-    paletteOverride && paletteOverride.length >= 2
-      ? paletteOverride.slice(0, 3)
-      : vs.bgColors.map((hex, i) =>
-          shiftHexSubtle(hex, hueShift * (i === 0 ? 0.78 : 1.08), satDelta, lumDelta)
-        );
+    preserveColors
+      ? [...vs.bgColors]
+      : paletteOverride && paletteOverride.length >= 2
+        ? paletteOverride.slice(0, 3)
+        : vs.bgColors.map((hex, i) =>
+            shiftHexSubtle(hex, hueShift * (i === 0 ? 0.78 : 1.08), satDelta, lumDelta)
+          );
   const accentPool = paletteOverride && paletteOverride.length >= 3 ? paletteOverride : null;
 
   const driftSignX = safeSeed % 2 === 0 ? 1 : -1;
@@ -896,7 +901,7 @@ export function diversifyVectorScene(
     const ovMid = accentPool ? accentPool[Math.min(2, accentPool.length - 1)] : undefined;
     return {
       ...el,
-      ...(el.fill
+      ...(!preserveColors && el.fill
         ? {
             fill:
               ovFill && el.type !== 'rain' && el.type !== 'snow' && el.type !== 'steam'
@@ -904,22 +909,22 @@ export function diversifyVectorScene(
                 : shiftHexSubtle(el.fill, hueShift * 0.92, satDelta * 0.8, 0),
           }
         : {}),
-      ...(el.gradTo
+      ...(!preserveColors && el.gradTo
         ? {
             gradTo: ovMid ?? shiftHexSubtle(el.gradTo, hueShift * 1.15, satDelta * 0.8, 0),
           }
         : {}),
-      ...(el.accentColor
+      ...(!preserveColors && el.accentColor
         ? {
             accentColor: ovAccent ?? shiftHexSubtle(el.accentColor, hueShift * 1.25, satDelta * 0.9, 0),
           }
         : {}),
-      ...(el.glowColor
+      ...(!preserveColors && el.glowColor
         ? {
             glowColor: ovAccent ?? shiftHexSubtle(el.glowColor, hueShift * 1.18, satDelta * 0.9, 0),
           }
         : {}),
-      ...(Array.isArray(el.colors)
+      ...(!preserveColors && Array.isArray(el.colors)
         ? {
             colors: accentPool
               ? accentPool.slice(1)
@@ -2653,6 +2658,20 @@ export function renderVectorSceneFrame(
       ctx.fillStyle = sheen;
       ctx.fillRect(0, 0, VIEW_W, VIEW_H);
       ctx.restore();
+    } else {
+      // Rich Adobe Stock studio ambient light bloom for crisp 2D vector gradients (zero color corruption)
+      const bloomX = VIEW_W * (0.34 + 0.12 * Math.sin(phase));
+      const bloomY = VIEW_H * (0.28 + 0.08 * Math.cos(phase));
+      ctx.save();
+      ctx.globalCompositeOperation = isLightBg ? 'soft-light' : 'screen';
+      ctx.globalAlpha = isLightBg ? 0.14 : 0.16;
+      const amb = ctx.createRadialGradient(bloomX, bloomY, 24, bloomX, bloomY, VIEW_W * 0.54);
+      amb.addColorStop(0, accentHex);
+      amb.addColorStop(0.5, midHex);
+      amb.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = amb;
+      ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+      ctx.restore();
     }
   }
 
@@ -2706,8 +2725,9 @@ export function renderVectorSceneFrame(
   ctx.scale(vs.mirrorX ? -camZoom : camZoom, camZoom);
   ctx.translate(-VIEW_W * 0.5, -VIEW_H * 0.5);
 
-  // 3. Draw every custom prompt-matched layer element back-to-front
-  for (let i = 0; i < vs.elements.length; i += 1) {
+  // 3. Draw every custom prompt-matched layer element back-to-front with seamless 2.5D depth parallax
+  const totalEls = vs.elements.length;
+  for (let i = 0; i < totalEls; i += 1) {
     const el = vs.elements[i];
     const layerName = cleanLayerName(el.layer, inferDefaultLayer(el.type));
     if (hiddenSet && hiddenSet.has(layerName)) continue;
@@ -2716,8 +2736,21 @@ export function renderVectorSceneFrame(
     const anim = el.anim;
     const baseOpacity = el.opacity ?? 1;
 
-    let tx = 0;
-    let ty = 0;
+    // Periodic 2.5D depth separation across background (-0.3) -> hero/foreground (+0.65)
+    const depthFrac = totalEls > 1 ? i / (totalEls - 1) : 0.5;
+    const depthWeight = (depthFrac - 0.32) * zoomBoost;
+    const isFullSpanTerrain =
+      el.type === 'water' ||
+      el.type === 'wetRoad' ||
+      el.type === 'grid' ||
+      el.type === 'fogBand' ||
+      el.type === 'mountainRange' ||
+      el.type === 'pineRow' ||
+      el.type === 'cityRow';
+    const parallaxScale = isFullSpanTerrain ? 5 : 13;
+
+    let tx = Math.sin(phase) * depthWeight * parallaxScale;
+    let ty = Math.cos(phase) * depthWeight * (isFullSpanTerrain ? 2.5 : 6.5);
     let rotDeg = el.rotateDeg ?? 0;
     let sc = 1;
     let opacity = baseOpacity;
@@ -2727,23 +2760,23 @@ export function renderVectorSceneFrame(
       const cycles = anim.cycles ?? 1;
       const p = t * cycles * TWO_PI + (anim.phaseOffset ?? 0);
       if (anim.kind === 'parallax') {
-        tx = Math.sin(p) * (anim.ampX || 18);
-        ty = Math.cos(p) * (anim.ampY || 0);
+        tx += Math.sin(p) * (anim.ampX || 18);
+        ty += Math.cos(p) * (anim.ampY || 0);
       } else if (anim.kind === 'float') {
-        tx = Math.cos(p) * (anim.ampX || 0);
-        ty = Math.sin(p) * (anim.ampY || 12);
+        tx += Math.cos(p) * (anim.ampX || 0);
+        ty += Math.sin(p) * (anim.ampY || 12);
       } else if (anim.kind === 'drift') {
-        tx = Math.sin(p) * (anim.ampX || 72);
-        ty = Math.sin(p * 2) * (anim.ampY || 4);
+        tx += Math.sin(p) * (anim.ampX || 72);
+        ty += Math.sin(p * 2) * (anim.ampY || 4);
       } else if (anim.kind === 'sway') {
         rotDeg += Math.sin(p) * (anim.ampDeg || 4);
-        tx = Math.sin(p) * (anim.ampX || 0);
+        tx += Math.sin(p) * (anim.ampX || 0);
       } else if (anim.kind === 'pulse') {
         const amp = anim.ampOpacity || 0.22;
         opacity = Math.max(0.05, Math.min(1, baseOpacity + Math.sin(p) * amp));
         effectiveGlow = Math.min(1.3, effectiveGlow * (1 + Math.sin(p) * 0.28));
       } else if (anim.kind === 'shimmer') {
-        tx = Math.sin(p) * (anim.ampX || 14);
+        tx += Math.sin(p) * (anim.ampX || 14);
         const ampOp = anim.ampOpacity || 0.18;
         opacity = Math.max(0.08, Math.min(1, baseOpacity + Math.cos(p * 2) * ampOp));
       } else if (anim.kind === 'rotate') {

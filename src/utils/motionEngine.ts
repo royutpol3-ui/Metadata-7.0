@@ -4003,20 +4003,22 @@ export const GOLD_LED_TUNNEL_PRESET: { id: string; scene: MotionScene; prompt: s
 };
 
 const LOCAL_PALETTE_KEYWORDS: Array<{ re: RegExp; colors: [string, string, string] }> = [
-  { re: /\b(emerald|ramadan|eid|islamic|jade)\b/i, colors: ['#022c22', '#047857', '#fbbf24'] },
-  { re: /\b(gold|golden|luxury|champagne|amber|honey|brass)\b/i, colors: ['#120a02', '#92400e', '#fde68a'] },
-  { re: /\b(red|crimson|ruby|scarlet|valentine|love|blood)\b/i, colors: ['#1f0409', '#be123c', '#fda4af'] },
-  { re: /\b(pink|rose|magenta|sakura|cherry|blossom|pastel)\b/i, colors: ['#23071d', '#db2777', '#f9a8d4'] },
-  { re: /\b(purple|violet|lavender|indigo|synthwave|vaporwave)\b/i, colors: ['#0c0524', '#6d28d9', '#e879f9'] },
-  { re: /\b(cyan|aqua|turquoise|teal|ocean|underwater|ice|winter)\b/i, colors: ['#02131d', '#0284c7', '#5eead4'] },
-  { re: /\b(green|forest|nature|leaf|leaves|botanical|mint|lime)\b/i, colors: ['#04170c', '#15803d', '#86efac'] },
-  { re: /\b(orange|sunset|sunrise|autumn|fire|flame|warm|desert)\b/i, colors: ['#1c0b04', '#ea580c', '#fde047'] },
-  { re: /\b(blue|navy|midnight|cosmos|galaxy|space|night|cyber)\b/i, colors: ['#020617', '#1d4ed8', '#38bdf8'] },
-  { re: /\b(white|silver|minimal|minimalist|pearl|marble|clean|cream)\b/i, colors: ['#1e293b', '#64748b', '#f8fafc'] },
-  { re: /\b(black|obsidian|monochrome|noir|dark|shadow)\b/i, colors: ['#020617', '#334155', '#e2e8f0'] },
-  { re: /\b(copper|bronze|terracotta|rust|cinnamon|coffee|espresso)\b/i, colors: ['#180b06', '#9a3412', '#fdba74'] },
-  { re: /\b(yellow|sun|solar|bright|lemon|citrine)\b/i, colors: ['#171303', '#ca8a04', '#fef08a'] },
-  { re: /\b(coral|peach|salmon|tropical|flamingo)\b/i, colors: ['#200b0c', '#e11d48', '#fdba74'] },
+  { re: /\b(emerald|ramadan|eid|islamic|jade)\b|রমজান|ঈদ|সবুজ/i, colors: ['#022c22', '#047857', '#fbbf24'] },
+  { re: /\b(gold|golden|luxury|champagne|amber|honey|brass|royal)\b|সোনালী|সোনালি/i, colors: ['#120a02', '#92400e', '#fde68a'] },
+  { re: /\b(red|crimson|ruby|scarlet|valentine|love|blood|vermilion)\b|লাল/i, colors: ['#1f0409', '#be123c', '#fda4af'] },
+  { re: /\b(pink|rose|magenta|sakura|cherry|blossom|pastel|peony|blush)\b|গোলাপি|গোলাপী|বসন্ত/i, colors: ['#23071d', '#db2777', '#fbcfe8'] },
+  { re: /\b(purple|violet|lavender|indigo|synthwave|vaporwave|retrowave|amethyst|lilac)\b|বেগুনি/i, colors: ['#0c0524', '#6d28d9', '#e879f9'] },
+  { re: /\b(aurora|northern lights|polar|nebula|milky way)\b/i, colors: ['#030b1c', '#0f766e', '#5eead4'] },
+  { re: /\b(cyan|aqua|turquoise|teal|ocean|underwater|ice|winter|glacier|snow|frost|lagoon)\b|সমুদ্র|সাগর|তুষার|শীত/i, colors: ['#02131d', '#0284c7', '#67e8f9'] },
+  { re: /\b(green|forest|rainforest|jungle|nature|leaf|leaves|botanical|mint|lime|meadow|sage)\b|জঙ্গল|বন/i, colors: ['#04170c', '#15803d', '#86efac'] },
+  { re: /\b(orange|sunset|sunrise|golden hour|dawn|dusk|twilight|autumn|fire|flame|lava|warm|desert|dune)\b|সূর্যাস্ত|সূর্যোদয়|কমলা|শরৎ|আগুন|মরুভূমি/i, colors: ['#1c0b04', '#ea580c', '#fde047'] },
+  { re: /\b(rain|rainy|monsoon|storm|drizzle|wet street|cyberpunk)\b|বৃষ্টি|বর্ষা/i, colors: ['#070b18', '#1e3a5f', '#38bdf8'] },
+  { re: /\b(blue|navy|midnight|cosmos|galaxy|space|night|cyber|sapphire)\b|নীল|রাত|মহাকাশ/i, colors: ['#020617', '#1d4ed8', '#38bdf8'] },
+  { re: /\b(white|silver|minimal|minimalist|pearl|marble|clean|cream|ivory|medical|hospital|daylight)\b|সাদা|রূপালী|সকাল/i, colors: ['#1e293b', '#64748b', '#f8fafc'] },
+  { re: /\b(black|obsidian|monochrome|noir|dark|shadow)\b|কালো/i, colors: ['#020617', '#334155', '#e2e8f0'] },
+  { re: /\b(copper|bronze|terracotta|rust|cinnamon|coffee|espresso)\b|বাদামী|তামাটে/i, colors: ['#180b06', '#9a3412', '#fdba74'] },
+  { re: /\b(yellow|sun|solar|bright|lemon|citrine|sunny|saffron)\b|হলুদ|উজ্জ্বল/i, colors: ['#171303', '#ca8a04', '#fef08a'] },
+  { re: /\b(coral|peach|salmon|tropical|flamingo|reef)\b/i, colors: ['#200b0c', '#e11d48', '#fdba74'] },
 ];
 
 export interface LuxuryCommercialPalette {

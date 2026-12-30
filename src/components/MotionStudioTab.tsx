@@ -62,6 +62,7 @@ import {
   type VectorCameraMode,
   type VectorSceneSignature,
 } from '../utils/vectorSceneRenderer';
+import { promptHasSemanticColorOrMood } from '../utils/motionQualityGate';
 import {
   ALL_HERO_SUBJECTS,
   ALL_MOTION_ARCHETYPES,
@@ -774,7 +775,8 @@ export function MotionStudioTab({
         extraVectorSigs: VectorSceneSignature[] = [],
         extraAvoidCams: VectorCameraMode[] = [],
         extraAvoidStyles: MotionArtStyle[] = [],
-        extraPaletteKeys: string[] = []
+        extraPaletteKeys: string[] = [],
+        fromFreshServerVector = false
       ): MotionScene => {
         if (vm === 'exact') return candidate;
         if (isValidVectorScene(candidate.vectorScene)) {
@@ -806,11 +808,10 @@ export function MotionStudioTab({
           let bestSim = evalVs(bestVs);
           const camCollision = blockedCams.includes(bestVs.cameraMode ?? 'orbit');
           const styleCollision = !artStyleLocked && blockedStyles.slice(0, 2).includes(bestVs.artStyle);
-          const hasExplicitColor =
-            /\b(black|white|dark|night|gold|golden|red|crimson|blue|navy|green|emerald|pink|rose|purple|violet|orange|yellow|amber|cyan|teal|silver|brown|beige|cream|neon|pastel)\b/i.test(
-              sourcePrompt
-            );
-          if (bestSim >= 40 || camCollision || styleCollision) {
+          const preservePromptColors =
+            mode === 'image' || fromFreshServerVector || promptHasSemanticColorOrMood(sourcePrompt);
+          const triggerThreshold = fromFreshServerVector ? 56 : 40;
+          if (bestSim >= triggerThreshold || camCollision || styleCollision) {
             const usedPalKeys = [
               ...extraPaletteKeys,
               ...avoidPaletteKeys,
@@ -824,18 +825,18 @@ export function MotionStudioTab({
                   )
                 ),
             ];
-            for (let attempt = 0; attempt < 6 && (bestSim >= 38 || attempt === 0); attempt++) {
+            for (let attempt = 0; attempt < 6 && (bestSim >= triggerThreshold || attempt === 0); attempt++) {
               const trialSeed = createCryptoNonce() + attempt * 7919;
-              const freshPalette =
-                !hasExplicitColor || attempt >= 2
-                  ? pickLuxuryCommercialPalette(attempt >= 2 ? '' : sourcePrompt, trialSeed, usedPalKeys)
-                  : undefined;
+              const freshPalette = !preservePromptColors
+                ? pickLuxuryCommercialPalette(attempt >= 2 ? '' : sourcePrompt, trialSeed, usedPalKeys)
+                : undefined;
               const trial = diversifyVectorScene(bestVs, trialSeed, {
                 cameraModes: blockedCams,
                 bgAngles: recentAngles,
                 avoidArtStyles: artStyleLocked ? undefined : blockedStyles,
                 artStyle: artStyleLocked ? artStyle : undefined,
                 paletteOverride: freshPalette,
+                preserveColors: preservePromptColors,
                 flipMirror: attempt >= 1,
               });
               if (freshPalette) usedPalKeys.unshift(paletteFamilyKey(freshPalette));
@@ -901,7 +902,9 @@ export function MotionStudioTab({
       if (batchMode === 'single') {
         const nonce = createCryptoNonce();
         setGeneratingLabel(
-          mode === 'image' ? 'ইমেজ থেকে ভিন্ন 4K সিন তৈরি হচ্ছে...' : 'প্রম্পট থেকে ভিন্ন 4K সিন তৈরি হচ্ছে...'
+          mode === 'image'
+            ? 'ইমেজ বিশ্লেষণ করে ইউনিক 4K স্টক সিন তৈরি হচ্ছে...'
+            : 'প্রম্পট গভীরভাবে পড়ে ইউনিক 4K স্টক সিন তৈরি হচ্ছে...'
         );
         let scene: MotionScene;
         let usedLocalFallback = false;
@@ -968,7 +971,18 @@ export function MotionStudioTab({
         }
         const useRefImg = mode === 'image' && visualMatch === 'exact' ? refHtmlImage : null;
         const effectiveVm: MotionVisualMatch = mode === 'image' ? visualMatch : 'remix';
-        scene = pickMostUniqueScene(scene, useRefImg, effectiveVm, prompt.trim());
+        scene = pickMostUniqueScene(
+          scene,
+          useRefImg,
+          effectiveVm,
+          prompt.trim(),
+          [],
+          [],
+          [],
+          [],
+          [],
+          !usedLocalFallback
+        );
         if (isValidVectorScene(scene.vectorScene)) {
           saveRecentVectorSignature(getVectorSceneSignature(scene.vectorScene));
         }
@@ -1036,7 +1050,7 @@ export function MotionStudioTab({
 
         for (let i = 0; i < tasks.length; i++) {
           const nonce = createCryptoNonce() + i * 7919;
-          setGeneratingLabel(`বাল্ক জেনারেশন চলছে (${i + 1}/${tasks.length})...`);
+          setGeneratingLabel(`বাল্ক স্টক-রেডি সিন তৈরি হচ্ছে (${i + 1}/${tasks.length})...`);
           let scene: MotionScene;
           if (usedLocalFallback) {
             if (!isUnlimited) {
@@ -1123,7 +1137,8 @@ export function MotionStudioTab({
             batchVectorSigs,
             batchCameraModes,
             batchArtStyles,
-            batchPaletteKeys
+            batchPaletteKeys,
+            !usedLocalFallback
           );
           if (isValidVectorScene(scene.vectorScene)) {
             const sig = getVectorSceneSignature(scene.vectorScene);
