@@ -89,6 +89,7 @@ import {
   type MotionStyle,
   type MotionVisualMatch,
   paletteFamilyKey,
+  pickLuxuryCommercialPalette,
   QUALITY_PRESET_MAP,
   renderMotionFrame,
   renderMotionThumbnailDataUrl,
@@ -239,6 +240,7 @@ export function MotionStudioTab({
   const [visualMatch, setVisualMatch] = useState<MotionVisualMatch>('remix');
   const [motionStyle, setMotionStyle] = useState<MotionStyle>('auto');
   const [artStyle, setArtStyle] = useState<MotionArtStyle>('2d_vector');
+  const [artStyleLocked, setArtStyleLocked] = useState(false);
   const [archetypePreference, setArchetypePreference] = useState<MotionArchetype | 'auto'>('auto');
   const [heroSubjectPreference, setHeroSubjectPreference] = useState<MotionHeroSubject | 'auto'>('auto');
   const [copySpacePreference, setCopySpacePreference] = useState<CopySpaceSide | 'auto'>('auto');
@@ -690,6 +692,9 @@ export function MotionStudioTab({
       const baseAvoidCameraModes: VectorCameraMode[] = Array.from(
         new Set<VectorCameraMode>(baseVectorSigs.slice(0, 7).map((s) => s.cameraMode))
       );
+      const baseAvoidArtStyles: MotionArtStyle[] = Array.from(
+        new Set<MotionArtStyle>(baseVectorSigs.slice(0, 4).map((s) => s.artStyle))
+      );
 
       let cachedImageVisual: { palette: string[]; cue: MotionImageCue } | null = null;
       const getRefImageVisual = async (): Promise<{ palette: string[]; cue: MotionImageCue } | null> => {
@@ -766,7 +771,9 @@ export function MotionStudioTab({
         sourcePrompt: string,
         extraHistory: MotionFingerprintRecord[] = [],
         extraVectorSigs: VectorSceneSignature[] = [],
-        extraAvoidCams: VectorCameraMode[] = []
+        extraAvoidCams: VectorCameraMode[] = [],
+        extraAvoidStyles: MotionArtStyle[] = [],
+        extraPaletteKeys: string[] = []
       ): MotionScene => {
         if (vm === 'exact') return candidate;
         if (isValidVectorScene(candidate.vectorScene)) {
@@ -776,6 +783,12 @@ export function MotionStudioTab({
             new Set<VectorCameraMode>([
               ...extraAvoidCams.slice(0, 7),
               ...sigPool.slice(0, 7).map((s) => s.cameraMode),
+            ])
+          );
+          const blockedStyles = Array.from(
+            new Set<MotionArtStyle>([
+              ...extraAvoidStyles.slice(0, 4),
+              ...sigPool.slice(0, 4).map((s) => s.artStyle),
             ])
           );
           const recentAngles = sigPool.slice(0, 12).map((s) => s.bgAngleDeg);
@@ -791,13 +804,40 @@ export function MotionStudioTab({
           let bestVs = candidate.vectorScene;
           let bestSim = evalVs(bestVs);
           const camCollision = blockedCams.includes(bestVs.cameraMode ?? 'orbit');
-          if (bestSim >= 45 || camCollision) {
-            for (let attempt = 0; attempt < 5 && (bestSim >= 44 || attempt === 0); attempt++) {
-              const trial = diversifyVectorScene(bestVs, createCryptoNonce() + attempt * 7919, {
+          const styleCollision = !artStyleLocked && blockedStyles.slice(0, 2).includes(bestVs.artStyle);
+          const hasExplicitColor =
+            /\b(black|white|dark|night|gold|golden|red|crimson|blue|navy|green|emerald|pink|rose|purple|violet|orange|yellow|amber|cyan|teal|silver|brown|beige|cream|neon|pastel)\b/i.test(
+              sourcePrompt
+            );
+          if (bestSim >= 40 || camCollision || styleCollision) {
+            const usedPalKeys = [
+              ...extraPaletteKeys,
+              ...avoidPaletteKeys,
+              ...sigPool
+                .slice(0, 10)
+                .map((s) =>
+                  paletteFamilyKey(
+                    s.bgColors.length >= 4
+                      ? s.bgColors
+                      : [...s.bgColors, s.bgColors[0] || '#0b1220', s.bgColors[1] || '#1e293b']
+                  )
+                ),
+            ];
+            for (let attempt = 0; attempt < 6 && (bestSim >= 38 || attempt === 0); attempt++) {
+              const trialSeed = createCryptoNonce() + attempt * 7919;
+              const freshPalette =
+                !hasExplicitColor || attempt >= 2
+                  ? pickLuxuryCommercialPalette(attempt >= 2 ? '' : sourcePrompt, trialSeed, usedPalKeys)
+                  : undefined;
+              const trial = diversifyVectorScene(bestVs, trialSeed, {
                 cameraModes: blockedCams,
                 bgAngles: recentAngles,
+                avoidArtStyles: artStyleLocked ? undefined : blockedStyles,
+                artStyle: artStyleLocked ? artStyle : undefined,
+                paletteOverride: freshPalette,
                 flipMirror: attempt >= 1,
               });
+              if (freshPalette) usedPalKeys.unshift(paletteFamilyKey(freshPalette));
               const trialSim = evalVs(trial);
               if (attempt === 0 || trialSim < bestSim) {
                 bestVs = trial;
@@ -807,6 +847,7 @@ export function MotionStudioTab({
           }
           return {
             ...candidate,
+            palette: bestVs.bgColors.length >= 3 ? bestVs.bgColors.slice(0, 4) : candidate.palette,
             vectorScene: bestVs,
             backgroundAngleDeg: bestVs.bgAngleDeg,
           };
@@ -873,6 +914,9 @@ export function MotionStudioTab({
             copySpaceSide: copySpacePreference,
             avoidArchetypes,
             avoidCameraModes: baseAvoidCameraModes,
+            avoidArtStyles: baseAvoidArtStyles,
+            avoidPaletteKeys,
+            artStyleLocked,
             recentVectorSigs: baseVectorSigs.slice(0, 32),
             recentTitles,
             nonce,
@@ -987,6 +1031,7 @@ export function MotionStudioTab({
         const batchPaletteKeys: string[] = [];
         const batchVectorSigs: VectorSceneSignature[] = [];
         const batchCameraModes: VectorCameraMode[] = [...baseAvoidCameraModes];
+        const batchArtStyles: MotionArtStyle[] = [...baseAvoidArtStyles];
 
         for (let i = 0; i < tasks.length; i++) {
           const nonce = createCryptoNonce() + i * 7919;
@@ -1012,6 +1057,9 @@ export function MotionStudioTab({
                 copySpaceSide: copySpacePreference,
                 avoidArchetypes: batchAvoid.slice(-8),
                 avoidCameraModes: batchCameraModes.slice(0, 7),
+                avoidArtStyles: batchArtStyles.slice(0, 4),
+                avoidPaletteKeys: [...batchPaletteKeys, ...avoidPaletteKeys].slice(0, 24),
+                artStyleLocked,
                 recentVectorSigs: [...batchVectorSigs, ...baseVectorSigs].slice(0, 32),
                 recentTitles: batchTitles.slice(-6),
                 nonce,
@@ -1068,12 +1116,15 @@ export function MotionStudioTab({
             tasks[i].prompt,
             batchFingerprints,
             batchVectorSigs,
-            batchCameraModes
+            batchCameraModes,
+            batchArtStyles,
+            batchPaletteKeys
           );
           if (isValidVectorScene(scene.vectorScene)) {
             const sig = getVectorSceneSignature(scene.vectorScene);
             batchVectorSigs.unshift(sig);
             batchCameraModes.unshift(sig.cameraMode);
+            batchArtStyles.unshift(sig.artStyle);
             saveRecentVectorSignature(sig);
           }
           batchAvoid.push(scene.archetype);
@@ -1670,7 +1721,10 @@ export function MotionStudioTab({
                         <button
                           key={st.id}
                           type="button"
-                          onClick={() => setArtStyle(st.id)}
+                          onClick={() => {
+                            setArtStyle(st.id);
+                            setArtStyleLocked(true);
+                          }}
                           className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-all cursor-pointer ${
                             active
                               ? 'bg-gradient-to-r from-sky-600 to-indigo-600 border-sky-400/60 text-white shadow-sm'

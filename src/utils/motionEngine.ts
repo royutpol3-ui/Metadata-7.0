@@ -4051,6 +4051,18 @@ export const LUXURY_COMMERCIAL_PALETTES: LuxuryCommercialPalette[] = [
   { key: 'charcoal-jade', label: 'Charcoal Executive & Jade', colors: ['#090f0e', '#1f3a36', '#059669', '#a7f3d0'], tags: ['jade', 'green', 'fintech', 'crypto', 'modern'] },
   { key: 'dusk-magenta-cyan', label: 'Dusk Magenta & Neon Cyan', colors: ['#12051f', '#831843', '#2563eb', '#67e8f9'], tags: ['neon', 'cyber', 'magenta', 'synthwave', 'night'] },
   { key: 'ivory-rosegold', label: 'Ivory Silk & Soft Rose Gold', colors: ['#faf4f0', '#e8d5cc', '#c98a7a', '#6b4238'], tags: ['white', 'pink', 'rose', 'wedding', 'minimal'] },
+  { key: 'solar-marigold-cream', label: 'Solar Marigold & Warm Cream', colors: ['#fff7e6', '#fde1a3', '#ea580c', '#7c2d12'], tags: ['yellow', 'orange', 'sunny', 'warm', 'editorial'] },
+  { key: 'sky-cerulean-pearl', label: 'Sky Cerulean & Pearl Mist', colors: ['#eaf6ff', '#b6e0fe', '#0284c7', '#0c4a6e'], tags: ['sky', 'blue', 'daylight', 'cloud', 'clean'] },
+  { key: 'botanical-matcha-linen', label: 'Botanical Matcha & Linen', colors: ['#f2f5ec', '#cfe1b9', '#588157', '#263a29'], tags: ['green', 'matcha', 'organic', 'nature', 'fresh'] },
+  { key: 'blush-peony-champagne', label: 'Blush Peony & Champagne', colors: ['#fff1f4', '#f7cbd6', '#db2777', '#6d1b3f'], tags: ['pink', 'pastel', 'beauty', 'floral', 'soft'] },
+  { key: 'cobalt-tangerine-pop', label: 'Cobalt Pop & Tangerine', colors: ['#1025a1', '#2563eb', '#f97316', '#fff7ed'], tags: ['cobalt', 'orange', 'vibrant', 'creative', 'bold'] },
+  { key: 'lavender-mist-indigo', label: 'Lavender Mist & Soft Indigo', colors: ['#f3effd', '#d8cbfc', '#7c3aed', '#2e1065'], tags: ['lavender', 'purple', 'pastel', 'saas', 'dreamy'] },
+  { key: 'mediterranean-clay-teal', label: 'Mediterranean Clay & Teal', colors: ['#f6ede4', '#e07a5f', '#2a9d8f', '#1d3557'], tags: ['terracotta', 'teal', 'travel', 'editorial', 'summer'] },
+  { key: 'glacial-mint-silver', label: 'Glacial Mint & Clean Silver', colors: ['#ebfbf7', '#99f6e4', '#0d9488', '#134e4a'], tags: ['mint', 'medical', 'clean', 'wellness', 'fresh'] },
+  { key: 'saffron-sand-espresso', label: 'Saffron Glow & Warm Sand', colors: ['#f7e8d0', '#e9a23b', '#9a3412', '#2f1810'], tags: ['saffron', 'amber', 'sand', 'desert', 'warm'] },
+  { key: 'aurora-lime-violet', label: 'Electric Lime & Vivid Violet', colors: ['#1e1b4b', '#6d28d9', '#84cc16', '#ecfccb'], tags: ['lime', 'violet', 'neon', 'energy', 'future'] },
+  { key: 'crimson-ivory-gallery', label: 'Gallery Ivory & Vermilion', colors: ['#faf7f2', '#e5dfd3', '#dc2626', '#1c1917'], tags: ['red', 'ivory', 'gallery', 'fashion', 'minimal'] },
+  { key: 'ocean-turquoise-coral', label: 'Lagoon Turquoise & Coral', colors: ['#064e63', '#06b6d4', '#fb7185', '#fff1f2'], tags: ['turquoise', 'coral', 'ocean', 'summer', 'vibrant'] },
 ];
 
 export function paletteFamilyKey(palette: string[]): string {
@@ -4124,24 +4136,39 @@ export function pickLuxuryCommercialPalette(
     }
   }
   const hueDist = (a: number, b: number) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
+  const lastBaseL = blockedHues.length > 0 ? blockedHues[0].baseL : null;
+  const polarityBucket = (l: number): 'dark' | 'mid' | 'light' =>
+    l < 0.28 ? 'dark' : l > 0.72 ? 'light' : 'mid';
+  const lastPolarity = lastBaseL !== null ? polarityBucket(lastBaseL) : null;
+
   const minDistanceToBlocked = (colors: [string, string, string, string]): number => {
     if (blockedHues.length === 0) return 999;
     const m = hexToHsl(colors[1]);
     const a = hexToHsl(colors[2]);
     const b = hexToHsl(colors[0]);
     let worst = 999;
-    for (const bh of blockedHues) {
-      const d =
-        (hueDist(m.h, bh.midH) / 180) * 0.45 +
-        (hueDist(a.h, bh.accH) / 180) * 0.35 +
-        Math.abs(b.l - bh.baseL) * 0.9;
+    for (let idx = 0; idx < blockedHues.length; idx++) {
+      const bh = blockedHues[idx];
+      const mh = hueDist(m.h, bh.midH);
+      const ah = hueDist(a.h, bh.accH);
+      let d =
+        (mh / 180) * 0.55 +
+        (ah / 180) * 0.4 +
+        Math.abs(b.l - bh.baseL) * 0.48;
+      // Avoid repeating the same hue family (e.g. dark blue followed by sky blue)
+      if (mh < 38) d *= 0.45;
       if (d < worst) worst = d;
+    }
+    // Reward alternating brightness polarity (dark vs midtone vs light)
+    if (lastPolarity && polarityBucket(b.l) === lastPolarity) {
+      worst *= 0.8;
     }
     return worst;
   };
 
-  // No explicit color in prompt: use farthest-point selection across ALL 24 luxury executive palettes
-  // so sequential users spread maximally across warm, cool, dark velvet, and crisp light editorial themes!
+  // No explicit color in prompt: use farthest-point selection across ALL 36 palettes
+  // (dark cinema, bright daylight, pastel editorial, vivid color-blocking) so consecutive
+  // prompts NEVER collapse into the same dark navy/obsidian look!
   const keyFree = LUXURY_COMMERCIAL_PALETTES.filter(
     (p) => !blocked.has(p.key) && !blocked.has(paletteFamilyKey(p.colors))
   );
@@ -4152,7 +4179,7 @@ export function pickLuxuryCommercialPalette(
       : candidates
           .map((p) => ({ p, d: minDistanceToBlocked(p.colors) }))
           .sort((x, y) => y.d - x.d)
-          .slice(0, Math.min(3, candidates.length))[Math.abs(seed) % Math.min(3, candidates.length)].p;
+          .slice(0, Math.min(4, candidates.length))[Math.abs(seed) % Math.min(4, candidates.length)].p;
   const hueNuance = (rand() - 0.5) * 26;
   const secNuance = (rand() - 0.5) * 34;
   const satNuance = (rand() - 0.5) * 0.1;

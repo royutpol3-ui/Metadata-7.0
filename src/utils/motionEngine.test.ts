@@ -360,3 +360,29 @@ test('varied prompts containing generic words (glow, light, gold, wave, abstract
   assert.ok(new Set(usedPaletteKeys).size >= 8);
 });
 
+test('LUXURY_COMMERCIAL_PALETTES has 36 diverse color stories and rotates brightness polarity across sequential runs', async () => {
+  const { LUXURY_COMMERCIAL_PALETTES, pickLuxuryCommercialPalette, paletteFamilyKey } = await import('./motionEngine');
+  assert.ok(LUXURY_COMMERCIAL_PALETTES.length >= 36);
+
+  const lumOf = (hex: string): number => {
+    const clean = hex.replace('#', '');
+    const r = parseInt(clean.slice(0, 2), 16) / 255;
+    const g = parseInt(clean.slice(2, 4), 16) / 255;
+    const b = parseInt(clean.slice(4, 6), 16) / 255;
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+
+  const avoid: string[] = [];
+  let brightCount = 0;
+  let darkCount = 0;
+  for (let i = 0; i < 12; i++) {
+    const pal = pickLuxuryCommercialPalette('modern commercial motion backdrop', 5000 + i * 3571, avoid);
+    const l = lumOf(pal[0]);
+    if (l > 0.65) brightCount += 1;
+    if (l < 0.28) darkCount += 1;
+    avoid.unshift(paletteFamilyKey(pal));
+  }
+  assert.ok(brightCount >= 2, `Expected at least 2 bright/editorial palettes in 12 runs, got ${brightCount}`);
+  assert.ok(darkCount >= 2, `Expected at least 2 dark palettes in 12 runs, got ${darkCount}`);
+});
+

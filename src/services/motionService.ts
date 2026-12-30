@@ -46,6 +46,9 @@ export interface GenerateMotionSceneParams {
   copySpaceSide?: CopySpaceSide | 'auto';
   avoidArchetypes?: MotionArchetype[];
   avoidCameraModes?: VectorCameraMode[];
+  avoidArtStyles?: MotionArtStyle[];
+  avoidPaletteKeys?: string[];
+  artStyleLocked?: boolean;
   recentVectorSigs?: VectorSceneSignature[];
   recentTitles?: string[];
   nonce?: number;
@@ -116,6 +119,9 @@ export async function generateMotionScene(
       copySpaceSide: explicitCopySpace,
       avoidArchetypes: params.avoidArchetypes,
       avoidCameraModes: params.avoidCameraModes,
+      avoidArtStyles: params.avoidArtStyles,
+      avoidPaletteKeys: params.avoidPaletteKeys?.slice(0, 24),
+      artStyleLocked: Boolean(params.artStyleLocked),
       recentVectorSigs: params.recentVectorSigs?.slice(0, 32),
       recentTitles: params.recentTitles,
       nonce: params.nonce ?? Math.floor(Math.random() * 89999) + 1000,

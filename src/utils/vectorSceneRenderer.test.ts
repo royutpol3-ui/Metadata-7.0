@@ -178,3 +178,38 @@ test('diversifyVectorScene lowers similarity while preserving requested element 
   }
   assert.equal(new Set(usedModes).size, 8);
 });
+
+test('diversifyVectorScene rotates artStyle and applies fresh paletteOverride across consecutive runs', () => {
+  const base = sanitizeVectorScene({
+    artStyle: '2d_vector',
+    cameraMode: 'orbit',
+    bgType: 'linear',
+    bgAngleDeg: 120,
+    bgColors: ['#040d1e', '#102a56', '#3b82f6'],
+    elements: [
+      { type: 'waveRibbon', y: 420, h: 90, fill: '#3b82f6', gradTo: '#67e8f9' },
+      { type: 'particles', count: 40, shape: 'dot', colors: ['#dbeafe'] },
+      { type: 'bokeh', count: 14, colors: ['#3b82f6', '#dbeafe'] },
+      { type: 'fogBand', y: 740, h: 160, fill: '#102a56' },
+    ],
+  })!;
+
+  const sameStyleSig = getVectorSceneSignature(base);
+  const diffStyleSig = { ...sameStyleSig, artStyle: 'ui_mesh' as const };
+  assert.ok(
+    scoreVectorSceneSimilarity(sameStyleSig, diffStyleSig) < scoreVectorSceneSimilarity(sameStyleSig, sameStyleSig),
+    'Changing artStyle must lower similarity score'
+  );
+
+  const brightOverride = ['#fff7e6', '#fde1a3', '#ea580c', '#7c2d12'];
+  const next = diversifyVectorScene(base, 4411, {
+    avoidArtStyles: ['2d_vector'],
+    paletteOverride: brightOverride,
+    cameraModes: ['orbit'],
+    bgAngles: [120],
+  });
+
+  assert.notEqual(next.artStyle, '2d_vector');
+  assert.deepEqual(next.bgColors, ['#fff7e6', '#fde1a3', '#ea580c']);
+  assert.notEqual(next.cameraMode, 'orbit');
+});

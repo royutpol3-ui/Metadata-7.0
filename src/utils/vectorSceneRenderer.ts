@@ -1,5 +1,13 @@
 export type MotionArtStyle = '2d_vector' | '3d_render' | 'ui_mesh' | 'line_art' | 'abstract';
 
+export const ALL_MOTION_ART_STYLES: MotionArtStyle[] = [
+  '2d_vector',
+  '3d_render',
+  'ui_mesh',
+  'line_art',
+  'abstract',
+];
+
 export const MOTION_ART_STYLES: Array<{
   id: MotionArtStyle;
   label: string;
@@ -776,20 +784,21 @@ export function scoreVectorSceneSimilarity(
   const closeAngle = angleDiff < 32 ? 1 - angleDiff / 32 : 0;
 
   const score =
-    elemJaccard * 0.34 +
-    colSim * 0.30 +
+    elemJaccard * 0.26 +
+    colSim * 0.28 +
+    (a.artStyle === b.artStyle ? 0.14 : 0) +
     (a.cameraMode === b.cameraMode ? 0.16 : 0) +
-    (a.bgType === b.bgType ? 0.06 : 0) +
-    closeAngle * 0.08 +
-    (a.mirrorX === b.mirrorX ? 0.06 : 0);
+    (a.bgType === b.bgType ? 0.05 : 0) +
+    closeAngle * 0.06 +
+    (a.mirrorX === b.mirrorX ? 0.05 : 0);
   return Math.round(Math.max(0, Math.min(100, score * 100)));
 }
 
 /**
  * Diversifies a prompt-faithful MotionVectorScene WITHOUT removing or replacing
- * any requested subject elements — strictly varies camera trajectory, angle,
- * framing orientation (mirrorX), gradient type/angle, hue harmony, animation phase/cycles,
- * and procedural particle seeds so no two videos ever echo each other.
+ * any requested subject elements — strictly varies camera trajectory, artStyle (optional),
+ * angle, framing orientation (mirrorX), gradient type/angle, rich palette harmony,
+ * animation phase/cycles, and procedural particle seeds so no two videos ever echo each other.
  */
 export function diversifyVectorScene(
   vs: MotionVectorScene,
@@ -799,6 +808,9 @@ export function diversifyVectorScene(
     bgAngles?: number[];
     flipMirror?: boolean;
     hueShiftDeg?: number;
+    artStyle?: MotionArtStyle;
+    avoidArtStyles?: MotionArtStyle[];
+    paletteOverride?: string[];
   }
 ): MotionVectorScene {
   const safeSeed = Math.abs(Math.floor(seed)) || 1337;
@@ -823,17 +835,39 @@ export function diversifyVectorScene(
   }
 
   const nextBgType: 'linear' | 'radial' =
-    safeSeed % 3 === 0 ? (vs.bgType === 'radial' ? 'linear' : 'radial') : vs.bgType;
+    safeSeed % 2 === 0 ? (vs.bgType === 'radial' ? 'linear' : 'radial') : vs.bgType;
+
+  // Decide art style: explicit override > rotation away from avoidArtStyles > preserve
+  let nextArtStyle: MotionArtStyle = vs.artStyle;
+  if (avoid?.artStyle) {
+    nextArtStyle = avoid.artStyle;
+  } else if (avoid?.avoidArtStyles && avoid.avoidArtStyles.length > 0) {
+    const blockedStyles = new Set<MotionArtStyle>(avoid.avoidArtStyles);
+    const freeStyles = ALL_MOTION_ART_STYLES.filter((s) => !blockedStyles.has(s) && s !== vs.artStyle);
+    if (blockedStyles.has(vs.artStyle)) {
+      const pool = freeStyles.length > 0 ? freeStyles : ALL_MOTION_ART_STYLES.filter((s) => s !== vs.artStyle);
+      if (pool.length > 0) nextArtStyle = pool[safeSeed % pool.length];
+    }
+  }
 
   const hueShift =
     avoid?.hueShiftDeg ??
-    ((safeSeed % 2 === 0 ? 1 : -1) * (24 + (safeSeed % 68)));
-  const satDelta = ((safeSeed % 11) - 5) * 0.015;
-  const lumDelta = ((safeSeed % 7) - 3) * 0.01;
+    ((safeSeed % 2 === 0 ? 1 : -1) * (68 + (safeSeed % 98)));
+  const satDelta = ((safeSeed % 11) - 5) * 0.022;
+  const lumDelta = ((safeSeed % 7) - 3) * 0.015;
 
-  const nextBgColors = vs.bgColors.map((hex, i) =>
-    shiftHexSubtle(hex, hueShift * (i === 0 ? 0.65 : 1), satDelta, lumDelta)
-  );
+  const paletteOverride =
+    avoid?.paletteOverride && avoid.paletteOverride.length >= 2
+      ? avoid.paletteOverride.filter((c) => SAFE_HEX_RE.test(c))
+      : null;
+
+  const nextBgColors =
+    paletteOverride && paletteOverride.length >= 2
+      ? paletteOverride.slice(0, 3)
+      : vs.bgColors.map((hex, i) =>
+          shiftHexSubtle(hex, hueShift * (i === 0 ? 0.78 : 1.08), satDelta, lumDelta)
+        );
+  const accentPool = paletteOverride && paletteOverride.length >= 3 ? paletteOverride : null;
 
   const driftSignX = safeSeed % 2 === 0 ? 1 : -1;
   const driftSignY = (safeSeed >> 2) % 2 === 0 ? 1 : -1;
@@ -857,14 +891,40 @@ export function diversifyVectorScene(
     const altCycles = el.anim?.cycles
       ? Math.max(1, Math.min(4, ((el.anim.cycles + (idx + safeSeed) % 2) % 4) + 1))
       : undefined;
+    const ovFill = accentPool ? accentPool[1 + (idx % (accentPool.length - 1))] : undefined;
+    const ovAccent = accentPool ? accentPool[accentPool.length - 1] : undefined;
+    const ovMid = accentPool ? accentPool[Math.min(2, accentPool.length - 1)] : undefined;
     return {
       ...el,
-      ...(el.fill ? { fill: shiftHexSubtle(el.fill, hueShift * 0.85, satDelta * 0.7, 0) } : {}),
-      ...(el.gradTo ? { gradTo: shiftHexSubtle(el.gradTo, hueShift * 1.05, satDelta * 0.7, 0) } : {}),
-      ...(el.accentColor ? { accentColor: shiftHexSubtle(el.accentColor, hueShift * 1.15, satDelta * 0.8, 0) } : {}),
-      ...(el.glowColor ? { glowColor: shiftHexSubtle(el.glowColor, hueShift * 1.1, satDelta * 0.8, 0) } : {}),
+      ...(el.fill
+        ? {
+            fill:
+              ovFill && el.type !== 'rain' && el.type !== 'snow' && el.type !== 'steam'
+                ? ovFill
+                : shiftHexSubtle(el.fill, hueShift * 0.92, satDelta * 0.8, 0),
+          }
+        : {}),
+      ...(el.gradTo
+        ? {
+            gradTo: ovMid ?? shiftHexSubtle(el.gradTo, hueShift * 1.15, satDelta * 0.8, 0),
+          }
+        : {}),
+      ...(el.accentColor
+        ? {
+            accentColor: ovAccent ?? shiftHexSubtle(el.accentColor, hueShift * 1.25, satDelta * 0.9, 0),
+          }
+        : {}),
+      ...(el.glowColor
+        ? {
+            glowColor: ovAccent ?? shiftHexSubtle(el.glowColor, hueShift * 1.18, satDelta * 0.9, 0),
+          }
+        : {}),
       ...(Array.isArray(el.colors)
-        ? { colors: el.colors.map((c) => shiftHexSubtle(c, hueShift, satDelta * 0.7, 0)) }
+        ? {
+            colors: accentPool
+              ? accentPool.slice(1)
+              : el.colors.map((c) => shiftHexSubtle(c, hueShift, satDelta * 0.8, 0)),
+          }
         : {}),
       ...(typeof el.seed === 'number'
         ? { seed: (el.seed + safeSeed + idx * 71) % 99999 }
@@ -886,6 +946,7 @@ export function diversifyVectorScene(
 
   return {
     ...vs,
+    artStyle: nextArtStyle,
     bgType: nextBgType,
     bgAngleDeg: nextBgAngle,
     bgColors: nextBgColors,
@@ -2475,7 +2536,9 @@ export function renderVectorSceneFrame(
 ): void {
   const phase = t * TWO_PI;
   const zoomBoost = Math.max(0, Math.min(2.2, opts?.zoomBoost ?? 1));
-  const glowBoost = Math.max(0.35, Math.min(2, opts?.glowBoost ?? 1));
+  const styleGlowFactor =
+    vs.artStyle === '3d_render' ? 1.18 : vs.artStyle === 'line_art' ? 0.85 : vs.artStyle === 'ui_mesh' ? 1.08 : 1;
+  const glowBoost = Math.max(0.35, Math.min(2, (opts?.glowBoost ?? 1) * styleGlowFactor));
   const hiddenSet =
     opts?.hiddenLayers && opts.hiddenLayers.length > 0 ? new Set(opts.hiddenLayers) : null;
 
@@ -2511,6 +2574,86 @@ export function renderVectorSceneFrame(
     });
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+
+    // Distinct art-style atmospheric surface layer (zero text / zero HUD clutter)
+    const accentHex = colors[colors.length - 1] || '#ffffff';
+    const midHex = colors[Math.min(1, colors.length - 1)] || accentHex;
+    const baseLum = hexToHslSimple(colors[0]).l;
+    const isLightBg = baseLum > 0.6;
+    if (vs.artStyle === 'ui_mesh') {
+      // Soft dual-focal animated mesh glow pools for crisp SaaS/fintech polish
+      const orb1X = VIEW_W * (0.28 + 0.14 * Math.sin(phase));
+      const orb1Y = VIEW_H * (0.3 + 0.12 * Math.cos(phase));
+      const orb2X = VIEW_W * (0.74 - 0.14 * Math.cos(phase));
+      const orb2Y = VIEW_H * (0.7 - 0.12 * Math.sin(phase));
+      ctx.save();
+      ctx.globalCompositeOperation = isLightBg ? 'multiply' : 'screen';
+      ctx.globalAlpha = isLightBg ? 0.16 : 0.24;
+      const g1 = ctx.createRadialGradient(orb1X, orb1Y, 10, orb1X, orb1Y, VIEW_W * 0.42);
+      g1.addColorStop(0, accentHex);
+      g1.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g1;
+      ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+      const g2 = ctx.createRadialGradient(orb2X, orb2Y, 10, orb2X, orb2Y, VIEW_W * 0.38);
+      g2.addColorStop(0, midHex);
+      g2.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g2;
+      ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+      ctx.restore();
+    } else if (vs.artStyle === '3d_render') {
+      // Volumetric directional key-light rim sweep
+      const lx = VIEW_W * (0.18 + 0.18 * Math.sin(phase));
+      const ly = VIEW_H * 0.14;
+      ctx.save();
+      ctx.globalCompositeOperation = isLightBg ? 'soft-light' : 'screen';
+      ctx.globalAlpha = isLightBg ? 0.26 : 0.22;
+      const key = ctx.createRadialGradient(lx, ly, 20, lx, ly, VIEW_W * 0.68);
+      key.addColorStop(0, '#ffffff');
+      key.addColorStop(0.35, accentHex);
+      key.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = key;
+      ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+      ctx.restore();
+    } else if (vs.artStyle === 'line_art') {
+      // Delicate hairline architectural drafting grid
+      ctx.save();
+      ctx.strokeStyle = isLightBg ? 'rgba(15,23,42,0.065)' : 'rgba(255,255,255,0.055)';
+      ctx.lineWidth = 1;
+      const step = 96;
+      const shiftX = Math.sin(phase) * 14;
+      for (let gx = -step; gx <= VIEW_W + step; gx += step) {
+        ctx.beginPath();
+        ctx.moveTo(gx + shiftX, 0);
+        ctx.lineTo(gx + shiftX, VIEW_H);
+        ctx.stroke();
+      }
+      for (let gy = 0; gy <= VIEW_H; gy += step) {
+        ctx.beginPath();
+        ctx.moveTo(0, gy);
+        ctx.lineTo(VIEW_W, gy);
+        ctx.stroke();
+      }
+      ctx.restore();
+    } else if (vs.artStyle === 'abstract') {
+      // Sweeping organic diagonal light-curtain sheen
+      ctx.save();
+      ctx.globalCompositeOperation = isLightBg ? 'overlay' : 'screen';
+      ctx.globalAlpha = isLightBg ? 0.2 : 0.16;
+      const sweepOffset = Math.sin(phase) * VIEW_W * 0.22;
+      const sheen = ctx.createLinearGradient(
+        VIEW_W * 0.1 + sweepOffset,
+        0,
+        VIEW_W * 0.9 + sweepOffset,
+        VIEW_H
+      );
+      sheen.addColorStop(0, 'rgba(255,255,255,0)');
+      sheen.addColorStop(0.45, accentHex);
+      sheen.addColorStop(0.55, '#ffffff');
+      sheen.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = sheen;
+      ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+      ctx.restore();
+    }
   }
 
   // 2. Diverse seamless camera trajectories (prevents every vector scene from having identical wobble!)

@@ -101182,6 +101182,13 @@ function filterAndValidateLiveAssets(rawItems, opts) {
 }
 
 // src/utils/vectorSceneRenderer.ts
+var ALL_MOTION_ART_STYLES = [
+  "2d_vector",
+  "3d_render",
+  "ui_mesh",
+  "line_art",
+  "abstract"
+];
 var MOTION_ART_STYLES = [
   {
     id: "2d_vector",
@@ -101662,7 +101669,7 @@ function scoreVectorSceneSimilarity(a, b) {
   const rawDiff = Math.abs(a.bgAngleDeg - b.bgAngleDeg) % 360;
   const angleDiff = Math.min(rawDiff, 360 - rawDiff);
   const closeAngle = angleDiff < 32 ? 1 - angleDiff / 32 : 0;
-  const score = elemJaccard * 0.34 + colSim * 0.3 + (a.cameraMode === b.cameraMode ? 0.16 : 0) + (a.bgType === b.bgType ? 0.06 : 0) + closeAngle * 0.08 + (a.mirrorX === b.mirrorX ? 0.06 : 0);
+  const score = elemJaccard * 0.26 + colSim * 0.28 + (a.artStyle === b.artStyle ? 0.14 : 0) + (a.cameraMode === b.cameraMode ? 0.16 : 0) + (a.bgType === b.bgType ? 0.05 : 0) + closeAngle * 0.06 + (a.mirrorX === b.mirrorX ? 0.05 : 0);
   return Math.round(Math.max(0, Math.min(100, score * 100)));
 }
 function diversifyVectorScene(vs, seed, avoid) {
@@ -101685,13 +101692,26 @@ function diversifyVectorScene(vs, seed, avoid) {
       break;
     }
   }
-  const nextBgType = safeSeed % 3 === 0 ? vs.bgType === "radial" ? "linear" : "radial" : vs.bgType;
-  const hueShift = avoid?.hueShiftDeg ?? (safeSeed % 2 === 0 ? 1 : -1) * (24 + safeSeed % 68);
-  const satDelta = (safeSeed % 11 - 5) * 0.015;
-  const lumDelta = (safeSeed % 7 - 3) * 0.01;
-  const nextBgColors = vs.bgColors.map(
-    (hex, i2) => shiftHexSubtle(hex, hueShift * (i2 === 0 ? 0.65 : 1), satDelta, lumDelta)
+  const nextBgType = safeSeed % 2 === 0 ? vs.bgType === "radial" ? "linear" : "radial" : vs.bgType;
+  let nextArtStyle = vs.artStyle;
+  if (avoid?.artStyle) {
+    nextArtStyle = avoid.artStyle;
+  } else if (avoid?.avoidArtStyles && avoid.avoidArtStyles.length > 0) {
+    const blockedStyles = new Set(avoid.avoidArtStyles);
+    const freeStyles = ALL_MOTION_ART_STYLES.filter((s2) => !blockedStyles.has(s2) && s2 !== vs.artStyle);
+    if (blockedStyles.has(vs.artStyle)) {
+      const pool = freeStyles.length > 0 ? freeStyles : ALL_MOTION_ART_STYLES.filter((s2) => s2 !== vs.artStyle);
+      if (pool.length > 0) nextArtStyle = pool[safeSeed % pool.length];
+    }
+  }
+  const hueShift = avoid?.hueShiftDeg ?? (safeSeed % 2 === 0 ? 1 : -1) * (68 + safeSeed % 98);
+  const satDelta = (safeSeed % 11 - 5) * 0.022;
+  const lumDelta = (safeSeed % 7 - 3) * 0.015;
+  const paletteOverride = avoid?.paletteOverride && avoid.paletteOverride.length >= 2 ? avoid.paletteOverride.filter((c) => SAFE_HEX_RE.test(c)) : null;
+  const nextBgColors = paletteOverride && paletteOverride.length >= 2 ? paletteOverride.slice(0, 3) : vs.bgColors.map(
+    (hex, i2) => shiftHexSubtle(hex, hueShift * (i2 === 0 ? 0.78 : 1.08), satDelta, lumDelta)
   );
+  const accentPool = paletteOverride && paletteOverride.length >= 3 ? paletteOverride : null;
   const driftSignX = safeSeed % 2 === 0 ? 1 : -1;
   const driftSignY = (safeSeed >> 2) % 2 === 0 ? 1 : -1;
   const nextDriftX = Math.max(
@@ -101708,13 +101728,26 @@ function diversifyVectorScene(vs, seed, avoid) {
   const nextElements = vs.elements.map((el, idx) => {
     const phaseBump = (idx * 0.43 + safeSeed % 100 / 100) % 1 * TWO_PI;
     const altCycles = el.anim?.cycles ? Math.max(1, Math.min(4, (el.anim.cycles + (idx + safeSeed) % 2) % 4 + 1)) : void 0;
+    const ovFill = accentPool ? accentPool[1 + idx % (accentPool.length - 1)] : void 0;
+    const ovAccent = accentPool ? accentPool[accentPool.length - 1] : void 0;
+    const ovMid = accentPool ? accentPool[Math.min(2, accentPool.length - 1)] : void 0;
     return {
       ...el,
-      ...el.fill ? { fill: shiftHexSubtle(el.fill, hueShift * 0.85, satDelta * 0.7, 0) } : {},
-      ...el.gradTo ? { gradTo: shiftHexSubtle(el.gradTo, hueShift * 1.05, satDelta * 0.7, 0) } : {},
-      ...el.accentColor ? { accentColor: shiftHexSubtle(el.accentColor, hueShift * 1.15, satDelta * 0.8, 0) } : {},
-      ...el.glowColor ? { glowColor: shiftHexSubtle(el.glowColor, hueShift * 1.1, satDelta * 0.8, 0) } : {},
-      ...Array.isArray(el.colors) ? { colors: el.colors.map((c) => shiftHexSubtle(c, hueShift, satDelta * 0.7, 0)) } : {},
+      ...el.fill ? {
+        fill: ovFill && el.type !== "rain" && el.type !== "snow" && el.type !== "steam" ? ovFill : shiftHexSubtle(el.fill, hueShift * 0.92, satDelta * 0.8, 0)
+      } : {},
+      ...el.gradTo ? {
+        gradTo: ovMid ?? shiftHexSubtle(el.gradTo, hueShift * 1.15, satDelta * 0.8, 0)
+      } : {},
+      ...el.accentColor ? {
+        accentColor: ovAccent ?? shiftHexSubtle(el.accentColor, hueShift * 1.25, satDelta * 0.9, 0)
+      } : {},
+      ...el.glowColor ? {
+        glowColor: ovAccent ?? shiftHexSubtle(el.glowColor, hueShift * 1.18, satDelta * 0.9, 0)
+      } : {},
+      ...Array.isArray(el.colors) ? {
+        colors: accentPool ? accentPool.slice(1) : el.colors.map((c) => shiftHexSubtle(c, hueShift, satDelta * 0.8, 0))
+      } : {},
       ...typeof el.seed === "number" ? { seed: (el.seed + safeSeed + idx * 71) % 99999 } : { seed: (safeSeed + idx * 97) % 99999 },
       ...typeof el.direction === "number" && nextMirrorX ? { direction: el.direction > 0 ? -1 : 1 } : {},
       ...el.anim && el.anim.kind !== "none" ? {
@@ -101728,6 +101761,7 @@ function diversifyVectorScene(vs, seed, avoid) {
   });
   return {
     ...vs,
+    artStyle: nextArtStyle,
     bgType: nextBgType,
     bgAngleDeg: nextBgAngle,
     bgColors: nextBgColors,
@@ -102650,7 +102684,19 @@ var LUXURY_COMMERCIAL_PALETTES = [
   { key: "arctic-ocean-sky", label: "Arctic Ocean & Luminous Sky", colors: ["#021324", "#0369a1", "#38bdf8", "#e0f2fe"], tags: ["ocean", "water", "blue", "sky", "calm"] },
   { key: "charcoal-jade", label: "Charcoal Executive & Jade", colors: ["#090f0e", "#1f3a36", "#059669", "#a7f3d0"], tags: ["jade", "green", "fintech", "crypto", "modern"] },
   { key: "dusk-magenta-cyan", label: "Dusk Magenta & Neon Cyan", colors: ["#12051f", "#831843", "#2563eb", "#67e8f9"], tags: ["neon", "cyber", "magenta", "synthwave", "night"] },
-  { key: "ivory-rosegold", label: "Ivory Silk & Soft Rose Gold", colors: ["#faf4f0", "#e8d5cc", "#c98a7a", "#6b4238"], tags: ["white", "pink", "rose", "wedding", "minimal"] }
+  { key: "ivory-rosegold", label: "Ivory Silk & Soft Rose Gold", colors: ["#faf4f0", "#e8d5cc", "#c98a7a", "#6b4238"], tags: ["white", "pink", "rose", "wedding", "minimal"] },
+  { key: "solar-marigold-cream", label: "Solar Marigold & Warm Cream", colors: ["#fff7e6", "#fde1a3", "#ea580c", "#7c2d12"], tags: ["yellow", "orange", "sunny", "warm", "editorial"] },
+  { key: "sky-cerulean-pearl", label: "Sky Cerulean & Pearl Mist", colors: ["#eaf6ff", "#b6e0fe", "#0284c7", "#0c4a6e"], tags: ["sky", "blue", "daylight", "cloud", "clean"] },
+  { key: "botanical-matcha-linen", label: "Botanical Matcha & Linen", colors: ["#f2f5ec", "#cfe1b9", "#588157", "#263a29"], tags: ["green", "matcha", "organic", "nature", "fresh"] },
+  { key: "blush-peony-champagne", label: "Blush Peony & Champagne", colors: ["#fff1f4", "#f7cbd6", "#db2777", "#6d1b3f"], tags: ["pink", "pastel", "beauty", "floral", "soft"] },
+  { key: "cobalt-tangerine-pop", label: "Cobalt Pop & Tangerine", colors: ["#1025a1", "#2563eb", "#f97316", "#fff7ed"], tags: ["cobalt", "orange", "vibrant", "creative", "bold"] },
+  { key: "lavender-mist-indigo", label: "Lavender Mist & Soft Indigo", colors: ["#f3effd", "#d8cbfc", "#7c3aed", "#2e1065"], tags: ["lavender", "purple", "pastel", "saas", "dreamy"] },
+  { key: "mediterranean-clay-teal", label: "Mediterranean Clay & Teal", colors: ["#f6ede4", "#e07a5f", "#2a9d8f", "#1d3557"], tags: ["terracotta", "teal", "travel", "editorial", "summer"] },
+  { key: "glacial-mint-silver", label: "Glacial Mint & Clean Silver", colors: ["#ebfbf7", "#99f6e4", "#0d9488", "#134e4a"], tags: ["mint", "medical", "clean", "wellness", "fresh"] },
+  { key: "saffron-sand-espresso", label: "Saffron Glow & Warm Sand", colors: ["#f7e8d0", "#e9a23b", "#9a3412", "#2f1810"], tags: ["saffron", "amber", "sand", "desert", "warm"] },
+  { key: "aurora-lime-violet", label: "Electric Lime & Vivid Violet", colors: ["#1e1b4b", "#6d28d9", "#84cc16", "#ecfccb"], tags: ["lime", "violet", "neon", "energy", "future"] },
+  { key: "crimson-ivory-gallery", label: "Gallery Ivory & Vermilion", colors: ["#faf7f2", "#e5dfd3", "#dc2626", "#1c1917"], tags: ["red", "ivory", "gallery", "fashion", "minimal"] },
+  { key: "ocean-turquoise-coral", label: "Lagoon Turquoise & Coral", colors: ["#064e63", "#06b6d4", "#fb7185", "#fff1f2"], tags: ["turquoise", "coral", "ocean", "summer", "vibrant"] }
 ];
 function paletteFamilyKey(palette) {
   return palette.slice(0, 4).map((h2) => h2.trim().toLowerCase()).join("|");
@@ -102700,15 +102746,25 @@ function pickLuxuryCommercialPalette(prompt, seed, avoidPaletteKeys = []) {
     }
   }
   const hueDist = (a, b) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
+  const lastBaseL = blockedHues.length > 0 ? blockedHues[0].baseL : null;
+  const polarityBucket = (l) => l < 0.28 ? "dark" : l > 0.72 ? "light" : "mid";
+  const lastPolarity = lastBaseL !== null ? polarityBucket(lastBaseL) : null;
   const minDistanceToBlocked = (colors) => {
     if (blockedHues.length === 0) return 999;
     const m2 = hexToHsl(colors[1]);
     const a = hexToHsl(colors[2]);
     const b = hexToHsl(colors[0]);
     let worst = 999;
-    for (const bh of blockedHues) {
-      const d = hueDist(m2.h, bh.midH) / 180 * 0.45 + hueDist(a.h, bh.accH) / 180 * 0.35 + Math.abs(b.l - bh.baseL) * 0.9;
+    for (let idx = 0; idx < blockedHues.length; idx++) {
+      const bh = blockedHues[idx];
+      const mh = hueDist(m2.h, bh.midH);
+      const ah = hueDist(a.h, bh.accH);
+      let d = mh / 180 * 0.55 + ah / 180 * 0.4 + Math.abs(b.l - bh.baseL) * 0.48;
+      if (mh < 38) d *= 0.45;
       if (d < worst) worst = d;
+    }
+    if (lastPolarity && polarityBucket(b.l) === lastPolarity) {
+      worst *= 0.8;
     }
     return worst;
   };
@@ -102716,7 +102772,7 @@ function pickLuxuryCommercialPalette(prompt, seed, avoidPaletteKeys = []) {
     (p) => !blocked.has(p.key) && !blocked.has(paletteFamilyKey(p.colors))
   );
   const candidates = keyFree.length > 0 ? keyFree : LUXURY_COMMERCIAL_PALETTES;
-  const picked = blockedHues.length === 0 ? candidates[Math.abs(seed + Math.floor(rand() * candidates.length)) % candidates.length] : candidates.map((p) => ({ p, d: minDistanceToBlocked(p.colors) })).sort((x2, y) => y.d - x2.d).slice(0, Math.min(3, candidates.length))[Math.abs(seed) % Math.min(3, candidates.length)].p;
+  const picked = blockedHues.length === 0 ? candidates[Math.abs(seed + Math.floor(rand() * candidates.length)) % candidates.length] : candidates.map((p) => ({ p, d: minDistanceToBlocked(p.colors) })).sort((x2, y) => y.d - x2.d).slice(0, Math.min(4, candidates.length))[Math.abs(seed) % Math.min(4, candidates.length)].p;
   const hueNuance = (rand() - 0.5) * 26;
   const secNuance = (rand() - 0.5) * 34;
   const satNuance = (rand() - 0.5) * 0.1;
@@ -107020,8 +107076,12 @@ app.post("/api/ai/motion-scene", requireAuth, async (req, res) => {
     const quota = await enforceQuotaOrReject(req, res, userKey, "video");
     if (!quota.allowed) return;
     const body = req.body || {};
-    const artStyle = normalizeMotionArtStyle(body.artStyle);
-    const artStyleMeta = MOTION_ART_STYLES.find((s2) => s2.id === artStyle) || MOTION_ART_STYLES[0];
+    const requestedArtStyle = normalizeMotionArtStyle(body.artStyle);
+    const artStyleLocked = body.artStyleLocked === true;
+    const clientAvoidArtStyles = Array.isArray(body.avoidArtStyles) ? body.avoidArtStyles.filter(
+      (s2) => typeof s2 === "string" && ALL_MOTION_ART_STYLES.includes(s2)
+    ) : [];
+    const clientAvoidPaletteKeys = Array.isArray(body.avoidPaletteKeys) ? body.avoidPaletteKeys.filter((k) => typeof k === "string").slice(0, 24) : [];
     const mode = body.mode === "image" ? "image" : "text";
     const visualMatch = body.visualMatch === "exact" ? "exact" : "remix";
     const motionStyle = body.motionStyle === "smooth" || body.motionStyle === "pulse" || body.motionStyle === "parallax" || body.motionStyle === "ambient" ? body.motionStyle : "auto";
@@ -107078,8 +107138,32 @@ app.post("/api/ai/motion-scene", requireAuth, async (req, res) => {
     );
     const freeVariants = [0, 1, 2, 3, 4, 5, 6, 7].filter((v) => !usedVariantsForArch.has(v));
     const assignedVariant = freeVariants.length > 0 ? freeVariants[creativeSeed % freeVariants.length] : creativeSeed % 8;
-    const assignedPalette = pickLuxuryCommercialPalette(prompt, creativeSeed, globalAvoidPaletteKeys);
-    const assignedPaletteName = LUXURY_COMMERCIAL_PALETTES.find((p) => paletteFamilyKey(p.colors) === paletteFamilyKey(assignedPalette))?.label || "Bespoke Executive Grade";
+    const combinedRecentVectorSigs = [
+      ...clientVectorSigs,
+      ...globalRecent.map((s2) => s2.vectorSig).filter((s2) => Boolean(s2))
+    ].slice(0, 40);
+    const combinedAvoidPaletteKeys = Array.from(
+      /* @__PURE__ */ new Set([
+        ...clientAvoidPaletteKeys,
+        ...combinedRecentVectorSigs.slice(0, 12).map((s2) => paletteFamilyKey(s2.bgColors.length >= 4 ? s2.bgColors : [...s2.bgColors, s2.bgColors[0] || "#0b1220", s2.bgColors[1] || "#1e293b"])),
+        ...globalAvoidPaletteKeys
+      ])
+    ).slice(0, 32);
+    const assignedPalette = pickLuxuryCommercialPalette(prompt, creativeSeed, combinedAvoidPaletteKeys);
+    const assignedPaletteName = LUXURY_COMMERCIAL_PALETTES.find((p) => paletteFamilyKey(p.colors) === paletteFamilyKey(assignedPalette))?.label || "Bespoke Studio Harmony";
+    const recentArtStyles = Array.from(
+      /* @__PURE__ */ new Set([
+        ...clientAvoidArtStyles.slice(0, 4),
+        ...combinedRecentVectorSigs.slice(0, 4).map((s2) => s2.artStyle)
+      ])
+    );
+    let artStyle = requestedArtStyle;
+    if (!artStyleLocked) {
+      const freeStyles = ALL_MOTION_ART_STYLES.filter((s2) => !recentArtStyles.includes(s2));
+      const pool = freeStyles.length > 0 ? freeStyles : ALL_MOTION_ART_STYLES.filter((s2) => s2 !== recentArtStyles[0]);
+      artStyle = pool[creativeSeed % pool.length] ?? requestedArtStyle;
+    }
+    const artStyleMeta = MOTION_ART_STYLES.find((s2) => s2.id === artStyle) || MOTION_ART_STYLES[0];
     const usedAngles = globalRecent.slice(0, 12).map((s2) => s2.backgroundAngleDeg);
     let assignedAngleDeg = creativeSeed % 360;
     for (let step = 0; step < 12; step++) {
@@ -107104,13 +107188,11 @@ app.post("/api/ai/motion-scene", requireAuth, async (req, res) => {
       "volumetric diagonal studio light shafts with velvety shadows",
       "frosted glass refraction with crisp platinum catchlights",
       "warm editorial backlit glow with subtle bokeh depth haze",
-      "minimal gallery lighting with ultra-smooth tonal gradation"
+      "minimal gallery lighting with ultra-smooth tonal gradation",
+      "sunlit bright editorial daylight with clean airy highlights",
+      "vivid duotone split-lighting with crisp chromatic contrast"
     ];
     const assignedLighting = lightingMoods[creativeSeed % lightingMoods.length];
-    const combinedRecentVectorSigs = [
-      ...clientVectorSigs,
-      ...globalRecent.map((s2) => s2.vectorSig).filter((s2) => Boolean(s2))
-    ].slice(0, 40);
     const blockedCamModes = /* @__PURE__ */ new Set([
       ...clientAvoidCams.slice(0, 7),
       ...combinedRecentVectorSigs.slice(0, 7).map((s2) => s2.cameraMode)
@@ -107200,12 +107282,13 @@ app.post("/api/ai/motion-scene", requireAuth, async (req, res) => {
       "- Space / sci-fi / biotech -> deep cosmic radial bg + stars/aurora + ringOrbit or helix + glowing particles + subtle bokeh.",
       "- ZERO text labels inside artwork! All colors MUST be valid #RRGGBB hex strings.",
       `- MANDATORY UNIQUE VISUAL BLUEPRINT (run seed #${creativeSeed}; DO NOT reuse defaults or previous runs):`,
+      `  * artStyle: "${artStyleMeta.id}" (follow this exact rendering style \u2014 crisp geometry, lighting, and atmosphere)`,
       `  * cameraMode: "${assignedCameraMode}" (MUST be strictly distinct from recent runs${blockedCamModes.size > 0 ? `: avoid ${Array.from(blockedCamModes).join(", ")}` : ""})`,
       `  * bgType: "${assignedBgType}", bgAngleDeg: ${assignedVecAngle} (never hardcode 180)`,
       `  * cameraDriftX: ${assignedDriftX}, cameraDriftY: ${assignedDriftY}, cameraZoom: ${assignedZoom}`,
       `  * Composition & framing: ${assignedFraming}`,
       `  * Lighting mood: ${assignedLighting}`,
-      `  * Color harmony reference (${assignedPaletteName}) unless prompt explicitly specifies exact colors: ${assignedPalette.join(", ")}`,
+      `  * MANDATORY Color Story (${assignedPaletteName}) unless prompt explicitly names exact colors: bgColors [${assignedPalette.slice(0, 3).join(", ")}], highlight accent ${assignedPalette[3] ?? assignedPalette[2]}. AVOID defaulting to generic dark navy/blue!`,
       ...recentElementCombos.length > 0 ? [`  * NEVER repeat these recent element/layer combinations verbatim: ${recentElementCombos.slice(0, 5).join(" || ")}`] : [],
       "  * Vary horizon height, subject side (left vs right), object proportions, layer count, and motion speed so every single prompt looks like a completely original studio commission."
     ] : [
@@ -107220,8 +107303,8 @@ app.post("/api/ai/motion-scene", requireAuth, async (req, res) => {
       globalAvoidTitles.length > 0 ? `Avoid repeating previous titles verbatim: ${globalAvoidTitles.slice(0, 6).join(" | ")}.` : "",
       "Return ONLY valid JSON with: title (<=50 chars), description (1 concise sentence), archetype (best tag), palette (3-5 #RRGGBB hex strictly from the scene), promptMatchScore (92..99), matchedElements (4-6 exact drawn elements from the prompt), and vectorScene."
     ].filter(Boolean);
-    const primaryModel = wantsVectorScene ? GEMINI_SEARCH_MODEL : GEMINI_MODEL;
-    const jsonContractHint = wantsVectorScene ? `JSON FORMAT (no markdown fences, compact valid JSON only): {"title":"<=45 chars","description":"1 sentence","archetype":"${assignedArchetype}","palette":${JSON.stringify(assignedPalette.slice(0, 4))},"promptMatchScore":95,"matchedElements":["obj1","obj2","obj3","obj4"],"vectorScene":{"artStyle":"${artStyleMeta.id}","bgType":"${assignedBgType}","bgAngleDeg":${assignedVecAngle},"bgColors":["${assignedPalette[0]}","${assignedPalette[1] ?? assignedPalette[0]}"],"cameraMode":"${assignedCameraMode}","cameraRollDeg":${assignedRollDeg},"cameraDriftX":${assignedDriftX},"cameraDriftY":${assignedDriftY},"cameraZoom":${assignedZoom},"layers":["Layer 1","Layer 2","Layer 3","Layer 4"],"elements":[{"type":"...","layer":"Layer 1",...}]}}` : 'JSON FORMAT (no markdown fences, compact valid JSON only): {"title":"<=45 chars","description":"1 sentence","archetype":"tag","palette":["#hex","#hex","#hex"],"promptMatchScore":95,"matchedElements":["obj1","obj2"]}';
+    const primaryModel = GEMINI_MODEL;
+    const jsonContractHint = wantsVectorScene ? `JSON FORMAT (no markdown fences, compact valid JSON only): {"title":"<=45 chars","description":"1 sentence","archetype":"${assignedArchetype}","palette":${JSON.stringify(assignedPalette.slice(0, 4))},"promptMatchScore":95,"matchedElements":["obj1","obj2","obj3","obj4"],"vectorScene":{"artStyle":"${artStyleMeta.id}","bgType":"${assignedBgType}","bgAngleDeg":${assignedVecAngle},"bgColors":${JSON.stringify(assignedPalette.slice(0, 3))},"cameraMode":"${assignedCameraMode}","cameraRollDeg":${assignedRollDeg},"cameraDriftX":${assignedDriftX},"cameraDriftY":${assignedDriftY},"cameraZoom":${assignedZoom},"layers":["Layer 1","Layer 2","Layer 3","Layer 4"],"elements":[{"type":"...","layer":"Layer 1",...}]}}` : 'JSON FORMAT (no markdown fences, compact valid JSON only): {"title":"<=45 chars","description":"1 sentence","archetype":"tag","palette":["#hex","#hex","#hex"],"promptMatchScore":95,"matchedElements":["obj1","obj2"]}';
     const compactInputContent = hasImage ? [
       {
         type: "image",
@@ -107249,7 +107332,7 @@ ${jsonContractHint}`;
           },
           system_instruction: systemInstruction
         }),
-        { timeoutMs: 25e3, maxAttempts: 1 }
+        { timeoutMs: 32e3, maxAttempts: 1 }
       );
       rawText = interaction.output_text?.trim() || "{}";
       parsed = parseJsonSafe(extractJsonBlockFromText(rawText) || rawText);
@@ -107265,7 +107348,7 @@ ${jsonContractHint}`;
       console.warn(
         `Motion scene primary generation failed (${errMsg}), retrying compact JSON with ${retryModel}...`
       );
-      const retryNote = "Return ONLY a compact raw JSON object (no markdown). Include vectorScene.layers (3-5 named layers) and vectorScene.elements (14 to 24 rich elements matching EVERY subject in the prompt).";
+      const retryNote = "Return ONLY a compact raw JSON object (no markdown, omit unused fields). Include vectorScene.layers (3-5 named layers) and vectorScene.elements (10 to 16 crisp elements matching every key subject in the prompt).";
       const retryInput = typeof compactInputContent === "string" ? `${compactInputContent}
 ${retryNote}` : [...compactInputContent, { type: "text", text: retryNote }];
       const retryInteraction = await callGeminiWithFailover(
@@ -107277,11 +107360,11 @@ ${retryNote}` : [...compactInputContent, { type: "text", text: retryNote }];
           generation_config: {
             seed: (creativeSeed + 137) % 2147483647,
             thinking_level: "low",
-            max_output_tokens: 4096
+            max_output_tokens: 3072
           },
           system_instruction: systemInstruction
         }),
-        { timeoutMs: 22e3, maxAttempts: 1 }
+        { timeoutMs: 28e3, maxAttempts: 1 }
       );
       rawText = retryInteraction.output_text?.trim() || "{}";
       parsed = parseJsonSafe(extractJsonBlockFromText(rawText) || rawText);
@@ -107308,6 +107391,7 @@ ${retryNote}` : [...compactInputContent, { type: "text", text: retryNote }];
     if (isValidVectorScene(scene.vectorScene)) {
       let bestVs = {
         ...scene.vectorScene,
+        artStyle: artStyleLocked ? requestedArtStyle : scene.vectorScene.artStyle || artStyleMeta.id,
         cameraMode: scene.vectorScene.cameraMode ?? assignedCameraMode
       };
       const evalVsSim = (cand) => {
@@ -107322,13 +107406,25 @@ ${retryNote}` : [...compactInputContent, { type: "text", text: retryNote }];
       };
       let bestSim = evalVsSim(bestVs);
       const mustDiversifyCam = blockedCamModes.has(bestVs.cameraMode ?? "orbit");
-      if (bestSim >= 48 || mustDiversifyCam) {
-        for (let attempt = 0; attempt < 5 && (bestSim >= 46 || attempt === 0); attempt++) {
+      const mustDiversifyStyle = !artStyleLocked && recentArtStyles.slice(0, 2).includes(bestVs.artStyle);
+      const hasExplicitColorInPrompt = /\b(black|white|dark|night|gold|golden|red|crimson|blue|navy|green|emerald|pink|rose|purple|violet|orange|yellow|amber|cyan|teal|silver|brown|beige|cream|neon|pastel)\b/i.test(prompt);
+      if (bestSim >= 42 || mustDiversifyCam || mustDiversifyStyle) {
+        const usedTrialPalettes = [...combinedAvoidPaletteKeys, paletteFamilyKey(bestVs.bgColors)];
+        for (let attempt = 0; attempt < 6 && (bestSim >= 40 || attempt === 0); attempt++) {
+          const freshPal = !hasExplicitColorInPrompt || attempt >= 2 ? pickLuxuryCommercialPalette(
+            attempt >= 2 ? "" : prompt,
+            creativeSeed + (attempt + 1) * 5381,
+            usedTrialPalettes
+          ) : void 0;
           const trial = diversifyVectorScene(bestVs, creativeSeed + (attempt + 1) * 7919, {
             cameraModes: Array.from(blockedCamModes),
             bgAngles: recentVectorAngles,
+            avoidArtStyles: artStyleLocked ? void 0 : recentArtStyles,
+            artStyle: artStyleLocked ? requestedArtStyle : void 0,
+            paletteOverride: freshPal,
             flipMirror: attempt >= 1
           });
+          if (freshPal) usedTrialPalettes.unshift(paletteFamilyKey(freshPal));
           const trialSim = evalVsSim(trial);
           if (attempt === 0 || trialSim < bestSim) {
             bestVs = trial;
@@ -107339,6 +107435,7 @@ ${retryNote}` : [...compactInputContent, { type: "text", text: retryNote }];
       recordedVectorSig = getVectorSceneSignature(bestVs);
       scene = {
         ...scene,
+        palette: bestVs.bgColors.length >= 3 ? bestVs.bgColors.slice(0, 4) : scene.palette,
         vectorScene: bestVs,
         backgroundAngleDeg: bestVs.bgAngleDeg,
         promptMatchScore: Math.max(scene.promptMatchScore ?? 95, 93)
