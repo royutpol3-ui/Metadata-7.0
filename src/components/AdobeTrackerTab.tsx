@@ -35,6 +35,7 @@ interface AdobeTrackerTabProps {
   sourceItems: MediaItem[];
   onQuotaUpdate?: (q: QuotaUpdate) => void;
   onQuotaExceeded?: (msg: string) => void;
+  onRecordActivity?: () => void;
   onToast: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
@@ -75,6 +76,7 @@ export function AdobeTrackerTab({
   sourceItems,
   onQuotaUpdate,
   onQuotaExceeded,
+  onRecordActivity,
   onToast,
 }: AdobeTrackerTabProps) {
   const [subTab, setSubTab] = useState<'live' | 'log'>('live');
@@ -161,6 +163,7 @@ export function AdobeTrackerTab({
       } else {
         const created = await createAdobeTrackerEntry(userId, form);
         setEntries((prev) => [created, ...prev].sort((a, b) => b.date.localeCompare(a.date)));
+        onRecordActivity?.();
         onToast('নতুন Adobe Stock ব্যাচ ট্র্যাকারে যোগ হয়েছে!', 'success');
       }
       resetForm();
@@ -352,6 +355,7 @@ export function AdobeTrackerTab({
         <LiveAdobeTracker
           onQuotaUpdate={onQuotaUpdate}
           onQuotaExceeded={onQuotaExceeded}
+          onRecordActivity={onRecordActivity}
           onToast={onToast}
         />
       ) : (

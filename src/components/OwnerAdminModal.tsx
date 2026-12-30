@@ -35,12 +35,11 @@ import {
   FreeQuotaSettings,
   FreeQuotaSettingsShape,
   getEffectiveFeatureUsedToday,
-  getEffectiveToolActivityToday,
   getEffectiveUsedVideosThisMonth,
   getProCountdownInfo,
   getRemainingProDays,
   getRemainingVideoProDays,
-  isUserActiveToday,
+  getTodayDhaka,
   PaymentSettings,
   PRO_ONE_MONTH_DAYS,
   PRO_TWO_MONTH_DAYS,
@@ -51,6 +50,10 @@ import {
   subscribeAdminUsers,
   UserProfile,
 } from '../services/accountService';
+import {
+  computeEffectiveUserActivitySummary,
+  sortAdminUsersList,
+} from '../utils/activityTracking';
 import { ADMIN_EMAIL } from '../services/firebase';
 import { clampQuotaLimit, FREE_QUOTA_MAX, FREE_QUOTA_MIN } from '../utils/quotaSettings';
 import {
@@ -73,6 +76,9 @@ interface OwnerAdminModalProps {
   onPaymentSettingsUpdated: (next: PaymentSettings) => void;
   quotaSettings?: FreeQuotaSettings;
   onQuotaSettingsUpdated?: (next: FreeQuotaSettings) => void;
+  prefetchedUsers?: UserProfile[];
+  prefetchedLoaded?: boolean;
+  prefetchedLiveSynced?: boolean;
   onToast: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
@@ -114,11 +120,15 @@ export function OwnerAdminModal({
   onPaymentSettingsUpdated,
   quotaSettings = DEFAULT_FREE_QUOTA_SETTINGS,
   onQuotaSettingsUpdated,
+  prefetchedUsers,
+  prefetchedLoaded,
+  prefetchedLiveSynced,
   onToast,
 }: OwnerAdminModalProps) {
   const [tab, setTab] = useState<AdminTab>('control');
-  const [users, setUsers] = useState<UserProfile[]>([]);
-  const [liveSynced, setLiveSynced] = useState(false);
+  const [users, setUsers] = useState<UserProfile[]>(() => prefetchedUsers ?? []);
+  const [liveSynced, setLiveSynced] = useState<boolean>(() => Boolean(prefetchedLiveSynced));
+  const [syncError, setSyncError] = useState<string | null>(null);
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [loading, setLoading] = useState(false);
 
@@ -232,47 +242,64 @@ export function OwnerAdminModal({
 
   const loadData = useCallback(async () => {
     setLoading(true);
+    setSyncError(null);
     try {
       const userList = await adminListUsers();
       setUsers(userList);
     } catch (err) {
-      onToast(
-        err instanceof Error ? err.message : 'অ্যাডমিন ডাটা লোড করা যায়নি।',
-        'error'
-      );
+      const msg = err instanceof Error ? err.message : 'অ্যাডমিন ডাটা লোড করা যায়নি।';
+      setSyncError(msg);
+      onToast(msg, 'error');
     } finally {
       setLoading(false);
     }
   }, [onToast]);
 
   useEffect(() => {
+    if (!open || prefetchedUsers === undefined) return;
+    setUsers(prefetchedUsers);
+    if (prefetchedLoaded) {
+      setLoading(false);
+      setSyncError(null);
+    }
+    if (prefetchedLiveSynced !== undefined) {
+      setLiveSynced(prefetchedLiveSynced);
+    }
+  }, [open, prefetchedUsers, prefetchedLoaded, prefetchedLiveSynced]);
+
+  useEffect(() => {
     if (!open) {
-      setLiveSynced(false);
       return;
     }
-    setLoading(true);
-    const unsubUsers = subscribeAdminUsers(
-      (liveUsers) => {
-        setUsers(liveUsers);
-        setLiveSynced(true);
-        setLoading(false);
-      },
-      () => {
-        setLiveSynced(false);
-        void loadData();
-      }
-    );
-    const tickTimer = window.setInterval(() => setNowTick(Date.now()), 30_000);
+    setNowTick(Date.now());
+    let unsubUsers: (() => void) | null = null;
+    if (prefetchedUsers === undefined || !prefetchedLiveSynced) {
+      if (!prefetchedLoaded) setLoading(true);
+      unsubUsers = subscribeAdminUsers(
+        (liveUsers) => {
+          setUsers(liveUsers);
+          setLiveSynced(true);
+          setSyncError(null);
+          setLoading(false);
+        },
+        (err) => {
+          setLiveSynced(false);
+          setSyncError(err instanceof Error ? err.message : 'লাইভ সিঙ্ক সংযোগ বিচ্ছিন্ন হয়েছে।');
+          void loadData();
+        }
+      );
+    }
+    const tickTimer = window.setInterval(() => setNowTick(Date.now()), 5_000);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => {
-      unsubUsers();
+      if (unsubUsers) unsubUsers();
       window.clearInterval(tickTimer);
       window.removeEventListener('keydown', onKey);
     };
-  }, [open, onClose, loadData]);
+  }, [open, onClose, loadData, prefetchedUsers, prefetchedLoaded, prefetchedLiveSynced]);
 
   if (!open) return null;
 
@@ -371,36 +398,36 @@ export function OwnerAdminModal({
     }
   };
 
+  const todayDhaka = getTodayDhaka();
   const normalizedUserSearch = userSearch.trim().toLowerCase();
-  const filteredUsers = users
-    .filter((u) => {
-      const isPro = u.plan === 'pro' && getRemainingProDays(u) > 0;
-      const isVideoPro = u.videoPlan === 'pro' && getRemainingVideoProDays(u) > 0;
-      if (userFilter === 'active' && !isUserActiveToday(u)) return false;
-      if (userFilter === 'pro' && !isPro) return false;
-      if (userFilter === 'video' && !isVideoPro) return false;
-      if (userFilter === 'free' && (isPro || isVideoPro)) return false;
-      if (!normalizedUserSearch) return true;
-      return (
-        u.displayName.toLowerCase().includes(normalizedUserSearch) ||
-        u.email.toLowerCase().includes(normalizedUserSearch)
-      );
-    })
-    .sort((a, b) => {
-      if (userSort === 'jobs') return (b.totalJobsCompleted || 0) - (a.totalJobsCompleted || 0);
-      if (userSort === 'name') return a.displayName.localeCompare(b.displayName);
-      const aMs = Math.max(a.lastToolUsedAt?.toMillis() ?? 0, a.updatedAt?.toMillis() ?? 0);
-      const bMs = Math.max(b.lastToolUsedAt?.toMillis() ?? 0, b.updatedAt?.toMillis() ?? 0);
-      return bMs - aMs;
-    });
+  const matchingUsers = users.filter((u) => {
+    const isPro = u.plan === 'pro' && getRemainingProDays(u, nowTick) > 0;
+    const isVideoPro = u.videoPlan === 'pro' && getRemainingVideoProDays(u, nowTick) > 0;
+    const summary = computeEffectiveUserActivitySummary(u, todayDhaka);
+    if (userFilter === 'active' && !summary.isActiveToday) return false;
+    if (userFilter === 'pro' && !isPro) return false;
+    if (userFilter === 'video' && !isVideoPro) return false;
+    if (userFilter === 'free' && (isPro || isVideoPro)) return false;
+    if (!normalizedUserSearch) return true;
+    return (
+      u.displayName.toLowerCase().includes(normalizedUserSearch) ||
+      u.email.toLowerCase().includes(normalizedUserSearch)
+    );
+  });
+  const filteredUsers = sortAdminUsersList(matchingUsers, userSort, todayDhaka);
 
-  const activeTodayUserCount = users.filter((u) => isUserActiveToday(u)).length;
-  const totalJobsAcrossUsers = users.reduce((sum, u) => sum + (u.totalJobsCompleted || 0), 0);
+  const activeTodayUserCount = users.filter(
+    (u) => computeEffectiveUserActivitySummary(u, todayDhaka).isActiveToday
+  ).length;
+  const totalJobsAcrossUsers = users.reduce(
+    (sum, u) => sum + computeEffectiveUserActivitySummary(u, todayDhaka).lifetimeTotal,
+    0
+  );
   const activeProUserCount = users.filter(
-    (u) => u.plan === 'pro' && getRemainingProDays(u) > 0
+    (u) => u.plan === 'pro' && getRemainingProDays(u, nowTick) > 0
   ).length;
   const activeVideoProUserCount = users.filter(
-    (u) => u.videoPlan === 'pro' && getRemainingVideoProDays(u) > 0
+    (u) => u.videoPlan === 'pro' && getRemainingVideoProDays(u, nowTick) > 0
   ).length;
 
   const isOwnerRow = (u: UserProfile) =>
@@ -428,10 +455,27 @@ export function OwnerAdminModal({
               ? {
                   ...u,
                   dailyUsageCount: 0,
+                  dailyMetadataCount: 0,
+                  dailyPromptCount: 0,
+                  dailyTrackerCount: 0,
+                  dailyTrendsCount: 0,
+                  dailyCheckerCount: 0,
                   monthlyVideoCount: 0,
                   totalJobsCompleted: 0,
                   lastPassKeyCode: null,
                   lastVideoPassKeyCode: null,
+                  activityDate: todayDhaka,
+                  lastToolUsed: undefined,
+                  lastToolUsedAt: null,
+                  activityMetadataToday: 0,
+                  activityPromptToday: 0,
+                  activitySeoToday: 0,
+                  activityTrackerToday: 0,
+                  activityMotionToday: 0,
+                  activityUpscaleToday: 0,
+                  activityTrendsToday: 0,
+                  activityCalendarToday: 0,
+                  activityCheckerToday: 0,
                 }
               : u
           )
@@ -1079,11 +1123,20 @@ export function OwnerAdminModal({
                   <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-ink-muted">
                     <span className="w-8 text-center">ক্র.</span>
                     <span>ইউজার ও টুলগুলোর লাইভ ব্যবহার</span>
-                    {liveSynced && (
+                    {liveSynced ? (
                       <span className="inline-flex items-center gap-1 normal-case tracking-normal px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/35 text-[10px] font-bold">
                         <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" aria-hidden="true" />
                         লাইভ সিঙ্ক চালু
                       </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void loadData()}
+                        className="inline-flex items-center gap-1 normal-case tracking-normal px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/35 text-[10px] font-bold cursor-pointer hover:bg-amber-500/25"
+                      >
+                        <RefreshCw className={`w-2.5 h-2.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+                        {syncError ? 'পুনরায় সিঙ্ক করুন' : 'লাইভ সিঙ্ক হচ্ছে...'}
+                      </button>
                     )}
                   </div>
                   <span className="text-[11px] font-mono text-ink-muted tabular-nums">
@@ -1116,26 +1169,23 @@ export function OwnerAdminModal({
                       const trendsQuota = getEffectiveFeatureUsedToday(u, 'trends');
                       const checkerQuota = getEffectiveFeatureUsedToday(u, 'checker');
                       const videoUsed = getEffectiveUsedVideosThisMonth(u);
-                      const actMeta = getEffectiveToolActivityToday(u, 'metadata');
-                      const actPrompt = getEffectiveToolActivityToday(u, 'prompt');
-                      const actTracker = getEffectiveToolActivityToday(u, 'tracker');
-                      const actMotionToday = getEffectiveToolActivityToday(u, 'motion');
-                      const actTrends = getEffectiveToolActivityToday(u, 'trends');
-                      const actChecker = getEffectiveToolActivityToday(u, 'checker');
-                      const actSeo = getEffectiveToolActivityToday(u, 'seo');
-                      const actUpscale = getEffectiveToolActivityToday(u, 'upscale');
-                      const actCalendar = getEffectiveToolActivityToday(u, 'calendar');
-                      const todayJobsCount =
-                        actMeta +
-                        actPrompt +
-                        actTracker +
-                        actMotionToday +
-                        actTrends +
-                        actChecker +
-                        actSeo +
-                        actUpscale +
-                        actCalendar;
-                      const lastToolMs = u.lastToolUsedAt?.toMillis() ?? null;
+                      const activitySummary = computeEffectiveUserActivitySummary(u, todayDhaka);
+                      const actMeta = activitySummary.metadata;
+                      const actPrompt = activitySummary.prompt;
+                      const actTracker = activitySummary.tracker;
+                      const actMotionToday = activitySummary.motion;
+                      const actTrends = activitySummary.trends;
+                      const actChecker = activitySummary.checker;
+                      const actSeo = activitySummary.seo;
+                      const actUpscale = activitySummary.upscale;
+                      const actCalendar = activitySummary.calendar;
+                      const todayJobsCount = activitySummary.todayTotal;
+                      const lifetimeJobsCount = activitySummary.lifetimeTotal;
+                      const lastToolMs =
+                        activitySummary.lastToolUsedMs ??
+                        (todayJobsCount > 0 && activitySummary.latestActivityMs > 0
+                          ? activitySummary.latestActivityMs
+                          : null);
                       const ago = formatLiveAgo(lastToolMs, nowTick);
                       const lastToolLabel = u.lastToolUsed
                         ? ACTIVITY_TOOL_LABELS[u.lastToolUsed]
@@ -1249,7 +1299,7 @@ export function OwnerAdminModal({
                                       className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                                         ago.isJustNow
                                           ? 'bg-emerald-500 animate-pulse'
-                                          : lastToolLabel
+                                          : lastToolLabel || todayJobsCount > 0
                                             ? 'bg-cyan-500'
                                             : 'bg-ink-muted/40'
                                       }`}
@@ -1258,7 +1308,9 @@ export function OwnerAdminModal({
                                     <span>
                                       {lastToolLabel
                                         ? `সর্বশেষ কাজ: ${lastToolLabel} · ${ago.label}`
-                                        : 'সর্বশেষ কাজ: এখনো কোনো টুলে কাজ রেকর্ড হয়নি'}
+                                        : todayJobsCount > 0
+                                          ? `আজকের কাজ সম্পন্ন · ${ago.label}`
+                                          : 'সর্বশেষ কাজ: এখনো কোনো টুলে কাজ রেকর্ড হয়নি'}
                                     </span>
                                   </p>
                                 </div>
@@ -1276,7 +1328,7 @@ export function OwnerAdminModal({
                                 <div className="rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-3 py-1.5 text-center shrink-0">
                                   <p className="text-[9.5px] font-semibold text-cyan-700 dark:text-cyan-300">মোট কাজ</p>
                                   <p className="text-sm font-extrabold font-mono tabular-nums text-cyan-800 dark:text-cyan-200">
-                                    {u.totalJobsCompleted}
+                                    {lifetimeJobsCount}
                                   </p>
                                 </div>
                               </div>

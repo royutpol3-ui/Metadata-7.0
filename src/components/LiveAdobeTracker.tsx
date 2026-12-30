@@ -55,6 +55,7 @@ import { copyTextToClipboard, downloadTextFile, escapeCsvCell } from '../utils/c
 interface LiveAdobeTrackerProps {
   onQuotaUpdate?: (q: QuotaUpdate) => void;
   onQuotaExceeded?: (msg: string) => void;
+  onRecordActivity?: () => void;
   onToast: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
@@ -102,6 +103,7 @@ function loadWatchlist(): WatchlistItem[] {
 export function LiveAdobeTracker({
   onQuotaUpdate,
   onQuotaExceeded,
+  onRecordActivity,
   onToast,
 }: LiveAdobeTrackerProps) {
   // Search controls
@@ -245,6 +247,7 @@ export function LiveAdobeTracker({
         });
         setResponse(res);
         if (res.quota && onQuotaUpdate) onQuotaUpdate(res.quota);
+        else onRecordActivity?.();
         pushRecent(res.query.displayLabel);
         // Refresh credit balance silently after a live run
         void checkApifyStatus().then((s) => setApifyStatus(s));
@@ -277,7 +280,7 @@ export function LiveAdobeTracker({
         setSearching(false);
       }
     },
-    [queryInput, mode, sortBy, contentType, aiFilter, filesToLoad, apifyActorDraft, pushRecent, onQuotaExceeded, onQuotaUpdate, onToast]
+    [queryInput, mode, sortBy, contentType, aiFilter, filesToLoad, apifyActorDraft, pushRecent, onQuotaExceeded, onQuotaUpdate, onRecordActivity, onToast]
   );
 
   const handlePaste = async () => {

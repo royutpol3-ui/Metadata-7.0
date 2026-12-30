@@ -891,10 +891,76 @@ function buildQuotaResponsePayload(
       totalJobsCompleted: bypassActivity.totalJobsCompleted,
       limit,
       scope,
-      unlimited: true,
+      unlimited: quota.bypassLimits,
     };
   }
   return null;
+}
+
+async function commitRouteJobAndActivity(params: {
+  req: AuthedRequest;
+  res: Response;
+  quota: QuotaCheckResult;
+  scope: DailyQuotaScope;
+  delta?: number;
+  failureMessage?: string;
+}): Promise<{
+  ok: boolean;
+  updatedUsage: DailyUsageResult | null;
+  bypassActivity: ToolActivityCommitResult | null;
+}> {
+  const { req, res, quota, scope } = params;
+  const safeDelta = Math.max(1, Math.min(50, Math.round(params.delta ?? 1)));
+  let updatedUsage: DailyUsageResult | null = null;
+  let bypassActivity: ToolActivityCommitResult | null = null;
+
+  if (
+    !quota.isAdmin &&
+    quota.userDoc &&
+    req.idToken &&
+    !(quota.usingUserKey && quota.limits.allowOwnKeyBypassLimits)
+  ) {
+    try {
+      updatedUsage = await recordJobUsageWithToken(
+        quota.userDoc,
+        req.idToken,
+        quota.isProActive,
+        quota.todayDhaka,
+        quota.shouldResetDay,
+        scope,
+        safeDelta
+      );
+    } catch (usageErr) {
+      console.error(`Usage update error (${scope}):`, usageErr);
+      if (!quota.bypassLimits) {
+        res.status(503).json({
+          code: 'QUOTA_RECORD_FAILED',
+          message:
+            params.failureMessage || 'কোটা আপডেট করা যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।',
+        });
+        return { ok: false, updatedUsage: null, bypassActivity: null };
+      }
+      if (req.authUser && req.idToken) {
+        bypassActivity = await recordToolActivityWithToken(
+          req.authUser.uid,
+          req.idToken,
+          scope,
+          safeDelta,
+          quota.userDoc
+        );
+      }
+    }
+  } else if (req.authUser && req.idToken) {
+    bypassActivity = await recordToolActivityWithToken(
+      req.authUser.uid,
+      req.idToken,
+      scope,
+      safeDelta,
+      quota.userDoc
+    );
+  }
+
+  return { ok: true, updatedUsage, bypassActivity };
 }
 
 async function downgradeExpiredPlanWithToken(
@@ -1001,6 +1067,7 @@ async function recordToolActivityWithToken(
           return { totalJobsCompleted: totalFromServer, activityDate: todayDhaka };
         }
         if ((res.status === 400 || res.status === 403) && attempt === 0) {
+          activeProCache.delete(uid);
           const fresh = await fetchUserProfileWithToken(uid, idToken);
           if (!fresh) break;
           currentUser = fresh;
@@ -1073,6 +1140,7 @@ async function recordJobUsageWithToken(
         });
         if (!res.ok) {
           if ((res.status === 400 || res.status === 403) && attempt === 0) {
+            activeProCache.delete(user.uid);
             const fresh = await fetchUserProfileWithToken(user.uid, idToken);
             if (fresh) {
               currentUser = fresh;
@@ -2469,39 +2537,15 @@ app.post('/api/ai/metadata', requireAuth, async (req: AuthedRequest, res: Respon
     const parsed = parseJsonSafe<RawAiMeta>(rawText);
     const metadata = normalizeMetadata(parsed, assetType, maxTitleLength, keywordCount, bannedList);
 
-    let updatedUsage: DailyUsageResult | null = null;
-    let bypassActivity: ToolActivityCommitResult | null = null;
-
-    if (!quota.isAdmin && quota.userDoc && req.idToken && !(quota.usingUserKey && quota.limits.allowOwnKeyBypassLimits)) {
-      try {
-        updatedUsage = await recordJobUsageWithToken(
-          quota.userDoc,
-          req.idToken,
-          quota.isProActive,
-          quota.todayDhaka,
-          quota.shouldResetDay,
-          'metadata',
-          1
-        );
-      } catch (usageErr) {
-        console.error('Usage update error:', usageErr);
-        if (!quota.bypassLimits) {
-          res.status(503).json({
-            code: 'QUOTA_RECORD_FAILED',
-            message: 'কোটা আপডেট করা যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।',
-          });
-          return;
-        }
-      }
-    } else if (req.authUser && req.idToken && quota.usingUserKey && quota.limits.allowOwnKeyBypassLimits) {
-      bypassActivity = await recordToolActivityWithToken(
-        req.authUser.uid,
-        req.idToken,
-        'metadata',
-        1,
-        quota.userDoc
-      );
-    }
+    const commitRes = await commitRouteJobAndActivity({
+      req,
+      res,
+      quota,
+      scope: 'metadata',
+      delta: 1,
+    });
+    if (!commitRes.ok) return;
+    const { updatedUsage, bypassActivity } = commitRes;
 
     res.json({
       metadata,
@@ -2732,40 +2776,16 @@ app.post('/api/ai/metadata-batch', requireAuth, async (req: AuthedRequest, res: 
       };
     });
 
-    let updatedUsage: DailyUsageResult | null = null;
-    let bypassActivity: ToolActivityCommitResult | null = null;
-
     const succeededBatchCount = Math.max(1, results.filter((r) => r.ok).length);
-    if (!quota.isAdmin && quota.userDoc && req.idToken && !(quota.usingUserKey && quota.limits.allowOwnKeyBypassLimits)) {
-      try {
-        updatedUsage = await recordJobUsageWithToken(
-          quota.userDoc,
-          req.idToken,
-          quota.isProActive,
-          quota.todayDhaka,
-          quota.shouldResetDay,
-          'metadata',
-          succeededBatchCount
-        );
-      } catch (usageErr) {
-        console.error('Usage update error:', usageErr);
-        if (!quota.bypassLimits) {
-          res.status(503).json({
-            code: 'QUOTA_RECORD_FAILED',
-            message: 'কোটা আপডেট করা যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।',
-          });
-          return;
-        }
-      }
-    } else if (req.authUser && req.idToken && quota.usingUserKey && quota.limits.allowOwnKeyBypassLimits) {
-      bypassActivity = await recordToolActivityWithToken(
-        req.authUser.uid,
-        req.idToken,
-        'metadata',
-        succeededBatchCount,
-        quota.userDoc
-      );
-    }
+    const commitRes = await commitRouteJobAndActivity({
+      req,
+      res,
+      quota,
+      scope: 'metadata',
+      delta: succeededBatchCount,
+    });
+    if (!commitRes.ok) return;
+    const { updatedUsage, bypassActivity } = commitRes;
 
     res.json({
       results,
@@ -2924,39 +2944,15 @@ app.post('/api/ai/prompt', requireAuth, async (req: AuthedRequest, res: Response
     const rawText = interaction.output_text?.trim() || '';
     const parsed = parseJsonSafe<{ googleFlow?: string; adobeFirefly?: string }>(rawText);
 
-    let updatedUsage: DailyUsageResult | null = null;
-    let bypassActivity: ToolActivityCommitResult | null = null;
-
-    if (!quota.isAdmin && quota.userDoc && req.idToken && !(quota.usingUserKey && quota.limits.allowOwnKeyBypassLimits)) {
-      try {
-        updatedUsage = await recordJobUsageWithToken(
-          quota.userDoc,
-          req.idToken,
-          quota.isProActive,
-          quota.todayDhaka,
-          quota.shouldResetDay,
-          'prompt',
-          1
-        );
-      } catch (usageErr) {
-        console.error('Usage update error:', usageErr);
-        if (!quota.bypassLimits) {
-          res.status(503).json({
-            code: 'QUOTA_RECORD_FAILED',
-            message: 'কোটা আপডেট করা যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।',
-          });
-          return;
-        }
-      }
-    } else if (req.authUser && req.idToken && quota.usingUserKey && quota.limits.allowOwnKeyBypassLimits) {
-      bypassActivity = await recordToolActivityWithToken(
-        req.authUser.uid,
-        req.idToken,
-        'prompt',
-        1,
-        quota.userDoc
-      );
-    }
+    const commitRes = await commitRouteJobAndActivity({
+      req,
+      res,
+      quota,
+      scope: 'prompt',
+      delta: 1,
+    });
+    if (!commitRes.ok) return;
+    const { updatedUsage, bypassActivity } = commitRes;
 
     res.json({
       prompts: {
@@ -3194,38 +3190,15 @@ app.post('/api/ai/rejection-scan', requireAuth, async (req: AuthedRequest, res: 
         }
       : undefined;
 
-    let updatedUsage: DailyUsageResult | null = null;
-    let bypassActivity: ToolActivityCommitResult | null = null;
-    if (!quota.isAdmin && quota.userDoc && req.idToken && !(quota.usingUserKey && quota.limits.allowOwnKeyBypassLimits)) {
-      try {
-        updatedUsage = await recordJobUsageWithToken(
-          quota.userDoc,
-          req.idToken,
-          quota.isProActive,
-          quota.todayDhaka,
-          quota.shouldResetDay,
-          'checker',
-          1
-        );
-      } catch (usageErr) {
-        console.error('Usage update error:', usageErr);
-        if (!quota.bypassLimits) {
-          res.status(503).json({
-            code: 'QUOTA_RECORD_FAILED',
-            message: 'কোটা আপডেট করা যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।',
-          });
-          return;
-        }
-      }
-    } else if (req.authUser && req.idToken && quota.usingUserKey && quota.limits.allowOwnKeyBypassLimits) {
-      bypassActivity = await recordToolActivityWithToken(
-        req.authUser.uid,
-        req.idToken,
-        'checker',
-        1,
-        quota.userDoc
-      );
-    }
+    const commitRes = await commitRouteJobAndActivity({
+      req,
+      res,
+      quota,
+      scope: 'checker',
+      delta: 1,
+    });
+    if (!commitRes.ok) return;
+    const { updatedUsage, bypassActivity } = commitRes;
 
     res.json({
       scan: {
@@ -3806,6 +3779,7 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
       monthlyVideoCount: number;
       totalJobsCompleted: number;
     } | null = null;
+    let bypassVideoActivity: ToolActivityCommitResult | null = null;
 
     if (!quota.isAdmin && quota.userDoc && req.idToken) {
       try {
@@ -3826,7 +3800,24 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
           });
           return;
         }
+        if (req.authUser && req.idToken) {
+          bypassVideoActivity = await recordToolActivityWithToken(
+            req.authUser.uid,
+            req.idToken,
+            'motion',
+            1,
+            quota.userDoc
+          );
+        }
       }
+    } else if (req.authUser && req.idToken) {
+      bypassVideoActivity = await recordToolActivityWithToken(
+        req.authUser.uid,
+        req.idToken,
+        'motion',
+        1,
+        quota.userDoc
+      );
     }
 
     res.json({
@@ -3844,7 +3835,18 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
             limit: quota.limits.freeDailyMetadataLimit,
             unlimited: quota.bypassLimits,
           }
-        : null,
+        : bypassVideoActivity
+          ? {
+              dailyUsageDate: quota.userDoc?.dailyUsageDate ?? quota.todayDhaka,
+              dailyUsageCount: quota.userDoc?.dailyUsageCount ?? 0,
+              monthlyVideoMonth: quota.userDoc?.monthlyVideoMonth ?? quota.currentMonthDhaka,
+              monthlyVideoCount: quota.userDoc?.monthlyVideoCount ?? 0,
+              monthlyVideoLimit: quota.limits.freeMonthlyVideoLimit,
+              totalJobsCompleted: bypassVideoActivity.totalJobsCompleted,
+              limit: quota.limits.freeDailyMetadataLimit,
+              unlimited: quota.bypassLimits,
+            }
+          : null,
     });
   } catch (err) {
     const { status, code, message } = formatGeminiErrorMessage(err, Boolean(userKey));
@@ -3862,6 +3864,7 @@ app.post('/api/ai/trending-niches', requireAuth, async (req: AuthedRequest, res:
     const limits = await fetchFreeQuotaSettingsServer();
     const isAdmin = req.authUser ? isAdminUser(req.authUser) : false;
     let trendUserDoc: FirestoreUserState | null = null;
+    let trendHasProOrBypass = isAdmin;
     if (req.authUser && req.idToken && !isAdmin) {
       const cachedPro = activeProCache.get(req.authUser.uid);
       const nowMs = Date.now();
@@ -3875,6 +3878,7 @@ app.post('/api/ai/trending-niches', requireAuth, async (req: AuthedRequest, res:
         ? resolvePlanEntitlements({ ...trendUserDoc, nowMs }).hasAnyProActive
         : false;
       const canBypassWithOwnKey = Boolean(userKey && limits.allowOwnKeyBypassLimits);
+      trendHasProOrBypass = hasPro || canBypassWithOwnKey;
       if (!hasPro && !canBypassWithOwnKey && limits.freeDailyTrendsLimit <= 0) {
         res.status(402).json({
           code: 'QUOTA_EXCEEDED',
@@ -3904,7 +3908,7 @@ app.post('/api/ai/trending-niches', requireAuth, async (req: AuthedRequest, res:
     const canonicalSeed = computeCanonicalTrendSeed(cacheKey);
 
     const recordTrendJob = async (): Promise<ToolActivityCommitResult | null> => {
-      if (!req.authUser || !req.idToken || isAdmin) return null;
+      if (!req.authUser || !req.idToken) return null;
       return recordToolActivityWithToken(req.authUser.uid, req.idToken, 'trends', 1, trendUserDoc);
     };
 
@@ -3924,7 +3928,7 @@ app.post('/api/ai/trending-niches', requireAuth, async (req: AuthedRequest, res:
               totalJobsCompleted: act.totalJobsCompleted,
               limit: limits.freeDailyTrendsLimit,
               scope: 'trends' as const,
-              unlimited: false,
+              unlimited: trendHasProOrBypass,
             }
           : null,
       });
@@ -4076,7 +4080,7 @@ app.post('/api/ai/trending-niches', requireAuth, async (req: AuthedRequest, res:
             totalJobsCompleted: act.totalJobsCompleted,
             limit: limits.freeDailyTrendsLimit,
             scope: 'trends' as const,
-            unlimited: false,
+            unlimited: trendHasProOrBypass,
           }
         : null,
     });
@@ -4093,6 +4097,10 @@ app.post('/api/ai/trending-niches', requireAuth, async (req: AuthedRequest, res:
       focusTopic,
       referenceDateIso: getTodayDhaka(),
     });
+    const fallbackAct =
+      req.authUser && req.idToken
+        ? await recordToolActivityWithToken(req.authUser.uid, req.idToken, 'trends', 1)
+        : null;
     console.warn('Trending niches route recovered via curated fallback:', err instanceof Error ? err.message : err);
     res.json({
       ...curated,
@@ -4100,7 +4108,17 @@ app.post('/api/ai/trending-niches', requireAuth, async (req: AuthedRequest, res:
       sources: [],
       model: 'curated-canonical',
       cached: false,
-      quota: null,
+      quota: fallbackAct
+        ? {
+            dailyUsageDate: fallbackAct.activityDate,
+            dailyUsageCount: 0,
+            dailyTrendsCount: 0,
+            totalJobsCompleted: fallbackAct.totalJobsCompleted,
+            limit: 5,
+            scope: 'trends' as const,
+            unlimited: true,
+          }
+        : null,
     });
   }
 });
@@ -4258,39 +4276,15 @@ app.post('/api/ai/niche-prompts', requireAuth, async (req: AuthedRequest, res: R
       prompts.map((p) => p.title)
     );
 
-    let updatedUsage: DailyUsageResult | null = null;
-    let bypassActivity: ToolActivityCommitResult | null = null;
-
-    if (!quota.isAdmin && quota.userDoc && req.idToken && !(quota.usingUserKey && quota.limits.allowOwnKeyBypassLimits)) {
-      try {
-        updatedUsage = await recordJobUsageWithToken(
-          quota.userDoc,
-          req.idToken,
-          quota.isProActive,
-          quota.todayDhaka,
-          quota.shouldResetDay,
-          'trends',
-          1
-        );
-      } catch (usageErr) {
-        console.error('Usage update error:', usageErr);
-        if (!quota.bypassLimits) {
-          res.status(503).json({
-            code: 'QUOTA_RECORD_FAILED',
-            message: 'কোটা আপডেট করা যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।',
-          });
-          return;
-        }
-      }
-    } else if (req.authUser && req.idToken && quota.usingUserKey && quota.limits.allowOwnKeyBypassLimits) {
-      bypassActivity = await recordToolActivityWithToken(
-        req.authUser.uid,
-        req.idToken,
-        'trends',
-        1,
-        quota.userDoc
-      );
-    }
+    const commitRes = await commitRouteJobAndActivity({
+      req,
+      res,
+      quota,
+      scope: 'trends',
+      delta: 1,
+    });
+    if (!commitRes.ok) return;
+    const { updatedUsage, bypassActivity } = commitRes;
 
     res.json({
       nicheName,
@@ -4324,6 +4318,30 @@ app.post('/api/admin/invalidate-pro-cache', requireAuth, (req: AuthedRequest, re
   }
   activeProCache.delete(uid);
   res.json({ ok: true });
+});
+
+app.post('/api/account/track-activity', requireAuth, async (req: AuthedRequest, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, max-age=0');
+  if (!req.authUser || !req.idToken) {
+    res.status(401).json({ ok: false, code: 'AUTH_REQUIRED' });
+    return;
+  }
+  const body = (req.body || {}) as { tool?: unknown; delta?: unknown };
+  const toolRaw = typeof body.tool === 'string' ? body.tool.trim() : '';
+  if (!(toolRaw in ACTIVITY_TOOL_FIELD_MAP)) {
+    res.status(400).json({ ok: false, code: 'INVALID_TOOL' });
+    return;
+  }
+  const tool = toolRaw as ActivityToolKey;
+  const deltaNum = Number(body.delta);
+  const safeDelta = Number.isFinite(deltaNum) ? Math.max(1, Math.min(50, Math.round(deltaNum))) : 1;
+  const result = await recordToolActivityWithToken(req.authUser.uid, req.idToken, tool, safeDelta);
+  res.json({
+    ok: Boolean(result),
+    tool,
+    totalJobsCompleted: result?.totalJobsCompleted ?? null,
+    activityDate: result?.activityDate ?? getTodayDhaka(),
+  });
 });
 
 app.post('/api/admin/invalidate-quota-cache', requireAuth, (req: AuthedRequest, res: Response) => {
@@ -4571,38 +4589,16 @@ app.post('/api/adobe-tracker/search', requireAuth, async (req: AuthedRequest, re
       else if (a.isAi === false) humanCount += 1;
     }
 
-    let updatedUsage: DailyUsageResult | null = null;
-    let bypassActivity: ToolActivityCommitResult | null = null;
-    if (!quota.isAdmin && quota.userDoc && req.idToken && !(quota.usingUserKey && quota.limits.allowOwnKeyBypassLimits)) {
-      try {
-        updatedUsage = await recordJobUsageWithToken(
-          quota.userDoc,
-          req.idToken,
-          quota.isProActive,
-          quota.todayDhaka,
-          quota.shouldResetDay,
-          'tracker',
-          1
-        );
-      } catch (usageErr) {
-        console.error('Tracker usage update error:', usageErr);
-        if (!quota.bypassLimits) {
-          res.status(503).json({
-            code: 'QUOTA_RECORD_FAILED',
-            message: 'ট্র্যাকার কোটা আপডেট করা যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।',
-          });
-          return;
-        }
-      }
-    } else if (req.authUser && req.idToken && quota.usingUserKey && quota.limits.allowOwnKeyBypassLimits) {
-      bypassActivity = await recordToolActivityWithToken(
-        req.authUser.uid,
-        req.idToken,
-        'tracker',
-        1,
-        quota.userDoc
-      );
-    }
+    const commitRes = await commitRouteJobAndActivity({
+      req,
+      res,
+      quota,
+      scope: 'tracker',
+      delta: 1,
+      failureMessage: 'ট্র্যাকার কোটা আপডেট করা যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।',
+    });
+    if (!commitRes.ok) return;
+    const { updatedUsage, bypassActivity } = commitRes;
 
     res.json({
       ok: true,

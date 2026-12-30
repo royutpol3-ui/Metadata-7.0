@@ -287,6 +287,7 @@ export function EventCalendarTab({ onRecordActivity, onToast }: EventCalendarTab
     try {
       await navigator.clipboard.writeText(text);
       setCopiedId(ev.id);
+      onRecordActivity?.();
       onToast(`Copied ${ev.keywords.length} keywords for ${ev.name}`, 'success');
       window.setTimeout(() => {
         setCopiedId((cur) => (cur === ev.id ? null : cur));

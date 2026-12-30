@@ -34,6 +34,7 @@ interface TrendingNichesTabProps {
   onOpenApiKeyModal?: () => void;
   onQuotaUpdate: (quota: QuotaUpdate) => void;
   onQuotaExceeded: (message: string) => void;
+  onRecordActivity?: () => void;
   onToast: (message: string, type?: 'success' | 'info' | 'error') => void;
 }
 
@@ -158,6 +159,7 @@ export function TrendingNichesTab({
   onOpenApiKeyModal,
   onQuotaUpdate,
   onQuotaExceeded,
+  onRecordActivity,
   onToast,
 }: TrendingNichesTabProps) {
   const userScope = (userId || 'anon').slice(0, 32);
@@ -280,6 +282,7 @@ export function TrendingNichesTab({
         writeJsonCache(PROMPT_CLIENT_CACHE_KEY, promptStore);
         setPrompts(result.prompts);
         if (result.quota) onQuotaUpdate(result.quota);
+        else onRecordActivity?.();
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
         if (err instanceof QuotaExceededError) {
@@ -296,7 +299,7 @@ export function TrendingNichesTab({
         }
       }
     },
-    [analysis?.windowDays, hasOwnGeminiKey, onOpenApiKeyModal, onQuotaExceeded, onQuotaUpdate, onToast, userApiKey, userScope, windowDays]
+    [analysis?.windowDays, hasOwnGeminiKey, onOpenApiKeyModal, onQuotaExceeded, onQuotaUpdate, onRecordActivity, onToast, userApiKey, userScope, windowDays]
   );
 
   const handleAnalyze = useCallback(
@@ -355,6 +358,7 @@ export function TrendingNichesTab({
         setPrompts([]);
         setPromptError('');
         if (res.quota) onQuotaUpdate(res.quota);
+        else onRecordActivity?.();
         onToast(
           `আগামী ${targetWindow} দিনের সেরা ${normalizedRes.niches.length}টি ট্রেন্ডিং নিস পাওয়া গেছে — আগেভাগে ফাইল বানাতে যেকোনো নিসে ক্লিক করে ইউনিক প্রম্পট নিন।`,
           'success'
@@ -375,7 +379,7 @@ export function TrendingNichesTab({
         }
       }
     },
-    [assetFilter, focusTopic, hasOwnGeminiKey, onOpenApiKeyModal, onQuotaExceeded, onQuotaUpdate, onToast, userApiKey, windowDays]
+    [assetFilter, focusTopic, hasOwnGeminiKey, onOpenApiKeyModal, onQuotaExceeded, onQuotaUpdate, onRecordActivity, onToast, userApiKey, windowDays]
   );
 
   const handleSelectNiche = (niche: TrendingNicheItem) => {

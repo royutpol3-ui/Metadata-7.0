@@ -138,7 +138,7 @@ service cloud.firestore {
     }
 
     function countOrZero(data, field) {
-      return (field in data) ? data[field] : 0;
+      return (field in data && data[field] is int) ? data[field] : 0;
     }
 
     function isSameOrUnchangedFeature(oldData, newData, field) {
@@ -456,7 +456,9 @@ service cloud.firestore {
         && isValidUser(incoming())
         && incoming().uid == existing().uid
         && incoming().email == existing().email
-        && incoming().createdAt == existing().createdAt
+        && (('createdAt' in existing() && existing().createdAt is timestamp)
+          ? incoming().createdAt == existing().createdAt
+          : incoming().createdAt == request.time)
         && incoming().updatedAt == request.time
         && (
           // Tier 1: Admin can grant/extend/reset Metadata Pro, Video Pro, usage counters, or clear history
@@ -495,6 +497,20 @@ service cloud.firestore {
                   || existing().videoExpiresAt <= request.time)
                 && ('videoPlan' in incoming())
                 && incoming().videoPlan == 'free')))
+          // Action: Owner repairs missing required defaults on legacy user profiles (no privilege escalation or counter lowering)
+          || (isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'plan', 'proExpiresAt', 'dailyUsageDate', 'dailyUsageCount',
+              'lastUsageResetAt', 'totalJobsCompleted', 'lastPassKeyCode', 'createdAt', 'updatedAt'
+            ])
+            && (!('plan' in incoming().diff(existing()).affectedKeys()) || (!('plan' in existing()) && incoming().plan == 'free'))
+            && (!('proExpiresAt' in incoming().diff(existing()).affectedKeys()) || (!('proExpiresAt' in existing()) && incoming().proExpiresAt == null))
+            && (!('dailyUsageDate' in incoming().diff(existing()).affectedKeys()) || ((!('dailyUsageDate' in existing()) || !(existing().dailyUsageDate is string)) && incoming().dailyUsageDate == todayDhakaStr()))
+            && (!('dailyUsageCount' in incoming().diff(existing()).affectedKeys()) || ((!('dailyUsageCount' in existing()) || !(existing().dailyUsageCount is int)) && incoming().dailyUsageCount == 0))
+            && (!('lastUsageResetAt' in incoming().diff(existing()).affectedKeys()) || ((!('lastUsageResetAt' in existing()) || !(existing().lastUsageResetAt is timestamp)) && incoming().lastUsageResetAt == request.time))
+            && (!('totalJobsCompleted' in incoming().diff(existing()).affectedKeys()) || ((!('totalJobsCompleted' in existing()) || !(existing().totalJobsCompleted is int)) && incoming().totalJobsCompleted == 0))
+            && (!('lastPassKeyCode' in incoming().diff(existing()).affectedKeys()) || (!('lastPassKeyCode' in existing()) && incoming().lastPassKeyCode == null))
+            && (!('createdAt' in incoming().diff(existing()).affectedKeys()) || ((!('createdAt' in existing()) || !(existing().createdAt is timestamp)) && incoming().createdAt == request.time)))
           // Action: Owner records live per-tool activity + bounded completed job count (cannot modify plan or quota counters)
           || (isOwner(userId)
             && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -509,10 +525,10 @@ service cloud.firestore {
             && ('lastToolUsed' in incoming())
             && ('lastToolUsedAt' in incoming())
             && incoming().lastToolUsedAt == request.time
-            && (!('activityDate' in existing()) || incoming().activityDate >= existing().activityDate)
+            && (!('activityDate' in existing()) || !(existing().activityDate is string) || incoming().activityDate >= existing().activityDate)
             && (!('totalJobsCompleted' in incoming().diff(existing()).affectedKeys())
-              || (incoming().totalJobsCompleted > existing().totalJobsCompleted
-                && incoming().totalJobsCompleted <= existing().totalJobsCompleted + 50)))
+              || (incoming().totalJobsCompleted > countOrZero(existing(), 'totalJobsCompleted')
+                && incoming().totalJobsCompleted <= countOrZero(existing(), 'totalJobsCompleted') + 50)))
           // Action: Free user records 1 completed daily task (admin-configurable limits; reset gated by 18h server clock)
           || (isOwner(userId)
             && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -526,14 +542,14 @@ service cloud.firestore {
               'activityTrendsToday', 'activityCalendarToday', 'activityCheckerToday',
               'updatedAt'
             ])
-            && incoming().totalJobsCompleted == existing().totalJobsCompleted + 1
+            && incoming().totalJobsCompleted == countOrZero(existing(), 'totalJobsCompleted') + 1
             && (
               (incoming().dailyUsageDate == existing().dailyUsageDate
                 && incoming().lastUsageResetAt == existing().lastUsageResetAt
-                && incoming().dailyUsageCount == existing().dailyUsageCount + 1
-                && existing().dailyUsageCount < 4000
+                && incoming().dailyUsageCount == countOrZero(existing(), 'dailyUsageCount') + 1
+                && countOrZero(existing(), 'dailyUsageCount') < 4000
                 && isValidDailySameDayIncrement(existing(), incoming()))
-              || (incoming().dailyUsageDate > existing().dailyUsageDate
+              || ((!('dailyUsageDate' in existing()) || !(existing().dailyUsageDate is string) || incoming().dailyUsageDate > existing().dailyUsageDate)
                 && incoming().dailyUsageDate == todayDhakaStr()
                 && incoming().lastUsageResetAt == request.time
                 && incoming().dailyUsageCount == 1
@@ -551,7 +567,7 @@ service cloud.firestore {
               'updatedAt'
             ])
             && getFeatureEnabled('featureMotionEnabled', true)
-            && incoming().totalJobsCompleted == existing().totalJobsCompleted + 1
+            && incoming().totalJobsCompleted == countOrZero(existing(), 'totalJobsCompleted') + 1
             && ('monthlyVideoMonth' in incoming())
             && ('monthlyVideoCount' in incoming())
             && (
@@ -590,8 +606,8 @@ service cloud.firestore {
               'activityTrendsToday', 'activityCalendarToday', 'activityCheckerToday',
               'updatedAt'
             ])
-            && incoming().totalJobsCompleted >= existing().totalJobsCompleted + 1
-            && incoming().totalJobsCompleted <= existing().totalJobsCompleted + 50)
+            && incoming().totalJobsCompleted >= countOrZero(existing(), 'totalJobsCompleted') + 1
+            && incoming().totalJobsCompleted <= countOrZero(existing(), 'totalJobsCompleted') + 50)
           // Action: Atomic Metadata pass-key redemption (never unlocks Video Pro)
           || (isOwner(userId)
             && incoming().diff(existing()).affectedKeys().hasOnly([

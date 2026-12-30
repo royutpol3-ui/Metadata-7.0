@@ -69,6 +69,7 @@ interface PromptTabProps {
   onSwitchToMetadata?: () => void;
   onQuotaUpdate: (q: QuotaUpdate) => void;
   onQuotaExceeded: (msg: string) => void;
+  onRecordActivity?: () => void;
   onToast: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
@@ -79,6 +80,7 @@ export function PromptTab({
   onSwitchToMetadata,
   onQuotaUpdate,
   onQuotaExceeded,
+  onRecordActivity,
   onToast,
 }: PromptTabProps) {
   const [items, setItems] = useState<PromptItem[]>([]);
@@ -235,6 +237,7 @@ export function PromptTab({
             userApiKey,
           });
           if (result.quota) onQuotaUpdate(result.quota);
+          else onRecordActivity?.();
           anySuccess = true;
           setItems((prev) =>
             prev.map((x) =>

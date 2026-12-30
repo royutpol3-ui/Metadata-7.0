@@ -112,6 +112,7 @@ interface MotionStudioTabProps {
   onQuotaUpdate: (quota: QuotaUpdate) => void;
   onQuotaExceeded: (message: string) => void;
   onConsumeLocalVideo?: () => Promise<boolean>;
+  onRecordActivity?: (count?: number) => void;
   onToast: (message: string, tone?: 'info' | 'success' | 'error') => void;
 }
 
@@ -233,6 +234,7 @@ export function MotionStudioTab({
   onQuotaUpdate,
   onQuotaExceeded,
   onConsumeLocalVideo,
+  onRecordActivity,
   onToast,
 }: MotionStudioTabProps) {
   const [batchMode, setBatchMode] = useState<'single' | 'bulk'>('single');
@@ -1080,6 +1082,8 @@ export function MotionStudioTab({
                     `এই মাসের ${monthlyFreeVideoLimit}টি ভিডিও লিমিট শেষ হয়ে গেছে অথবা কোটা আপডেট করা যায়নি!`
                   );
                 }
+              } else {
+                onRecordActivity?.(1);
               }
             } catch (aiErr) {
               if (aiErr instanceof QuotaExceededError) {
@@ -1103,6 +1107,8 @@ export function MotionStudioTab({
                     `এই মাসের ${monthlyFreeVideoLimit}টি ভিডিও লিমিট শেষ হয়ে গেছে! আনলিমিটেড ভিডিও বানাতে আলাদা ভিডিও প্রো সাবস্ক্রিপশন নিন।`
                   );
                 }
+              } else {
+                onRecordActivity?.(1);
               }
               usedLocalFallback = true;
               scene = await buildFallbackScene(tasks[i].prompt, nonce, batchAvoid.slice(-8), batchPaletteKeys);
@@ -1148,9 +1154,7 @@ export function MotionStudioTab({
             notes: notes.trim(),
             refImg: useRefImg,
           });
-          if (!isUnlimited) {
-            entitledSceneIdsRef.current.add(draft.id);
-          }
+          entitledSceneIdsRef.current.add(draft.id);
           lastScene = scene;
           lastDraftId = draft.id;
         }
@@ -1247,7 +1251,7 @@ export function MotionStudioTab({
         },
         signal: ctrl.signal,
       });
-      // Enforce video credit for non-entitled scenes (presets, restored drafts, or re-exports) BEFORE download
+      // Enforce video credit for non-entitled scenes and record live export activity for unlimited presets/re-exports
       if (!isUnlimited) {
         if (isEntitled && activeDraftId) {
           entitledSceneIdsRef.current.delete(activeDraftId);
@@ -1257,6 +1261,10 @@ export function MotionStudioTab({
           onQuotaExceeded(msg);
           return;
         }
+      } else if (isEntitled && activeDraftId) {
+        entitledSceneIdsRef.current.delete(activeDraftId);
+      } else {
+        onRecordActivity?.(1);
       }
       const filename = `${slugifyMotionTitle(activeScene.title)}-${resolution}-${res.bitrateMbps}mbps-${durationSec}s.${res.ext}`;
       downloadBlob(res.blob, filename);
@@ -1307,6 +1315,7 @@ export function MotionStudioTab({
     setExporting(true);
     try {
       let exportedCount = 0;
+      let unlimitedActivityCount = 0;
       for (let i = 0; i < targets.length; i++) {
         const d = targets[i];
         const isEntitled = entitledSceneIdsRef.current.has(d.id);
@@ -1333,6 +1342,10 @@ export function MotionStudioTab({
             onQuotaExceeded(msg);
             break;
           }
+        } else if (isEntitled) {
+          entitledSceneIdsRef.current.delete(d.id);
+        } else {
+          unlimitedActivityCount += 1;
         }
         downloadBlob(res.blob, `${slugifyMotionTitle(d.title)}-${resolution}-${res.bitrateMbps}mbps.${res.ext}`);
         exportedCount++;
@@ -1348,6 +1361,9 @@ export function MotionStudioTab({
           exportedAt: new Date().toISOString(),
         });
         setFingerprints(updatedPrints);
+      }
+      if (unlimitedActivityCount > 0) {
+        onRecordActivity?.(unlimitedActivityCount);
       }
       if (exportedCount > 0) {
         onToast(`${exportedCount}টি স্টুডিও ভিডিও এক্সপোর্ট সম্পন্ন হয়েছে!`, 'success');
@@ -1377,6 +1393,7 @@ export function MotionStudioTab({
         renderOverrides
       );
       downloadBlob(blob, `${slugifyMotionTitle(activeScene.title)}-${resolution}-still.png`);
+      onRecordActivity?.(1);
       onToast(`${resolution.toUpperCase()} Still PNG ডাউনলোড হয়েছে!`, 'success');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'PNG এক্সপোর্ট ব্যর্থ হয়েছে।', 'error');

@@ -91,6 +91,7 @@ import {
   subscribePaymentSettings,
   subscribePublicPricing,
   subscribeSiteNotice,
+  subscribeAdminUsers,
   subscribeUserProfile,
   syncExpiredUserPlans,
   UserProfile,
@@ -218,6 +219,11 @@ export default function App() {
   const [authHint, setAuthHint] = useState<AuthErrorHint>(null);
   const inAppBrowserName = useMemo(() => detectInAppBrowser(), []);
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const profileRef = useRef<UserProfile | null>(null);
+  profileRef.current = profile;
+  const [adminUsers, setAdminUsers] = useState<UserProfile[]>([]);
+  const [adminUsersLoaded, setAdminUsersLoaded] = useState(false);
+  const [adminUsersLiveSynced, setAdminUsersLiveSynced] = useState(false);
   const [paymentSettings, setPaymentSettings] = useState<PaymentSettings>(
     DEFAULT_PAYMENT_SETTINGS
   );
@@ -578,6 +584,27 @@ export default function App() {
       }
     });
   }, [authUser?.uid, profile, isAdmin, clockMs, showToast]);
+
+  // Pre-warm live user list listener as soon as admin logs in for instant 0ms OwnerAdminModal sync
+  useEffect(() => {
+    if (!isAdmin || !authUser?.uid) {
+      setAdminUsers([]);
+      setAdminUsersLoaded(false);
+      setAdminUsersLiveSynced(false);
+      return;
+    }
+    const unsub = subscribeAdminUsers(
+      (liveUsers) => {
+        setAdminUsers(liveUsers);
+        setAdminUsersLoaded(true);
+        setAdminUsersLiveSynced(true);
+      },
+      () => {
+        setAdminUsersLiveSynced(false);
+      }
+    );
+    return () => unsub();
+  }, [isAdmin, authUser?.uid]);
   const remainingFreeToday = useMemo(
     () => getRemainingFreeToday(profile, quotaSettings),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -707,6 +734,9 @@ export default function App() {
   const handleSignOut = useCallback(async () => {
     await signOut(auth);
     setProfile(null);
+    setAdminUsers([]);
+    setAdminUsersLoaded(false);
+    setAdminUsersLiveSynced(false);
     setAdminModalOpen(false);
     setProModalOpen(false);
     setShowPricing(false);
@@ -732,29 +762,9 @@ export default function App() {
     );
   }, []);
 
-  const handleConsumeLocalVideo = useCallback(async (): Promise<boolean> => {
-    if (!authUser || !profile) return false;
-    if (isAdmin || isVideoProActive) return true;
-    const remaining = getRemainingFreeVideosThisMonth(profile, quotaSettings);
-    if (remaining <= 0) return false;
-    const updated = await recordLocalVideoUsage(authUser.uid, profile, quotaSettings);
-    if (!updated) return false;
-    setProfile((prev) =>
-      prev
-        ? {
-            ...prev,
-            monthlyVideoMonth: updated.monthlyVideoMonth,
-            monthlyVideoCount: updated.monthlyVideoCount,
-            totalJobsCompleted: updated.totalJobsCompleted,
-          }
-        : prev
-    );
-    return true;
-  }, [authUser, profile, isAdmin, isVideoProActive, quotaSettings]);
-
   const trackToolActivity = useCallback(
     (tool: ActivityToolKey, delta = 1) => {
-      if (!authUser?.uid || isAdmin) return;
+      if (!authUser?.uid) return;
       const safeDelta = Math.max(1, Math.min(50, Math.round(delta)));
       const today = getTodayDhaka();
       const fieldMap: Record<ActivityToolKey, keyof UserProfile> = {
@@ -769,6 +779,7 @@ export default function App() {
         checker: 'activityCheckerToday',
       };
       const targetField = fieldMap[tool];
+      const latestProfile = profileRef.current;
       setProfile((prev) => {
         if (!prev) return prev;
         const isSameDay = prev.activityDate === today;
@@ -793,10 +804,33 @@ export default function App() {
               }),
         };
       });
-      void recordToolActivity(authUser.uid, profile, tool, safeDelta);
+      void recordToolActivity(authUser.uid, latestProfile, tool, safeDelta);
     },
-    [authUser?.uid, isAdmin, profile]
+    [authUser?.uid]
   );
+
+  const handleConsumeLocalVideo = useCallback(async (): Promise<boolean> => {
+    if (!authUser || !profile) return false;
+    if (isAdmin || isVideoProActive) {
+      trackToolActivity('motion', 1);
+      return true;
+    }
+    const remaining = getRemainingFreeVideosThisMonth(profile, quotaSettings);
+    if (remaining <= 0) return false;
+    const updated = await recordLocalVideoUsage(authUser.uid, profile, quotaSettings);
+    if (!updated) return false;
+    setProfile((prev) =>
+      prev
+        ? {
+            ...prev,
+            monthlyVideoMonth: updated.monthlyVideoMonth,
+            monthlyVideoCount: updated.monthlyVideoCount,
+            totalJobsCompleted: updated.totalJobsCompleted,
+          }
+        : prev
+    );
+    return true;
+  }, [authUser, profile, isAdmin, isVideoProActive, quotaSettings, trackToolActivity]);
 
   const handleQuotaExceeded = useCallback(
     (msg: string, targetPlan: '1m' | 'video' = '1m') => {
@@ -973,6 +1007,7 @@ export default function App() {
         });
 
         if (res.quota) handleQuotaUpdate(res.quota);
+        else trackToolActivity('metadata', 1);
 
         const m = res.metadata;
         const catForPlatform =
@@ -1046,6 +1081,7 @@ export default function App() {
       handleQuotaUpdate,
       handleQuotaExceeded,
       persistDraftForItem,
+      trackToolActivity,
     ]
   );
 
@@ -1131,8 +1167,6 @@ export default function App() {
                 signal: controller.signal,
               });
 
-              if (res.quota) handleQuotaUpdate(res.quota);
-
               const resultMap = new Map(res.results.map((r) => [r.id, r]));
               let batchOk = 0;
               let batchFail = 0;
@@ -1145,6 +1179,9 @@ export default function App() {
                   batchOk += 1;
                 }
               }
+
+              if (res.quota) handleQuotaUpdate(res.quota);
+              else if (batchOk > 0) trackToolActivity('metadata', batchOk);
 
               setItems((prev) =>
                 prev.map((x) => {
@@ -1375,6 +1412,7 @@ export default function App() {
       handleQuotaUpdate,
       handleQuotaExceeded,
       persistDraftForItem,
+      trackToolActivity,
     ]
   );
 
@@ -1824,6 +1862,9 @@ export default function App() {
     );
     const filename = getCsvFilename(platform);
     downloadTextFile(csv, filename, 'text/csv;charset=utf-8');
+    if (finalItems.some((it) => it.aiStatus !== 'done')) {
+      trackToolActivity('metadata', 1);
+    }
     const readiness = checkPlatformCsvReadiness(finalItems, platform, extensionMode);
     if (readiness.rowIssues.length > 0) {
       const preview = readiness.rowIssues
@@ -1844,7 +1885,7 @@ export default function App() {
       return;
     }
     showToast(`Downloaded ${finalItems.length} rows to ${filename}`, 'success');
-  }, [exportItems, platform, includeBom, includeAiColumn, extensionMode, applyAutoFixToState, showToast]);
+  }, [exportItems, platform, includeBom, includeAiColumn, extensionMode, applyAutoFixToState, showToast, trackToolActivity]);
 
   const handleExportZipBundle = useCallback(async () => {
     if (exportItems.length === 0) {
@@ -1941,6 +1982,9 @@ export default function App() {
 
       const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
       downloadBlob(blob, `roy-metadata-bundle-${new Date().toISOString().slice(0, 10)}.zip`);
+      if (finalItems.some((it) => it.aiStatus !== 'done')) {
+        trackToolActivity('metadata', 1);
+      }
 
       const totalFilesAdded = embeddedCount + originalCount;
       if (totalFilesAdded === 0) {
@@ -1963,7 +2007,7 @@ export default function App() {
     } finally {
       setZipBusy(false);
     }
-  }, [exportItems, platform, includeBom, includeAiColumn, extensionMode, applyAutoFixToState, showToast]);
+  }, [exportItems, platform, includeBom, includeAiColumn, extensionMode, applyAutoFixToState, showToast, trackToolActivity]);
 
   const handleCopyCsv = useCallback(async () => {
     if (exportItems.length === 0) {
@@ -2047,9 +2091,10 @@ export default function App() {
           prev.map((curr) => (curr.id === item.id ? { ...curr, jpegMeta: updatedMeta } : curr))
         );
       }
+      trackToolActivity('seo', 1);
       showToast(`${item.filename}: ${res.message}`, 'success');
     },
-    [showToast]
+    [showToast, trackToolActivity]
   );
 
   const handlePreviewItem = useCallback((it: MediaItem) => {
@@ -2750,6 +2795,7 @@ export default function App() {
             onSwitchToMetadata={() => setActiveTab('metadata')}
             onQuotaUpdate={handleQuotaUpdate}
             onQuotaExceeded={handleQuotaExceeded}
+            onRecordActivity={() => trackToolActivity('prompt', 1)}
             onToast={(m, t) => showToast(m, t ?? 'success')}
           />
         </main>
@@ -2774,6 +2820,7 @@ export default function App() {
             sourceItems={items}
             onQuotaUpdate={handleQuotaUpdate}
             onQuotaExceeded={handleQuotaExceeded}
+            onRecordActivity={() => trackToolActivity('tracker', 1)}
             onToast={(m, t) => showToast(m, t ?? 'success')}
           />
         </main>
@@ -2789,6 +2836,7 @@ export default function App() {
             isUnlimited={isAdmin || isVideoProActive}
             onQuotaUpdate={handleQuotaUpdate}
             onConsumeLocalVideo={handleConsumeLocalVideo}
+            onRecordActivity={(count) => trackToolActivity('motion', count ?? 1)}
             onQuotaExceeded={(msg) => handleQuotaExceeded(msg, 'video')}
             onToast={(m, t) => showToast(m, t ?? 'success')}
           />
@@ -2809,6 +2857,7 @@ export default function App() {
             onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
             onQuotaUpdate={handleQuotaUpdate}
             onQuotaExceeded={handleQuotaExceeded}
+            onRecordActivity={() => trackToolActivity('trends', 1)}
             onToast={(m, t) => showToast(m, t ?? 'success')}
           />
         </main>
@@ -2878,6 +2927,9 @@ export default function App() {
           onPaymentSettingsUpdated={(next) => setPaymentSettings(next)}
           quotaSettings={quotaSettings}
           onQuotaSettingsUpdated={(next) => setQuotaSettings(next)}
+          prefetchedUsers={adminUsers}
+          prefetchedLoaded={adminUsersLoaded}
+          prefetchedLiveSynced={adminUsersLiveSynced}
           onToast={(msg, type) => showToast(msg, type ?? 'success')}
         />
       )}

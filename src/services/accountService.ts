@@ -55,6 +55,11 @@ import {
   detectExpiredPlansToDowngrade,
   type DetailedProCountdown,
 } from '../utils/proExpiry';
+import {
+  computeEffectiveUserActivitySummary,
+  detectLegacyProfileRepairNeeds,
+  sortAdminUsersList,
+} from '../utils/activityTracking';
 
 export {
   DEFAULT_FREE_QUOTA_SETTINGS,
@@ -439,20 +444,55 @@ export function getEffectiveToolActivityToday(
 
 export function isUserActiveToday(profile: UserProfile | null): boolean {
   if (!profile) return false;
-  const today = getTodayDhaka();
-  if (profile.activityDate === today) {
-    const hasTrackedCount = ALL_ACTIVITY_FIELDS.some((f) => Number(profile[f] ?? 0) > 0);
-    if (hasTrackedCount || Boolean(profile.lastToolUsed)) return true;
-  }
-  return (
-    profile.dailyUsageDate === today &&
-    ((profile.dailyUsageCount ?? 0) > 0 ||
-      (profile.dailyMetadataCount ?? 0) > 0 ||
-      (profile.dailyPromptCount ?? 0) > 0 ||
-      (profile.dailyTrackerCount ?? 0) > 0 ||
-      (profile.dailyTrendsCount ?? 0) > 0 ||
-      (profile.dailyCheckerCount ?? 0) > 0)
+  return computeEffectiveUserActivitySummary(profile, getTodayDhaka()).isActiveToday;
+}
+
+const localActivityQueues = new Map<string, Promise<void>>();
+
+async function withLocalActivityLock<T>(uid: string, task: () => Promise<T>): Promise<T> {
+  const prev = localActivityQueues.get(uid) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const chained = prev.then(
+    () => current,
+    () => current
   );
+  localActivityQueues.set(uid, chained);
+  await prev.catch(() => {});
+  try {
+    return await task();
+  } finally {
+    release();
+    if (localActivityQueues.get(uid) === chained) {
+      localActivityQueues.delete(uid);
+    }
+  }
+}
+
+async function trackActivityViaServerFallback(
+  tool: ActivityToolKey,
+  delta: number
+): Promise<boolean> {
+  try {
+    const user = auth.currentUser;
+    if (!user) return false;
+    const token = await user.getIdToken();
+    const res = await fetch('/api/account/track-activity', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ tool, delta }),
+    });
+    if (!res.ok) return false;
+    const payload = (await res.json().catch(() => ({}))) as { ok?: boolean };
+    return Boolean(payload.ok);
+  } catch {
+    return false;
+  }
 }
 
 export async function recordToolActivity(
@@ -463,27 +503,48 @@ export async function recordToolActivity(
 ): Promise<boolean> {
   if (!uid || !auth.currentUser || auth.currentUser.uid !== uid) return false;
   const safeDelta = Math.max(1, Math.min(50, Math.round(delta)));
-  const today = getTodayDhaka();
-  const field = ACTIVITY_TOOL_FIELD_MAP[tool];
-  const userRef = doc(db, 'users', uid);
+  return withLocalActivityLock(uid, async () => {
+    const today = getTodayDhaka();
+    const field = ACTIVITY_TOOL_FIELD_MAP[tool];
+    const userRef = doc(db, 'users', uid);
 
-  const buildNewDayPayload = () => {
-    const resetPayload: Record<string, unknown> = {
-      activityDate: today,
-      lastToolUsed: tool,
-      lastToolUsedAt: serverTimestamp(),
-      totalJobsCompleted: increment(safeDelta),
-      updatedAt: serverTimestamp(),
+    const buildNewDayPayload = () => {
+      const resetPayload: Record<string, unknown> = {
+        activityDate: today,
+        lastToolUsed: tool,
+        lastToolUsedAt: serverTimestamp(),
+        totalJobsCompleted: increment(safeDelta),
+        updatedAt: serverTimestamp(),
+      };
+      for (const f of ALL_ACTIVITY_FIELDS) {
+        resetPayload[f] = f === field ? safeDelta : 0;
+      }
+      return resetPayload;
     };
-    for (const f of ALL_ACTIVITY_FIELDS) {
-      resetPayload[f] = f === field ? safeDelta : 0;
-    }
-    return resetPayload;
-  };
 
-  try {
-    if (profile?.activityDate === today) {
-      try {
+    try {
+      if (profile?.activityDate === today) {
+        try {
+          await updateDoc(userRef, {
+            activityDate: today,
+            lastToolUsed: tool,
+            lastToolUsedAt: serverTimestamp(),
+            [field]: increment(safeDelta),
+            totalJobsCompleted: increment(safeDelta),
+            updatedAt: serverTimestamp(),
+          });
+          return true;
+        } catch {
+          // Retry against live Firestore document below in case local activityDate was stale or day rolled over
+        }
+      }
+
+      const snap = await getDoc(userRef);
+      if (!snap.exists()) {
+        return await trackActivityViaServerFallback(tool, safeDelta);
+      }
+      const liveDate = (snap.data() as Partial<UserProfile>).activityDate;
+      if (liveDate === today) {
         await updateDoc(userRef, {
           activityDate: today,
           lastToolUsed: tool,
@@ -492,33 +553,18 @@ export async function recordToolActivity(
           totalJobsCompleted: increment(safeDelta),
           updatedAt: serverTimestamp(),
         });
-        return true;
-      } catch {
-        // Retry against live doc below in case local activityDate was stale
+      } else {
+        await updateDoc(userRef, buildNewDayPayload());
       }
+      return true;
+    } catch (err) {
+      const fallbackOk = await trackActivityViaServerFallback(tool, safeDelta);
+      if (!fallbackOk) {
+        console.warn('Live tool activity log failed:', err);
+      }
+      return fallbackOk;
     }
-
-    const snap = await getDoc(userRef);
-    const liveDate = snap.exists()
-      ? (snap.data() as Partial<UserProfile>).activityDate
-      : undefined;
-    if (liveDate === today) {
-      await updateDoc(userRef, {
-        activityDate: today,
-        lastToolUsed: tool,
-        lastToolUsedAt: serverTimestamp(),
-        [field]: increment(safeDelta),
-        totalJobsCompleted: increment(safeDelta),
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await updateDoc(userRef, buildNewDayPayload());
-    }
-    return true;
-  } catch (err) {
-    console.warn('Live tool activity log skipped:', err);
-    return false;
-  }
+  });
 }
 
 export async function recordLocalVideoUsage(
@@ -655,7 +701,38 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
     handleFirestoreError(err, OperationType.GET, path);
   }
   if (snap.exists()) {
-    return snap.data() as UserProfile;
+    const existing = snap.data() as UserProfile;
+    const repairFields = detectLegacyProfileRepairNeeds(existing);
+    if (repairFields.length > 0) {
+      const repairPatch: Record<string, unknown> = {
+        updatedAt: serverTimestamp(),
+      };
+      for (const f of repairFields) {
+        if (f === 'displayName') {
+          repairPatch.displayName = (user.displayName || user.email?.split('@')[0] || 'Contributor').slice(0, 120);
+        } else if (f === 'plan') {
+          repairPatch.plan = 'free';
+        } else if (f === 'proExpiresAt' || f === 'lastPassKeyCode') {
+          repairPatch[f] = null;
+        } else if (f === 'dailyUsageDate') {
+          repairPatch.dailyUsageDate = getTodayDhaka();
+        } else if (f === 'dailyUsageCount' || f === 'totalJobsCompleted') {
+          repairPatch[f] = 0;
+        } else if (f === 'lastUsageResetAt' || f === 'createdAt') {
+          repairPatch[f] = serverTimestamp();
+        }
+      }
+      try {
+        await updateDoc(ref, repairPatch);
+        const repairedSnap = await getDoc(ref);
+        if (repairedSnap.exists()) {
+          return repairedSnap.data() as UserProfile;
+        }
+      } catch {
+        // Return existing doc cleanly if repair is unnecessary or already applied concurrently
+      }
+    }
+    return existing;
   }
 
   const today = getTodayDhaka();
@@ -1352,9 +1429,13 @@ export async function adminDeletePassKey(code: string): Promise<void> {
 export async function adminListUsers(): Promise<UserProfile[]> {
   const path = 'users';
   try {
-    const q = query(collection(db, path), orderBy('updatedAt', 'desc'), limit(300));
+    const q = query(collection(db, path), limit(500));
     const snap = await getDocs(q);
-    return snap.docs.map((d) => d.data() as UserProfile);
+    return sortAdminUsersList(
+      snap.docs.map((d) => d.data() as UserProfile),
+      'recent',
+      getTodayDhaka()
+    );
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
   }
@@ -1364,11 +1445,17 @@ export function subscribeAdminUsers(
   onUpdate: (users: UserProfile[]) => void,
   onError?: (err: unknown) => void
 ): () => void {
-  const q = query(collection(db, 'users'), orderBy('updatedAt', 'desc'), limit(300));
+  const q = query(collection(db, 'users'), limit(500));
   return onSnapshot(
     q,
     (snap) => {
-      onUpdate(snap.docs.map((d) => d.data() as UserProfile));
+      onUpdate(
+        sortAdminUsersList(
+          snap.docs.map((d) => d.data() as UserProfile),
+          'recent',
+          getTodayDhaka()
+        )
+      );
     },
     (err) => {
       console.warn('Admin users live sync error:', err);
