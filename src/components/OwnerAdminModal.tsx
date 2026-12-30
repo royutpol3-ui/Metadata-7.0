@@ -1100,15 +1100,15 @@ export function OwnerAdminModal({
                 ) : (
                   <div className="divide-y divide-line">
                     {filteredUsers.map((u, idx) => {
-                      const days = getRemainingProDays(u);
-                      const videoDays = getRemainingVideoProDays(u);
+                      const days = getRemainingProDays(u, nowTick);
+                      const videoDays = getRemainingVideoProDays(u, nowTick);
                       const isPro = u.plan === 'pro' && days > 0;
                       const isVideoPro = u.videoPlan === 'pro' && videoDays > 0;
                       const proCountdown = isPro
-                        ? getProCountdownInfo(u.proStartedAt, u.proExpiresAt)
+                        ? getProCountdownInfo(u.proStartedAt, u.proExpiresAt, nowTick)
                         : null;
                       const videoCountdown = isVideoPro
-                        ? getProCountdownInfo(u.videoStartedAt, u.videoExpiresAt)
+                        ? getProCountdownInfo(u.videoStartedAt, u.videoExpiresAt, nowTick)
                         : null;
                       const metaQuota = getEffectiveFeatureUsedToday(u, 'metadata');
                       const promptQuota = getEffectiveFeatureUsedToday(u, 'prompt');

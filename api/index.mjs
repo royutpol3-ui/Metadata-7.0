@@ -104918,6 +104918,21 @@ function evaluateMonthlyVideoAllowance(params) {
   return { shouldResetMonth, effectiveUsed, allowed };
 }
 
+// src/utils/proExpiry.ts
+var DAY_MS = 24 * 60 * 60 * 1e3;
+var HOUR_MS = 60 * 60 * 1e3;
+var MINUTE_MS = 60 * 1e3;
+function detectExpiredPlansToDowngrade(params) {
+  const now = params.nowMs ?? Date.now();
+  const downgradePro = params.plan === "pro" && (params.proExpiresAtMs === null || params.proExpiresAtMs <= now);
+  const downgradeVideo = params.videoPlan === "pro" && (params.videoExpiresAtMs === null || params.videoExpiresAtMs <= now);
+  return {
+    downgradePro,
+    downgradeVideo,
+    anyExpired: downgradePro || downgradeVideo
+  };
+}
+
 // server.ts
 var __filename = fileURLToPath(import.meta.url);
 var __dirname = path2.dirname(__filename);
@@ -105502,6 +105517,49 @@ function buildQuotaResponsePayload(quota, scope, limit, updatedUsage, bypassActi
     };
   }
   return null;
+}
+async function downgradeExpiredPlanWithToken(uid, idToken, userDoc, nowMs) {
+  const check2 = detectExpiredPlansToDowngrade({
+    plan: userDoc.plan,
+    proExpiresAtMs: userDoc.proExpiresAtMs,
+    videoPlan: userDoc.videoPlan,
+    videoExpiresAtMs: userDoc.videoExpiresAtMs,
+    nowMs
+  });
+  if (!check2.anyExpired) return;
+  activeProCache.delete(uid);
+  await withUserCommitLock(uid, async () => {
+    try {
+      const docName = `projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/users/${encodeURIComponent(uid)}`;
+      const fields = {};
+      const fieldPaths = [];
+      if (check2.downgradePro) {
+        fields.plan = { stringValue: "free" };
+        fieldPaths.push("plan");
+      }
+      if (check2.downgradeVideo) {
+        fields.videoPlan = { stringValue: "free" };
+        fieldPaths.push("videoPlan");
+      }
+      await fetch(`${FIRESTORE_BASE}:commit`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          writes: [
+            {
+              update: { name: docName, fields },
+              updateMask: { fieldPaths },
+              updateTransforms: [{ fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }]
+            }
+          ]
+        })
+      });
+    } catch {
+    }
+  });
 }
 async function recordToolActivityWithToken(uid, idToken, tool, delta = 1, existingUser) {
   const safeDelta = Math.max(1, Math.min(50, Math.round(delta)));
@@ -106089,6 +106147,20 @@ async function enforceQuotaOrReject(req, res, userKey, quotaKind = "metadata") {
     }
   } else {
     activeProCache.delete(decoded.uid);
+  }
+  if (userDoc) {
+    const expiredCheck = detectExpiredPlansToDowngrade({
+      plan: userDoc.plan,
+      proExpiresAtMs: userDoc.proExpiresAtMs,
+      videoPlan: userDoc.videoPlan,
+      videoExpiresAtMs: userDoc.videoExpiresAtMs,
+      nowMs
+    });
+    if (expiredCheck.anyExpired) {
+      void downgradeExpiredPlanWithToken(decoded.uid, idToken, userDoc, nowMs);
+      if (expiredCheck.downgradePro) userDoc = { ...userDoc, plan: "free" };
+      if (expiredCheck.downgradeVideo) userDoc = { ...userDoc, videoPlan: "free" };
+    }
   }
   if (quotaKind !== "video" && userKey && limits.allowOwnKeyBypassLimits) {
     return {

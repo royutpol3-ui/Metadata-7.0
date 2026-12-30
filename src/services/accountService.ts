@@ -50,6 +50,11 @@ import {
   normalizeFreeQuotaSettings,
   type FreeQuotaSettingsShape,
 } from '../utils/quotaSettings';
+import {
+  computeDetailedProCountdown,
+  detectExpiredPlansToDowngrade,
+  type DetailedProCountdown,
+} from '../utils/proExpiry';
 
 export {
   DEFAULT_FREE_QUOTA_SETTINGS,
@@ -154,16 +159,7 @@ export interface UserProfile {
   updatedAt: Timestamp | null;
 }
 
-export interface ProCountdownInfo {
-  isActive: boolean;
-  hasStartDate: boolean;
-  startDateLabel: string | null;
-  expiryDateLabel: string;
-  totalDays: number | null;
-  elapsedDays: number | null;
-  remainingDays: number;
-  progressPercent: number | null;
-}
+export interface ProCountdownInfo extends DetailedProCountdown {}
 
 export interface PassKeyRecord {
   code: string;
@@ -247,90 +243,87 @@ export function isAdminEmail(email: string | null | undefined, verified?: boolea
   );
 }
 
-export function isProCurrentlyActive(profile: UserProfile | null, isAdmin: boolean): boolean {
+export function isProCurrentlyActive(
+  profile: UserProfile | null,
+  isAdmin: boolean,
+  nowMs: number = Date.now()
+): boolean {
   if (isAdmin) return true;
   if (!profile) return false;
-  const now = Date.now();
   const hasMetadataPro =
     profile.plan === 'pro' &&
-    Boolean(profile.proExpiresAt && profile.proExpiresAt.toMillis() > now);
+    Boolean(profile.proExpiresAt && profile.proExpiresAt.toMillis() > nowMs);
   const hasVideoPro =
     profile.videoPlan === 'pro' &&
-    Boolean(profile.videoExpiresAt && profile.videoExpiresAt.toMillis() > now);
+    Boolean(profile.videoExpiresAt && profile.videoExpiresAt.toMillis() > nowMs);
   return hasMetadataPro || hasVideoPro;
 }
 
-export function getRemainingProDays(profile: UserProfile | null): number {
+export function getRemainingProDays(
+  profile: UserProfile | null,
+  nowMs: number = Date.now()
+): number {
   if (!profile?.proExpiresAt) return 0;
-  const diff = profile.proExpiresAt.toMillis() - Date.now();
+  const diff = profile.proExpiresAt.toMillis() - nowMs;
   if (diff <= 0) return 0;
   return Math.ceil(diff / (24 * 60 * 60 * 1000));
 }
 
-export function isVideoProCurrentlyActive(profile: UserProfile | null, isAdmin: boolean): boolean {
+export function isVideoProCurrentlyActive(
+  profile: UserProfile | null,
+  isAdmin: boolean,
+  nowMs: number = Date.now()
+): boolean {
   if (isAdmin) return true;
   if (!profile || profile.videoPlan !== 'pro' || !profile.videoExpiresAt) return false;
-  return profile.videoExpiresAt.toMillis() > Date.now();
+  return profile.videoExpiresAt.toMillis() > nowMs;
 }
 
-export function getRemainingVideoProDays(profile: UserProfile | null): number {
+export function getRemainingVideoProDays(
+  profile: UserProfile | null,
+  nowMs: number = Date.now()
+): number {
   if (!profile?.videoExpiresAt) return 0;
-  const diff = profile.videoExpiresAt.toMillis() - Date.now();
+  const diff = profile.videoExpiresAt.toMillis() - nowMs;
   if (diff <= 0) return 0;
   return Math.ceil(diff / (24 * 60 * 60 * 1000));
 }
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 export function getProCountdownInfo(
   startedAt: Timestamp | null | undefined,
-  expiresAt: Timestamp | null | undefined
+  expiresAt: Timestamp | null | undefined,
+  nowMs: number = Date.now()
 ): ProCountdownInfo | null {
-  if (!expiresAt) return null;
-  const now = Date.now();
-  const expiryMs = expiresAt.toMillis();
-  const remainingMs = expiryMs - now;
-  const isActive = remainingMs > 0;
-  const remainingDays = isActive ? Math.ceil(remainingMs / DAY_MS) : 0;
-  const fmt = (ms: number) =>
-    new Date(ms).toLocaleDateString('bn-BD', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-      timeZone: 'Asia/Dhaka',
-    });
+  return computeDetailedProCountdown(startedAt?.toMillis() ?? null, expiresAt?.toMillis() ?? null, nowMs);
+}
 
-  if (!startedAt) {
-    return {
-      isActive,
-      hasStartDate: false,
-      startDateLabel: null,
-      expiryDateLabel: fmt(expiryMs),
-      totalDays: null,
-      elapsedDays: null,
-      remainingDays,
-      progressPercent: null,
-    };
+export async function syncExpiredUserPlans(
+  uid: string,
+  profile: UserProfile,
+  nowMs: number = Date.now()
+): Promise<{ downgradedPro: boolean; downgradedVideo: boolean }> {
+  const check = detectExpiredPlansToDowngrade({
+    plan: profile.plan,
+    proExpiresAtMs: profile.proExpiresAt?.toMillis() ?? null,
+    videoPlan: profile.videoPlan,
+    videoExpiresAtMs: profile.videoExpiresAt?.toMillis() ?? null,
+    nowMs,
+  });
+  if (!check.anyExpired) {
+    return { downgradedPro: false, downgradedVideo: false };
   }
-
-  const startMs = startedAt.toMillis();
-  const totalDays = Math.max(1, Math.round((expiryMs - startMs) / DAY_MS));
-  const rawElapsed = Math.floor(Math.max(0, now - startMs) / DAY_MS) + 1;
-  const elapsedDays = isActive ? Math.min(totalDays, Math.max(1, rawElapsed)) : totalDays;
-  const progressPercent = isActive
-    ? Math.min(100, Math.max(0, Math.round(((now - startMs) / Math.max(1, expiryMs - startMs)) * 100)))
-    : 100;
-
-  return {
-    isActive,
-    hasStartDate: true,
-    startDateLabel: fmt(startMs),
-    expiryDateLabel: fmt(expiryMs),
-    totalDays,
-    elapsedDays,
-    remainingDays,
-    progressPercent,
-  };
+  try {
+    const patch: Record<string, unknown> = {
+      updatedAt: serverTimestamp(),
+    };
+    if (check.downgradePro) patch.plan = 'free';
+    if (check.downgradeVideo) patch.videoPlan = 'free';
+    await updateDoc(doc(db, 'users', uid), patch);
+    await invalidateServerProCache(uid);
+    return { downgradedPro: check.downgradePro, downgradedVideo: check.downgradeVideo };
+  } catch {
+    return { downgradedPro: false, downgradedVideo: false };
+  }
 }
 
 function isDailyWindowExpired(profile: UserProfile): boolean {
@@ -1387,23 +1380,15 @@ export function subscribeAdminUsers(
 export async function adminGrantUserPro(
   uid: string,
   days = 30,
-  existingUser?: Pick<UserProfile, 'plan' | 'proExpiresAt' | 'proStartedAt'>
+  _existingUser?: Pick<UserProfile, 'plan' | 'proExpiresAt' | 'proStartedAt'>
 ): Promise<void> {
   const path = `users/${uid}`;
-  const isAlreadyActive = Boolean(
-    existingUser &&
-      existingUser.plan === 'pro' &&
-      existingUser.proExpiresAt &&
-      existingUser.proExpiresAt.toMillis() > Date.now()
-  );
   const expiresAt = Timestamp.fromMillis(Date.now() + days * 24 * 60 * 60 * 1000);
   try {
     await updateDoc(doc(db, 'users', uid), {
       plan: 'pro',
       proExpiresAt: expiresAt,
-      ...(isAlreadyActive && existingUser?.proStartedAt
-        ? {}
-        : { proStartedAt: serverTimestamp() }),
+      proStartedAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
     await invalidateServerProCache(uid);
@@ -1430,23 +1415,15 @@ export async function adminRevokeUserPro(uid: string): Promise<void> {
 export async function adminGrantUserVideoPro(
   uid: string,
   days = PRO_VIDEO_DEFAULT_DAYS,
-  existingUser?: Pick<UserProfile, 'videoPlan' | 'videoExpiresAt' | 'videoStartedAt'>
+  _existingUser?: Pick<UserProfile, 'videoPlan' | 'videoExpiresAt' | 'videoStartedAt'>
 ): Promise<void> {
   const path = `users/${uid}`;
-  const isAlreadyActive = Boolean(
-    existingUser &&
-      existingUser.videoPlan === 'pro' &&
-      existingUser.videoExpiresAt &&
-      existingUser.videoExpiresAt.toMillis() > Date.now()
-  );
   const expiresAt = Timestamp.fromMillis(Date.now() + days * 24 * 60 * 60 * 1000);
   try {
     await updateDoc(doc(db, 'users', uid), {
       videoPlan: 'pro',
       videoExpiresAt: expiresAt,
-      ...(isAlreadyActive && existingUser?.videoStartedAt
-        ? {}
-        : { videoStartedAt: serverTimestamp() }),
+      videoStartedAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
     await invalidateServerProCache(uid);

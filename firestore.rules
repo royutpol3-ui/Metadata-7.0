@@ -478,6 +478,23 @@ service cloud.firestore {
           // Action: Update display name only
           || (isOwner(userId)
             && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
+          // Action: Owner auto-downgrades already-expired Metadata Pro or Video Pro back to free
+          || (isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['plan', 'videoPlan', 'updatedAt'])
+            && ('plan' in incoming().diff(existing()).affectedKeys()
+              || 'videoPlan' in incoming().diff(existing()).affectedKeys())
+            && (!('plan' in incoming().diff(existing()).affectedKeys())
+              || (existing().plan == 'pro'
+                && (existing().proExpiresAt == null || existing().proExpiresAt <= request.time)
+                && incoming().plan == 'free'))
+            && (!('videoPlan' in incoming().diff(existing()).affectedKeys())
+              || (('videoPlan' in existing())
+                && existing().videoPlan == 'pro'
+                && (!('videoExpiresAt' in existing())
+                  || existing().videoExpiresAt == null
+                  || existing().videoExpiresAt <= request.time)
+                && ('videoPlan' in incoming())
+                && incoming().videoPlan == 'free')))
           // Action: Owner records live per-tool activity + bounded completed job count (cannot modify plan or quota counters)
           || (isOwner(userId)
             && incoming().diff(existing()).affectedKeys().hasOnly([

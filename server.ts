@@ -83,6 +83,7 @@ import {
   isFeatureEnabledForKind,
   resolvePlanEntitlements,
 } from './src/utils/quotaTracking.ts';
+import { detectExpiredPlansToDowngrade } from './src/utils/proExpiry.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -896,6 +897,56 @@ function buildQuotaResponsePayload(
   return null;
 }
 
+async function downgradeExpiredPlanWithToken(
+  uid: string,
+  idToken: string,
+  userDoc: FirestoreUserState,
+  nowMs: number
+): Promise<void> {
+  const check = detectExpiredPlansToDowngrade({
+    plan: userDoc.plan,
+    proExpiresAtMs: userDoc.proExpiresAtMs,
+    videoPlan: userDoc.videoPlan,
+    videoExpiresAtMs: userDoc.videoExpiresAtMs,
+    nowMs,
+  });
+  if (!check.anyExpired) return;
+  activeProCache.delete(uid);
+  await withUserCommitLock(uid, async () => {
+    try {
+      const docName = `projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/users/${encodeURIComponent(uid)}`;
+      const fields: Record<string, FirestoreValue> = {};
+      const fieldPaths: string[] = [];
+      if (check.downgradePro) {
+        fields.plan = { stringValue: 'free' };
+        fieldPaths.push('plan');
+      }
+      if (check.downgradeVideo) {
+        fields.videoPlan = { stringValue: 'free' };
+        fieldPaths.push('videoPlan');
+      }
+      await fetch(`${FIRESTORE_BASE}:commit`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          writes: [
+            {
+              update: { name: docName, fields },
+              updateMask: { fieldPaths },
+              updateTransforms: [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }],
+            },
+          ],
+        }),
+      });
+    } catch {
+      // Non-fatal: server enforcement already rejects expired Pro synchronously
+    }
+  });
+}
+
 async function recordToolActivityWithToken(
   uid: string,
   idToken: string,
@@ -1584,6 +1635,20 @@ async function enforceQuotaOrReject(
     }
   } else {
     activeProCache.delete(decoded.uid);
+  }
+  if (userDoc) {
+    const expiredCheck = detectExpiredPlansToDowngrade({
+      plan: userDoc.plan,
+      proExpiresAtMs: userDoc.proExpiresAtMs,
+      videoPlan: userDoc.videoPlan,
+      videoExpiresAtMs: userDoc.videoExpiresAtMs,
+      nowMs,
+    });
+    if (expiredCheck.anyExpired) {
+      void downgradeExpiredPlanWithToken(decoded.uid, idToken, userDoc, nowMs);
+      if (expiredCheck.downgradePro) userDoc = { ...userDoc, plan: 'free' };
+      if (expiredCheck.downgradeVideo) userDoc = { ...userDoc, videoPlan: 'free' };
+    }
   }
 
   // Only allow users' own Google API key to bypass limits when admin EXPLICITLY enables allowOwnKeyBypassLimits.

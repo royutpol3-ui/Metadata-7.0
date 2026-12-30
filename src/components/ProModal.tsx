@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react';
 import {
+  CalendarClock,
   Check,
+  Clock,
   Copy,
   Crown,
+  Film,
   KeyRound,
   MessageCircle,
   ShieldCheck,
@@ -14,11 +17,10 @@ import {
   getEffectiveFeatureUsedToday,
   getEffectiveUsedVideosThisMonth,
   getProCountdownInfo,
-  getRemainingProDays,
-  getRemainingVideoProDays,
   isProCurrentlyActive,
   isVideoProCurrentlyActive,
   PaymentSettings,
+  type ProCountdownInfo,
   UserProfile,
 } from '../services/accountService';
 import {
@@ -37,6 +39,7 @@ interface ProModalProps {
   open: boolean;
   onClose: () => void;
   profile: UserProfile | null;
+  nowMs?: number;
   isAdmin: boolean;
   paymentSettings: PaymentSettings;
   quotaSettings?: FreeQuotaSettings;
@@ -46,6 +49,127 @@ interface ProModalProps {
   onOpenAdmin?: () => void;
   onOpenPricing?: () => void;
   onCopyFeedback: (msg: string) => void;
+}
+
+const PROGRESS_WIDTH_CLASSES = [
+  'w-0',
+  'w-[5%]',
+  'w-[10%]',
+  'w-[15%]',
+  'w-[20%]',
+  'w-[25%]',
+  'w-[30%]',
+  'w-[35%]',
+  'w-[40%]',
+  'w-[45%]',
+  'w-[50%]',
+  'w-[55%]',
+  'w-[60%]',
+  'w-[65%]',
+  'w-[70%]',
+  'w-[75%]',
+  'w-[80%]',
+  'w-[85%]',
+  'w-[90%]',
+  'w-[95%]',
+  'w-full',
+] as const;
+
+function getProgressWidthClass(percent: number | null): string {
+  if (percent === null || percent <= 0) return 'w-0';
+  const bucket = Math.min(20, Math.max(1, Math.round(percent / 5)));
+  return PROGRESS_WIDTH_CLASSES[bucket] ?? 'w-full';
+}
+
+function ActiveCountdownCard({
+  title,
+  subtitle,
+  countdown,
+  tone,
+}: {
+  title: string;
+  subtitle: string;
+  countdown: ProCountdownInfo;
+  tone: 'emerald' | 'amber';
+}) {
+  const isEmerald = tone === 'emerald';
+  return (
+    <div
+      className={`rounded-2xl border p-4 space-y-3 ${
+        isEmerald
+          ? 'border-emerald-500/35 bg-emerald-500/8'
+          : 'border-amber-500/35 bg-amber-500/8'
+      }`}
+    >
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5">
+            {isEmerald ? (
+              <Crown className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+            ) : (
+              <Film className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
+            )}
+            <span className="text-xs font-bold text-ink">{title}</span>
+          </div>
+          <p className="text-[11px] text-ink-muted mt-0.5">{subtitle}</p>
+        </div>
+        <span
+          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-bold border ${
+            isEmerald
+              ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-700 dark:text-emerald-300'
+              : 'bg-amber-500/15 border-amber-500/35 text-amber-800 dark:text-amber-300'
+          }`}
+        >
+          <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" aria-hidden="true" />
+          সক্রিয় চালু
+        </span>
+      </div>
+
+      <div className="flex flex-wrap items-baseline justify-between gap-2 pt-0.5">
+        <div className="flex items-baseline gap-2">
+          <span
+            className={`text-xl sm:text-2xl font-extrabold tracking-tight tabular-nums ${
+              isEmerald
+                ? 'text-emerald-700 dark:text-emerald-300'
+                : 'text-amber-800 dark:text-amber-300'
+            }`}
+          >
+            আর {countdown.remainingSummaryBn}
+          </span>
+        </div>
+        {countdown.hasStartDate && (
+          <span className="text-[11px] font-mono font-semibold text-ink-secondary tabular-nums">
+            দিন {countdown.elapsedDays}/{countdown.totalDays}
+          </span>
+        )}
+      </div>
+
+      {countdown.progressPercent !== null && (
+        <div className="h-2 rounded-full bg-surface border border-line/70 overflow-hidden">
+          <div
+            className={`h-full rounded-full transition-all duration-500 ${
+              isEmerald ? 'bg-emerald-500' : 'bg-amber-500'
+            } ${getProgressWidthClass(countdown.progressPercent)}`}
+          />
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] text-ink-muted pt-0.5">
+        <div className="inline-flex items-center gap-1.5">
+          <CalendarClock className="w-3.5 h-3.5 shrink-0 opacity-75" aria-hidden="true" />
+          <span>
+            {countdown.startDateLabel ? `শুরু: ${countdown.startDateLabel}` : 'সক্রিয় মেম্বারশিপ'}
+          </span>
+        </div>
+        <div className="inline-flex items-center gap-1.5 sm:justify-end">
+          <Clock className="w-3.5 h-3.5 shrink-0 opacity-75" aria-hidden="true" />
+          <span className="font-medium text-ink-secondary">
+            মেয়াদ শেষ: {countdown.expiryDateTimeLabel}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 type PaymentMethodId = 'bkash' | 'nagad' | 'rocket';
@@ -62,6 +186,7 @@ export function ProModal({
   open,
   onClose,
   profile,
+  nowMs,
   isAdmin,
   paymentSettings,
   quotaSettings = DEFAULT_FREE_QUOTA_SETTINGS,
@@ -129,22 +254,32 @@ export function ProModal({
     ? `সব ফিচার + আনলিমিটেড 4K ভিডিও · ${activePlanDays} দিন`
     : `শুধু মেটাডেটা প্রো, আনলিমিটেড · ${activePlanDays} দিন`;
 
+  const effectiveNowMs = nowMs ?? Date.now();
+  const proCountdown = getProCountdownInfo(
+    profile?.proStartedAt,
+    profile?.proExpiresAt,
+    effectiveNowMs
+  );
+  const videoCountdown = getProCountdownInfo(
+    profile?.videoStartedAt,
+    profile?.videoExpiresAt,
+    effectiveNowMs
+  );
   const hasOwnMetadataPro =
     !isAdmin &&
     profile?.plan === 'pro' &&
-    Boolean(profile?.proExpiresAt && profile.proExpiresAt.toMillis() > Date.now());
-  const proActive = isProCurrentlyActive(profile, isAdmin);
-  const videoProActive = isVideoProCurrentlyActive(profile, isAdmin);
-  const remainingDays = getRemainingProDays(profile);
-  const remainingVideoDays = getRemainingVideoProDays(profile);
-  const proCountdown =
-    hasOwnMetadataPro
-      ? getProCountdownInfo(profile?.proStartedAt, profile?.proExpiresAt)
-      : null;
-  const videoCountdown =
-    videoProActive && !isAdmin
-      ? getProCountdownInfo(profile?.videoStartedAt, profile?.videoExpiresAt)
-      : null;
+    Boolean(proCountdown?.isActive);
+  const hasOwnVideoPro =
+    !isAdmin &&
+    profile?.videoPlan === 'pro' &&
+    Boolean(videoCountdown?.isActive);
+  const proActive = isProCurrentlyActive(profile, isAdmin, effectiveNowMs);
+  const videoProActive = isVideoProCurrentlyActive(profile, isAdmin, effectiveNowMs);
+  const hasAnyUserPro = hasOwnMetadataPro || hasOwnVideoPro;
+  const expiredMetaNotice =
+    !isAdmin && !hasOwnMetadataPro && !hasOwnVideoPro && Boolean(proCountdown?.isExpired);
+  const expiredVideoNotice =
+    !isAdmin && !hasOwnVideoPro && Boolean(videoCountdown?.isExpired);
   const usedMetaToday = getEffectiveFeatureUsedToday(profile, 'metadata');
   const usedPromptToday = getEffectiveFeatureUsedToday(profile, 'prompt');
   const usedTrackerToday = getEffectiveFeatureUsedToday(profile, 'tracker');
@@ -294,7 +429,7 @@ export function ProModal({
             <div className="flex items-center gap-2">
               <Crown className="w-4 h-4 text-ink shrink-0" aria-hidden="true" />
               <h2 id="pro-modal-title" className="text-base sm:text-lg font-bold tracking-tight text-ink truncate">
-                প্ল্যান কিনুন ও প্রো ইনফো
+                {hasAnyUserPro ? 'আপনার প্রো মেম্বারশিপ ও প্ল্যান' : 'প্ল্যান কিনুন ও প্রো ইনফো'}
               </h2>
             </div>
             <p className="text-[11.5px] text-ink-muted truncate mt-0.5">
@@ -326,92 +461,126 @@ export function ProModal({
         </div>
 
         <div className="p-4 sm:p-5 space-y-4">
-          {/* Compact Current Account Status */}
-          <div className="rounded-2xl bg-surface border border-line p-4 space-y-2.5 text-xs">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-bold text-ink">আপনার বর্তমান স্ট্যাটাস</span>
-              <span className="font-mono text-[11px] text-ink-muted truncate max-w-[200px]">
-                {profile?.email || '—'}
-              </span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <div className="rounded-xl bg-surface-subtle border border-line px-3 py-2.5 space-y-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-medium text-ink-muted">মেটাডেটা প্রো ({oneMonthPrice}৳)</span>
-                  <span
-                    className={`text-[11px] font-bold ${
-                      isAdmin
-                        ? 'text-ink'
-                        : proActive
-                          ? 'text-emerald-600 dark:text-emerald-400'
-                          : 'text-amber-700 dark:text-amber-400'
-                    }`}
-                  >
-                    {isAdmin ? 'অ্যাডমিন' : proActive ? 'চালু' : 'ফ্রি'}
+          {/* Active Pro / Video Pro Live Countdown Hero */}
+          {hasAnyUserPro && (
+            <div className="space-y-3">
+              {hasOwnMetadataPro && proCountdown && (
+                <ActiveCountdownCard
+                  title="মেটাডেটা প্রো প্ল্যান"
+                  subtitle="আনলিমিটেড AI মেটাডেটা, প্রম্পট, ট্র্যাকার, নিস ট্রেন্ডস ও চেকার"
+                  countdown={proCountdown}
+                  tone="emerald"
+                />
+              )}
+              {hasOwnVideoPro && videoCountdown && (
+                <ActiveCountdownCard
+                  title="ভিডিও প্রো 4K প্ল্যান"
+                  subtitle="সব প্রো টুলস + আনলিমিটেড 4K Motion Studio ভিডিও"
+                  countdown={videoCountdown}
+                  tone="amber"
+                />
+              )}
+              {hasOwnMetadataPro && !hasOwnVideoPro && (
+                <div className="rounded-xl bg-surface-subtle border border-line px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+                  <span className="text-ink-muted">মাসিক ফ্রি 4K ভিডিও ব্যবহৃত:</span>
+                  <span className="font-mono font-bold text-ink tabular-nums">
+                    {usedVideosThisMonth}/{quotaSettings.freeMonthlyVideoLimit}টি (এই মাসে)
                   </span>
                 </div>
-                <p className="text-[11px] font-semibold text-ink tabular-nums">
-                  {isAdmin
-                    ? 'আনলিমিটেড অ্যাক্সেস'
-                    : hasOwnMetadataPro
-                      ? proCountdown?.hasStartDate
-                        ? `দিন ${proCountdown.elapsedDays}/${proCountdown.totalDays} · ${remainingDays} দিন বাকি`
-                        : `${remainingDays} দিন বাকি`
-                      : videoProActive
-                        ? 'চালু (Video Pro সহ সব আনলিমিটেড)'
-                        : `মেটা ${usedMetaToday}/${quotaSettings.freeDailyMetadataLimit} · প্রম্পট ${usedPromptToday}/${quotaSettings.freeDailyPromptLimit}`}
-                </p>
-                {!isAdmin && !proActive && (
-                  <p className="text-[10px] text-ink-muted tabular-nums">
-                    ট্র্যাকার {usedTrackerToday}/{quotaSettings.freeDailyTrackerLimit} · নিস {usedTrendsToday}/{quotaSettings.freeDailyTrendsLimit} / দিন
-                  </p>
-                )}
-                {!isAdmin && profile?.proExpiresAt && (
-                  <p className="text-[10px] text-ink-muted font-mono">
-                    মেয়াদ শেষ: {profile.proExpiresAt.toDate().toLocaleDateString('bn-BD')}
-                  </p>
-                )}
-              </div>
+              )}
+              <p className="text-[11px] text-ink-muted leading-relaxed px-1">
+                * মেয়াদ শেষ হওয়ার সাথে সাথেই প্রো সুবিধা স্বয়ংক্রিয়ভাবে বন্ধ হয়ে অ্যাকাউন্ট ফ্রি প্ল্যানে ফিরে যাবে।
+              </p>
+            </div>
+          )}
 
-              <div className="rounded-xl bg-surface-subtle border border-line px-3 py-2.5 space-y-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-medium text-ink-muted">ভিডিও প্রো 4K ({videoPrice}৳)</span>
-                  <span
-                    className={`text-[11px] font-bold ${
-                      isAdmin
-                        ? 'text-ink'
-                        : videoProActive
-                          ? 'text-emerald-600 dark:text-emerald-400'
-                          : 'text-amber-700 dark:text-amber-400'
-                    }`}
-                  >
-                    {isAdmin ? 'অ্যাডমিন' : videoProActive ? 'চালু' : 'ফ্রি'}
-                  </span>
-                </div>
-                <p className="text-[11px] font-semibold text-ink tabular-nums">
-                  {isAdmin
-                    ? 'আনলিমিটেড অ্যাক্সেস'
-                    : videoProActive
-                      ? videoCountdown?.hasStartDate
-                        ? `দিন ${videoCountdown.elapsedDays}/${videoCountdown.totalDays} · ${remainingVideoDays} দিন বাকি`
-                        : `${remainingVideoDays} দিন বাকি`
-                      : `${usedVideosThisMonth}/${quotaSettings.freeMonthlyVideoLimit}টি ভিডিও (এই মাসে)`}
+          {/* Auto-Expired Notice when Pro recently ended */}
+          {(expiredMetaNotice || expiredVideoNotice) && (
+            <div
+              role="status"
+              className="rounded-2xl border border-rose-500/35 bg-rose-500/8 px-4 py-3 space-y-1 text-xs"
+            >
+              <p className="font-bold text-rose-700 dark:text-rose-300">
+                প্রো মেম্বারশিপের মেয়াদ শেষ হয়েছে — কাজ স্বয়ংক্রিয়ভাবে ফ্রি প্ল্যানে ফিরে এসেছে
+              </p>
+              {expiredMetaNotice && proCountdown && (
+                <p className="text-[11px] text-ink-secondary">
+                  মেটাডেটা প্রো মেয়াদ শেষ: {proCountdown.expiryDateTimeLabel}
                 </p>
-                {!isAdmin && profile?.videoExpiresAt && (
-                  <p className="text-[10px] text-ink-muted font-mono">
-                    মেয়াদ শেষ: {profile.videoExpiresAt.toDate().toLocaleDateString('bn-BD')}
+              )}
+              {expiredVideoNotice && videoCountdown && (
+                <p className="text-[11px] text-ink-secondary">
+                  ভিডিও প্রো মেয়াদ শেষ: {videoCountdown.expiryDateTimeLabel}
+                </p>
+              )}
+              <p className="text-[11px] text-ink-muted">
+                আবার প্রো সুবিধা চালু করতে নিচের থেকে প্ল্যান সিলেক্ট করে রিনিউ করুন।
+              </p>
+            </div>
+          )}
+
+          {/* Compact Free / Admin Status Card when user has NO active Pro */}
+          {!hasAnyUserPro && (
+            <div className="rounded-2xl bg-surface border border-line p-4 space-y-2.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-ink">আপনার বর্তমান স্ট্যাটাস</span>
+                <span className="font-mono text-[11px] text-ink-muted truncate max-w-[200px]">
+                  {profile?.email || '—'}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="rounded-xl bg-surface-subtle border border-line px-3 py-2.5 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-ink-muted">মেটাডেটা ({oneMonthPrice}৳)</span>
+                    <span
+                      className={`text-[11px] font-bold ${
+                        isAdmin ? 'text-ink' : 'text-amber-700 dark:text-amber-400'
+                      }`}
+                    >
+                      {isAdmin ? 'অ্যাডমিন' : 'ফ্রি'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] font-semibold text-ink tabular-nums">
+                    {isAdmin
+                      ? 'আনলিমিটেড অ্যাক্সেস'
+                      : `মেটা ${usedMetaToday}/${quotaSettings.freeDailyMetadataLimit} · প্রম্পট ${usedPromptToday}/${quotaSettings.freeDailyPromptLimit}`}
                   </p>
-                )}
+                  {!isAdmin && !proActive && (
+                    <p className="text-[10px] text-ink-muted tabular-nums">
+                      ট্র্যাকার {usedTrackerToday}/{quotaSettings.freeDailyTrackerLimit} · নিস {usedTrendsToday}/{quotaSettings.freeDailyTrendsLimit} / দিন
+                    </p>
+                  )}
+                </div>
+
+                <div className="rounded-xl bg-surface-subtle border border-line px-3 py-2.5 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-ink-muted">ভিডিও 4K ({videoPrice}৳)</span>
+                    <span
+                      className={`text-[11px] font-bold ${
+                        isAdmin ? 'text-ink' : 'text-amber-700 dark:text-amber-400'
+                      }`}
+                    >
+                      {isAdmin ? 'অ্যাডমিন' : 'ফ্রি'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] font-semibold text-ink tabular-nums">
+                    {isAdmin
+                      ? 'আনলিমিটেড অ্যাক্সেস'
+                      : `${usedVideosThisMonth}/${quotaSettings.freeMonthlyVideoLimit}টি ভিডিও (এই মাসে)`}
+                  </p>
+                </div>
               </div>
             </div>
-          </div>
+          )}
 
           {/* STEP 1: Plan Selection + Included Features + Total + Pass-Key */}
           <section className="rounded-2xl bg-surface border border-line p-4 sm:p-5 space-y-4">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <StepBadge num={1} />
-                <h3 className="text-sm font-bold text-ink">প্ল্যান বেছে নিন</h3>
+                <h3 className="text-sm font-bold text-ink">
+                  {hasAnyUserPro ? 'মেয়াদ বাড়ান বা নতুন প্ল্যান নিন' : 'প্ল্যান বেছে নিন'}
+                </h3>
               </div>
               <span className="text-[11px] font-medium text-ink-muted">১ মাস / ২ মাস</span>
             </div>

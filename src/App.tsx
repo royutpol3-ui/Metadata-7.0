@@ -92,8 +92,13 @@ import {
   subscribePublicPricing,
   subscribeSiteNotice,
   subscribeUserProfile,
+  syncExpiredUserPlans,
   UserProfile,
 } from './services/accountService';
+import {
+  detectExpiredPlansToDowngrade,
+  getNextProExpiryTimestampMs,
+} from './utils/proExpiry';
 import { buildWhatsAppHelpUrl } from './utils/paymentPricing';
 import {
   checkAiServerStatus,
@@ -473,19 +478,106 @@ export default function App() {
   }, [showToast]);
 
   const [dhakaDay, setDhakaDay] = useState<string>(() => getTodayDhaka());
+  const [clockMs, setClockMs] = useState<number>(() => Date.now());
+  const proExpiresMs = profile?.proExpiresAt?.toMillis() ?? null;
+  const videoExpiresMs = profile?.videoExpiresAt?.toMillis() ?? null;
+
   useEffect(() => {
-    const id = window.setInterval(() => {
-      const next = getTodayDhaka();
-      setDhakaDay((prev) => (prev === next ? prev : next));
-    }, 60_000);
-    return () => window.clearInterval(id);
-  }, []);
+    const syncClock = () => {
+      const now = Date.now();
+      setClockMs(now);
+      const nextDay = getTodayDhaka();
+      setDhakaDay((prev) => (prev === nextDay ? prev : nextDay));
+    };
+
+    const intervalMs = proModalOpen ? 30_000 : 60_000;
+    const intervalId = window.setInterval(syncClock, intervalMs);
+
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') syncClock();
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+
+    const nextExpiryMs =
+      profile && !isAdminEmail(authUser?.email, authUser?.emailVerified)
+        ? getNextProExpiryTimestampMs({
+            plan: profile.plan,
+            proExpiresAtMs: proExpiresMs,
+            videoPlan: profile.videoPlan,
+            videoExpiresAtMs: videoExpiresMs,
+            nowMs: Date.now(),
+          })
+        : null;
+
+    let expiryTimeoutId: number | null = null;
+    if (nextExpiryMs !== null) {
+      const delayMs = Math.max(250, Math.min(2_147_483_647, nextExpiryMs - Date.now() + 250));
+      expiryTimeoutId = window.setTimeout(syncClock, delayMs);
+    }
+
+    return () => {
+      window.clearInterval(intervalId);
+      if (expiryTimeoutId !== null) window.clearTimeout(expiryTimeoutId);
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
+  }, [authUser?.email, authUser?.emailVerified, profile, proExpiresMs, videoExpiresMs, proModalOpen]);
 
   const isAdmin = isAdminEmail(authUser?.email, authUser?.emailVerified);
-  const isProActive = isProCurrentlyActive(profile, isAdmin);
-  const isVideoProActive = isVideoProCurrentlyActive(profile, isAdmin);
-  const remainingProDays = getRemainingProDays(profile);
-  const remainingVideoProDays = getRemainingVideoProDays(profile);
+  const isProActive = isProCurrentlyActive(profile, isAdmin, clockMs);
+  const isVideoProActive = isVideoProCurrentlyActive(profile, isAdmin, clockMs);
+  const remainingProDays = getRemainingProDays(profile, clockMs);
+  const remainingVideoProDays = getRemainingVideoProDays(profile, clockMs);
+
+  const expiredSyncSigRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!authUser?.uid || !profile || isAdmin) return;
+    const check = detectExpiredPlansToDowngrade({
+      plan: profile.plan,
+      proExpiresAtMs: profile.proExpiresAt?.toMillis() ?? null,
+      videoPlan: profile.videoPlan,
+      videoExpiresAtMs: profile.videoExpiresAt?.toMillis() ?? null,
+      nowMs: clockMs,
+    });
+    if (!check.anyExpired) {
+      expiredSyncSigRef.current = null;
+      return;
+    }
+    const sig = `${authUser.uid}:${check.downgradePro ? profile.proExpiresAt?.toMillis() ?? 0 : 0}:${
+      check.downgradeVideo ? profile.videoExpiresAt?.toMillis() ?? 0 : 0
+    }`;
+    if (expiredSyncSigRef.current === sig) return;
+    expiredSyncSigRef.current = sig;
+
+    setProfile((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        ...(check.downgradePro ? { plan: 'free' as const } : {}),
+        ...(check.downgradeVideo ? { videoPlan: 'free' as const } : {}),
+      };
+    });
+
+    void syncExpiredUserPlans(authUser.uid, profile, clockMs).then((res) => {
+      if (res.downgradedPro && res.downgradedVideo) {
+        showToast(
+          'আপনার মেটাডেটা প্রো ও ভিডিও প্রো-এর মেয়াদ শেষ হয়েছে — কাজ স্বয়ংক্রিয়ভাবে ফ্রি প্ল্যানে ফিরে গেছে।',
+          'info'
+        );
+      } else if (res.downgradedPro) {
+        showToast(
+          'আপনার প্রো প্ল্যানের মেয়াদ শেষ হয়েছে — প্রো কাজ স্বয়ংক্রিয়ভাবে বন্ধ হয়ে ফ্রি প্ল্যান চালু হয়েছে।',
+          'info'
+        );
+      } else if (res.downgradedVideo) {
+        showToast(
+          'আপনার ভিডিও প্রো-এর মেয়াদ শেষ হয়েছে — আনলিমিটেড ভিডিও স্বয়ংক্রিয়ভাবে বন্ধ হয়েছে।',
+          'info'
+        );
+      }
+    });
+  }, [authUser?.uid, profile, isAdmin, clockMs, showToast]);
   const remainingFreeToday = useMemo(
     () => getRemainingFreeToday(profile, quotaSettings),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2758,6 +2850,7 @@ export default function App() {
         open={proModalOpen}
         onClose={() => setProModalOpen(false)}
         profile={profile}
+        nowMs={clockMs}
         isAdmin={isAdmin}
         paymentSettings={paymentSettings}
         quotaSettings={quotaSettings}

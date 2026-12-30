@@ -237,9 +237,16 @@ export function Header({
           <button
             type="button"
             onClick={onOpenProModal}
+            title={
+              isAdmin
+                ? 'প্রো ও প্রাইসিং তথ্য'
+                : isProActive || isVideoProActive
+                  ? 'আপনার প্রো মেম্বারশিপের বাকি দিন ও মেয়াদ দেখতে ক্লিক করুন'
+                  : 'প্রো প্ল্যান ও পেমেন্ট তথ্য'
+            }
             className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               (isProActive || isVideoProActive) && !isAdmin
-                ? 'border border-line-strong bg-surface-subtle text-ink hover:bg-surface-hover'
+                ? 'border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/18'
                 : 'cosmic-cta text-white'
             }`}
           >
@@ -248,11 +255,11 @@ export function Header({
               {isAdmin
                 ? 'Pro Info'
                 : isProActive && isVideoProActive
-                  ? 'Pro + Video'
+                  ? `Pro ${remainingProDays}d · Vid ${remainingVideoProDays}d`
                   : isProActive
-                    ? `Pro (${remainingProDays}d)`
+                    ? `Pro (${remainingProDays} দিন বাকি)`
                     : isVideoProActive
-                      ? `Video (${remainingVideoProDays}d)`
+                      ? `Video (${remainingVideoProDays} দিন বাকি)`
                       : `প্রো মোড (${priceBdt}৳)`}
             </span>
           </button>
