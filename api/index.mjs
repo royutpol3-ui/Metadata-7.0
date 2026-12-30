@@ -101209,6 +101209,16 @@ var MOTION_ART_STYLES = [
     promptHint: "Refined contemporary commercial abstract motion art strictly reflecting the exact mood, objects, lighting, and colors described in the prompt, with sleek balanced forms and zero cluttered filler."
   }
 ];
+var ALL_VECTOR_CAMERA_MODES = [
+  "orbit",
+  "dolly_in",
+  "dolly_out",
+  "pan_horizontal",
+  "crane_vertical",
+  "figure_eight",
+  "dutch_drift",
+  "diagonal_glide"
+];
 var TWO_PI = Math.PI * 2;
 var VIEW_W = 1920;
 var VIEW_H = 1080;
@@ -101539,6 +101549,10 @@ function sanitizeVectorScene(raw) {
   }
   if (elements.length < 4) return null;
   const explicitLayers = Array.isArray(obj.layers) ? obj.layers.map((l) => cleanLayerName(l, "")).filter(Boolean).slice(0, 8) : void 0;
+  const rawCamMode = typeof obj.cameraMode === "string" ? obj.cameraMode.trim() : "";
+  const cameraMode = ALL_VECTOR_CAMERA_MODES.includes(
+    rawCamMode
+  ) ? rawCamMode : void 0;
   return {
     artStyle: normalizeMotionArtStyle(obj.artStyle),
     bgType: obj.bgType === "radial" ? "radial" : "linear",
@@ -101546,13 +101560,346 @@ function sanitizeVectorScene(raw) {
     bgColors,
     cameraDriftX: clampNum(obj.cameraDriftX, -48, 48, 16),
     cameraDriftY: clampNum(obj.cameraDriftY, -28, 28, 5),
-    cameraZoom: clampNum(obj.cameraZoom, 0, 0.06, 0.02),
+    cameraZoom: clampNum(obj.cameraZoom, 0, 0.09, 0.025),
+    ...cameraMode ? { cameraMode } : {},
+    ...typeof obj.cameraRollDeg === "number" && Number.isFinite(obj.cameraRollDeg) ? { cameraRollDeg: clampNum(obj.cameraRollDeg, -6, 6, 0) } : {},
+    ...obj.mirrorX === true ? { mirrorX: true } : {},
     layers: explicitLayers,
     elements
   };
 }
+function getVectorSceneSignature(vs) {
+  const counts = /* @__PURE__ */ new Map();
+  for (const el of vs.elements) {
+    counts.set(el.type, (counts.get(el.type) || 0) + 1);
+  }
+  const elementKey = Array.from(counts.keys()).sort().join(",");
+  return {
+    artStyle: vs.artStyle,
+    bgType: vs.bgType,
+    bgAngleDeg: Math.round(vs.bgAngleDeg) % 360,
+    bgColors: vs.bgColors.slice(0, 4).map((c) => c.toLowerCase()),
+    cameraMode: vs.cameraMode ?? "orbit",
+    mirrorX: Boolean(vs.mirrorX),
+    elementKey
+  };
+}
+function hexToHslSimple(hex) {
+  const clean = hex.replace("#", "");
+  const full = clean.length === 3 ? clean.split("").map((c) => c + c).join("") : clean.padEnd(6, "0").slice(0, 6);
+  const r2 = (parseInt(full.slice(0, 2), 16) || 0) / 255;
+  const g = (parseInt(full.slice(2, 4), 16) || 0) / 255;
+  const b = (parseInt(full.slice(4, 6), 16) || 0) / 255;
+  const max = Math.max(r2, g, b);
+  const min = Math.min(r2, g, b);
+  const l = (max + min) / 2;
+  let h2 = 0;
+  let s2 = 0;
+  if (max !== min) {
+    const d = max - min;
+    s2 = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if (max === r2) h2 = (g - b) / d + (g < b ? 6 : 0);
+    else if (max === g) h2 = (b - r2) / d + 2;
+    else h2 = (r2 - g) / d + 4;
+    h2 *= 60;
+  }
+  return { h: h2, s: s2, l };
+}
+function hslToHexSimple(h2, s2, l) {
+  const hue = (h2 % 360 + 360) % 360;
+  const sat = Math.max(0, Math.min(1, s2));
+  const lig = Math.max(0, Math.min(1, l));
+  const c = (1 - Math.abs(2 * lig - 1)) * sat;
+  const x2 = c * (1 - Math.abs(hue / 60 % 2 - 1));
+  const m2 = lig - c / 2;
+  let r2 = 0;
+  let g = 0;
+  let b = 0;
+  if (hue < 60) [r2, g, b] = [c, x2, 0];
+  else if (hue < 120) [r2, g, b] = [x2, c, 0];
+  else if (hue < 180) [r2, g, b] = [0, c, x2];
+  else if (hue < 240) [r2, g, b] = [0, x2, c];
+  else if (hue < 300) [r2, g, b] = [x2, 0, c];
+  else [r2, g, b] = [c, 0, x2];
+  const toH = (v) => Math.round((v + m2) * 255).toString(16).padStart(2, "0");
+  return `#${toH(r2)}${toH(g)}${toH(b)}`;
+}
+function shiftHexSubtle(hex, hueDelta, satDelta = 0, lumDelta = 0) {
+  if (!SAFE_HEX_RE.test(hex)) return hex;
+  const hsl = hexToHslSimple(hex);
+  if (hsl.s < 0.08 && (hsl.l < 0.09 || hsl.l > 0.92)) return hex;
+  return hslToHexSimple(
+    hsl.h + hueDelta,
+    Math.max(0.08, Math.min(0.95, hsl.s + satDelta)),
+    Math.max(0.04, Math.min(0.95, hsl.l + lumDelta))
+  );
+}
+function scoreVectorSceneSimilarity(a, b) {
+  const setA = new Set(a.elementKey.split(",").filter(Boolean));
+  const setB = new Set(b.elementKey.split(",").filter(Boolean));
+  let inter = 0;
+  for (const t2 of setA) if (setB.has(t2)) inter += 1;
+  const union = Math.max(1, setA.size + setB.size - inter);
+  const elemJaccard = inter / union;
+  let colSim = 0;
+  if (a.bgColors.length > 0 && b.bgColors.length > 0) {
+    let sum = 0;
+    for (const ca of a.bgColors) {
+      const ha = hexToHslSimple(ca);
+      let best = 0;
+      for (const cb of b.bgColors) {
+        const hb = hexToHslSimple(cb);
+        const dh = Math.min(Math.abs(ha.h - hb.h), 360 - Math.abs(ha.h - hb.h)) / 180;
+        const ds = Math.abs(ha.s - hb.s);
+        const dl = Math.abs(ha.l - hb.l);
+        const s2 = Math.max(0, 1 - (dh * 0.65 + ds * 0.2 + dl * 0.15));
+        if (s2 > best) best = s2;
+      }
+      sum += best;
+    }
+    colSim = sum / a.bgColors.length;
+  }
+  const rawDiff = Math.abs(a.bgAngleDeg - b.bgAngleDeg) % 360;
+  const angleDiff = Math.min(rawDiff, 360 - rawDiff);
+  const closeAngle = angleDiff < 32 ? 1 - angleDiff / 32 : 0;
+  const score = elemJaccard * 0.34 + colSim * 0.3 + (a.cameraMode === b.cameraMode ? 0.16 : 0) + (a.bgType === b.bgType ? 0.06 : 0) + closeAngle * 0.08 + (a.mirrorX === b.mirrorX ? 0.06 : 0);
+  return Math.round(Math.max(0, Math.min(100, score * 100)));
+}
+function diversifyVectorScene(vs, seed, avoid) {
+  const safeSeed = Math.abs(Math.floor(seed)) || 1337;
+  const blockedCams = new Set(avoid?.cameraModes ?? []);
+  if (vs.cameraMode) blockedCams.add(vs.cameraMode);
+  const freeCams = ALL_VECTOR_CAMERA_MODES.filter((m2) => !blockedCams.has(m2));
+  const camPool = freeCams.length > 0 ? freeCams : ALL_VECTOR_CAMERA_MODES;
+  const nextCameraMode = camPool[safeSeed % camPool.length];
+  const recentAngles = avoid?.bgAngles ?? [];
+  let nextBgAngle = (vs.bgAngleDeg + 53 + safeSeed % 97) % 360;
+  for (let step = 0; step < 12; step++) {
+    const candidate = (vs.bgAngleDeg + 47 + step * 39 + safeSeed % 29) % 360;
+    const tooClose = recentAngles.some((ua) => {
+      const d = Math.abs(candidate - ua) % 360;
+      return Math.min(d, 360 - d) < 34;
+    });
+    if (!tooClose) {
+      nextBgAngle = candidate;
+      break;
+    }
+  }
+  const nextBgType = safeSeed % 3 === 0 ? vs.bgType === "radial" ? "linear" : "radial" : vs.bgType;
+  const hueShift = avoid?.hueShiftDeg ?? (safeSeed % 2 === 0 ? 1 : -1) * (24 + safeSeed % 68);
+  const satDelta = (safeSeed % 11 - 5) * 0.015;
+  const lumDelta = (safeSeed % 7 - 3) * 0.01;
+  const nextBgColors = vs.bgColors.map(
+    (hex, i2) => shiftHexSubtle(hex, hueShift * (i2 === 0 ? 0.65 : 1), satDelta, lumDelta)
+  );
+  const driftSignX = safeSeed % 2 === 0 ? 1 : -1;
+  const driftSignY = (safeSeed >> 2) % 2 === 0 ? 1 : -1;
+  const nextDriftX = Math.max(
+    -48,
+    Math.min(48, Math.round(driftSignX * (16 + safeSeed % 26)))
+  );
+  const nextDriftY = Math.max(
+    -28,
+    Math.min(28, Math.round(driftSignY * (8 + (safeSeed >> 3) % 16)))
+  );
+  const nextZoom = Number((0.024 + safeSeed % 42 / 1e3).toFixed(3));
+  const nextRoll = nextCameraMode === "dutch_drift" ? (safeSeed % 2 === 0 ? 1 : -1) * (1.8 + safeSeed % 24 / 10) : safeSeed % 5 === 0 ? safeSeed % 2 === 0 ? 1.2 : -1.2 : 0;
+  const nextMirrorX = avoid?.flipMirror ? !vs.mirrorX : safeSeed % 2 === 1 ? !vs.mirrorX : Boolean(vs.mirrorX);
+  const nextElements = vs.elements.map((el, idx) => {
+    const phaseBump = (idx * 0.43 + safeSeed % 100 / 100) % 1 * TWO_PI;
+    const altCycles = el.anim?.cycles ? Math.max(1, Math.min(4, (el.anim.cycles + (idx + safeSeed) % 2) % 4 + 1)) : void 0;
+    return {
+      ...el,
+      ...el.fill ? { fill: shiftHexSubtle(el.fill, hueShift * 0.85, satDelta * 0.7, 0) } : {},
+      ...el.gradTo ? { gradTo: shiftHexSubtle(el.gradTo, hueShift * 1.05, satDelta * 0.7, 0) } : {},
+      ...el.accentColor ? { accentColor: shiftHexSubtle(el.accentColor, hueShift * 1.15, satDelta * 0.8, 0) } : {},
+      ...el.glowColor ? { glowColor: shiftHexSubtle(el.glowColor, hueShift * 1.1, satDelta * 0.8, 0) } : {},
+      ...Array.isArray(el.colors) ? { colors: el.colors.map((c) => shiftHexSubtle(c, hueShift, satDelta * 0.7, 0)) } : {},
+      ...typeof el.seed === "number" ? { seed: (el.seed + safeSeed + idx * 71) % 99999 } : { seed: (safeSeed + idx * 97) % 99999 },
+      ...typeof el.direction === "number" && nextMirrorX ? { direction: el.direction > 0 ? -1 : 1 } : {},
+      ...el.anim && el.anim.kind !== "none" ? {
+        anim: {
+          ...el.anim,
+          phaseOffset: ((el.anim.phaseOffset ?? 0) + phaseBump) % TWO_PI,
+          ...altCycles ? { cycles: altCycles } : {}
+        }
+      } : {}
+    };
+  });
+  return {
+    ...vs,
+    bgType: nextBgType,
+    bgAngleDeg: nextBgAngle,
+    bgColors: nextBgColors,
+    cameraDriftX: nextDriftX,
+    cameraDriftY: nextDriftY,
+    cameraZoom: nextZoom,
+    cameraMode: nextCameraMode,
+    cameraRollDeg: nextRoll,
+    mirrorX: nextMirrorX,
+    elements: nextElements
+  };
+}
 function isValidVectorScene(vs) {
   return Boolean(vs && Array.isArray(vs.elements) && vs.elements.length >= 4);
+}
+
+// src/utils/motionVariationSystem.ts
+var ALL_LAYOUT_TEMPLATES = [
+  "split_screen",
+  "bento_grid",
+  "kinetic_typography",
+  "floating_cards",
+  "center_hero",
+  "editorial_magazine"
+];
+var ALL_EASING_PRESETS = [
+  "spring",
+  "elastic",
+  "overshoot",
+  "staggered_mask_reveal",
+  "parallax_drift",
+  "whip_pan"
+];
+var ALL_CAMERA_PRESETS = [
+  "zoom_in",
+  "zoom_out",
+  "dolly_pan",
+  "dutch_tilt",
+  "dof_parallax"
+];
+var ALL_TEXTURE_KINDS = [
+  "grain",
+  "mesh_gradient",
+  "subtle_grid",
+  "glassmorphism",
+  "paper_noise"
+];
+var ALL_TRANSITION_KINDS = [
+  "luma_wipe",
+  "shape_morph",
+  "motion_blur"
+];
+var ALL_PROP_KINDS = [
+  "animated_chart",
+  "kpi_counter",
+  "orbit_badge",
+  "wave_bars",
+  "spark_rings",
+  "blueprint_frame"
+];
+var SAFE_HEX_RE2 = /^#([0-9a-fA-F]{6})$/;
+var TWO_PI2 = Math.PI * 2;
+function clamp(v, min, max) {
+  return Math.max(min, Math.min(max, v));
+}
+function hexToRgb(hex) {
+  const clean = SAFE_HEX_RE2.test(hex) ? hex.slice(1) : "0f172a";
+  return {
+    r: parseInt(clean.slice(0, 2), 16),
+    g: parseInt(clean.slice(2, 4), 16),
+    b: parseInt(clean.slice(4, 6), 16)
+  };
+}
+function relativeLuminance(hex) {
+  const { r: r2, g, b } = hexToRgb(hex);
+  const toLinear = (c) => {
+    const s2 = c / 255;
+    return s2 <= 0.03928 ? s2 / 12.92 : Math.pow((s2 + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * toLinear(r2) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+}
+function getContrastRatio(hexA, hexB) {
+  const l1 = relativeLuminance(hexA);
+  const l2 = relativeLuminance(hexB);
+  const lighter = Math.max(l1, l2);
+  const darker = Math.min(l1, l2);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+function buildSurfacePalette(id, name, primary, secondary, accent, surface) {
+  const whiteRatio = getContrastRatio(surface, "#f8fafc");
+  const darkRatio = getContrastRatio(surface, "#0f172a");
+  const pickLight = whiteRatio >= darkRatio;
+  const textColor = pickLight ? "#f8fafc" : "#0f172a";
+  const mutedTextColor = pickLight ? "#cbd5e1" : "#334155";
+  const contrastRatio = Math.max(whiteRatio, darkRatio);
+  return {
+    id,
+    name,
+    primary,
+    secondary,
+    accent,
+    surface,
+    textColor,
+    mutedTextColor,
+    isDark: pickLight,
+    contrastRatio: Math.round(contrastRatio * 100) / 100
+  };
+}
+var CURATED_COLOR_SURFACES = [
+  buildSurfacePalette("midnight_emerald", "Midnight Emerald", "#065f46", "#0ea5e9", "#34d399", "#051513"),
+  buildSurfacePalette("royal_indigo_gold", "Royal Indigo Gold", "#3730a3", "#6366f1", "#f59e0b", "#0d102b"),
+  buildSurfacePalette("terracotta_cream", "Terracotta Cream", "#c2410c", "#ea580c", "#0f766e", "#fbf4eb"),
+  buildSurfacePalette("arctic_cyan_slate", "Arctic Cyan Slate", "#0284c7", "#06b6d4", "#38bdf8", "#071426"),
+  buildSurfacePalette("obsidian_coral", "Obsidian Coral", "#e11d48", "#fb7185", "#facc15", "#130c14"),
+  buildSurfacePalette("botanical_sage", "Botanical Sage", "#166534", "#15803d", "#b45309", "#f2f6ef"),
+  buildSurfacePalette("sunset_plum_amber", "Sunset Plum Amber", "#7e22ce", "#db2777", "#fbbf24", "#170a24"),
+  buildSurfacePalette("graphite_cobalt", "Graphite Cobalt", "#1d4ed8", "#3b82f6", "#22d3ee", "#0b1120"),
+  buildSurfacePalette("espresso_champagne", "Espresso Champagne", "#92400e", "#d97706", "#fde68a", "#1b120c"),
+  buildSurfacePalette("porcelain_teal", "Porcelain Teal", "#0f766e", "#0891b2", "#e11d48", "#f4f8f8"),
+  buildSurfacePalette("crimson_ivory", "Crimson Ivory", "#9f1239", "#be123c", "#0369a1", "#faf6f0"),
+  buildSurfacePalette("nordic_sand", "Nordic Sand", "#1e3a5f", "#2563eb", "#c2410c", "#f5f1ea")
+];
+function sanitizeMotionVariationConfig(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw;
+  const layout = ALL_LAYOUT_TEMPLATES.includes(obj.layout) ? obj.layout : null;
+  const motionPreset = ALL_EASING_PRESETS.includes(obj.motionPreset) ? obj.motionPreset : null;
+  const cameraPreset = ALL_CAMERA_PRESETS.includes(obj.cameraPreset) ? obj.cameraPreset : null;
+  const texture = ALL_TEXTURE_KINDS.includes(obj.texture) ? obj.texture : null;
+  const transition = ALL_TRANSITION_KINDS.includes(obj.transition) ? obj.transition : null;
+  const propKind = ALL_PROP_KINDS.includes(obj.propKind) ? obj.propKind : "orbit_badge";
+  if (!layout || !motionPreset || !cameraPreset || !texture || !transition) return null;
+  const rawPal = obj.palette || {};
+  const primary = SAFE_HEX_RE2.test(String(rawPal.primary || "")) ? String(rawPal.primary) : "#065f46";
+  const secondary = SAFE_HEX_RE2.test(String(rawPal.secondary || "")) ? String(rawPal.secondary) : "#0ea5e9";
+  const accent = SAFE_HEX_RE2.test(String(rawPal.accent || "")) ? String(rawPal.accent) : "#34d399";
+  const surface = SAFE_HEX_RE2.test(String(rawPal.surface || "")) ? String(rawPal.surface) : "#051513";
+  const palette = buildSurfacePalette(
+    typeof rawPal.id === "string" && rawPal.id.length <= 48 ? rawPal.id : "custom_surface",
+    typeof rawPal.name === "string" && rawPal.name.length <= 48 ? rawPal.name : "Custom Surface",
+    primary,
+    secondary,
+    accent,
+    surface
+  );
+  const rawPacing = obj.pacing || {};
+  const pacing = {
+    beatCount: Math.round(clamp(Number(rawPacing.beatCount ?? 3), 2, 5)),
+    introDuration: clamp(Number(rawPacing.introDuration ?? 0.2), 0.12, 0.3),
+    holdRatio: clamp(Number(rawPacing.holdRatio ?? 0.4), 0.25, 0.56),
+    staggerDelay: clamp(Number(rawPacing.staggerDelay ?? 0.06), 0.02, 0.14),
+    transitionDuration: clamp(Number(rawPacing.transitionDuration ?? 0.12), 0.08, 0.2),
+    tempoSkew: clamp(Number(rawPacing.tempoSkew ?? 1), 0.8, 1.25)
+  };
+  return {
+    seed: Math.max(1, Math.floor(Math.abs(Number(obj.seed ?? 1001))) || 1001),
+    layout,
+    motionPreset,
+    cameraPreset,
+    texture,
+    transition,
+    propKind,
+    palette,
+    pacing,
+    headlineText: String(obj.headlineText ?? "Creative Motion").slice(0, 48),
+    subtitleText: String(obj.subtitleText ?? "").slice(0, 72),
+    metricLabel: String(obj.metricLabel ?? "INDEX").slice(0, 20),
+    metricTarget: Math.round(clamp(Number(obj.metricTarget ?? 84), 10, 999)),
+    showTextOverlay: obj.showTextOverlay !== false,
+    cameraIntensity: clamp(Number(obj.cameraIntensity ?? 1), 0.4, 1.5),
+    depthBlurPx: clamp(Number(obj.depthBlurPx ?? 0), 0, 6)
+  };
 }
 
 // src/utils/motionEngine.ts
@@ -101582,7 +101929,7 @@ var ALL_HERO_SUBJECTS = [
   "sunburst_rays",
   "radar_hud"
 ];
-var TWO_PI2 = Math.PI * 2;
+var TWO_PI3 = Math.PI * 2;
 function hashPromptSeed(text) {
   let h2 = 2166136261;
   for (let i2 = 0; i2 < text.length; i2++) {
@@ -101591,7 +101938,7 @@ function hashPromptSeed(text) {
   }
   return Math.abs(h2) % 9e4 + 1e3;
 }
-var EXPLICIT_ARCHETYPE_CUE_RE = /\b(mandala|lotus|sacred|kaleido|ornament|ramadan|eid|islamic|arabesque|zen|chakra|dna|helix|gene|medical|bio|science|molecule|atom|virus|health|protein|pharma|tunnel|vortex|portal|wormhole|hyperspace|corridor|hexagon|warp|led frame|bulb frame|stage lights?|particle frame|bokeh frame|dot frame|gala frame|firework|celebrat|new year|diwali|spark fountain|festival|confetti|party|rain|matrix|code|storm|meteor|shower|drizzle|waterfall|petal|leaf|leaves|autumn|cherry|blossom|sakura|flower|rose|feather|botanical|spring|ocean|water|underwater|sea|bubble|caustic|aqua|coral|pool|marine|beach|aurora|northern light|polar|night sky|galaxy|nebula|cosmos|space|star|milky way|midnight|snow|winter|ice|frost|grid|synthwave|retrowave|vaporwave|cyber|neon|blockchain|network|circuit|ai|data|tech|hud|digital|mountain|valley|forest|pine|sunset|sunrise|golden hour|desert|dune|hill|nature|landscape|horizon|cloud|triangle|prism|crystal|shard|polygon|geometric|cube|glass|diamond|low poly|minimal|minimalist|silk|gold|golden|luxury|champagne|liquid|satin|ribbon|velvet|wave|marble|wedding|elegance|fire|flame|ember|smoke|fog|mist|glow|bokeh|light|heart|globe|earth|clock|music|sound|audio)\b/i;
+var EXPLICIT_ARCHETYPE_CUE_RE = /\b(mandalas?|lotus|sacred|kaleido|ramadan|eid|islamic|arabesque|chakras?|dna|helix|molecules?|atoms?|virus|protein|tunnels?|vortex|portals?|wormholes?|hyperspace|hexagons?|led frame|bulb frame|stage lights?|particle frame|bokeh frame|dot frame|gala frame|fireworks?|new year|diwali|spark fountain|confetti|rain|matrix|waterfalls?|petals?|sakura|cherry blossoms?|autumn leaf|autumn leaves|underwater|ocean|caustics|coral|auroras?|northern lights?|polar|milky way|synthwave|retrowave|vaporwave|blockchain|circuits?|mountains?|valleys?|forests?|pines?|sunsets?|sunrises?|deserts?|dunes?|silk|satin|prisms?|crystals?|cyber grid)\b/i;
 function hasExplicitPromptArchetype(text) {
   const clean = text.trim();
   if (!clean) return false;
@@ -101684,7 +102031,7 @@ function detectCopySpaceFromText(text) {
 function computeFocalXForCopySpace(side, fallback = 50) {
   if (side === "left") return 71;
   if (side === "right") return 29;
-  return clamp(fallback, 15, 85);
+  return clamp2(fallback, 15, 85);
 }
 function normalizeHeroSubject(raw, fallbackText) {
   if (typeof raw === "string") {
@@ -101706,7 +102053,7 @@ function normalizeArchetype(raw, fallbackText, seed) {
   }
   return detectArchetypeFromText(fallbackText, seed);
 }
-function clamp(n, min, max) {
+function clamp2(n, min, max) {
   if (!Number.isFinite(n)) return min;
   return Math.min(max, Math.max(min, n));
 }
@@ -101761,8 +102108,8 @@ function hexToHsl(hex) {
 }
 function hslToHex(h2, s2, l) {
   const hue = (h2 % 360 + 360) % 360;
-  const sat = clamp(s2, 0, 1);
-  const lig = clamp(l, 0, 1);
+  const sat = clamp2(s2, 0, 1);
+  const lig = clamp2(l, 0, 1);
   const c = (1 - Math.abs(2 * lig - 1)) * sat;
   const x2 = c * (1 - Math.abs(hue / 60 % 2 - 1));
   const m2 = lig - c / 2;
@@ -101798,9 +102145,9 @@ function sanitizeMotionScene(raw, fallbackStyle = "smooth") {
   const copySpaceSide = normalizeCopySpaceSide(obj.copySpaceSide, `${title} ${description}`);
   const rawFocalX = Number(obj.focalX);
   const focalX = computeFocalXForCopySpace(copySpaceSide, Number.isFinite(rawFocalX) ? rawFocalX : 50);
-  const focalY = clamp(Number(obj.focalY ?? 50), 20, 80);
-  const focalScale = clamp(Number(obj.focalScale ?? 1), 0.4, 1.8);
-  const promptMatchScore = obj.promptMatchScore !== void 0 && Number.isFinite(Number(obj.promptMatchScore)) ? Math.round(clamp(Number(obj.promptMatchScore), 0, 100)) : void 0;
+  const focalY = clamp2(Number(obj.focalY ?? 50), 20, 80);
+  const focalScale = clamp2(Number(obj.focalScale ?? 1), 0.4, 1.8);
+  const promptMatchScore = obj.promptMatchScore !== void 0 && Number.isFinite(Number(obj.promptMatchScore)) ? Math.round(clamp2(Number(obj.promptMatchScore), 0, 100)) : void 0;
   const matchedElements = Array.isArray(obj.matchedElements) ? obj.matchedElements.map((e2) => String(e2 || "").trim().slice(0, 32)).filter(Boolean).slice(0, 6) : void 0;
   const rawPalette = Array.isArray(obj.palette) ? obj.palette.map((c) => safeHex(c, "")).filter(Boolean).slice(0, 5) : [];
   const palette = rawPalette.length >= 2 ? rawPalette : ["#0b1220", "#163056", "#0099e5"];
@@ -101809,84 +102156,84 @@ function sanitizeMotionScene(raw, fallbackStyle = "smooth") {
   const orb = rawOrb ? {
     color: safeHex(rawOrb.color, "#fde68a"),
     glowColor: safeHex(rawOrb.glowColor, palette[palette.length - 1]),
-    x: clamp(Number(rawOrb.x ?? 50), 0, 100),
-    y: clamp(Number(rawOrb.y ?? 35), 0, 100),
-    radiusPercent: clamp(Number(rawOrb.radiusPercent ?? 12), 2, 40),
-    pulseAmount: clamp(Number(rawOrb.pulseAmount ?? 0.08), 0, 0.35),
-    driftX: clamp(Number(rawOrb.driftX ?? 1.5), -8, 8),
-    driftY: clamp(Number(rawOrb.driftY ?? 1), -8, 8),
-    opacity: clamp(Number(rawOrb.opacity ?? 0.9), 0, 1)
+    x: clamp2(Number(rawOrb.x ?? 50), 0, 100),
+    y: clamp2(Number(rawOrb.y ?? 35), 0, 100),
+    radiusPercent: clamp2(Number(rawOrb.radiusPercent ?? 12), 2, 40),
+    pulseAmount: clamp2(Number(rawOrb.pulseAmount ?? 0.08), 0, 0.35),
+    driftX: clamp2(Number(rawOrb.driftX ?? 1.5), -8, 8),
+    driftY: clamp2(Number(rawOrb.driftY ?? 1), -8, 8),
+    opacity: clamp2(Number(rawOrb.opacity ?? 0.9), 0, 1)
   } : null;
   const rawRays = obj.lightRays && typeof obj.lightRays === "object" ? obj.lightRays : null;
   const lightRays = rawRays ? {
     color: safeHex(rawRays.color, "#fef3c7"),
-    opacity: clamp(Number(rawRays.opacity ?? 0.2), 0.02, 0.65),
-    count: Math.round(clamp(Number(rawRays.count ?? 7), 3, 16)),
-    originX: clamp(Number(rawRays.originX ?? 20), -20, 120),
-    originY: clamp(Number(rawRays.originY ?? -10), -30, 120),
-    spreadDeg: clamp(Number(rawRays.spreadDeg ?? 80), 15, 180),
-    angleDeg: clamp(Number(rawRays.angleDeg ?? 55), -180, 180),
-    swayDeg: clamp(Number(rawRays.swayDeg ?? 6), 0, 25),
-    widthRatio: clamp(Number(rawRays.widthRatio ?? 0.08), 0.02, 0.22)
+    opacity: clamp2(Number(rawRays.opacity ?? 0.2), 0.02, 0.65),
+    count: Math.round(clamp2(Number(rawRays.count ?? 7), 3, 16)),
+    originX: clamp2(Number(rawRays.originX ?? 20), -20, 120),
+    originY: clamp2(Number(rawRays.originY ?? -10), -30, 120),
+    spreadDeg: clamp2(Number(rawRays.spreadDeg ?? 80), 15, 180),
+    angleDeg: clamp2(Number(rawRays.angleDeg ?? 55), -180, 180),
+    swayDeg: clamp2(Number(rawRays.swayDeg ?? 6), 0, 25),
+    widthRatio: clamp2(Number(rawRays.widthRatio ?? 0.08), 0.02, 0.22)
   } : null;
   const rawGrid = obj.grid && typeof obj.grid === "object" ? obj.grid : null;
   const grid = rawGrid ? {
     color: safeHex(rawGrid.color, "#38bdf8"),
-    opacity: clamp(Number(rawGrid.opacity ?? 0.25), 0.03, 0.7),
-    horizonY: clamp(Number(rawGrid.horizonY ?? 58), 25, 90),
+    opacity: clamp2(Number(rawGrid.opacity ?? 0.25), 0.03, 0.7),
+    horizonY: clamp2(Number(rawGrid.horizonY ?? 58), 25, 90),
     perspective: rawGrid.perspective !== false,
-    spacing: clamp(Number(rawGrid.spacing ?? 60), 24, 140)
+    spacing: clamp2(Number(rawGrid.spacing ?? 60), 24, 140)
   } : null;
   const rawBurst = obj.speedBurst && typeof obj.speedBurst === "object" ? obj.speedBurst : null;
   const speedBurst = rawBurst ? {
     color: safeHex(rawBurst.color, "#facc15"),
-    count: Math.round(clamp(Number(rawBurst.count ?? 36), 10, 90)),
-    centerX: clamp(Number(rawBurst.centerX ?? 50), 0, 100),
-    centerY: clamp(Number(rawBurst.centerY ?? 50), 0, 100),
-    opacity: clamp(Number(rawBurst.opacity ?? 0.55), 0.05, 0.95),
-    thickness: clamp(Number(rawBurst.thickness ?? 3), 1, 12),
+    count: Math.round(clamp2(Number(rawBurst.count ?? 36), 10, 90)),
+    centerX: clamp2(Number(rawBurst.centerX ?? 50), 0, 100),
+    centerY: clamp2(Number(rawBurst.centerY ?? 50), 0, 100),
+    opacity: clamp2(Number(rawBurst.opacity ?? 0.55), 0.05, 0.95),
+    thickness: clamp2(Number(rawBurst.thickness ?? 3), 1, 12),
     seed: Math.abs(Math.floor(Number(rawBurst.seed ?? seed))) || 42
   } : null;
   const rawConst = obj.constellation && typeof obj.constellation === "object" ? obj.constellation : null;
   const constellation = rawConst ? {
     color: safeHex(rawConst.color, "#7dd3fc"),
     lineColor: safeHex(rawConst.lineColor, "#38bdf8"),
-    count: Math.round(clamp(Number(rawConst.count ?? 28), 10, 55)),
-    connectDistPercent: clamp(Number(rawConst.connectDistPercent ?? 18), 8, 30),
-    opacity: clamp(Number(rawConst.opacity ?? 0.55), 0.1, 0.95),
+    count: Math.round(clamp2(Number(rawConst.count ?? 28), 10, 55)),
+    connectDistPercent: clamp2(Number(rawConst.connectDistPercent ?? 18), 8, 30),
+    opacity: clamp2(Number(rawConst.opacity ?? 0.55), 0.1, 0.95),
     seed: Math.abs(Math.floor(Number(rawConst.seed ?? seed + 17))) || 71
   } : null;
   const rawStars = obj.stars && typeof obj.stars === "object" ? obj.stars : null;
   const stars = rawStars ? {
     color: safeHex(rawStars.color, "#f8fafc"),
-    count: Math.round(clamp(Number(rawStars.count ?? 80), 20, 180)),
-    opacity: clamp(Number(rawStars.opacity ?? 0.78), 0.15, 1),
-    flareCount: Math.round(clamp(Number(rawStars.flareCount ?? 6), 0, 16)),
+    count: Math.round(clamp2(Number(rawStars.count ?? 80), 20, 180)),
+    opacity: clamp2(Number(rawStars.opacity ?? 0.78), 0.15, 1),
+    flareCount: Math.round(clamp2(Number(rawStars.flareCount ?? 6), 0, 16)),
     seed: Math.abs(Math.floor(Number(rawStars.seed ?? seed + 31))) || 303
   } : null;
   const meshBlobs = (Array.isArray(obj.meshBlobs) ? obj.meshBlobs : []).slice(0, 6).map((b, idx) => {
     const bb = b && typeof b === "object" ? b : {};
     return {
       color: safeHex(bb.color, palette[idx % palette.length]),
-      x: clamp(Number(bb.x ?? (idx % 2 === 0 ? 28 : 72)), 0, 100),
-      y: clamp(Number(bb.y ?? 30 + idx % 3 * 20), 0, 100),
-      radiusPercent: clamp(Number(bb.radiusPercent ?? 36), 16, 70),
-      opacity: clamp(Number(bb.opacity ?? 0.34), 0.08, 0.85),
-      orbitX: clamp(Number(bb.orbitX ?? 9), 0, 22),
-      orbitY: clamp(Number(bb.orbitY ?? 7), 0, 22),
-      phase: clamp(Number(bb.phase ?? idx * 0.27), 0, 1),
-      cycles: Math.max(1, Math.round(clamp(Number(bb.cycles ?? 1), 1, 2)))
+      x: clamp2(Number(bb.x ?? (idx % 2 === 0 ? 28 : 72)), 0, 100),
+      y: clamp2(Number(bb.y ?? 30 + idx % 3 * 20), 0, 100),
+      radiusPercent: clamp2(Number(bb.radiusPercent ?? 36), 16, 70),
+      opacity: clamp2(Number(bb.opacity ?? 0.34), 0.08, 0.85),
+      orbitX: clamp2(Number(bb.orbitX ?? 9), 0, 22),
+      orbitY: clamp2(Number(bb.orbitY ?? 7), 0, 22),
+      phase: clamp2(Number(bb.phase ?? idx * 0.27), 0, 1),
+      cycles: Math.max(1, Math.round(clamp2(Number(bb.cycles ?? 1), 1, 2)))
     };
   });
   const clouds = (Array.isArray(obj.clouds) ? obj.clouds : []).slice(0, 4).map((c, idx) => {
     const cc = c && typeof c === "object" ? c : {};
     return {
       color: safeHex(cc.color, "#ffffff"),
-      yPercent: clamp(Number(cc.yPercent ?? 30 + idx * 18), 10, 94),
-      count: Math.round(clamp(Number(cc.count ?? 5), 2, 12)),
-      scale: clamp(Number(cc.scale ?? 1), 0.4, 2.2),
-      opacity: clamp(Number(cc.opacity ?? 0.2), 0.04, 0.65),
-      driftCycles: Math.round(clamp(Number(cc.driftCycles ?? 1), -1, 1)) || 1,
+      yPercent: clamp2(Number(cc.yPercent ?? 30 + idx * 18), 10, 94),
+      count: Math.round(clamp2(Number(cc.count ?? 5), 2, 12)),
+      scale: clamp2(Number(cc.scale ?? 1), 0.4, 2.2),
+      opacity: clamp2(Number(cc.opacity ?? 0.2), 0.04, 0.65),
+      driftCycles: Math.round(clamp2(Number(cc.driftCycles ?? 1), -1, 1)) || 1,
       seed: Math.abs(Math.floor(Number(cc.seed ?? seed + idx * 19))) || 50
     };
   });
@@ -101894,27 +102241,27 @@ function sanitizeMotionScene(raw, fallbackStyle = "smooth") {
     const rr = r2 && typeof r2 === "object" ? r2 : {};
     return {
       color: safeHex(rr.color, palette[palette.length - 1]),
-      x: clamp(Number(rr.x ?? 50), 0, 100),
-      y: clamp(Number(rr.y ?? 50), 0, 100),
-      count: Math.round(clamp(Number(rr.count ?? 4), 1, 10)),
-      baseRadiusPercent: clamp(Number(rr.baseRadiusPercent ?? 12 + idx * 5), 4, 42),
-      spacingPercent: clamp(Number(rr.spacingPercent ?? 6), 2, 16),
-      thickness: clamp(Number(rr.thickness ?? 2.4), 1, 12),
-      opacity: clamp(Number(rr.opacity ?? 0.35), 0.06, 0.9),
-      arcDegrees: clamp(Number(rr.arcDegrees ?? 300), 60, 360),
-      pulseAmount: clamp(Number(rr.pulseAmount ?? 0.05), 0, 0.18),
-      rotationCycles: Math.round(clamp(Number(rr.rotationCycles ?? (idx % 2 === 0 ? 1 : -1)), -2, 2))
+      x: clamp2(Number(rr.x ?? 50), 0, 100),
+      y: clamp2(Number(rr.y ?? 50), 0, 100),
+      count: Math.round(clamp2(Number(rr.count ?? 4), 1, 10)),
+      baseRadiusPercent: clamp2(Number(rr.baseRadiusPercent ?? 12 + idx * 5), 4, 42),
+      spacingPercent: clamp2(Number(rr.spacingPercent ?? 6), 2, 16),
+      thickness: clamp2(Number(rr.thickness ?? 2.4), 1, 12),
+      opacity: clamp2(Number(rr.opacity ?? 0.35), 0.06, 0.9),
+      arcDegrees: clamp2(Number(rr.arcDegrees ?? 300), 60, 360),
+      pulseAmount: clamp2(Number(rr.pulseAmount ?? 0.05), 0, 0.18),
+      rotationCycles: Math.round(clamp2(Number(rr.rotationCycles ?? (idx % 2 === 0 ? 1 : -1)), -2, 2))
     };
   });
   const mountains = (Array.isArray(obj.mountains) ? obj.mountains : []).slice(0, 6).map((m2, idx) => {
     const mm = m2 && typeof m2 === "object" ? m2 : {};
     return {
       color: safeHex(mm.color, palette[Math.min(idx, palette.length - 1)]),
-      yPercent: clamp(Number(mm.yPercent ?? 65 + idx * 7), 30, 98),
-      heightPercent: clamp(Number(mm.heightPercent ?? 18 - idx * 2), 3, 45),
-      peaks: Math.round(clamp(Number(mm.peaks ?? 5 + idx), 2, 12)),
+      yPercent: clamp2(Number(mm.yPercent ?? 65 + idx * 7), 30, 98),
+      heightPercent: clamp2(Number(mm.heightPercent ?? 18 - idx * 2), 3, 45),
+      peaks: Math.round(clamp2(Number(mm.peaks ?? 5 + idx), 2, 12)),
       seed: Math.abs(Number(mm.seed ?? seed + idx * 7)) || 11,
-      driftX: clamp(Number(mm.driftX ?? 1.2 + idx * 0.6), 0, 8),
+      driftX: clamp2(Number(mm.driftX ?? 1.2 + idx * 0.6), 0, 8),
       trees: Boolean(mm.trees)
     };
   });
@@ -101922,14 +102269,14 @@ function sanitizeMotionScene(raw, fallbackStyle = "smooth") {
     const ww = w && typeof w === "object" ? w : {};
     return {
       color: safeHex(ww.color, palette[idx % palette.length]),
-      opacity: clamp(Number(ww.opacity ?? 0.45), 0.05, 1),
-      yPercent: clamp(Number(ww.yPercent ?? 60 + idx * 7), 10, 96),
-      amplitude: clamp(Number(ww.amplitude ?? 4.5), 0.5, 22),
-      frequency: clamp(Number(ww.frequency ?? 1.6), 0.5, 6),
-      phase: clamp(Number(ww.phase ?? idx * 0.2), 0, 1),
-      cycles: Math.max(1, Math.round(clamp(Number(ww.cycles ?? 1), 1, 3))),
+      opacity: clamp2(Number(ww.opacity ?? 0.45), 0.05, 1),
+      yPercent: clamp2(Number(ww.yPercent ?? 60 + idx * 7), 10, 96),
+      amplitude: clamp2(Number(ww.amplitude ?? 4.5), 0.5, 22),
+      frequency: clamp2(Number(ww.frequency ?? 1.6), 0.5, 6),
+      phase: clamp2(Number(ww.phase ?? idx * 0.2), 0, 1),
+      cycles: Math.max(1, Math.round(clamp2(Number(ww.cycles ?? 1), 1, 3))),
       fillToBottom: ww.fillToBottom !== false,
-      strokeWidth: ww.strokeWidth ? clamp(Number(ww.strokeWidth), 1, 14) : void 0
+      strokeWidth: ww.strokeWidth ? clamp2(Number(ww.strokeWidth), 1, 14) : void 0
     };
   });
   const ribbons = (Array.isArray(obj.ribbons) ? obj.ribbons : []).slice(0, 6).map((r2, idx) => {
@@ -101937,12 +102284,12 @@ function sanitizeMotionScene(raw, fallbackStyle = "smooth") {
     return {
       colorA: safeHex(rr.colorA, "#00e5ff"),
       colorB: safeHex(rr.colorB, "#a855f7"),
-      opacity: clamp(Number(rr.opacity ?? 0.65), 0.08, 1),
-      yPercent: clamp(Number(rr.yPercent ?? 45 + (idx - 1) * 9), 8, 92),
-      amplitude: clamp(Number(rr.amplitude ?? 12), 2, 32),
-      thickness: clamp(Number(rr.thickness ?? 6), 1.5, 28),
-      frequency: clamp(Number(rr.frequency ?? 1.5), 0.5, 5),
-      phase: clamp(Number(rr.phase ?? idx * 0.23), 0, 1),
+      opacity: clamp2(Number(rr.opacity ?? 0.65), 0.08, 1),
+      yPercent: clamp2(Number(rr.yPercent ?? 45 + (idx - 1) * 9), 8, 92),
+      amplitude: clamp2(Number(rr.amplitude ?? 12), 2, 32),
+      thickness: clamp2(Number(rr.thickness ?? 6), 1.5, 28),
+      frequency: clamp2(Number(rr.frequency ?? 1.5), 0.5, 5),
+      phase: clamp2(Number(rr.phase ?? idx * 0.23), 0, 1),
       glow: rr.glow !== false
     };
   });
@@ -101953,12 +102300,12 @@ function sanitizeMotionScene(raw, fallbackStyle = "smooth") {
     return {
       kind,
       color: safeHex(pp.color, "#ffffff"),
-      count: Math.round(clamp(Number(pp.count ?? 32), 6, 120)),
-      minSize: clamp(Number(pp.minSize ?? 3), 1, 40),
-      maxSize: clamp(Number(pp.maxSize ?? 22), 2, 120),
-      opacity: clamp(Number(pp.opacity ?? 0.45), 0.05, 0.95),
-      driftX: Math.round(clamp(Number(pp.driftX ?? 1), -2, 2)),
-      driftY: Math.round(clamp(Number(pp.driftY ?? (kind === "snow" ? 1 : -1)), -2, 2)),
+      count: Math.round(clamp2(Number(pp.count ?? 32), 6, 120)),
+      minSize: clamp2(Number(pp.minSize ?? 3), 1, 40),
+      maxSize: clamp2(Number(pp.maxSize ?? 22), 2, 120),
+      opacity: clamp2(Number(pp.opacity ?? 0.45), 0.05, 0.95),
+      driftX: Math.round(clamp2(Number(pp.driftX ?? 1), -2, 2)),
+      driftY: Math.round(clamp2(Number(pp.driftY ?? (kind === "snow" ? 1 : -1)), -2, 2)),
       seed: Math.abs(Number(pp.seed ?? seed + idx * 31)) || 100
     };
   });
@@ -101975,19 +102322,19 @@ function sanitizeMotionScene(raw, fallbackStyle = "smooth") {
     ...matchedElements && matchedElements.length > 0 ? { matchedElements } : {},
     seed,
     layoutVariant: Math.abs(Math.floor(Number(obj.layoutVariant ?? seed % 8))) % 8,
-    cameraRollDeg: clamp(Number(obj.cameraRollDeg ?? 0), -16, 16),
-    secondaryHueShiftDeg: clamp(Number(obj.secondaryHueShiftDeg ?? 0), -45, 45),
-    depthLayers: Math.round(clamp(Number(obj.depthLayers ?? 3), 2, 4)),
-    polygonSides: Math.round(clamp(Number(obj.polygonSides ?? 6), 3, 12)),
-    directionAngleDeg: clamp(Number(obj.directionAngleDeg ?? 102), -180, 180),
+    cameraRollDeg: clamp2(Number(obj.cameraRollDeg ?? 0), -16, 16),
+    secondaryHueShiftDeg: clamp2(Number(obj.secondaryHueShiftDeg ?? 0), -45, 45),
+    depthLayers: Math.round(clamp2(Number(obj.depthLayers ?? 3), 2, 4)),
+    polygonSides: Math.round(clamp2(Number(obj.polygonSides ?? 6), 3, 12)),
+    directionAngleDeg: clamp2(Number(obj.directionAngleDeg ?? 102), -180, 180),
     style,
     palette,
-    backgroundAngleDeg: clamp(Number(obj.backgroundAngleDeg ?? 155), 0, 360),
-    vignetteOpacity: clamp(Number(obj.vignetteOpacity ?? 0.36), 0, 0.85),
-    filmGrain: clamp(Number(obj.filmGrain ?? 0.055), 0, 0.18),
-    cameraZoom: clamp(Number(obj.cameraZoom ?? 0.045), 0, 0.14),
-    cameraPanX: clamp(Number(obj.cameraPanX ?? 0.015), -0.06, 0.06),
-    cameraPanY: clamp(Number(obj.cameraPanY ?? 0.01), -0.06, 0.06),
+    backgroundAngleDeg: clamp2(Number(obj.backgroundAngleDeg ?? 155), 0, 360),
+    vignetteOpacity: clamp2(Number(obj.vignetteOpacity ?? 0.36), 0, 0.85),
+    filmGrain: clamp2(Number(obj.filmGrain ?? 0.055), 0, 0.18),
+    cameraZoom: clamp2(Number(obj.cameraZoom ?? 0.045), 0, 0.14),
+    cameraPanX: clamp2(Number(obj.cameraPanX ?? 0.015), -0.06, 0.06),
+    cameraPanY: clamp2(Number(obj.cameraPanY ?? 0.01), -0.06, 0.06),
     orb,
     lightRays,
     grid,
@@ -102001,7 +102348,8 @@ function sanitizeMotionScene(raw, fallbackStyle = "smooth") {
     waves,
     ribbons,
     particles,
-    vectorScene: sanitizeVectorScene(obj.vectorScene)
+    vectorScene: sanitizeVectorScene(obj.vectorScene),
+    variation: sanitizeMotionVariationConfig(obj.variation)
   };
 }
 function enrichMotionSceneFromPrompt(base, prompt, exactImageOverlay = false) {
@@ -106681,7 +107029,11 @@ app.post("/api/ai/motion-scene", requireAuth, async (req, res) => {
     const heroSubjectPreference = typeof body.heroSubjectPreference === "string" && ALL_HERO_SUBJECTS.includes(body.heroSubjectPreference) ? body.heroSubjectPreference : null;
     const requestedCopySpace = body.copySpaceSide === "left" || body.copySpaceSide === "right" || body.copySpaceSide === "center" || body.copySpaceSide === "none" ? body.copySpaceSide : null;
     const avoidArchetypes = Array.isArray(body.avoidArchetypes) ? body.avoidArchetypes.filter((a) => typeof a === "string" && ALL_MOTION_ARCHETYPES.includes(a)).slice(0, 8) : [];
-    const recentTitles = Array.isArray(body.recentTitles) ? body.recentTitles.filter((t2) => typeof t2 === "string").slice(0, 8) : [];
+    const recentTitles = Array.isArray(body.recentTitles) ? body.recentTitles.filter((t2) => typeof t2 === "string").slice(0, 12) : [];
+    const clientVectorSigs = Array.isArray(body.recentVectorSigs) ? body.recentVectorSigs.filter((s2) => Boolean(s2 && typeof s2 === "object" && typeof s2.elementKey === "string")).slice(0, 30) : [];
+    const clientAvoidCams = Array.isArray(body.avoidCameraModes) ? body.avoidCameraModes.filter(
+      (m2) => typeof m2 === "string" && ALL_VECTOR_CAMERA_MODES.includes(m2)
+    ) : [];
     const reqUid = req.authUser?.uid || "anon";
     const userSaltRaw = `${reqUid}:${Date.now()}:${crypto2.randomBytes(8).toString("hex")}`;
     let userHash = 2166136261;
@@ -106755,6 +107107,51 @@ app.post("/api/ai/motion-scene", requireAuth, async (req, res) => {
       "minimal gallery lighting with ultra-smooth tonal gradation"
     ];
     const assignedLighting = lightingMoods[creativeSeed % lightingMoods.length];
+    const combinedRecentVectorSigs = [
+      ...clientVectorSigs,
+      ...globalRecent.map((s2) => s2.vectorSig).filter((s2) => Boolean(s2))
+    ].slice(0, 40);
+    const blockedCamModes = /* @__PURE__ */ new Set([
+      ...clientAvoidCams.slice(0, 7),
+      ...combinedRecentVectorSigs.slice(0, 7).map((s2) => s2.cameraMode)
+    ]);
+    const freeCamModes = ALL_VECTOR_CAMERA_MODES.filter((m2) => !blockedCamModes.has(m2));
+    const assignedCameraMode = (freeCamModes.length > 0 ? freeCamModes : ALL_VECTOR_CAMERA_MODES)[creativeSeed % (freeCamModes.length > 0 ? freeCamModes.length : ALL_VECTOR_CAMERA_MODES.length)];
+    const recentVectorAngles = [
+      ...usedAngles,
+      ...combinedRecentVectorSigs.slice(0, 12).map((s2) => s2.bgAngleDeg)
+    ];
+    let assignedVecAngle = assignedAngleDeg;
+    for (let step = 0; step < 12; step++) {
+      const candidate = (creativeSeed * 3 + step * 43) % 360;
+      const tooClose = recentVectorAngles.some((ua) => {
+        const d = Math.abs(candidate - ua) % 360;
+        return Math.min(d, 360 - d) < 34;
+      });
+      if (!tooClose) {
+        assignedVecAngle = candidate;
+        break;
+      }
+    }
+    const lastBgType = combinedRecentVectorSigs[0]?.bgType;
+    const assignedBgType = lastBgType === "linear" ? "radial" : lastBgType === "radial" ? "linear" : creativeSeed % 2 === 0 ? "radial" : "linear";
+    const framingDirectives = [
+      "left-weighted focal composition with open breathing room on the right",
+      "right-weighted focal composition with cinematic negative space on the left",
+      "low heroic horizon angle emphasizing tall vertical depth & sky expanse",
+      "high panoramic elevated vantage revealing broad layered perspective",
+      "diagonal sweeping composition guiding the eye corner-to-corner",
+      "centered symmetrical showcase with radial depth layers receding outward",
+      "intimate macro off-center close-up with exaggerated foreground/background parallax",
+      "wide theatrical split-plane framing balancing upper and lower motion rhythms"
+    ];
+    const assignedFraming = framingDirectives[creativeSeed % framingDirectives.length];
+    const assignedDriftX = (creativeSeed % 2 === 0 ? 1 : -1) * (18 + creativeSeed % 24);
+    const assignedDriftY = ((creativeSeed >> 2) % 2 === 0 ? 1 : -1) * (9 + (creativeSeed >> 3) % 15);
+    const assignedZoom = Number((0.028 + creativeSeed % 38 / 1e3).toFixed(3));
+    const recentElementCombos = Array.from(
+      new Set(combinedRecentVectorSigs.slice(0, 6).map((s2) => s2.elementKey).filter(Boolean))
+    );
     let cleanImageBase64 = typeof body.imageBase64 === "string" ? body.imageBase64.trim() : "";
     let cleanMimeType = normalizeImageMime(body.mimeType);
     const dataUrlMatch = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/s.exec(cleanImageBase64);
@@ -106802,7 +107199,15 @@ app.post("/api/ai/motion-scene", requireAuth, async (req, res) => {
       "- Waterfront / harbor / coast -> sky gradient + sun/moon + clouds/birds + water with ripples aligned to sunX + structures/boats/jetty requested by prompt.",
       "- Space / sci-fi / biotech -> deep cosmic radial bg + stars/aurora + ringOrbit or helix + glowing particles + subtle bokeh.",
       "- ZERO text labels inside artwork! All colors MUST be valid #RRGGBB hex strings.",
-      `- Uniqueness seed (vary framing, side, heights, spacing, accent harmony subtly so repeated runs stay unique without breaking the prompt): ${creativeSeed}.`
+      `- MANDATORY UNIQUE VISUAL BLUEPRINT (run seed #${creativeSeed}; DO NOT reuse defaults or previous runs):`,
+      `  * cameraMode: "${assignedCameraMode}" (MUST be strictly distinct from recent runs${blockedCamModes.size > 0 ? `: avoid ${Array.from(blockedCamModes).join(", ")}` : ""})`,
+      `  * bgType: "${assignedBgType}", bgAngleDeg: ${assignedVecAngle} (never hardcode 180)`,
+      `  * cameraDriftX: ${assignedDriftX}, cameraDriftY: ${assignedDriftY}, cameraZoom: ${assignedZoom}`,
+      `  * Composition & framing: ${assignedFraming}`,
+      `  * Lighting mood: ${assignedLighting}`,
+      `  * Color harmony reference (${assignedPaletteName}) unless prompt explicitly specifies exact colors: ${assignedPalette.join(", ")}`,
+      ...recentElementCombos.length > 0 ? [`  * NEVER repeat these recent element/layer combinations verbatim: ${recentElementCombos.slice(0, 5).join(" || ")}`] : [],
+      "  * Vary horizon height, subject side (left vs right), object proportions, layer count, and motion speed so every single prompt looks like a completely original studio commission."
     ] : [
       "EXACT MATCH mode: output dominant hex palette and concise title/description/matchedElements. Leave vectorScene empty."
     ];
@@ -106816,7 +107221,7 @@ app.post("/api/ai/motion-scene", requireAuth, async (req, res) => {
       "Return ONLY valid JSON with: title (<=50 chars), description (1 concise sentence), archetype (best tag), palette (3-5 #RRGGBB hex strictly from the scene), promptMatchScore (92..99), matchedElements (4-6 exact drawn elements from the prompt), and vectorScene."
     ].filter(Boolean);
     const primaryModel = wantsVectorScene ? GEMINI_SEARCH_MODEL : GEMINI_MODEL;
-    const jsonContractHint = wantsVectorScene ? 'JSON FORMAT (no markdown fences, compact valid JSON only): {"title":"<=45 chars","description":"1 sentence","archetype":"tag","palette":["#hex","#hex","#hex"],"promptMatchScore":95,"matchedElements":["obj1","obj2","obj3","obj4"],"vectorScene":{"artStyle":"' + artStyleMeta.id + '","bgType":"linear","bgAngleDeg":180,"bgColors":["#hex1","#hex2"],"cameraDriftX":16,"cameraDriftY":4,"cameraZoom":0.025,"layers":["Layer 1","Layer 2","Layer 3","Layer 4"],"elements":[{"type":"...","layer":"Layer 1",...}]}}' : 'JSON FORMAT (no markdown fences, compact valid JSON only): {"title":"<=45 chars","description":"1 sentence","archetype":"tag","palette":["#hex","#hex","#hex"],"promptMatchScore":95,"matchedElements":["obj1","obj2"]}';
+    const jsonContractHint = wantsVectorScene ? `JSON FORMAT (no markdown fences, compact valid JSON only): {"title":"<=45 chars","description":"1 sentence","archetype":"${assignedArchetype}","palette":${JSON.stringify(assignedPalette.slice(0, 4))},"promptMatchScore":95,"matchedElements":["obj1","obj2","obj3","obj4"],"vectorScene":{"artStyle":"${artStyleMeta.id}","bgType":"${assignedBgType}","bgAngleDeg":${assignedVecAngle},"bgColors":["${assignedPalette[0]}","${assignedPalette[1] ?? assignedPalette[0]}"],"cameraMode":"${assignedCameraMode}","cameraRollDeg":${assignedRollDeg},"cameraDriftX":${assignedDriftX},"cameraDriftY":${assignedDriftY},"cameraZoom":${assignedZoom},"layers":["Layer 1","Layer 2","Layer 3","Layer 4"],"elements":[{"type":"...","layer":"Layer 1",...}]}}` : 'JSON FORMAT (no markdown fences, compact valid JSON only): {"title":"<=45 chars","description":"1 sentence","archetype":"tag","palette":["#hex","#hex","#hex"],"promptMatchScore":95,"matchedElements":["obj1","obj2"]}';
     const compactInputContent = hasImage ? [
       {
         type: "image",
@@ -106899,9 +107304,43 @@ ${retryNote}` : [...compactInputContent, { type: "text", text: retryNote }];
       archetypePreference ? "" : prompt,
       mode === "image" && visualMatch === "exact"
     );
+    let recordedVectorSig;
     if (isValidVectorScene(scene.vectorScene)) {
+      let bestVs = {
+        ...scene.vectorScene,
+        cameraMode: scene.vectorScene.cameraMode ?? assignedCameraMode
+      };
+      const evalVsSim = (cand) => {
+        if (combinedRecentVectorSigs.length === 0) return 0;
+        const candSig = getVectorSceneSignature(cand);
+        let worst = 0;
+        for (const prev of combinedRecentVectorSigs) {
+          const s2 = scoreVectorSceneSimilarity(candSig, prev);
+          if (s2 > worst) worst = s2;
+        }
+        return worst;
+      };
+      let bestSim = evalVsSim(bestVs);
+      const mustDiversifyCam = blockedCamModes.has(bestVs.cameraMode ?? "orbit");
+      if (bestSim >= 48 || mustDiversifyCam) {
+        for (let attempt = 0; attempt < 5 && (bestSim >= 46 || attempt === 0); attempt++) {
+          const trial = diversifyVectorScene(bestVs, creativeSeed + (attempt + 1) * 7919, {
+            cameraModes: Array.from(blockedCamModes),
+            bgAngles: recentVectorAngles,
+            flipMirror: attempt >= 1
+          });
+          const trialSim = evalVsSim(trial);
+          if (attempt === 0 || trialSim < bestSim) {
+            bestVs = trial;
+            bestSim = trialSim;
+          }
+        }
+      }
+      recordedVectorSig = getVectorSceneSignature(bestVs);
       scene = {
         ...scene,
+        vectorScene: bestVs,
+        backgroundAngleDeg: bestVs.bgAngleDeg,
         promptMatchScore: Math.max(scene.promptMatchScore ?? 95, 93)
       };
     } else if (wantsVectorScene) {
@@ -106938,6 +107377,7 @@ ${retryNote}` : [...compactInputContent, { type: "text", text: retryNote }];
       copySpaceSide: scene.copySpaceSide || "none",
       backgroundAngleDeg: scene.backgroundAngleDeg ?? 0,
       title: scene.title,
+      vectorSig: recordedVectorSig,
       createdAt: Date.now()
     });
     let updatedUsage = null;

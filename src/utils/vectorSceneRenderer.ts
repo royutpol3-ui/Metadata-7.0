@@ -171,6 +171,27 @@ export interface MotionVectorElement {
   anim?: VectorAnimConfig;
 }
 
+export type VectorCameraMode =
+  | 'orbit'
+  | 'dolly_in'
+  | 'dolly_out'
+  | 'pan_horizontal'
+  | 'crane_vertical'
+  | 'figure_eight'
+  | 'dutch_drift'
+  | 'diagonal_glide';
+
+export const ALL_VECTOR_CAMERA_MODES: VectorCameraMode[] = [
+  'orbit',
+  'dolly_in',
+  'dolly_out',
+  'pan_horizontal',
+  'crane_vertical',
+  'figure_eight',
+  'dutch_drift',
+  'diagonal_glide',
+];
+
 export interface MotionVectorScene {
   artStyle: MotionArtStyle;
   bgType: 'linear' | 'radial';
@@ -179,6 +200,9 @@ export interface MotionVectorScene {
   cameraDriftX: number;
   cameraDriftY: number;
   cameraZoom: number;
+  cameraMode?: VectorCameraMode;
+  cameraRollDeg?: number;
+  mirrorX?: boolean;
   layers?: string[];
   elements: MotionVectorElement[];
 }
@@ -606,6 +630,13 @@ export function sanitizeVectorScene(raw: unknown): MotionVectorScene | null {
     ? obj.layers.map((l) => cleanLayerName(l, '')).filter(Boolean).slice(0, 8)
     : undefined;
 
+  const rawCamMode = typeof obj.cameraMode === 'string' ? obj.cameraMode.trim() : '';
+  const cameraMode: VectorCameraMode | undefined = ALL_VECTOR_CAMERA_MODES.includes(
+    rawCamMode as VectorCameraMode
+  )
+    ? (rawCamMode as VectorCameraMode)
+    : undefined;
+
   return {
     artStyle: normalizeMotionArtStyle(obj.artStyle),
     bgType: obj.bgType === 'radial' ? 'radial' : 'linear',
@@ -613,9 +644,258 @@ export function sanitizeVectorScene(raw: unknown): MotionVectorScene | null {
     bgColors,
     cameraDriftX: clampNum(obj.cameraDriftX, -48, 48, 16),
     cameraDriftY: clampNum(obj.cameraDriftY, -28, 28, 5),
-    cameraZoom: clampNum(obj.cameraZoom, 0, 0.06, 0.02),
+    cameraZoom: clampNum(obj.cameraZoom, 0, 0.09, 0.025),
+    ...(cameraMode ? { cameraMode } : {}),
+    ...(typeof obj.cameraRollDeg === 'number' && Number.isFinite(obj.cameraRollDeg)
+      ? { cameraRollDeg: clampNum(obj.cameraRollDeg, -6, 6, 0) }
+      : {}),
+    ...(obj.mirrorX === true ? { mirrorX: true } : {}),
     layers: explicitLayers,
     elements,
+  };
+}
+
+export interface VectorSceneSignature {
+  artStyle: MotionArtStyle;
+  bgType: 'linear' | 'radial';
+  bgAngleDeg: number;
+  bgColors: string[];
+  cameraMode: VectorCameraMode;
+  mirrorX: boolean;
+  elementKey: string;
+}
+
+export function getVectorSceneSignature(vs: MotionVectorScene): VectorSceneSignature {
+  const counts = new Map<string, number>();
+  for (const el of vs.elements) {
+    counts.set(el.type, (counts.get(el.type) || 0) + 1);
+  }
+  const elementKey = Array.from(counts.keys()).sort().join(',');
+  return {
+    artStyle: vs.artStyle,
+    bgType: vs.bgType,
+    bgAngleDeg: Math.round(vs.bgAngleDeg) % 360,
+    bgColors: vs.bgColors.slice(0, 4).map((c) => c.toLowerCase()),
+    cameraMode: vs.cameraMode ?? 'orbit',
+    mirrorX: Boolean(vs.mirrorX),
+    elementKey,
+  };
+}
+
+function hexToHslSimple(hex: string): { h: number; s: number; l: number } {
+  const clean = hex.replace('#', '');
+  const full =
+    clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean.padEnd(6, '0').slice(0, 6);
+  const r = (parseInt(full.slice(0, 2), 16) || 0) / 255;
+  const g = (parseInt(full.slice(2, 4), 16) || 0) / 255;
+  const b = (parseInt(full.slice(4, 6), 16) || 0) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  let h = 0;
+  let s = 0;
+  if (max !== min) {
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h *= 60;
+  }
+  return { h, s, l };
+}
+
+function hslToHexSimple(h: number, s: number, l: number): string {
+  const hue = ((h % 360) + 360) % 360;
+  const sat = Math.max(0, Math.min(1, s));
+  const lig = Math.max(0, Math.min(1, l));
+  const c = (1 - Math.abs(2 * lig - 1)) * sat;
+  const x = c * (1 - Math.abs(((hue / 60) % 2) - 1));
+  const m = lig - c / 2;
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  if (hue < 60) [r, g, b] = [c, x, 0];
+  else if (hue < 120) [r, g, b] = [x, c, 0];
+  else if (hue < 180) [r, g, b] = [0, c, x];
+  else if (hue < 240) [r, g, b] = [0, x, c];
+  else if (hue < 300) [r, g, b] = [x, 0, c];
+  else [r, g, b] = [c, 0, x];
+  const toH = (v: number) => Math.round((v + m) * 255).toString(16).padStart(2, '0');
+  return `#${toH(r)}${toH(g)}${toH(b)}`;
+}
+
+function shiftHexSubtle(hex: string, hueDelta: number, satDelta = 0, lumDelta = 0): string {
+  if (!SAFE_HEX_RE.test(hex)) return hex;
+  const hsl = hexToHslSimple(hex);
+  // Keep pure near-blacks and near-whites tasteful so contrast stays crisp
+  if (hsl.s < 0.08 && (hsl.l < 0.09 || hsl.l > 0.92)) return hex;
+  return hslToHexSimple(
+    hsl.h + hueDelta,
+    Math.max(0.08, Math.min(0.95, hsl.s + satDelta)),
+    Math.max(0.04, Math.min(0.95, hsl.l + lumDelta))
+  );
+}
+
+/**
+ * Compares two vectorScene signatures (0..100). Higher score means visually echoed.
+ */
+export function scoreVectorSceneSimilarity(
+  a: VectorSceneSignature,
+  b: VectorSceneSignature
+): number {
+  const setA = new Set(a.elementKey.split(',').filter(Boolean));
+  const setB = new Set(b.elementKey.split(',').filter(Boolean));
+  let inter = 0;
+  for (const t of setA) if (setB.has(t)) inter += 1;
+  const union = Math.max(1, setA.size + setB.size - inter);
+  const elemJaccard = inter / union;
+
+  // Background color similarity
+  let colSim = 0;
+  if (a.bgColors.length > 0 && b.bgColors.length > 0) {
+    let sum = 0;
+    for (const ca of a.bgColors) {
+      const ha = hexToHslSimple(ca);
+      let best = 0;
+      for (const cb of b.bgColors) {
+        const hb = hexToHslSimple(cb);
+        const dh = Math.min(Math.abs(ha.h - hb.h), 360 - Math.abs(ha.h - hb.h)) / 180;
+        const ds = Math.abs(ha.s - hb.s);
+        const dl = Math.abs(ha.l - hb.l);
+        const s = Math.max(0, 1 - (dh * 0.65 + ds * 0.2 + dl * 0.15));
+        if (s > best) best = s;
+      }
+      sum += best;
+    }
+    colSim = sum / a.bgColors.length;
+  }
+
+  const rawDiff = Math.abs(a.bgAngleDeg - b.bgAngleDeg) % 360;
+  const angleDiff = Math.min(rawDiff, 360 - rawDiff);
+  const closeAngle = angleDiff < 32 ? 1 - angleDiff / 32 : 0;
+
+  const score =
+    elemJaccard * 0.34 +
+    colSim * 0.30 +
+    (a.cameraMode === b.cameraMode ? 0.16 : 0) +
+    (a.bgType === b.bgType ? 0.06 : 0) +
+    closeAngle * 0.08 +
+    (a.mirrorX === b.mirrorX ? 0.06 : 0);
+  return Math.round(Math.max(0, Math.min(100, score * 100)));
+}
+
+/**
+ * Diversifies a prompt-faithful MotionVectorScene WITHOUT removing or replacing
+ * any requested subject elements — strictly varies camera trajectory, angle,
+ * framing orientation (mirrorX), gradient type/angle, hue harmony, animation phase/cycles,
+ * and procedural particle seeds so no two videos ever echo each other.
+ */
+export function diversifyVectorScene(
+  vs: MotionVectorScene,
+  seed: number,
+  avoid?: {
+    cameraModes?: VectorCameraMode[];
+    bgAngles?: number[];
+    flipMirror?: boolean;
+    hueShiftDeg?: number;
+  }
+): MotionVectorScene {
+  const safeSeed = Math.abs(Math.floor(seed)) || 1337;
+  const blockedCams = new Set<VectorCameraMode>(avoid?.cameraModes ?? []);
+  if (vs.cameraMode) blockedCams.add(vs.cameraMode);
+  const freeCams = ALL_VECTOR_CAMERA_MODES.filter((m) => !blockedCams.has(m));
+  const camPool = freeCams.length > 0 ? freeCams : ALL_VECTOR_CAMERA_MODES;
+  const nextCameraMode = camPool[safeSeed % camPool.length];
+
+  const recentAngles = avoid?.bgAngles ?? [];
+  let nextBgAngle = (vs.bgAngleDeg + 53 + (safeSeed % 97)) % 360;
+  for (let step = 0; step < 12; step++) {
+    const candidate = (vs.bgAngleDeg + 47 + step * 39 + (safeSeed % 29)) % 360;
+    const tooClose = recentAngles.some((ua) => {
+      const d = Math.abs(candidate - ua) % 360;
+      return Math.min(d, 360 - d) < 34;
+    });
+    if (!tooClose) {
+      nextBgAngle = candidate;
+      break;
+    }
+  }
+
+  const nextBgType: 'linear' | 'radial' =
+    safeSeed % 3 === 0 ? (vs.bgType === 'radial' ? 'linear' : 'radial') : vs.bgType;
+
+  const hueShift =
+    avoid?.hueShiftDeg ??
+    ((safeSeed % 2 === 0 ? 1 : -1) * (24 + (safeSeed % 68)));
+  const satDelta = ((safeSeed % 11) - 5) * 0.015;
+  const lumDelta = ((safeSeed % 7) - 3) * 0.01;
+
+  const nextBgColors = vs.bgColors.map((hex, i) =>
+    shiftHexSubtle(hex, hueShift * (i === 0 ? 0.65 : 1), satDelta, lumDelta)
+  );
+
+  const driftSignX = safeSeed % 2 === 0 ? 1 : -1;
+  const driftSignY = (safeSeed >> 2) % 2 === 0 ? 1 : -1;
+  const nextDriftX = Math.max(
+    -48,
+    Math.min(48, Math.round(driftSignX * (16 + (safeSeed % 26))))
+  );
+  const nextDriftY = Math.max(
+    -28,
+    Math.min(28, Math.round(driftSignY * (8 + ((safeSeed >> 3) % 16))))
+  );
+  const nextZoom = Number((0.024 + ((safeSeed % 42) / 1000)).toFixed(3));
+  const nextRoll =
+    nextCameraMode === 'dutch_drift'
+      ? (safeSeed % 2 === 0 ? 1 : -1) * (1.8 + (safeSeed % 24) / 10)
+      : (safeSeed % 5 === 0 ? (safeSeed % 2 === 0 ? 1.2 : -1.2) : 0);
+  const nextMirrorX = avoid?.flipMirror ? !vs.mirrorX : safeSeed % 2 === 1 ? !vs.mirrorX : Boolean(vs.mirrorX);
+
+  const nextElements = vs.elements.map((el, idx) => {
+    const phaseBump = ((idx * 0.43 + (safeSeed % 100) / 100) % 1) * TWO_PI;
+    const altCycles = el.anim?.cycles
+      ? Math.max(1, Math.min(4, ((el.anim.cycles + (idx + safeSeed) % 2) % 4) + 1))
+      : undefined;
+    return {
+      ...el,
+      ...(el.fill ? { fill: shiftHexSubtle(el.fill, hueShift * 0.85, satDelta * 0.7, 0) } : {}),
+      ...(el.gradTo ? { gradTo: shiftHexSubtle(el.gradTo, hueShift * 1.05, satDelta * 0.7, 0) } : {}),
+      ...(el.accentColor ? { accentColor: shiftHexSubtle(el.accentColor, hueShift * 1.15, satDelta * 0.8, 0) } : {}),
+      ...(el.glowColor ? { glowColor: shiftHexSubtle(el.glowColor, hueShift * 1.1, satDelta * 0.8, 0) } : {}),
+      ...(Array.isArray(el.colors)
+        ? { colors: el.colors.map((c) => shiftHexSubtle(c, hueShift, satDelta * 0.7, 0)) }
+        : {}),
+      ...(typeof el.seed === 'number'
+        ? { seed: (el.seed + safeSeed + idx * 71) % 99999 }
+        : { seed: (safeSeed + idx * 97) % 99999 }),
+      ...(typeof el.direction === 'number' && nextMirrorX
+        ? { direction: el.direction > 0 ? -1 : 1 }
+        : {}),
+      ...(el.anim && el.anim.kind !== 'none'
+        ? {
+            anim: {
+              ...el.anim,
+              phaseOffset: ((el.anim.phaseOffset ?? 0) + phaseBump) % TWO_PI,
+              ...(altCycles ? { cycles: altCycles } : {}),
+            },
+          }
+        : {}),
+    };
+  });
+
+  return {
+    ...vs,
+    bgType: nextBgType,
+    bgAngleDeg: nextBgAngle,
+    bgColors: nextBgColors,
+    cameraDriftX: nextDriftX,
+    cameraDriftY: nextDriftY,
+    cameraZoom: nextZoom,
+    cameraMode: nextCameraMode,
+    cameraRollDeg: nextRoll,
+    mirrorX: nextMirrorX,
+    elements: nextElements,
   };
 }
 
@@ -2233,15 +2513,54 @@ export function renderVectorSceneFrame(
     ctx.fillRect(0, 0, VIEW_W, VIEW_H);
   }
 
-  // 2. Smooth seamless drone camera orbit / micro-zoom
-  const camZoom =
-    1 + Math.max(0.02, vs.cameraZoom * zoomBoost) + Math.sin(phase) * (vs.cameraZoom * 0.4 * zoomBoost);
-  const camX = Math.sin(phase) * vs.cameraDriftX * zoomBoost;
-  const camY = Math.cos(phase) * vs.cameraDriftY * zoomBoost;
+  // 2. Diverse seamless camera trajectories (prevents every vector scene from having identical wobble!)
+  const camMode: VectorCameraMode = vs.cameraMode ?? 'orbit';
+  const baseZoom = Math.max(0.025, vs.cameraZoom * zoomBoost);
+  let camZoom = 1 + baseZoom + Math.sin(phase) * (baseZoom * 0.4);
+  let camX = 0;
+  let camY = 0;
+  let camRollRad = ((vs.cameraRollDeg ?? 0) * Math.PI) / 180;
+
+  if (camMode === 'dolly_in') {
+    camZoom = 1 + baseZoom * 0.6 + (0.5 - 0.5 * Math.cos(phase)) * (baseZoom * 1.45);
+    camX = Math.sin(phase) * vs.cameraDriftX * 0.3 * zoomBoost;
+  } else if (camMode === 'dolly_out') {
+    camZoom = 1 + baseZoom * 2.0 - (0.5 - 0.5 * Math.cos(phase)) * (baseZoom * 1.35);
+    camY = Math.sin(phase) * vs.cameraDriftY * 0.35 * zoomBoost;
+  } else if (camMode === 'pan_horizontal') {
+    camZoom = 1 + Math.max(0.045, baseZoom * 1.3);
+    camX = Math.sin(phase) * Math.max(24, Math.abs(vs.cameraDriftX) * 1.4) * zoomBoost * (vs.cameraDriftX < 0 ? -1 : 1);
+    camY = Math.cos(phase) * 4 * zoomBoost;
+  } else if (camMode === 'crane_vertical') {
+    camZoom = 1 + Math.max(0.045, baseZoom * 1.25);
+    camX = Math.cos(phase) * 8 * zoomBoost;
+    camY = Math.sin(phase) * Math.max(18, Math.abs(vs.cameraDriftY) * 1.5) * zoomBoost * (vs.cameraDriftY < 0 ? -1 : 1);
+  } else if (camMode === 'figure_eight') {
+    camZoom = 1 + Math.max(0.04, baseZoom * 1.15) + Math.sin(phase * 2) * 0.012 * zoomBoost;
+    camX = Math.sin(phase) * Math.max(20, Math.abs(vs.cameraDriftX) * 1.15) * zoomBoost;
+    camY = Math.sin(phase * 2) * Math.max(12, Math.abs(vs.cameraDriftY) * 1.15) * zoomBoost;
+  } else if (camMode === 'dutch_drift') {
+    camZoom = 1 + Math.max(0.06, baseZoom * 1.5);
+    camRollRad = Math.sin(phase) * Math.max(0.025, Math.abs(camRollRad || 0.03));
+    camX = Math.cos(phase) * vs.cameraDriftX * 0.7 * zoomBoost;
+    camY = Math.sin(phase) * vs.cameraDriftY * 0.7 * zoomBoost;
+  } else if (camMode === 'diagonal_glide') {
+    camZoom = 1 + Math.max(0.05, baseZoom * 1.35);
+    const sx = vs.cameraDriftX < 0 ? -1 : 1;
+    const sy = vs.cameraDriftY < 0 ? -1 : 1;
+    camX = Math.sin(phase) * Math.max(22, Math.abs(vs.cameraDriftX) * 1.2) * sx * zoomBoost;
+    camY = Math.sin(phase) * Math.max(14, Math.abs(vs.cameraDriftY) * 1.2) * sy * zoomBoost;
+  } else {
+    camX = Math.sin(phase) * vs.cameraDriftX * zoomBoost;
+    camY = Math.cos(phase) * vs.cameraDriftY * zoomBoost;
+  }
 
   ctx.save();
   ctx.translate(VIEW_W * 0.5 + camX, VIEW_H * 0.5 + camY);
-  ctx.scale(camZoom, camZoom);
+  if (Math.abs(camRollRad) > 0.0005) {
+    ctx.rotate(camRollRad);
+  }
+  ctx.scale(vs.mirrorX ? -camZoom : camZoom, camZoom);
   ctx.translate(-VIEW_W * 0.5, -VIEW_H * 0.5);
 
   // 3. Draw every custom prompt-matched layer element back-to-front

@@ -42,19 +42,26 @@ import {
   generateMotionScene,
   loadMotionDrafts,
   loadMotionFingerprints,
+  loadRecentVectorSignatures,
   MotionApiError,
   saveMotionDrafts,
   saveMotionFingerprint,
+  saveRecentVectorSignature,
   slugifyMotionTitle,
   supportsWebCodecsH264,
 } from '../services/motionService';
 import { downloadBlob } from '../utils/jpegMetadata';
 import { analyzeImageVisuals } from '../utils/localFallback';
 import {
+  diversifyVectorScene,
   getVectorSceneLayers,
+  getVectorSceneSignature,
   isValidVectorScene,
   MOTION_ART_STYLES,
   type MotionArtStyle,
+  scoreVectorSceneSimilarity,
+  type VectorCameraMode,
+  type VectorSceneSignature,
 } from '../utils/vectorSceneRenderer';
 import {
   ALL_HERO_SUBJECTS,
@@ -669,11 +676,20 @@ export function MotionStudioTab({
       const recentFpArchetypes = fingerprints.slice(0, 6).map((f) => f.archetype as MotionArchetype);
       const avoidArchetypes = Array.from(
         new Set<MotionArchetype>([
-          ...drafts.slice(0, 4).map((d) => d.scene.archetype),
+          ...drafts.slice(0, 6).map((d) => d.scene.archetype),
           ...recentFpArchetypes,
         ])
       ).slice(0, 8);
-      const recentTitles = drafts.slice(0, 6).map((d) => d.title);
+      const recentTitles = drafts.slice(0, 8).map((d) => d.title);
+      const storedVectorSigs = loadRecentVectorSignatures();
+      const draftVectorSigs: VectorSceneSignature[] = drafts
+        .slice(0, 12)
+        .map((d) => (isValidVectorScene(d.scene.vectorScene) ? getVectorSceneSignature(d.scene.vectorScene) : null))
+        .filter((s): s is VectorSceneSignature => Boolean(s));
+      const baseVectorSigs: VectorSceneSignature[] = [...storedVectorSigs, ...draftVectorSigs].slice(0, 40);
+      const baseAvoidCameraModes: VectorCameraMode[] = Array.from(
+        new Set<VectorCameraMode>(baseVectorSigs.slice(0, 7).map((s) => s.cameraMode))
+      );
 
       let cachedImageVisual: { palette: string[]; cue: MotionImageCue } | null = null;
       const getRefImageVisual = async (): Promise<{ palette: string[]; cue: MotionImageCue } | null> => {
@@ -748,12 +764,65 @@ export function MotionStudioTab({
         useRefImg: HTMLImageElement | null,
         vm: MotionVisualMatch,
         sourcePrompt: string,
-        extraHistory: MotionFingerprintRecord[] = []
+        extraHistory: MotionFingerprintRecord[] = [],
+        extraVectorSigs: VectorSceneSignature[] = [],
+        extraAvoidCams: VectorCameraMode[] = []
       ): MotionScene => {
         if (vm === 'exact') return candidate;
-        // Preserve prompt-faithful custom 4K vector scenes intact — never swap them for generic preset waves!
-        if (isValidVectorScene(candidate.vectorScene)) return candidate;
-        const comparisonPool = [...extraHistory, ...fingerprints];
+        if (isValidVectorScene(candidate.vectorScene)) {
+          const sigPool = [...extraVectorSigs, ...baseVectorSigs].slice(0, 48);
+          if (sigPool.length === 0) return candidate;
+          const blockedCams = Array.from(
+            new Set<VectorCameraMode>([
+              ...extraAvoidCams.slice(0, 7),
+              ...sigPool.slice(0, 7).map((s) => s.cameraMode),
+            ])
+          );
+          const recentAngles = sigPool.slice(0, 12).map((s) => s.bgAngleDeg);
+          const evalVs = (vs: NonNullable<MotionScene['vectorScene']>): number => {
+            const candSig = getVectorSceneSignature(vs);
+            let worst = 0;
+            for (const prev of sigPool) {
+              const score = scoreVectorSceneSimilarity(candSig, prev);
+              if (score > worst) worst = score;
+            }
+            return worst;
+          };
+          let bestVs = candidate.vectorScene;
+          let bestSim = evalVs(bestVs);
+          const camCollision = blockedCams.includes(bestVs.cameraMode ?? 'orbit');
+          if (bestSim >= 45 || camCollision) {
+            for (let attempt = 0; attempt < 5 && (bestSim >= 44 || attempt === 0); attempt++) {
+              const trial = diversifyVectorScene(bestVs, createCryptoNonce() + attempt * 7919, {
+                cameraModes: blockedCams,
+                bgAngles: recentAngles,
+                flipMirror: attempt >= 1,
+              });
+              const trialSim = evalVs(trial);
+              if (attempt === 0 || trialSim < bestSim) {
+                bestVs = trial;
+                bestSim = trialSim;
+              }
+            }
+          }
+          return {
+            ...candidate,
+            vectorScene: bestVs,
+            backgroundAngleDeg: bestVs.bgAngleDeg,
+          };
+        }
+        const draftHistory: MotionFingerprintRecord[] = drafts.slice(0, 10).map((d) => ({
+          id: `draft-${d.id}`,
+          title: d.title,
+          archetype: d.scene.archetype,
+          heroSubject: d.scene.heroSubject,
+          palette: d.scene.palette,
+          copySpaceSide: d.scene.copySpaceSide,
+          layoutVariant: d.scene.layoutVariant,
+          dHash: '',
+          exportedAt: d.createdAt,
+        }));
+        const comparisonPool = [...extraHistory, ...fingerprints, ...draftHistory];
         if (comparisonPool.length === 0) return candidate;
         const baseHash = computeSceneDHash(candidate, useRefImg, vm, renderOverrides);
         let bestScene = candidate;
@@ -803,6 +872,8 @@ export function MotionStudioTab({
             heroSubjectPreference,
             copySpaceSide: copySpacePreference,
             avoidArchetypes,
+            avoidCameraModes: baseAvoidCameraModes,
+            recentVectorSigs: baseVectorSigs.slice(0, 32),
             recentTitles,
             nonce,
             prompt: prompt.trim(),
@@ -853,6 +924,9 @@ export function MotionStudioTab({
         const useRefImg = mode === 'image' && visualMatch === 'exact' ? refHtmlImage : null;
         const effectiveVm: MotionVisualMatch = mode === 'image' ? visualMatch : 'remix';
         scene = pickMostUniqueScene(scene, useRefImg, effectiveVm, prompt.trim());
+        if (isValidVectorScene(scene.vectorScene)) {
+          saveRecentVectorSignature(getVectorSceneSignature(scene.vectorScene));
+        }
         setActiveScene(scene);
         setActiveVisualMatch(effectiveVm);
         setActiveRefImage(useRefImg);
@@ -911,6 +985,8 @@ export function MotionStudioTab({
         const batchTitles: string[] = [...recentTitles];
         const batchFingerprints: MotionFingerprintRecord[] = [];
         const batchPaletteKeys: string[] = [];
+        const batchVectorSigs: VectorSceneSignature[] = [];
+        const batchCameraModes: VectorCameraMode[] = [...baseAvoidCameraModes];
 
         for (let i = 0; i < tasks.length; i++) {
           const nonce = createCryptoNonce() + i * 7919;
@@ -935,6 +1011,8 @@ export function MotionStudioTab({
                 heroSubjectPreference,
                 copySpaceSide: copySpacePreference,
                 avoidArchetypes: batchAvoid.slice(-8),
+                avoidCameraModes: batchCameraModes.slice(0, 7),
+                recentVectorSigs: [...batchVectorSigs, ...baseVectorSigs].slice(0, 32),
                 recentTitles: batchTitles.slice(-6),
                 nonce,
                 prompt: tasks[i].prompt,
@@ -983,7 +1061,21 @@ export function MotionStudioTab({
             }
           }
           const effectiveVm: MotionVisualMatch = mode === 'image' ? visualMatch : 'remix';
-          scene = pickMostUniqueScene(scene, useRefImg, effectiveVm, tasks[i].prompt, batchFingerprints);
+          scene = pickMostUniqueScene(
+            scene,
+            useRefImg,
+            effectiveVm,
+            tasks[i].prompt,
+            batchFingerprints,
+            batchVectorSigs,
+            batchCameraModes
+          );
+          if (isValidVectorScene(scene.vectorScene)) {
+            const sig = getVectorSceneSignature(scene.vectorScene);
+            batchVectorSigs.unshift(sig);
+            batchCameraModes.unshift(sig.cameraMode);
+            saveRecentVectorSignature(sig);
+          }
           batchAvoid.push(scene.archetype);
           batchTitles.push(scene.title);
           batchPaletteKeys.push(paletteFamilyKey(scene.palette));

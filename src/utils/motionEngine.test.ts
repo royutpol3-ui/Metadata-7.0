@@ -311,3 +311,52 @@ test('golden LED bokeh particle frame tunnel uses pure obsidian black base and l
   assert.ok(enriched.vignetteOpacity >= 0.56);
 });
 
+test('varied prompts containing generic words (glow, light, gold, wave, abstract) strictly rotate without consecutive repeats', async () => {
+  const { buildLocalMotionSceneFromPrompt, paletteFamilyKey } = await import('./motionEngine');
+  const prompts = [
+    'abstract golden light glow background',
+    'luxury gold wave minimal motion loop',
+    'soft blue abstract glow bokeh',
+    'futuristic tech data ai light backdrop',
+    'minimalist glass light wave abstract',
+    'modern warm gold particle glow',
+    'clean white fog minimal light motion',
+    'dark night abstract glow particles',
+    'elegant corporate wave light background',
+    'premium abstract neon bokeh glow',
+  ];
+
+  const usedArchetypes: string[] = [];
+  const usedPaletteKeys: string[] = [];
+  const usedVariants: number[] = [];
+
+  for (let i = 0; i < prompts.length; i++) {
+    const s = buildLocalMotionSceneFromPrompt({
+      prompt: prompts[i],
+      motionStyle: 'auto',
+      entropySalt: `prompt-${i}`,
+      nonce: 3000 + i * 7919,
+      avoidArchetypes: usedArchetypes.slice(-8) as never,
+      avoidPaletteKeys: usedPaletteKeys.slice(-8),
+      avoidLayoutVariants: usedVariants.slice(-6),
+    });
+    if (i > 0) {
+      assert.notEqual(
+        s.archetype,
+        usedArchetypes[i - 1],
+        `Prompt "${prompts[i]}" repeated previous archetype ${s.archetype}`
+      );
+      assert.notEqual(
+        paletteFamilyKey(s.palette),
+        usedPaletteKeys[i - 1],
+        `Prompt "${prompts[i]}" repeated previous palette`
+      );
+    }
+    usedArchetypes.push(s.archetype);
+    usedPaletteKeys.push(paletteFamilyKey(s.palette));
+    usedVariants.push(s.layoutVariant ?? 0);
+  }
+  assert.ok(new Set(usedArchetypes).size >= 8);
+  assert.ok(new Set(usedPaletteKeys).size >= 8);
+});
+

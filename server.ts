@@ -36,9 +36,15 @@ import {
   paletteSimilarity,
 } from './src/utils/stockUniqueness.ts';
 import {
+  ALL_VECTOR_CAMERA_MODES,
+  diversifyVectorScene,
+  getVectorSceneSignature,
   isValidVectorScene,
   MOTION_ART_STYLES,
   normalizeMotionArtStyle,
+  scoreVectorSceneSimilarity,
+  type VectorCameraMode,
+  type VectorSceneSignature,
 } from './src/utils/vectorSceneRenderer.ts';
 import {
   isMeaninglessFilename,
@@ -141,6 +147,7 @@ interface GlobalMotionSignature {
   copySpaceSide: CopySpaceSide;
   backgroundAngleDeg: number;
   title: string;
+  vectorSig?: VectorSceneSignature;
   createdAt: number;
 }
 
@@ -2979,6 +2986,8 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
       mimeType?: unknown;
       variationHint?: unknown;
       artStyle?: unknown;
+      recentVectorSigs?: unknown;
+      avoidCameraModes?: unknown;
     };
 
     const artStyle = normalizeMotionArtStyle(body.artStyle);
@@ -3016,7 +3025,17 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
           .slice(0, 8)
       : [];
     const recentTitles = Array.isArray(body.recentTitles)
-      ? body.recentTitles.filter((t): t is string => typeof t === 'string').slice(0, 8)
+      ? body.recentTitles.filter((t): t is string => typeof t === 'string').slice(0, 12)
+      : [];
+    const clientVectorSigs: VectorSceneSignature[] = Array.isArray(body.recentVectorSigs)
+      ? body.recentVectorSigs
+          .filter((s): s is VectorSceneSignature => Boolean(s && typeof s === 'object' && typeof (s as VectorSceneSignature).elementKey === 'string'))
+          .slice(0, 30)
+      : [];
+    const clientAvoidCams: VectorCameraMode[] = Array.isArray(body.avoidCameraModes)
+      ? body.avoidCameraModes.filter(
+          (m): m is VectorCameraMode => typeof m === 'string' && ALL_VECTOR_CAMERA_MODES.includes(m as VectorCameraMode)
+        )
       : [];
     const reqUid = req.authUser?.uid || 'anon';
     const userSaltRaw = `${reqUid}:${Date.now()}:${crypto.randomBytes(8).toString('hex')}`;
@@ -3110,6 +3129,56 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
     ];
     const assignedLighting = lightingMoods[creativeSeed % lightingMoods.length];
 
+    // Strict non-repeating vectorScene creative blueprint (camera trajectory, bgType, angle, framing, tempo)
+    const combinedRecentVectorSigs: VectorSceneSignature[] = [
+      ...clientVectorSigs,
+      ...globalRecent.map((s) => s.vectorSig).filter((s): s is VectorSceneSignature => Boolean(s)),
+    ].slice(0, 40);
+    const blockedCamModes = new Set<VectorCameraMode>([
+      ...clientAvoidCams.slice(0, 7),
+      ...combinedRecentVectorSigs.slice(0, 7).map((s) => s.cameraMode),
+    ]);
+    const freeCamModes = ALL_VECTOR_CAMERA_MODES.filter((m) => !blockedCamModes.has(m));
+    const assignedCameraMode: VectorCameraMode = (freeCamModes.length > 0 ? freeCamModes : ALL_VECTOR_CAMERA_MODES)[
+      creativeSeed % (freeCamModes.length > 0 ? freeCamModes.length : ALL_VECTOR_CAMERA_MODES.length)
+    ];
+    const recentVectorAngles = [
+      ...usedAngles,
+      ...combinedRecentVectorSigs.slice(0, 12).map((s) => s.bgAngleDeg),
+    ];
+    let assignedVecAngle = assignedAngleDeg;
+    for (let step = 0; step < 12; step++) {
+      const candidate = (creativeSeed * 3 + step * 43) % 360;
+      const tooClose = recentVectorAngles.some((ua) => {
+        const d = Math.abs(candidate - ua) % 360;
+        return Math.min(d, 360 - d) < 34;
+      });
+      if (!tooClose) {
+        assignedVecAngle = candidate;
+        break;
+      }
+    }
+    const lastBgType = combinedRecentVectorSigs[0]?.bgType;
+    const assignedBgType: 'linear' | 'radial' =
+      lastBgType === 'linear' ? 'radial' : lastBgType === 'radial' ? 'linear' : creativeSeed % 2 === 0 ? 'radial' : 'linear';
+    const framingDirectives = [
+      'left-weighted focal composition with open breathing room on the right',
+      'right-weighted focal composition with cinematic negative space on the left',
+      'low heroic horizon angle emphasizing tall vertical depth & sky expanse',
+      'high panoramic elevated vantage revealing broad layered perspective',
+      'diagonal sweeping composition guiding the eye corner-to-corner',
+      'centered symmetrical showcase with radial depth layers receding outward',
+      'intimate macro off-center close-up with exaggerated foreground/background parallax',
+      'wide theatrical split-plane framing balancing upper and lower motion rhythms',
+    ];
+    const assignedFraming = framingDirectives[creativeSeed % framingDirectives.length];
+    const assignedDriftX = (creativeSeed % 2 === 0 ? 1 : -1) * (18 + (creativeSeed % 24));
+    const assignedDriftY = ((creativeSeed >> 2) % 2 === 0 ? 1 : -1) * (9 + ((creativeSeed >> 3) % 15));
+    const assignedZoom = Number((0.028 + (creativeSeed % 38) / 1000).toFixed(3));
+    const recentElementCombos = Array.from(
+      new Set(combinedRecentVectorSigs.slice(0, 6).map((s) => s.elementKey).filter(Boolean))
+    );
+
     let cleanImageBase64 = typeof body.imageBase64 === 'string' ? body.imageBase64.trim() : '';
     let cleanMimeType = normalizeImageMime(body.mimeType);
     const dataUrlMatch = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/s.exec(cleanImageBase64);
@@ -3165,7 +3234,17 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
             '- Waterfront / harbor / coast -> sky gradient + sun/moon + clouds/birds + water with ripples aligned to sunX + structures/boats/jetty requested by prompt.',
             '- Space / sci-fi / biotech -> deep cosmic radial bg + stars/aurora + ringOrbit or helix + glowing particles + subtle bokeh.',
             '- ZERO text labels inside artwork! All colors MUST be valid #RRGGBB hex strings.',
-            `- Uniqueness seed (vary framing, side, heights, spacing, accent harmony subtly so repeated runs stay unique without breaking the prompt): ${creativeSeed}.`,
+            `- MANDATORY UNIQUE VISUAL BLUEPRINT (run seed #${creativeSeed}; DO NOT reuse defaults or previous runs):`,
+            `  * cameraMode: "${assignedCameraMode}" (MUST be strictly distinct from recent runs${blockedCamModes.size > 0 ? `: avoid ${Array.from(blockedCamModes).join(', ')}` : ''})`,
+            `  * bgType: "${assignedBgType}", bgAngleDeg: ${assignedVecAngle} (never hardcode 180)`,
+            `  * cameraDriftX: ${assignedDriftX}, cameraDriftY: ${assignedDriftY}, cameraZoom: ${assignedZoom}`,
+            `  * Composition & framing: ${assignedFraming}`,
+            `  * Lighting mood: ${assignedLighting}`,
+            `  * Color harmony reference (${assignedPaletteName}) unless prompt explicitly specifies exact colors: ${assignedPalette.join(', ')}`,
+            ...(recentElementCombos.length > 0
+              ? [`  * NEVER repeat these recent element/layer combinations verbatim: ${recentElementCombos.slice(0, 5).join(' || ')}`]
+              : []),
+            '  * Vary horizon height, subject side (left vs right), object proportions, layer count, and motion speed so every single prompt looks like a completely original studio commission.',
           ]
         : [
             'EXACT MATCH mode: output dominant hex palette and concise title/description/matchedElements. Leave vectorScene empty.',
@@ -3189,9 +3268,7 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
 
     const primaryModel = wantsVectorScene ? GEMINI_SEARCH_MODEL : GEMINI_MODEL;
     const jsonContractHint = wantsVectorScene
-      ? 'JSON FORMAT (no markdown fences, compact valid JSON only): {"title":"<=45 chars","description":"1 sentence","archetype":"tag","palette":["#hex","#hex","#hex"],"promptMatchScore":95,"matchedElements":["obj1","obj2","obj3","obj4"],"vectorScene":{"artStyle":"' +
-        artStyleMeta.id +
-        '","bgType":"linear","bgAngleDeg":180,"bgColors":["#hex1","#hex2"],"cameraDriftX":16,"cameraDriftY":4,"cameraZoom":0.025,"layers":["Layer 1","Layer 2","Layer 3","Layer 4"],"elements":[{"type":"...","layer":"Layer 1",...}]}}'
+      ? `JSON FORMAT (no markdown fences, compact valid JSON only): {"title":"<=45 chars","description":"1 sentence","archetype":"${assignedArchetype}","palette":${JSON.stringify(assignedPalette.slice(0, 4))},"promptMatchScore":95,"matchedElements":["obj1","obj2","obj3","obj4"],"vectorScene":{"artStyle":"${artStyleMeta.id}","bgType":"${assignedBgType}","bgAngleDeg":${assignedVecAngle},"bgColors":["${assignedPalette[0]}","${assignedPalette[1] ?? assignedPalette[0]}"],"cameraMode":"${assignedCameraMode}","cameraRollDeg":${assignedRollDeg},"cameraDriftX":${assignedDriftX},"cameraDriftY":${assignedDriftY},"cameraZoom":${assignedZoom},"layers":["Layer 1","Layer 2","Layer 3","Layer 4"],"elements":[{"type":"...","layer":"Layer 1",...}]}}`
       : 'JSON FORMAT (no markdown fences, compact valid JSON only): {"title":"<=45 chars","description":"1 sentence","archetype":"tag","palette":["#hex","#hex","#hex"],"promptMatchScore":95,"matchedElements":["obj1","obj2"]}';
 
     const compactInputContent = hasImage
@@ -3287,11 +3364,45 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
       mode === 'image' && visualMatch === 'exact'
     );
 
-    // Hard server-side cross-user Similar Content guard ONLY for non-custom preset scenes.
-    // Custom prompt-faithful vectorScenes are already uniquely authored from the prompt!
+    // Hard server-side anti-echo guard for BOTH vectorScenes AND preset scenes!
+    let recordedVectorSig: VectorSceneSignature | undefined;
     if (isValidVectorScene(scene.vectorScene)) {
+      let bestVs: typeof scene.vectorScene = {
+        ...scene.vectorScene,
+        cameraMode: scene.vectorScene.cameraMode ?? assignedCameraMode,
+      };
+      const evalVsSim = (cand: typeof bestVs): number => {
+        if (combinedRecentVectorSigs.length === 0) return 0;
+        const candSig = getVectorSceneSignature(cand);
+        let worst = 0;
+        for (const prev of combinedRecentVectorSigs) {
+          const s = scoreVectorSceneSimilarity(candSig, prev);
+          if (s > worst) worst = s;
+        }
+        return worst;
+      };
+
+      let bestSim = evalVsSim(bestVs);
+      const mustDiversifyCam = blockedCamModes.has(bestVs.cameraMode ?? 'orbit');
+      if (bestSim >= 48 || mustDiversifyCam) {
+        for (let attempt = 0; attempt < 5 && (bestSim >= 46 || attempt === 0); attempt++) {
+          const trial = diversifyVectorScene(bestVs, creativeSeed + (attempt + 1) * 7919, {
+            cameraModes: Array.from(blockedCamModes),
+            bgAngles: recentVectorAngles,
+            flipMirror: attempt >= 1,
+          });
+          const trialSim = evalVsSim(trial);
+          if (attempt === 0 || trialSim < bestSim) {
+            bestVs = trial;
+            bestSim = trialSim;
+          }
+        }
+      }
+      recordedVectorSig = getVectorSceneSignature(bestVs);
       scene = {
         ...scene,
+        vectorScene: bestVs,
+        backgroundAngleDeg: bestVs.bgAngleDeg,
         promptMatchScore: Math.max(scene.promptMatchScore ?? 95, 93),
       };
     } else if (wantsVectorScene) {
@@ -3330,6 +3441,7 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
       copySpaceSide: scene.copySpaceSide || 'none',
       backgroundAngleDeg: scene.backgroundAngleDeg ?? 0,
       title: scene.title,
+      vectorSig: recordedVectorSig,
       createdAt: Date.now(),
     });
 

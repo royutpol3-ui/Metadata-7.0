@@ -5,6 +5,14 @@ import {
   renderVectorSceneFrame,
   sanitizeVectorScene,
 } from './vectorSceneRenderer.ts';
+import {
+  computeVariationCameraState,
+  type MotionVariationConfig,
+  renderMotionVariationBackgroundTexture,
+  renderMotionVariationTemplateAndProps,
+  renderMotionVariationTransition,
+  sanitizeMotionVariationConfig,
+} from './motionVariationSystem.ts';
 
 export type MotionMode = 'image' | 'text';
 export type MotionVisualMatch = 'exact' | 'remix';
@@ -269,6 +277,7 @@ export interface MotionScene {
   ribbons: MotionRibbonLayer[];
   particles: MotionParticleSystem[];
   vectorScene?: MotionVectorScene | null;
+  variation?: MotionVariationConfig | null;
 }
 
 export type MotionLayerKey =
@@ -418,7 +427,7 @@ export function hashPromptSeed(text: string): number {
 }
 
 const EXPLICIT_ARCHETYPE_CUE_RE =
-  /\b(mandala|lotus|sacred|kaleido|ornament|ramadan|eid|islamic|arabesque|zen|chakra|dna|helix|gene|medical|bio|science|molecule|atom|virus|health|protein|pharma|tunnel|vortex|portal|wormhole|hyperspace|corridor|hexagon|warp|led frame|bulb frame|stage lights?|particle frame|bokeh frame|dot frame|gala frame|firework|celebrat|new year|diwali|spark fountain|festival|confetti|party|rain|matrix|code|storm|meteor|shower|drizzle|waterfall|petal|leaf|leaves|autumn|cherry|blossom|sakura|flower|rose|feather|botanical|spring|ocean|water|underwater|sea|bubble|caustic|aqua|coral|pool|marine|beach|aurora|northern light|polar|night sky|galaxy|nebula|cosmos|space|star|milky way|midnight|snow|winter|ice|frost|grid|synthwave|retrowave|vaporwave|cyber|neon|blockchain|network|circuit|ai|data|tech|hud|digital|mountain|valley|forest|pine|sunset|sunrise|golden hour|desert|dune|hill|nature|landscape|horizon|cloud|triangle|prism|crystal|shard|polygon|geometric|cube|glass|diamond|low poly|minimal|minimalist|silk|gold|golden|luxury|champagne|liquid|satin|ribbon|velvet|wave|marble|wedding|elegance|fire|flame|ember|smoke|fog|mist|glow|bokeh|light|heart|globe|earth|clock|music|sound|audio)\b/i;
+  /\b(mandalas?|lotus|sacred|kaleido|ramadan|eid|islamic|arabesque|chakras?|dna|helix|molecules?|atoms?|virus|protein|tunnels?|vortex|portals?|wormholes?|hyperspace|hexagons?|led frame|bulb frame|stage lights?|particle frame|bokeh frame|dot frame|gala frame|fireworks?|new year|diwali|spark fountain|confetti|rain|matrix|waterfalls?|petals?|sakura|cherry blossoms?|autumn leaf|autumn leaves|underwater|ocean|caustics|coral|auroras?|northern lights?|polar|milky way|synthwave|retrowave|vaporwave|blockchain|circuits?|mountains?|valleys?|forests?|pines?|sunsets?|sunrises?|deserts?|dunes?|silk|satin|prisms?|crystals?|cyber grid)\b/i;
 
 export function hasExplicitPromptArchetype(text: string): boolean {
   const clean = text.trim();
@@ -1221,6 +1230,7 @@ export function sanitizeMotionScene(raw: unknown, fallbackStyle: MotionStyle = '
     ribbons,
     particles,
     vectorScene: sanitizeVectorScene(obj.vectorScene),
+    variation: sanitizeMotionVariationConfig(obj.variation),
   };
 }
 
@@ -1838,6 +1848,7 @@ function renderTunnelArchetype(
     ctx.lineTo(cx + Math.cos(a) * maxR * 1.15, cy + Math.sin(a) * maxR * 1.15);
     ctx.stroke();
   }
+
   ctx.restore();
 }
 
@@ -3024,6 +3035,16 @@ export function renderMotionFrame(
     ctx.scale(overrides.flipX ? -1 : 1, overrides.flipY ? -1 : 1);
   }
 
+  // Apply subtle 2.5D/3D camera transform from Motion Variation Config when present (Zoom In/Out, Dolly, Dutch Tilt, DOF)
+  const activeVariation = scene.variation ?? null;
+  if (activeVariation && !(referenceImage && visualMatch === 'exact')) {
+    const cam = computeVariationCameraState(activeVariation, t, width, height);
+    ctx.translate(width * 0.5 + cam.panX * 0.65, height * 0.5 + cam.panY * 0.65);
+    ctx.rotate(cam.rollRad);
+    ctx.scale(cam.scale, cam.scale);
+    ctx.translate(-width * 0.5, -height * 0.5);
+  }
+
   // Custom prompt-faithful 4K vector scene path (matches exact user prompt with zero irrelevant preset blobs)
   if (!(referenceImage && visualMatch === 'exact') && isValidVectorScene(scene.vectorScene)) {
     renderVectorSceneFrame(ctx, scene.vectorScene, width, height, t, {
@@ -3032,6 +3053,11 @@ export function renderMotionFrame(
       showBackground: isVisible('background'),
       hiddenLayers: overrides?.hiddenVectorLayers,
     });
+    if (activeVariation) {
+      renderMotionVariationBackgroundTexture(ctx, activeVariation, width, height, t);
+      renderMotionVariationTemplateAndProps(ctx, activeVariation, width, height, t);
+      renderMotionVariationTransition(ctx, activeVariation, width, height, t);
+    }
     if (isVisible('grain_vignette')) {
       const effectiveGrain = clamp((scene.filmGrain ?? 0.025) * grainBoost * 0.55, 0, 0.14);
       if (effectiveGrain > 0.004) {
@@ -4207,13 +4233,16 @@ export function buildLocalMotionSceneFromPrompt(params: {
         ? cue.suggestedArchetype
         : detectArchetypeFromText(cleanPrompt, seed);
 
-  // Strict anti-similar rotation: when prompt is genuinely generic (no explicit cue / pref / image),
-  // ALWAYS distribute across unused archetypes instead of collapsing onto a single default.
-  if (!lockedByPreference && !hasExplicitPrompt && !cue?.suggestedArchetype) {
-    const blocked = new Set<MotionArchetype>(params.avoidArchetypes || []);
-    const candidates = ALL_MOTION_ARCHETYPES.filter((a) => !blocked.has(a));
-    if (candidates.length > 0 && (blocked.has(archetype) || rand() > 0.25)) {
-      archetype = candidates[Math.abs(seed + Math.floor(rand() * candidates.length)) % candidates.length];
+  // Strict anti-similar rotation: NEVER allow two consecutive or recent prompts to collapse
+  // onto the same archetype unless the user explicitly locked an archetype in the dropdown
+  // or named an exact hero subject (and even then layout/camera/palette rotate strictly).
+  const blockedArchSet = new Set<MotionArchetype>(params.avoidArchetypes || []);
+  const freeArchetypes = ALL_MOTION_ARCHETYPES.filter((a) => !blockedArchSet.has(a));
+  if (!lockedByPreference && !cue?.suggestedArchetype && !hasExplicitPrompt) {
+    if (blockedArchSet.has(archetype) && freeArchetypes.length > 0) {
+      archetype = freeArchetypes[Math.abs(seed + Math.floor(rand() * freeArchetypes.length)) % freeArchetypes.length];
+    } else if (freeArchetypes.length > 0 && rand() > 0.15) {
+      archetype = freeArchetypes[Math.abs(seed + Math.floor(rand() * freeArchetypes.length)) % freeArchetypes.length];
     }
   }
 

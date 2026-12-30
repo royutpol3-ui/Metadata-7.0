@@ -5,9 +5,14 @@ import {
   sanitizeMotionScene,
 } from './motionEngine';
 import {
+  ALL_VECTOR_CAMERA_MODES,
+  diversifyVectorScene,
   getVectorSceneLayers,
+  getVectorSceneSignature,
   isValidVectorScene,
   sanitizeVectorScene,
+  scoreVectorSceneSimilarity,
+  type VectorCameraMode,
 } from './vectorSceneRenderer';
 
 test('sanitizeVectorScene preserves diverse procedural 4K elements, named layers, blend modes, and strips unsafe SVG paths', () => {
@@ -104,4 +109,72 @@ test('enrichMotionSceneFromPrompt preserves valid custom vectorScene without add
   assert.equal(enriched.vectorScene?.elements.length, 6);
   assert.equal(enriched.waves.length, 0);
   assert.equal(enriched.mountains.length, 0);
+});
+
+test('sanitizeVectorScene preserves all 8 cameraMode values and clamps cameraZoom safely', () => {
+  assert.equal(ALL_VECTOR_CAMERA_MODES.length, 8);
+  for (const mode of ALL_VECTOR_CAMERA_MODES) {
+    const vs = sanitizeVectorScene({
+      cameraMode: mode,
+      cameraRollDeg: 5,
+      mirrorX: true,
+      cameraZoom: 0.085,
+      bgColors: ['#0f172a', '#1e293b'],
+      elements: [
+        { type: 'waveRibbon', y: 540, h: 80, fill: '#38bdf8' },
+        { type: 'fogBand', y: 680, h: 160, fill: '#1e293b' },
+        { type: 'particles', count: 32, shape: 'dust', colors: ['#38bdf8'] },
+        { type: 'bokeh', count: 14, colors: ['#38bdf8'] },
+      ],
+    });
+    assert.ok(vs);
+    assert.equal(vs.cameraMode, mode);
+    assert.equal(vs.mirrorX, true);
+    assert.equal(vs.cameraZoom, 0.085);
+  }
+});
+
+test('diversifyVectorScene lowers similarity while preserving requested element types across 8 consecutive runs', () => {
+  const base = sanitizeVectorScene({
+    cameraMode: 'orbit',
+    bgType: 'linear',
+    bgAngleDeg: 180,
+    bgColors: ['#060812', '#12182b'],
+    mirrorX: false,
+    layers: ['Sky', 'City', 'Road', 'Rain'],
+    elements: [
+      { type: 'cityRow', layer: 'City', y: 760, h: 420, count: 9, fill: '#111827' },
+      { type: 'wetRoad', layer: 'Road', y: 760, h: 320, colors: ['#ec4899', '#06b6d4'] },
+      { type: 'umbrellaPerson', layer: 'Road', cx: 640, y: 780, h: 118, direction: 1 },
+      { type: 'rain', layer: 'Rain', count: 90 },
+      { type: 'bokeh', layer: 'Rain', count: 14, colors: ['#ec4899', '#38bdf8'] },
+    ],
+  })!;
+
+  const baseSig = getVectorSceneSignature(base);
+  assert.equal(scoreVectorSceneSimilarity(baseSig, baseSig), 100);
+
+  const usedModes: VectorCameraMode[] = [baseSig.cameraMode];
+  const usedAngles: number[] = [baseSig.bgAngleDeg];
+  const baseTypes = base.elements.map((e) => e.type).sort();
+
+  for (let i = 0; i < 7; i++) {
+    const next = diversifyVectorScene(base, 1200 + i * 7919, {
+      cameraModes: usedModes,
+      bgAngles: usedAngles,
+      flipMirror: i % 2 === 0,
+    });
+    const sig = getVectorSceneSignature(next);
+    assert.ok(!usedModes.includes(sig.cameraMode), `Run ${i} repeated cameraMode ${sig.cameraMode}`);
+    assert.deepEqual(
+      next.elements.map((e) => e.type).sort(),
+      baseTypes,
+      'Must preserve requested element types'
+    );
+    const sim = scoreVectorSceneSimilarity(sig, baseSig);
+    assert.ok(sim < 70, `Expected diversified similarity < 70, got ${sim}`);
+    usedModes.push(sig.cameraMode);
+    usedAngles.push(sig.bgAngleDeg);
+  }
+  assert.equal(new Set(usedModes).size, 8);
 });

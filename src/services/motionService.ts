@@ -23,13 +23,19 @@ import {
   RESOLUTION_MAP,
   sanitizeMotionScene,
 } from '../utils/motionEngine';
-import type { MotionArtStyle } from '../utils/vectorSceneRenderer';
+import type {
+  MotionArtStyle,
+  VectorCameraMode,
+  VectorSceneSignature,
+} from '../utils/vectorSceneRenderer';
 import type { MotionFingerprintRecord } from '../utils/stockUniqueness';
 
 const MOTION_DRAFTS_STORAGE_KEY = 'roy-metadata-pro:motion-drafts:v1';
 const MOTION_FINGERPRINTS_KEY = 'roy-metadata-pro:motion-export-fingerprints:v1';
+const MOTION_GENERATED_SIGS_KEY = 'roy-metadata-pro:motion-generated-sigs:v1';
 const MAX_DRAFTS = 16;
 const MAX_FINGERPRINTS = 60;
+const MAX_GENERATED_SIGS = 60;
 
 export interface GenerateMotionSceneParams {
   mode: MotionMode;
@@ -39,6 +45,8 @@ export interface GenerateMotionSceneParams {
   heroSubjectPreference?: MotionHeroSubject | 'auto';
   copySpaceSide?: CopySpaceSide | 'auto';
   avoidArchetypes?: MotionArchetype[];
+  avoidCameraModes?: VectorCameraMode[];
+  recentVectorSigs?: VectorSceneSignature[];
   recentTitles?: string[];
   nonce?: number;
   prompt?: string;
@@ -107,6 +115,8 @@ export async function generateMotionScene(
       heroSubjectPreference: explicitHero,
       copySpaceSide: explicitCopySpace,
       avoidArchetypes: params.avoidArchetypes,
+      avoidCameraModes: params.avoidCameraModes,
+      recentVectorSigs: params.recentVectorSigs?.slice(0, 32),
       recentTitles: params.recentTitles,
       nonce: params.nonce ?? Math.floor(Math.random() * 89999) + 1000,
       prompt: params.prompt,
@@ -193,6 +203,34 @@ export function saveMotionFingerprint(record: MotionFingerprintRecord): MotionFi
   const next = [record, ...existing].slice(0, MAX_FINGERPRINTS);
   try {
     window.localStorage.setItem(MOTION_FINGERPRINTS_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota overflow gracefully
+  }
+  return next;
+}
+
+export function loadRecentVectorSignatures(): VectorSceneSignature[] {
+  try {
+    const raw = window.localStorage.getItem(MOTION_GENERATED_SIGS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .slice(0, MAX_GENERATED_SIGS)
+      .filter(
+        (s): s is VectorSceneSignature =>
+          Boolean(s && typeof s.cameraMode === 'string' && typeof s.bgType === 'string')
+      );
+  } catch {
+    return [];
+  }
+}
+
+export function saveRecentVectorSignature(sig: VectorSceneSignature): VectorSceneSignature[] {
+  const existing = loadRecentVectorSignatures();
+  const next = [sig, ...existing].slice(0, MAX_GENERATED_SIGS);
+  try {
+    window.localStorage.setItem(MOTION_GENERATED_SIGS_KEY, JSON.stringify(next));
   } catch {
     // Ignore storage quota overflow gracefully
   }
