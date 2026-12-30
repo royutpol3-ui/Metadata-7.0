@@ -23,7 +23,6 @@ import {
   RotateCcw,
   Save,
   ShieldCheck,
-  Shuffle,
   SkipBack,
   SkipForward,
   SlidersHorizontal,
@@ -1400,32 +1399,6 @@ export function MotionStudioTab({
     }
   };
 
-  const handleMakeUnique = () => {
-    if (!activeScene) return;
-    const nonce = createCryptoNonce();
-    const curHash = computeSceneDHash(activeScene, activeRefImage, activeVisualMatch, renderOverrides);
-    const curReport = assessStockUniqueness(activeScene, curHash, fingerprints, null);
-    const avoid = fingerprints.slice(0, 8).map((f) => f.archetype as MotionArchetype);
-    const avoidPalettes = [
-      paletteFamilyKey(activeScene.palette),
-      ...fingerprints.slice(0, 12).map((f) => paletteFamilyKey(f.palette)),
-    ];
-    const diversified = diversifyMotionScene(activeScene, nonce, {
-      rotateArchetype: archetypePreference === 'auto' && curReport.similarityPercent >= 26,
-      avoidArchetypes: avoid,
-      avoidPaletteKeys: avoidPalettes,
-      useLuxuryPalette: true,
-    });
-    setActiveScene(diversified);
-    setActiveDraftId(`unique-${Date.now()}`);
-    const nextHash = computeSceneDHash(diversified, activeRefImage, activeVisualMatch, renderOverrides);
-    const report = assessStockUniqueness(diversified, nextHash, fingerprints, null);
-    onToast(
-      `সিন ইউনিক করা হয়েছে! এখন ${report.uniquenessPercent}% আলাদা (${ARCHETYPE_LABELS[diversified.archetype]} · Copy Space: ${COPY_SPACE_LABELS[diversified.copySpaceSide]})।`,
-      'success'
-    );
-  };
-
   const handleSaveCurrentDraft = () => {
     if (!activeScene) return;
     const draft = pushDraft(activeScene, {
@@ -2606,16 +2579,6 @@ export function MotionStudioTab({
                       <button
                         type="button"
                         disabled={exporting}
-                        onClick={handleMakeUnique}
-                        title="Anti-Similar: কালার, এঙ্গেল, ফোকাল পজিশন ও কপি-স্পেস বদলে সম্পূর্ণ আলাদা করুন"
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-violet-500/20 hover:bg-violet-500/30 border border-violet-400/50 text-[11px] font-bold text-violet-800 dark:text-violet-200 cursor-pointer"
-                      >
-                        <Shuffle className="w-3.5 h-3.5" />
-                        Make Unique
-                      </button>
-                      <button
-                        type="button"
-                        disabled={exporting}
                         onClick={() => void handleExportVideo()}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-accent-ink text-xs font-extrabold cursor-pointer"
                       >
@@ -2722,13 +2685,6 @@ export function MotionStudioTab({
                   {uniquenessReport && uniquenessReport.level !== 'unique' && uniquenessReport.reasons.length > 0 && (
                     <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[10px] text-amber-900 dark:text-amber-100">
                       <span>সতর্কতার কারণ: {uniquenessReport.reasons.join(' · ')}</span>
-                      <button
-                        type="button"
-                        onClick={handleMakeUnique}
-                        className="font-bold text-violet-800 dark:text-violet-200 hover:underline cursor-pointer"
-                      >
-                        এখনই Make Unique করুন →
-                      </button>
                     </div>
                   )}
 
