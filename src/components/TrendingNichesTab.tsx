@@ -184,6 +184,7 @@ export function TrendingNichesTab({
   const [loadingPrompts, setLoadingPrompts] = useState(false);
   const [promptError, setPromptError] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copiedPromptIds, setCopiedPromptIds] = useState<string[]>([]);
 
   // Persist 5 unique prompts per user+niche+medium in memory + localStorage for instant switching without cross-user leakage
   const promptCacheRef = useRef<Map<string, NichePromptItem[]>>(new Map());
@@ -229,6 +230,8 @@ export function TrendingNichesTab({
         if (hit && hit.length > 0) {
           setPromptError('');
           setPrompts(hit);
+          setCopiedPromptIds([]);
+          setCopiedId(null);
           setLoadingPrompts(false);
           return;
         }
@@ -246,6 +249,8 @@ export function TrendingNichesTab({
 
       setLoadingPrompts(true);
       setPromptError('');
+      setCopiedPromptIds([]);
+      setCopiedId(null);
       if (options?.forceNew) {
         setPrompts([]);
       }
@@ -414,17 +419,47 @@ export function TrendingNichesTab({
     });
   };
 
-  const handleCopyPrompt = async (id: string, text: string) => {
+  const copyTextToClipboard = async (text: string): Promise<boolean> => {
     try {
-      await navigator.clipboard.writeText(text);
-      setCopiedId(id);
-      onToast('প্রম্পট কপি হয়েছে!', 'success');
-      window.setTimeout(() => {
-        setCopiedId((cur) => (cur === id ? null : cur));
-      }, 1800);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
     } catch {
-      onToast('কপি করা যায়নি, ম্যানুয়ালি সিলেক্ট করে কপি করুন।', 'info');
+      // Fallback below for restricted iframe clipboard permissions
     }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    } catch {
+      return false;
+    }
+  };
+
+  const handleCopyPrompt = async (id: string, text: string) => {
+    const ok = await copyTextToClipboard(text);
+    if (!ok) {
+      onToast('কপি করা যায়নি, ম্যানুয়ালি সিলেক্ট করে কপি করুন।', 'info');
+      return;
+    }
+    setCopiedId(id);
+    if (id === '__all__') {
+      setCopiedPromptIds(prompts.map((item) => item.id));
+    } else {
+      setCopiedPromptIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+    }
+    onToast('প্রম্পট কপি হয়েছে!', 'success');
+    window.setTimeout(() => {
+      setCopiedId((cur) => (cur === id ? null : cur));
+    }, 1800);
   };
 
   const handleCopyAllPrompts = async () => {
@@ -439,6 +474,8 @@ export function TrendingNichesTab({
     promptAbortRef.current?.abort();
     setLoadingPrompts(false);
     setPrompts([]);
+    setCopiedPromptIds([]);
+    setCopiedId(null);
     setPromptError('');
     setSelectedNiche(null);
   };
@@ -461,6 +498,7 @@ export function TrendingNichesTab({
     setTrendError('');
     setSelectedNiche(null);
     setPrompts([]);
+    setCopiedPromptIds([]);
     setPromptError('');
     setCopiedId(null);
     onToast('ট্রেন্ডিং নিস ও প্রম্পট ক্লিয়ার হয়েছে।', 'success');
@@ -920,25 +958,34 @@ export function TrendingNichesTab({
                       />
                       নতুন ৫টি
                     </button>
-                    {prompts.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => void handleCopyAllPrompts()}
-                        className="cosmic-cta inline-flex items-center gap-1 h-8 px-2.5 rounded-lg text-white text-[11.5px] font-semibold transition-colors cursor-pointer"
-                      >
-                        {copiedId === '__all__' ? (
-                          <>
-                            <Check className="w-3 h-3" aria-hidden="true" />
-                            কপি হয়েছে
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3 h-3" aria-hidden="true" />
-                            সব কপি
-                          </>
-                        )}
-                      </button>
-                    )}
+                    {prompts.length > 0 && (() => {
+                      const allCopied =
+                        copiedId === '__all__' ||
+                        prompts.every((item) => copiedPromptIds.includes(item.id));
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyAllPrompts()}
+                          className={`inline-flex items-center gap-1 h-8 px-2.5 rounded-lg text-white text-[11.5px] font-semibold transition-colors cursor-pointer ${
+                            allCopied
+                              ? 'bg-emerald-600 hover:bg-emerald-700'
+                              : 'cosmic-cta'
+                          }`}
+                        >
+                          {allCopied ? (
+                            <>
+                              <Check className="w-3 h-3" aria-hidden="true" />
+                              সব কপি হয়েছে
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3 h-3" aria-hidden="true" />
+                              সব কপি
+                            </>
+                          )}
+                        </button>
+                      );
+                    })()}
                   </div>
                 </div>
 
@@ -967,51 +1014,62 @@ export function TrendingNichesTab({
                   </div>
                 ) : (
                   <div className="space-y-3">
-                    {prompts.map((p, idx) => (
-                      <div
-                        key={p.id}
-                        className="rounded-lg border border-line bg-surface-subtle/65 p-3.5 space-y-2"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span className="font-mono text-[10.5px] font-bold text-violet-700 dark:text-violet-300">
-                                #{idx + 1}
-                              </span>
-                              <span className="text-[12.5px] font-semibold text-ink">
-                                {p.title}
-                              </span>
-                              <span className="rounded border border-line bg-surface px-1.5 py-0.5 text-[10px] font-mono text-ink-muted">
-                                {p.aspectRatio}
-                              </span>
+                    {prompts.map((p, idx) => {
+                      const isCopied = copiedPromptIds.includes(p.id) || copiedId === p.id;
+                      return (
+                        <div
+                          key={p.id}
+                          className={`rounded-lg border p-3.5 space-y-2 transition-colors ${
+                            isCopied
+                              ? 'border-emerald-500/45 bg-emerald-500/[0.06] dark:bg-emerald-500/[0.08]'
+                              : 'border-line bg-surface-subtle/65'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-mono text-[10.5px] font-bold text-violet-700 dark:text-violet-300">
+                                  #{idx + 1}
+                                </span>
+                                <span className="text-[12.5px] font-semibold text-ink">
+                                  {p.title}
+                                </span>
+                                <span className="rounded border border-line bg-surface px-1.5 py-0.5 text-[10px] font-mono text-ink-muted">
+                                  {p.aspectRatio}
+                                </span>
+                              </div>
+                              {p.styleNote && (
+                                <p className="text-[11px] text-ink-muted mt-0.5">{p.styleNote}</p>
+                              )}
                             </div>
-                            {p.styleNote && (
-                              <p className="text-[11px] text-ink-muted mt-0.5">{p.styleNote}</p>
-                            )}
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyPrompt(p.id, p.prompt)}
+                              className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-md border text-[11px] font-semibold transition-colors shrink-0 cursor-pointer ${
+                                isCopied
+                                  ? 'border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700 dark:border-emerald-500 dark:bg-emerald-500 dark:hover:bg-emerald-600'
+                                  : 'border-line bg-surface hover:border-violet-500 text-ink'
+                              }`}
+                            >
+                              {isCopied ? (
+                                <>
+                                  <Check className="w-3 h-3" aria-hidden="true" />
+                                  কপি হয়েছে
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3 h-3" aria-hidden="true" />
+                                  কপি
+                                </>
+                              )}
+                            </button>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => void handleCopyPrompt(p.id, p.prompt)}
-                            className="inline-flex items-center gap-1 h-7 px-2 rounded-md border border-line bg-surface hover:border-violet-500 text-[11px] font-semibold text-ink transition-colors shrink-0 cursor-pointer"
-                          >
-                            {copiedId === p.id ? (
-                              <>
-                                <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                                কপি
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="w-3 h-3" aria-hidden="true" />
-                                কপি
-                              </>
-                            )}
-                          </button>
+                          <p className="text-[12px] text-ink-secondary leading-relaxed select-text">
+                            {p.prompt}
+                          </p>
                         </div>
-                        <p className="text-[12px] text-ink-secondary leading-relaxed select-text">
-                          {p.prompt}
-                        </p>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </>
