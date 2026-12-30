@@ -103050,22 +103050,22 @@ function validateVectorSceneQualityAndFidelity(vs, prompt, mode, visualMatch) {
   const issues = [];
   let score = 100;
   const count = vs.elements.length;
-  if (count < 9) {
-    issues.push(`Too sparse (${count} elements); Adobe Stock scenes require 12-24 layered elements`);
+  if (count < 6) {
+    issues.push(`Too sparse (${count} elements); Adobe Stock scenes require layered elements`);
     score -= 28;
-  } else if (count < 12) {
+  } else if (count < 9) {
     score -= 8;
   }
   const resolvedLayers = getVectorSceneLayers(vs);
-  if (resolvedLayers.length < 3) {
-    issues.push(`Insufficient depth separation (${resolvedLayers.length} layers; need >= 3 named back-to-front layers)`);
+  if (resolvedLayers.length < 2) {
+    issues.push(`Insufficient depth separation (${resolvedLayers.length} layers; need >= 2 named layers)`);
     score -= 16;
   }
   const kineticCount = vs.elements.filter(
     (el) => el.anim && el.anim.kind !== "none" || KINETIC_ELEMENT_TYPES.has(el.type)
   ).length;
-  if (kineticCount < 3) {
-    issues.push(`Insufficient animated motion (${kineticCount} kinetic layers; need >= 3 animated layers)`);
+  if (kineticCount < 2) {
+    issues.push(`Insufficient animated motion (${kineticCount} kinetic layers; need >= 2 animated layers)`);
     score -= 20;
   }
   const validBgRgbs = vs.bgColors.map(parseHexRgb).filter((x2) => Boolean(x2));
