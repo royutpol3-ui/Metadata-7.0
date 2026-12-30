@@ -318,13 +318,7 @@ export function getProCountdownInfo(
 
 function isDailyWindowExpired(profile: UserProfile): boolean {
   const today = getTodayDhaka();
-  if (profile.dailyUsageDate !== today) {
-    const resetMs = profile.lastUsageResetAt?.toMillis() ?? 0;
-    if (Date.now() >= resetMs + 18 * 60 * 60 * 1000) {
-      return true;
-    }
-  }
-  return false;
+  return !profile.dailyUsageDate || today > profile.dailyUsageDate;
 }
 
 export function getEffectiveFeatureUsedToday(

@@ -78,6 +78,7 @@ import {
   getRemainingFreeVideosThisMonth,
   getRemainingProDays,
   getRemainingVideoProDays,
+  getTodayDhaka,
   isAdminEmail,
   isProCurrentlyActive,
   isVideoProCurrentlyActive,
@@ -448,12 +449,25 @@ export default function App() {
     };
   }, [showToast]);
 
+  const [dhakaDay, setDhakaDay] = useState<string>(() => getTodayDhaka());
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const next = getTodayDhaka();
+      setDhakaDay((prev) => (prev === next ? prev : next));
+    }, 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+
   const isAdmin = isAdminEmail(authUser?.email, authUser?.emailVerified);
   const isProActive = isProCurrentlyActive(profile, isAdmin);
   const isVideoProActive = isVideoProCurrentlyActive(profile, isAdmin);
   const remainingProDays = getRemainingProDays(profile);
   const remainingVideoProDays = getRemainingVideoProDays(profile);
-  const remainingFreeToday = getRemainingFreeToday(profile, quotaSettings);
+  const remainingFreeToday = useMemo(
+    () => getRemainingFreeToday(profile, quotaSettings),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [profile, quotaSettings, dhakaDay]
+  );
   const remainingFreeVideos = getRemainingFreeVideosThisMonth(profile, quotaSettings);
   const whatsappUrl = buildWhatsAppHelpUrl(
     paymentSettings,

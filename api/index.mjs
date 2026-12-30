@@ -105942,7 +105942,7 @@ async function enforceQuotaOrReject(req, res, userKey, quotaKind = "metadata") {
   const scopeCfg = DAILY_SCOPE_CONFIG[scope];
   const scopeLimit = getLiveScopeLimit(limits, scope);
   const isNewDay = todayDhaka > userDoc.dailyUsageDate;
-  const resetEligible = isNewDay && nowMs >= userDoc.lastUsageResetAtMs + 18 * 60 * 60 * 1e3;
+  const resetEligible = isNewDay;
   const effectiveUsed = resetEligible ? 0 : userDoc[scopeCfg.field];
   const inFlightCount = inFlightFreeRequests.get(`${decoded.uid}:${scope}`) ?? 0;
   if (effectiveUsed + inFlightCount >= scopeLimit) {

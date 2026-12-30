@@ -41,6 +41,18 @@ service cloud.firestore {
         && request.auth.token.email.lower() == 'royutpol3@gmail.com';
     }
 
+    function pad2(n) {
+      return n < 10 ? '0' + string(n) : string(n);
+    }
+
+    function formatDateYmd(ts) {
+      return string(ts.year()) + '-' + pad2(ts.month()) + '-' + pad2(ts.day());
+    }
+
+    function todayDhakaStr() {
+      return formatDateYmd(request.time + duration.value(6, 'h'));
+    }
+
     function isValidUser(data) {
       return data.keys().hasAll([
           'uid', 'email', 'displayName', 'plan', 'proExpiresAt',
@@ -464,7 +476,7 @@ service cloud.firestore {
                 && existing().dailyUsageCount < 4000
                 && isValidDailySameDayIncrement(existing(), incoming()))
               || (incoming().dailyUsageDate > existing().dailyUsageDate
-                && request.time >= existing().lastUsageResetAt + duration.value(18, 'h')
+                && incoming().dailyUsageDate == todayDhakaStr()
                 && incoming().lastUsageResetAt == request.time
                 && incoming().dailyUsageCount == 1
                 && isValidDailyNewDayReset(incoming()))
