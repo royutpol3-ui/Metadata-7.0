@@ -250,14 +250,16 @@ export function OwnerAdminModal({
       setLiveSynced(false);
       return;
     }
-    void loadData();
+    setLoading(true);
     const unsubUsers = subscribeAdminUsers(
       (liveUsers) => {
         setUsers(liveUsers);
         setLiveSynced(true);
+        setLoading(false);
       },
       () => {
         setLiveSynced(false);
+        void loadData();
       }
     );
     const tickTimer = window.setInterval(() => setNowTick(Date.now()), 30_000);
@@ -1120,36 +1122,45 @@ export function OwnerAdminModal({
                       const actMotionToday = getEffectiveToolActivityToday(u, 'motion');
                       const actTrends = getEffectiveToolActivityToday(u, 'trends');
                       const actChecker = getEffectiveToolActivityToday(u, 'checker');
+                      const actSeo = getEffectiveToolActivityToday(u, 'seo');
+                      const actUpscale = getEffectiveToolActivityToday(u, 'upscale');
+                      const actCalendar = getEffectiveToolActivityToday(u, 'calendar');
+                      const todayJobsCount =
+                        actMeta +
+                        actPrompt +
+                        actTracker +
+                        actMotionToday +
+                        actTrends +
+                        actChecker +
+                        actSeo +
+                        actUpscale +
+                        actCalendar;
                       const lastToolMs = u.lastToolUsedAt?.toMillis() ?? null;
                       const ago = formatLiveAgo(lastToolMs, nowTick);
-                      const isTrackedLastTool =
-                        u.lastToolUsed &&
-                        u.lastToolUsed !== 'seo' &&
-                        u.lastToolUsed !== 'upscale' &&
-                        u.lastToolUsed !== 'calendar';
-                      const lastToolLabel = isTrackedLastTool && u.lastToolUsed
+                      const lastToolLabel = u.lastToolUsed
                         ? ACTIVITY_TOOL_LABELS[u.lastToolUsed]
                         : null;
                       const isSelf = isOwnerRow(u);
+                      const hasFullAccess = isPro || isVideoPro;
                       const isRowBusy = busyUid === u.uid || actionBusy;
                       const avatarInitial = (u.displayName?.trim()[0] || u.email?.trim()[0] || 'U').toUpperCase();
                       const toolChips = [
                         {
                           label: 'মেটা',
-                          text: isPro ? `${actMeta}` : `${Math.max(actMeta, metaQuota)}/${quotaSettings.freeDailyMetadataLimit}`,
-                          hit: !isPro && quotaSettings.freeDailyMetadataLimit > 0 && metaQuota >= quotaSettings.freeDailyMetadataLimit,
+                          text: hasFullAccess ? `${actMeta}` : `${Math.max(actMeta, metaQuota)}/${quotaSettings.freeDailyMetadataLimit}`,
+                          hit: !hasFullAccess && quotaSettings.freeDailyMetadataLimit > 0 && metaQuota >= quotaSettings.freeDailyMetadataLimit,
                           active: actMeta > 0 || metaQuota > 0,
                         },
                         {
                           label: 'প্রম্পট',
-                          text: isPro ? `${actPrompt}` : `${Math.max(actPrompt, promptQuota)}/${quotaSettings.freeDailyPromptLimit}`,
-                          hit: !isPro && quotaSettings.freeDailyPromptLimit > 0 && promptQuota >= quotaSettings.freeDailyPromptLimit,
+                          text: hasFullAccess ? `${actPrompt}` : `${Math.max(actPrompt, promptQuota)}/${quotaSettings.freeDailyPromptLimit}`,
+                          hit: !hasFullAccess && quotaSettings.freeDailyPromptLimit > 0 && promptQuota >= quotaSettings.freeDailyPromptLimit,
                           active: actPrompt > 0 || promptQuota > 0,
                         },
                         {
                           label: 'ট্র্যাকার',
-                          text: isPro ? `${actTracker}` : `${Math.max(actTracker, trackerQuota)}/${quotaSettings.freeDailyTrackerLimit}`,
-                          hit: !isPro && quotaSettings.freeDailyTrackerLimit > 0 && trackerQuota >= quotaSettings.freeDailyTrackerLimit,
+                          text: hasFullAccess ? `${actTracker}` : `${Math.max(actTracker, trackerQuota)}/${quotaSettings.freeDailyTrackerLimit}`,
+                          hit: !hasFullAccess && quotaSettings.freeDailyTrackerLimit > 0 && trackerQuota >= quotaSettings.freeDailyTrackerLimit,
                           active: actTracker > 0 || trackerQuota > 0,
                         },
                         {
@@ -1161,16 +1172,25 @@ export function OwnerAdminModal({
                         },
                         {
                           label: 'নিস',
-                          text: isPro ? `${actTrends}` : `${Math.max(actTrends, trendsQuota)}/${quotaSettings.freeDailyTrendsLimit}`,
-                          hit: !isPro && quotaSettings.freeDailyTrendsLimit > 0 && trendsQuota >= quotaSettings.freeDailyTrendsLimit,
+                          text: hasFullAccess ? `${actTrends}` : `${Math.max(actTrends, trendsQuota)}/${quotaSettings.freeDailyTrendsLimit}`,
+                          hit: !hasFullAccess && quotaSettings.freeDailyTrendsLimit > 0 && trendsQuota >= quotaSettings.freeDailyTrendsLimit,
                           active: actTrends > 0 || trendsQuota > 0,
                         },
                         {
                           label: 'চেকার',
-                          text: isPro ? `${actChecker}` : `${Math.max(actChecker, checkerQuota)}/${quotaSettings.freeDailyCheckerLimit}`,
-                          hit: !isPro && quotaSettings.freeDailyCheckerLimit > 0 && checkerQuota >= quotaSettings.freeDailyCheckerLimit,
+                          text: hasFullAccess ? `${actChecker}` : `${Math.max(actChecker, checkerQuota)}/${quotaSettings.freeDailyCheckerLimit}`,
+                          hit: !hasFullAccess && quotaSettings.freeDailyCheckerLimit > 0 && checkerQuota >= quotaSettings.freeDailyCheckerLimit,
                           active: actChecker > 0 || checkerQuota > 0,
                         },
+                        ...(actSeo > 0
+                          ? [{ label: 'SEO', text: `${actSeo}`, hit: false, active: true }]
+                          : []),
+                        ...(actUpscale > 0
+                          ? [{ label: 'আপস্কেল', text: `${actUpscale}`, hit: false, active: true }]
+                          : []),
+                        ...(actCalendar > 0
+                          ? [{ label: 'ক্যালেন্ডার', text: `${actCalendar}`, hit: false, active: true }]
+                          : []),
                       ];
 
                       return (
@@ -1244,11 +1264,21 @@ export function OwnerAdminModal({
                                 </div>
                               </div>
 
-                              <div className="rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-3 py-1.5 text-center shrink-0">
-                                <p className="text-[9.5px] font-semibold text-cyan-700 dark:text-cyan-300">মোট কাজ</p>
-                                <p className="text-sm font-extrabold font-mono tabular-nums text-cyan-800 dark:text-cyan-200">
-                                  {u.totalJobsCompleted}
-                                </p>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {todayJobsCount > 0 && (
+                                  <div className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1.5 text-center shrink-0">
+                                    <p className="text-[9.5px] font-semibold text-emerald-700 dark:text-emerald-300">আজ</p>
+                                    <p className="text-sm font-extrabold font-mono tabular-nums text-emerald-800 dark:text-emerald-200">
+                                      {todayJobsCount}
+                                    </p>
+                                  </div>
+                                )}
+                                <div className="rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-3 py-1.5 text-center shrink-0">
+                                  <p className="text-[9.5px] font-semibold text-cyan-700 dark:text-cyan-300">মোট কাজ</p>
+                                  <p className="text-sm font-extrabold font-mono tabular-nums text-cyan-800 dark:text-cyan-200">
+                                    {u.totalJobsCompleted}
+                                  </p>
+                                </div>
                               </div>
                             </div>
 
@@ -1361,144 +1391,144 @@ export function OwnerAdminModal({
                               <span className="text-[10.5px] font-semibold text-ink-muted mr-0.5">
                                 প্ল্যান দিন:
                               </span>
-                              <button
-                                type="button"
-                                disabled={isRowBusy}
-                                onClick={() =>
-                                  void runUserMutation(u.uid, async () => {
-                                    try {
-                                      await adminGrantUserPro(u.uid, 30, u);
-                                      onToast(`${u.email}-কে ৩০ দিনের মেটাডেটা প্রো দেওয়া হয়েছে (আজ থেকে কাউনডাউন শুরু)।`, 'success');
-                                      void loadData();
-                                    } catch (err) {
-                                      onToast(err instanceof Error ? err.message : 'প্রো চালু করা যায়নি।', 'error');
-                                    }
-                                  })
-                                }
-                                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600 hover:text-white text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-50"
-                              >
-                                <Crown className="w-3 h-3" aria-hidden="true" />
-                                +৩০ দিন প্রো
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isRowBusy}
-                                onClick={() =>
-                                  void runUserMutation(u.uid, async () => {
-                                    try {
-                                      await adminGrantUserPro(u.uid, PRO_TWO_MONTH_DAYS, u);
-                                      onToast(`${u.email}-কে ২ মাসের (${PRO_TWO_MONTH_DAYS} দিন) মেটাডেটা প্রো দেওয়া হয়েছে (আজ থেকে কাউনডাউন শুরু)।`, 'success');
-                                      void loadData();
-                                    } catch (err) {
-                                      onToast(err instanceof Error ? err.message : 'প্রো চালু করা যায়নি।', 'error');
-                                    }
-                                  })
-                                }
-                                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-violet-500/15 border border-violet-500/40 text-violet-700 dark:text-violet-300 hover:bg-violet-600 hover:text-white text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-50"
-                              >
-                                <Crown className="w-3 h-3" aria-hidden="true" />
-                                +২ মাস প্রো
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isRowBusy}
-                                onClick={() =>
-                                  void runUserMutation(u.uid, async () => {
-                                    try {
-                                      await adminGrantUserVideoPro(u.uid, videoDaysNum, u);
-                                      onToast(`${u.email}-কে ${videoDaysNum} দিনের ভিডিও প্রো দেওয়া হয়েছে (আজ থেকে কাউনডাউন শুরু)।`, 'success');
-                                      void loadData();
-                                    } catch (err) {
-                                      onToast(err instanceof Error ? err.message : 'ভিডিও প্রো চালু করা যায়নি।', 'error');
-                                    }
-                                  })
-                                }
-                                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-800 dark:text-amber-300 hover:bg-amber-500 hover:text-slate-950 text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-50"
-                              >
-                                <Film className="w-3 h-3" aria-hidden="true" />
-                                +ভিডিও প্রো
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isRowBusy}
-                                onClick={() =>
-                                  void runUserMutation(u.uid, async () => {
-                                    try {
-                                      await adminGrantUserVideoPro(u.uid, PRO_TWO_MONTH_DAYS, u);
-                                      onToast(`${u.email}-কে ২ মাসের (${PRO_TWO_MONTH_DAYS} দিন) ভিডিও প্রো দেওয়া হয়েছে (আজ থেকে কাউনডাউন শুরু)।`, 'success');
-                                      void loadData();
-                                    } catch (err) {
-                                      onToast(err instanceof Error ? err.message : 'ভিডিও প্রো চালু করা যায়নি।', 'error');
-                                    }
-                                  })
-                                }
-                                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-800 dark:text-amber-300 hover:bg-amber-500 hover:text-slate-950 text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-50"
-                              >
-                                <Film className="w-3 h-3" aria-hidden="true" />
-                                +২ মাস ভিডিও
-                              </button>
-                            </div>
+                                <button
+                                  type="button"
+                                  disabled={isRowBusy}
+                                  onClick={() =>
+                                    void runUserMutation(u.uid, async () => {
+                                      try {
+                                        await adminGrantUserPro(u.uid, 30, u);
+                                        onToast(`${u.email}-কে ৩০ দিনের মেটাডেটা প্রো দেওয়া হয়েছে (আজ থেকে কাউনডাউন শুরু)।`, 'success');
+                                        if (!liveSynced) void loadData();
+                                      } catch (err) {
+                                        onToast(err instanceof Error ? err.message : 'প্রো চালু করা যায়নি।', 'error');
+                                      }
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600 hover:text-white text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-50"
+                                >
+                                  <Crown className="w-3 h-3" aria-hidden="true" />
+                                  +৩০ দিন প্রো
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isRowBusy}
+                                  onClick={() =>
+                                    void runUserMutation(u.uid, async () => {
+                                      try {
+                                        await adminGrantUserPro(u.uid, PRO_TWO_MONTH_DAYS, u);
+                                        onToast(`${u.email}-কে ২ মাসের (${PRO_TWO_MONTH_DAYS} দিন) মেটাডেটা প্রো দেওয়া হয়েছে (আজ থেকে কাউনডাউন শুরু)।`, 'success');
+                                        if (!liveSynced) void loadData();
+                                      } catch (err) {
+                                        onToast(err instanceof Error ? err.message : 'প্রো চালু করা যায়নি।', 'error');
+                                      }
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-violet-500/15 border border-violet-500/40 text-violet-700 dark:text-violet-300 hover:bg-violet-600 hover:text-white text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-50"
+                                >
+                                  <Crown className="w-3 h-3" aria-hidden="true" />
+                                  +২ মাস প্রো
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isRowBusy}
+                                  onClick={() =>
+                                    void runUserMutation(u.uid, async () => {
+                                      try {
+                                        await adminGrantUserVideoPro(u.uid, videoDaysNum, u);
+                                        onToast(`${u.email}-কে ${videoDaysNum} দিনের ভিডিও প্রো দেওয়া হয়েছে (আজ থেকে কাউনডাউন শুরু)।`, 'success');
+                                        if (!liveSynced) void loadData();
+                                      } catch (err) {
+                                        onToast(err instanceof Error ? err.message : 'ভিডিও প্রো চালু করা যায়নি।', 'error');
+                                      }
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-800 dark:text-amber-300 hover:bg-amber-500 hover:text-slate-950 text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-50"
+                                >
+                                  <Film className="w-3 h-3" aria-hidden="true" />
+                                  +ভিডিও প্রো
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isRowBusy}
+                                  onClick={() =>
+                                    void runUserMutation(u.uid, async () => {
+                                      try {
+                                        await adminGrantUserVideoPro(u.uid, PRO_TWO_MONTH_DAYS, u);
+                                        onToast(`${u.email}-কে ২ মাসের (${PRO_TWO_MONTH_DAYS} দিন) ভিডিও প্রো দেওয়া হয়েছে (আজ থেকে কাউনডাউন শুরু)।`, 'success');
+                                        if (!liveSynced) void loadData();
+                                      } catch (err) {
+                                        onToast(err instanceof Error ? err.message : 'ভিডিও প্রো চালু করা যায়নি।', 'error');
+                                      }
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-800 dark:text-amber-300 hover:bg-amber-500 hover:text-slate-950 text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-50"
+                                >
+                                  <Film className="w-3 h-3" aria-hidden="true" />
+                                  +২ মাস ভিডিও
+                                </button>
+                              </div>
 
-                            {/* Group 2: Manage & Danger Actions */}
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <button
-                                type="button"
-                                disabled={isRowBusy}
-                                onClick={() =>
-                                  void runUserMutation(u.uid, async () => {
-                                    try {
-                                      await adminResetUserDailyQuota(u.uid);
-                                      onToast(`${u.email}-এর আজকের ও মাসিক ভিডিও লিমিট রিসেট হয়েছে।`, 'info');
-                                      void loadData();
-                                    } catch (err) {
-                                      onToast(err instanceof Error ? err.message : 'লিমিট রিসেট করা যায়নি।', 'error');
+                              {/* Group 2: Manage & Danger Actions */}
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={isRowBusy}
+                                  onClick={() =>
+                                    void runUserMutation(u.uid, async () => {
+                                      try {
+                                        await adminResetUserDailyQuota(u.uid);
+                                        onToast(`${u.email}-এর আজকের ও মাসিক ভিডিও লিমিট রিসেট হয়েছে।`, 'info');
+                                        if (!liveSynced) void loadData();
+                                      } catch (err) {
+                                        onToast(err instanceof Error ? err.message : 'লিমিট রিসেট করা যায়নি।', 'error');
+                                      }
+                                    })
+                                  }
+                                  className="h-7 px-2.5 rounded-lg bg-surface border border-line text-ink-secondary hover:text-ink hover:border-cyan-400/50 text-[11px] font-medium cursor-pointer transition-colors disabled:opacity-50"
+                                >
+                                  লিমিট রিসেট
+                                </button>
+                                {isPro && (
+                                  <button
+                                    type="button"
+                                    disabled={isRowBusy}
+                                    onClick={() =>
+                                      void runUserMutation(u.uid, async () => {
+                                        try {
+                                          await adminRevokeUserPro(u.uid);
+                                          onToast(`${u.email}-এর মেটাডেটা প্রো বন্ধ হয়েছে।`, 'info');
+                                          if (!liveSynced) void loadData();
+                                        } catch (err) {
+                                          onToast(err instanceof Error ? err.message : 'বন্ধ করা যায়নি।', 'error');
+                                        }
+                                      })
                                     }
-                                  })
-                                }
-                                className="h-7 px-2.5 rounded-lg bg-surface border border-line text-ink-secondary hover:text-ink hover:border-cyan-400/50 text-[11px] font-medium cursor-pointer transition-colors disabled:opacity-50"
-                              >
-                                লিমিট রিসেট
-                              </button>
-                              {isPro && (
-                                <button
-                                  type="button"
-                                  disabled={isRowBusy}
-                                  onClick={() =>
-                                    void runUserMutation(u.uid, async () => {
-                                      try {
-                                        await adminRevokeUserPro(u.uid);
-                                        onToast(`${u.email}-এর মেটাডেটা প্রো বন্ধ হয়েছে।`, 'info');
-                                        void loadData();
-                                      } catch (err) {
-                                        onToast(err instanceof Error ? err.message : 'বন্ধ করা যায়নি।', 'error');
-                                      }
-                                    })
-                                  }
-                                  className="h-7 px-2.5 rounded-lg bg-rose-500/10 border border-rose-500/35 text-rose-700 dark:text-rose-300 hover:bg-rose-600 hover:text-white text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-50"
-                                >
-                                  প্রো বন্ধ
-                                </button>
-                              )}
-                              {isVideoPro && (
-                                <button
-                                  type="button"
-                                  disabled={isRowBusy}
-                                  onClick={() =>
-                                    void runUserMutation(u.uid, async () => {
-                                      try {
-                                        await adminRevokeUserVideoPro(u.uid);
-                                        onToast(`${u.email}-এর ভিডিও প্রো বন্ধ হয়েছে।`, 'info');
-                                        void loadData();
-                                      } catch (err) {
-                                        onToast(err instanceof Error ? err.message : 'ভিডিও বন্ধ করা যায়নি।', 'error');
-                                      }
-                                    })
-                                  }
-                                  className="h-7 px-2.5 rounded-lg bg-rose-500/10 border border-rose-500/35 text-rose-700 dark:text-rose-300 hover:bg-rose-600 hover:text-white text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-50"
-                                >
-                                  ভিডিও বন্ধ
-                                </button>
-                              )}
+                                    className="h-7 px-2.5 rounded-lg bg-rose-500/10 border border-rose-500/35 text-rose-700 dark:text-rose-300 hover:bg-rose-600 hover:text-white text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-50"
+                                  >
+                                    প্রো বন্ধ
+                                  </button>
+                                )}
+                                {isVideoPro && (
+                                  <button
+                                    type="button"
+                                    disabled={isRowBusy}
+                                    onClick={() =>
+                                      void runUserMutation(u.uid, async () => {
+                                        try {
+                                          await adminRevokeUserVideoPro(u.uid);
+                                          onToast(`${u.email}-এর ভিডিও প্রো বন্ধ হয়েছে।`, 'info');
+                                          if (!liveSynced) void loadData();
+                                        } catch (err) {
+                                          onToast(err instanceof Error ? err.message : 'ভিডিও বন্ধ করা যায়নি।', 'error');
+                                        }
+                                      })
+                                    }
+                                    className="h-7 px-2.5 rounded-lg bg-rose-500/10 border border-rose-500/35 text-rose-700 dark:text-rose-300 hover:bg-rose-600 hover:text-white text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-50"
+                                  >
+                                    ভিডিও বন্ধ
+                                  </button>
+                                )}
                               <button
                                 type="button"
                                 disabled={isRowBusy}

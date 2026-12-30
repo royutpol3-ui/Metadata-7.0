@@ -478,9 +478,10 @@ service cloud.firestore {
           // Action: Update display name only
           || (isOwner(userId)
             && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
-          // Action: Owner records live per-tool activity (cannot modify plan, quota counts, or totalJobsCompleted)
+          // Action: Owner records live per-tool activity + bounded completed job count (cannot modify plan or quota counters)
           || (isOwner(userId)
             && incoming().diff(existing()).affectedKeys().hasOnly([
+              'totalJobsCompleted',
               'activityDate', 'lastToolUsed', 'lastToolUsedAt',
               'activityMetadataToday', 'activityPromptToday', 'activitySeoToday',
               'activityTrackerToday', 'activityMotionToday', 'activityUpscaleToday',
@@ -491,7 +492,10 @@ service cloud.firestore {
             && ('lastToolUsed' in incoming())
             && ('lastToolUsedAt' in incoming())
             && incoming().lastToolUsedAt == request.time
-            && (!('activityDate' in existing()) || incoming().activityDate >= existing().activityDate))
+            && (!('activityDate' in existing()) || incoming().activityDate >= existing().activityDate)
+            && (!('totalJobsCompleted' in incoming().diff(existing()).affectedKeys())
+              || (incoming().totalJobsCompleted > existing().totalJobsCompleted
+                && incoming().totalJobsCompleted <= existing().totalJobsCompleted + 50)))
           // Action: Free user records 1 completed daily task (admin-configurable limits; reset gated by 18h server clock)
           || (isOwner(userId)
             && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -549,7 +553,7 @@ service cloud.firestore {
                 && incoming().monthlyVideoCount == 1
                 && getFreeQuotaLimit('freeMonthlyVideoLimit', 3) >= 1)
             ))
-          // Action: Active Metadata Pro OR active Video Pro user records 1 completed AI job
+          // Action: Active Metadata Pro OR active Video Pro user records 1..50 completed AI jobs
           || (isOwner(userId)
             && (
               (existing().plan == 'pro'
@@ -569,7 +573,8 @@ service cloud.firestore {
               'activityTrendsToday', 'activityCalendarToday', 'activityCheckerToday',
               'updatedAt'
             ])
-            && incoming().totalJobsCompleted == existing().totalJobsCompleted + 1)
+            && incoming().totalJobsCompleted >= existing().totalJobsCompleted + 1
+            && incoming().totalJobsCompleted <= existing().totalJobsCompleted + 50)
           // Action: Atomic Metadata pass-key redemption (never unlocks Video Pro)
           || (isOwner(userId)
             && incoming().diff(existing()).affectedKeys().hasOnly([

@@ -76,6 +76,13 @@ import {
   normalizeFreeQuotaSettings,
   type FreeQuotaSettingsShape,
 } from './src/utils/quotaSettings.ts';
+import {
+  evaluateDailyQuotaAllowance,
+  evaluateMonthlyVideoAllowance,
+  getLiveDailyScopeLimit,
+  isFeatureEnabledForKind,
+  resolvePlanEntitlements,
+} from './src/utils/quotaTracking.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -399,12 +406,53 @@ function getGeminiClientForKey(userKey: string | null): GoogleGenAI {
   return cachedGeminiClient;
 }
 
-// Ultra-short TTL cache strictly for active Metadata Pro users so rapid Pro batches skip redundant GETs.
-// Free users and ALL Video requests are NEVER cached so limits and revocations stay strictly instant.
-const PRO_CACHE_TTL_MS = 1_500;
+// Short TTL cache for active Metadata Pro & Video Pro users; invalidated immediately by admin actions.
+// Free users and ALL Video limit checks always read live so quotas and revocations stay strictly enforced.
+const PRO_CACHE_TTL_MS = 5_000;
 const activeProCache = new Map<string, { expiresAtMs: number; state: FirestoreUserState }>();
 // Tracks concurrent in-flight free requests per (uid, quotaKind) to stop multi-tab burst bypasses before spending AI tokens.
 const inFlightFreeRequests = new Map<string, number>();
+// Per-UID async mutex serializing Firestore commits so parallel requests never race on midnight/activity rollovers.
+const userCommitQueues = new Map<string, Promise<void>>();
+
+async function withUserCommitLock<T>(uid: string, task: () => Promise<T>): Promise<T> {
+  const previous = userCommitQueues.get(uid) ?? Promise.resolve();
+  let releaseNext!: () => void;
+  const currentLock = new Promise<void>((resolve) => {
+    releaseNext = resolve;
+  });
+  const chained = previous.then(
+    () => currentLock,
+    () => currentLock
+  );
+  userCommitQueues.set(uid, chained);
+  await previous.catch(() => {});
+  try {
+    return await task();
+  } finally {
+    releaseNext();
+    if (userCommitQueues.get(uid) === chained) {
+      userCommitQueues.delete(uid);
+    }
+  }
+}
+
+function touchActiveProCache(
+  uid: string,
+  updates: Partial<
+    Pick<
+      FirestoreUserState,
+      'activityDate' | 'totalJobsCompleted' | 'dailyUsageDate' | 'dailyUsageCount'
+    >
+  >
+): void {
+  const hit = activeProCache.get(uid);
+  if (!hit) return;
+  hit.state = {
+    ...hit.state,
+    ...updates,
+  };
+}
 
 function reserveInFlightFreeSlot(res: Response, uid: string, quotaKind: QuotaKind): void {
   const key = `${uid}:${quotaKind}`;
@@ -606,7 +654,7 @@ function buildActivityWriteParts(
   fieldPaths: string[];
   transforms: Array<Record<string, unknown>>;
 } {
-  const safeDelta = Math.max(1, Math.min(500, Math.round(delta)));
+  const safeDelta = Math.max(1, Math.min(50, Math.round(delta)));
   const activeField = ACTIVITY_TOOL_FIELD_MAP[tool];
   if (currentActivityDate === todayDhaka) {
     return {
@@ -639,8 +687,15 @@ function buildActivityWriteParts(
 }
 
 const FIRESTORE_BASE = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents`;
-const QUOTA_SETTINGS_CACHE_TTL_MS = 500;
+const QUOTA_SETTINGS_CACHE_TTL_MS = 5_000;
 let freeQuotaSettingsCache: { expiresAtMs: number; value: FreeQuotaSettingsShape } | null = null;
+
+function readFirestoreNum(val?: FirestoreValue): number | undefined {
+  if (!val) return undefined;
+  if (val.integerValue !== undefined) return Number(val.integerValue);
+  if (val.doubleValue !== undefined) return Number(val.doubleValue);
+  return undefined;
+}
 
 async function fetchFreeQuotaSettingsServer(): Promise<FreeQuotaSettingsShape> {
   const now = Date.now();
@@ -665,12 +720,12 @@ async function fetchFreeQuotaSettingsServer(): Promise<FreeQuotaSettingsShape> {
     const f = doc.fields ?? {};
     const parsed = normalizeFreeQuotaSettings(
       {
-        freeDailyMetadataLimit: f.freeDailyMetadataLimit?.integerValue as unknown as number,
-        freeDailyPromptLimit: f.freeDailyPromptLimit?.integerValue as unknown as number,
-        freeDailyTrackerLimit: f.freeDailyTrackerLimit?.integerValue as unknown as number,
-        freeDailyTrendsLimit: f.freeDailyTrendsLimit?.integerValue as unknown as number,
-        freeDailyCheckerLimit: f.freeDailyCheckerLimit?.integerValue as unknown as number,
-        freeMonthlyVideoLimit: f.freeMonthlyVideoLimit?.integerValue as unknown as number,
+        freeDailyMetadataLimit: readFirestoreNum(f.freeDailyMetadataLimit),
+        freeDailyPromptLimit: readFirestoreNum(f.freeDailyPromptLimit),
+        freeDailyTrackerLimit: readFirestoreNum(f.freeDailyTrackerLimit),
+        freeDailyTrendsLimit: readFirestoreNum(f.freeDailyTrendsLimit),
+        freeDailyCheckerLimit: readFirestoreNum(f.freeDailyCheckerLimit),
+        freeMonthlyVideoLimit: readFirestoreNum(f.freeMonthlyVideoLimit),
         featureMetadataEnabled: f.featureMetadataEnabled?.booleanValue,
         featureSeoEnabled: f.featureSeoEnabled?.booleanValue,
         featureTrackerEnabled: f.featureTrackerEnabled?.booleanValue,
@@ -694,37 +749,14 @@ async function fetchFreeQuotaSettingsServer(): Promise<FreeQuotaSettingsShape> {
 }
 
 function getLiveScopeLimit(limits: FreeQuotaSettingsShape, scope: DailyQuotaScope): number {
-  switch (scope) {
-    case 'metadata':
-      return limits.freeDailyMetadataLimit;
-    case 'prompt':
-      return limits.freeDailyPromptLimit;
-    case 'tracker':
-      return limits.freeDailyTrackerLimit;
-    case 'trends':
-      return limits.freeDailyTrendsLimit;
-    case 'checker':
-      return limits.freeDailyCheckerLimit;
-  }
+  return getLiveDailyScopeLimit(limits, scope);
 }
 
 function isFeatureEnabledForQuotaKind(
   limits: FreeQuotaSettingsShape,
   quotaKind: QuotaKind
 ): boolean {
-  switch (quotaKind) {
-    case 'metadata':
-    case 'prompt':
-      return limits.featureMetadataEnabled;
-    case 'tracker':
-      return limits.featureTrackerEnabled;
-    case 'video':
-      return limits.featureMotionEnabled;
-    case 'trends':
-      return limits.featureTrendsEnabled;
-    case 'checker':
-      return limits.featureCheckerEnabled;
-  }
+  return isFeatureEnabledForKind(limits, quotaKind);
 }
 
 function getFeatureLabelBn(quotaKind: QuotaKind): string {
@@ -746,6 +778,7 @@ function getFeatureLabelBn(quotaKind: QuotaKind): string {
 interface FirestoreValue {
   stringValue?: string;
   integerValue?: string;
+  doubleValue?: number;
   booleanValue?: boolean;
   timestampValue?: string;
   nullValue?: null;
@@ -818,41 +851,120 @@ interface DailyUsageResult {
   totalJobsCompleted: number;
 }
 
+interface ToolActivityCommitResult {
+  totalJobsCompleted: number;
+  activityDate: string;
+}
+
+function buildQuotaResponsePayload(
+  quota: QuotaCheckResult,
+  scope: DailyQuotaScope,
+  limit: number,
+  updatedUsage: DailyUsageResult | null,
+  bypassActivity: ToolActivityCommitResult | null
+) {
+  if (updatedUsage) {
+    return {
+      dailyUsageDate: updatedUsage.dailyUsageDate,
+      dailyUsageCount: updatedUsage.dailyUsageCount,
+      dailyMetadataCount: updatedUsage.dailyMetadataCount,
+      dailyPromptCount: updatedUsage.dailyPromptCount,
+      dailyTrackerCount: updatedUsage.dailyTrackerCount,
+      dailyTrendsCount: updatedUsage.dailyTrendsCount,
+      dailyCheckerCount: updatedUsage.dailyCheckerCount,
+      totalJobsCompleted: updatedUsage.totalJobsCompleted,
+      limit,
+      scope,
+      unlimited: quota.bypassLimits,
+    };
+  }
+  if (bypassActivity) {
+    return {
+      dailyUsageDate: quota.userDoc?.dailyUsageDate ?? quota.todayDhaka,
+      dailyUsageCount: quota.userDoc?.dailyUsageCount ?? 0,
+      dailyMetadataCount: quota.userDoc?.dailyMetadataCount ?? 0,
+      dailyPromptCount: quota.userDoc?.dailyPromptCount ?? 0,
+      dailyTrackerCount: quota.userDoc?.dailyTrackerCount ?? 0,
+      dailyTrendsCount: quota.userDoc?.dailyTrendsCount ?? 0,
+      dailyCheckerCount: quota.userDoc?.dailyCheckerCount ?? 0,
+      totalJobsCompleted: bypassActivity.totalJobsCompleted,
+      limit,
+      scope,
+      unlimited: true,
+    };
+  }
+  return null;
+}
+
 async function recordToolActivityWithToken(
   uid: string,
   idToken: string,
   tool: ActivityToolKey,
   delta = 1,
   existingUser?: FirestoreUserState | null
-): Promise<void> {
-  try {
-    const user = existingUser ?? (await fetchUserProfileWithToken(uid, idToken));
-    if (!user) return;
-    const todayDhaka = getTodayDhaka();
-    const docName = `projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/users/${encodeURIComponent(user.uid)}`;
-    const act = buildActivityWriteParts(user.activityDate, todayDhaka, tool, delta);
-    await fetch(`${FIRESTORE_BASE}:commit`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${idToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        writes: [
-          {
-            update: { name: docName, fields: act.fields },
-            updateMask: { fieldPaths: act.fieldPaths },
-            updateTransforms: [
-              ...act.transforms,
-              { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
-            ],
+): Promise<ToolActivityCommitResult | null> {
+  const safeDelta = Math.max(1, Math.min(50, Math.round(delta)));
+  return withUserCommitLock(uid, async () => {
+    try {
+      let currentUser = existingUser ?? (await fetchUserProfileWithToken(uid, idToken));
+      if (!currentUser) return null;
+      const todayDhaka = getTodayDhaka();
+      const docName = `projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/users/${encodeURIComponent(currentUser.uid)}`;
+
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const cachedHit = activeProCache.get(uid);
+        if (cachedHit && cachedHit.state.activityDate === todayDhaka && attempt === 0) {
+          currentUser = cachedHit.state;
+        }
+        const act = buildActivityWriteParts(currentUser.activityDate, todayDhaka, tool, safeDelta);
+        const res = await fetch(`${FIRESTORE_BASE}:commit`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${idToken}`,
+            'Content-Type': 'application/json',
           },
-        ],
-      }),
-    });
-  } catch (err) {
-    console.warn('Server tool activity update skipped:', err);
-  }
+          body: JSON.stringify({
+            writes: [
+              {
+                update: { name: docName, fields: act.fields },
+                updateMask: { fieldPaths: act.fieldPaths },
+                updateTransforms: [
+                  { fieldPath: 'totalJobsCompleted', increment: { integerValue: String(safeDelta) } },
+                  ...act.transforms,
+                  { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+                ],
+              },
+            ],
+          }),
+        });
+        if (res.ok) {
+          const json = (await res.json().catch(() => ({}))) as FirestoreCommitResponse;
+          const totalFromServer = Number(
+            json.writeResults?.[0]?.transformResults?.[0]?.integerValue ??
+              currentUser.totalJobsCompleted + safeDelta
+          );
+          touchActiveProCache(uid, {
+            activityDate: todayDhaka,
+            totalJobsCompleted: totalFromServer,
+          });
+          return { totalJobsCompleted: totalFromServer, activityDate: todayDhaka };
+        }
+        if ((res.status === 400 || res.status === 403) && attempt === 0) {
+          const fresh = await fetchUserProfileWithToken(uid, idToken);
+          if (!fresh) break;
+          currentUser = fresh;
+          continue;
+        }
+        const errText = await res.text().catch(() => '');
+        console.warn(`Server tool activity commit failed (${res.status}):`, errText.slice(0, 180));
+        break;
+      }
+      return null;
+    } catch (err) {
+      console.warn('Server tool activity update skipped:', err);
+      return null;
+    }
+  });
 }
 
 async function recordJobUsageWithToken(
@@ -864,172 +976,218 @@ async function recordJobUsageWithToken(
   scope: DailyQuotaScope = 'metadata',
   activityDelta = 1
 ): Promise<DailyUsageResult> {
+  const safeDelta = Math.max(1, Math.min(50, Math.round(activityDelta)));
   const docName = `projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/users/${encodeURIComponent(user.uid)}`;
   const scopeCfg = DAILY_SCOPE_CONFIG[scope];
-  const act = buildActivityWriteParts(user.activityDate, todayDhaka, scope, activityDelta);
 
-  if (isProActive) {
-    const res = await fetch(`${FIRESTORE_BASE}:commit`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${idToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        writes: [
-          {
-            update: {
-              name: docName,
-              fields: act.fields,
-            },
-            updateMask: {
-              fieldPaths: act.fieldPaths,
-            },
-            updateTransforms: [
-              { fieldPath: 'totalJobsCompleted', increment: { integerValue: '1' } },
-              ...act.transforms,
-              { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+  return withUserCommitLock(user.uid, async () => {
+    let currentUser = user;
+    let resetDay = shouldResetDay;
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const cachedHit = activeProCache.get(user.uid);
+      if (cachedHit && cachedHit.state.activityDate === todayDhaka && attempt === 0) {
+        currentUser = {
+          ...currentUser,
+          activityDate: cachedHit.state.activityDate,
+        };
+      }
+      const act = buildActivityWriteParts(currentUser.activityDate, todayDhaka, scope, safeDelta);
+
+      if (isProActive) {
+        const res = await fetch(`${FIRESTORE_BASE}:commit`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${idToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            writes: [
+              {
+                update: {
+                  name: docName,
+                  fields: act.fields,
+                },
+                updateMask: {
+                  fieldPaths: act.fieldPaths,
+                },
+                updateTransforms: [
+                  { fieldPath: 'totalJobsCompleted', increment: { integerValue: String(safeDelta) } },
+                  ...act.transforms,
+                  { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+                ],
+              },
             ],
-          },
-        ],
-      }),
-    });
-    if (!res.ok) {
-      const text = await res.text().catch(() => '');
-      throw new Error(`FIRESTORE_COMMIT_FAILED:${res.status}:${text.slice(0, 200)}`);
-    }
-    const json = (await res.json().catch(() => ({}))) as FirestoreCommitResponse;
-    const totalFromServer = Number(
-      json.writeResults?.[0]?.transformResults?.[0]?.integerValue ?? user.totalJobsCompleted + 1
-    );
-    return {
-      dailyUsageDate: user.dailyUsageDate,
-      dailyUsageCount: user.dailyUsageCount,
-      dailyMetadataCount: user.dailyMetadataCount,
-      dailyPromptCount: user.dailyPromptCount,
-      dailyTrackerCount: user.dailyTrackerCount,
-      dailyTrendsCount: user.dailyTrendsCount,
-      dailyCheckerCount: user.dailyCheckerCount,
-      totalJobsCompleted: totalFromServer,
-    };
-  }
+          }),
+        });
+        if (!res.ok) {
+          if ((res.status === 400 || res.status === 403) && attempt === 0) {
+            const fresh = await fetchUserProfileWithToken(user.uid, idToken);
+            if (fresh) {
+              currentUser = fresh;
+              continue;
+            }
+          }
+          const text = await res.text().catch(() => '');
+          throw new Error(`FIRESTORE_COMMIT_FAILED:${res.status}:${text.slice(0, 200)}`);
+        }
+        const json = (await res.json().catch(() => ({}))) as FirestoreCommitResponse;
+        const totalFromServer = Number(
+          json.writeResults?.[0]?.transformResults?.[0]?.integerValue ??
+            currentUser.totalJobsCompleted + safeDelta
+        );
+        touchActiveProCache(user.uid, {
+          activityDate: todayDhaka,
+          totalJobsCompleted: totalFromServer,
+        });
+        return {
+          dailyUsageDate: currentUser.dailyUsageDate,
+          dailyUsageCount: currentUser.dailyUsageCount,
+          dailyMetadataCount: currentUser.dailyMetadataCount,
+          dailyPromptCount: currentUser.dailyPromptCount,
+          dailyTrackerCount: currentUser.dailyTrackerCount,
+          dailyTrendsCount: currentUser.dailyTrendsCount,
+          dailyCheckerCount: currentUser.dailyCheckerCount,
+          totalJobsCompleted: totalFromServer,
+        };
+      }
 
-  if (!shouldResetDay) {
-    const res = await fetch(`${FIRESTORE_BASE}:commit`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${idToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        writes: [
-          {
-            update: {
-              name: docName,
-              fields: act.fields,
-            },
-            updateMask: {
-              fieldPaths: act.fieldPaths,
-            },
-            updateTransforms: [
-              { fieldPath: 'dailyUsageCount', increment: { integerValue: '1' } },
-              { fieldPath: scopeCfg.field, increment: { integerValue: '1' } },
-              { fieldPath: 'totalJobsCompleted', increment: { integerValue: '1' } },
-              ...act.transforms,
-              { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+      if (!resetDay) {
+        const res = await fetch(`${FIRESTORE_BASE}:commit`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${idToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            writes: [
+              {
+                update: {
+                  name: docName,
+                  fields: act.fields,
+                },
+                updateMask: {
+                  fieldPaths: act.fieldPaths,
+                },
+                updateTransforms: [
+                  { fieldPath: 'dailyUsageCount', increment: { integerValue: '1' } },
+                  { fieldPath: scopeCfg.field, increment: { integerValue: '1' } },
+                  { fieldPath: 'totalJobsCompleted', increment: { integerValue: '1' } },
+                  ...act.transforms,
+                  { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+                ],
+              },
             ],
-          },
-        ],
-      }),
-    });
-    if (!res.ok) {
-      const text = await res.text().catch(() => '');
-      throw new Error(`FIRESTORE_COMMIT_FAILED:${res.status}:${text.slice(0, 200)}`);
-    }
-    const json = (await res.json().catch(() => ({}))) as FirestoreCommitResponse;
-    const transforms = json.writeResults?.[0]?.transformResults ?? [];
-    const nextScopeValue = Number(transforms[1]?.integerValue ?? user[scopeCfg.field] + 1);
-    return {
-      dailyUsageDate: user.dailyUsageDate,
-      dailyUsageCount: Number(transforms[0]?.integerValue ?? user.dailyUsageCount + 1),
-      dailyMetadataCount: scope === 'metadata' ? nextScopeValue : user.dailyMetadataCount,
-      dailyPromptCount: scope === 'prompt' ? nextScopeValue : user.dailyPromptCount,
-      dailyTrackerCount: scope === 'tracker' ? nextScopeValue : user.dailyTrackerCount,
-      dailyTrendsCount: scope === 'trends' ? nextScopeValue : user.dailyTrendsCount,
-      dailyCheckerCount: scope === 'checker' ? nextScopeValue : user.dailyCheckerCount,
-      totalJobsCompleted: Number(transforms[2]?.integerValue ?? user.totalJobsCompleted + 1),
-    };
-  }
+          }),
+        });
+        if (!res.ok) {
+          if ((res.status === 400 || res.status === 403) && attempt === 0) {
+            const fresh = await fetchUserProfileWithToken(user.uid, idToken);
+            if (fresh) {
+              currentUser = fresh;
+              resetDay = todayDhaka > fresh.dailyUsageDate;
+              continue;
+            }
+          }
+          const text = await res.text().catch(() => '');
+          throw new Error(`FIRESTORE_COMMIT_FAILED:${res.status}:${text.slice(0, 200)}`);
+        }
+        const json = (await res.json().catch(() => ({}))) as FirestoreCommitResponse;
+        const transforms = json.writeResults?.[0]?.transformResults ?? [];
+        const nextScopeValue = Number(transforms[1]?.integerValue ?? currentUser[scopeCfg.field] + 1);
+        return {
+          dailyUsageDate: currentUser.dailyUsageDate,
+          dailyUsageCount: Number(transforms[0]?.integerValue ?? currentUser.dailyUsageCount + 1),
+          dailyMetadataCount: scope === 'metadata' ? nextScopeValue : currentUser.dailyMetadataCount,
+          dailyPromptCount: scope === 'prompt' ? nextScopeValue : currentUser.dailyPromptCount,
+          dailyTrackerCount: scope === 'tracker' ? nextScopeValue : currentUser.dailyTrackerCount,
+          dailyTrendsCount: scope === 'trends' ? nextScopeValue : currentUser.dailyTrendsCount,
+          dailyCheckerCount: scope === 'checker' ? nextScopeValue : currentUser.dailyCheckerCount,
+          totalJobsCompleted: Number(transforms[2]?.integerValue ?? currentUser.totalJobsCompleted + 1),
+        };
+      }
 
-  const nextCounts = {
-    dailyMetadataCount: scope === 'metadata' ? 1 : 0,
-    dailyPromptCount: scope === 'prompt' ? 1 : 0,
-    dailyTrackerCount: scope === 'tracker' ? 1 : 0,
-    dailyTrendsCount: scope === 'trends' ? 1 : 0,
-    dailyCheckerCount: scope === 'checker' ? 1 : 0,
-  };
+      const nextCounts = {
+        dailyMetadataCount: scope === 'metadata' ? 1 : 0,
+        dailyPromptCount: scope === 'prompt' ? 1 : 0,
+        dailyTrackerCount: scope === 'tracker' ? 1 : 0,
+        dailyTrendsCount: scope === 'trends' ? 1 : 0,
+        dailyCheckerCount: scope === 'checker' ? 1 : 0,
+      };
 
-  const res = await fetch(`${FIRESTORE_BASE}:commit`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${idToken}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      writes: [
-        {
-          update: {
-            name: docName,
-            fields: {
-              dailyUsageDate: { stringValue: todayDhaka },
-              dailyUsageCount: { integerValue: '1' },
-              dailyMetadataCount: { integerValue: String(nextCounts.dailyMetadataCount) },
-              dailyPromptCount: { integerValue: String(nextCounts.dailyPromptCount) },
-              dailyTrackerCount: { integerValue: String(nextCounts.dailyTrackerCount) },
-              dailyTrendsCount: { integerValue: String(nextCounts.dailyTrendsCount) },
-              dailyCheckerCount: { integerValue: String(nextCounts.dailyCheckerCount) },
-              ...act.fields,
-            },
-          },
-          updateMask: {
-            fieldPaths: [
-              'dailyUsageDate',
-              'dailyUsageCount',
-              'dailyMetadataCount',
-              'dailyPromptCount',
-              'dailyTrackerCount',
-              'dailyTrendsCount',
-              'dailyCheckerCount',
-              ...act.fieldPaths,
-            ],
-          },
-          updateTransforms: [
-            { fieldPath: 'totalJobsCompleted', increment: { integerValue: '1' } },
-            { fieldPath: 'lastUsageResetAt', setToServerValue: 'REQUEST_TIME' },
-            ...act.transforms,
-            { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
-          ],
+      const res = await fetch(`${FIRESTORE_BASE}:commit`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+          'Content-Type': 'application/json',
         },
-      ],
-    }),
+        body: JSON.stringify({
+          writes: [
+            {
+              update: {
+                name: docName,
+                fields: {
+                  dailyUsageDate: { stringValue: todayDhaka },
+                  dailyUsageCount: { integerValue: '1' },
+                  dailyMetadataCount: { integerValue: String(nextCounts.dailyMetadataCount) },
+                  dailyPromptCount: { integerValue: String(nextCounts.dailyPromptCount) },
+                  dailyTrackerCount: { integerValue: String(nextCounts.dailyTrackerCount) },
+                  dailyTrendsCount: { integerValue: String(nextCounts.dailyTrendsCount) },
+                  dailyCheckerCount: { integerValue: String(nextCounts.dailyCheckerCount) },
+                  ...act.fields,
+                },
+              },
+              updateMask: {
+                fieldPaths: [
+                  'dailyUsageDate',
+                  'dailyUsageCount',
+                  'dailyMetadataCount',
+                  'dailyPromptCount',
+                  'dailyTrackerCount',
+                  'dailyTrendsCount',
+                  'dailyCheckerCount',
+                  ...act.fieldPaths,
+                ],
+              },
+              updateTransforms: [
+                { fieldPath: 'totalJobsCompleted', increment: { integerValue: '1' } },
+                { fieldPath: 'lastUsageResetAt', setToServerValue: 'REQUEST_TIME' },
+                ...act.transforms,
+                { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+              ],
+            },
+          ],
+        }),
+      });
+
+      if (!res.ok) {
+        if ((res.status === 400 || res.status === 403) && attempt === 0) {
+          const fresh = await fetchUserProfileWithToken(user.uid, idToken);
+          if (fresh) {
+            currentUser = fresh;
+            resetDay = todayDhaka > fresh.dailyUsageDate;
+            continue;
+          }
+        }
+        const text = await res.text().catch(() => '');
+        throw new Error(`FIRESTORE_COMMIT_FAILED:${res.status}:${text.slice(0, 200)}`);
+      }
+
+      const json = (await res.json().catch(() => ({}))) as FirestoreCommitResponse;
+      const totalFromServer = Number(
+        json.writeResults?.[0]?.transformResults?.[0]?.integerValue ?? currentUser.totalJobsCompleted + 1
+      );
+
+      return {
+        dailyUsageDate: todayDhaka,
+        dailyUsageCount: 1,
+        ...nextCounts,
+        totalJobsCompleted: totalFromServer,
+      };
+    }
+
+    throw new Error('FIRESTORE_COMMIT_FAILED:500:Retry exhausted');
   });
-
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(`FIRESTORE_COMMIT_FAILED:${res.status}:${text.slice(0, 200)}`);
-  }
-
-  const json = (await res.json().catch(() => ({}))) as FirestoreCommitResponse;
-  const totalFromServer = Number(
-    json.writeResults?.[0]?.transformResults?.[0]?.integerValue ?? user.totalJobsCompleted + 1
-  );
-
-  return {
-    dailyUsageDate: todayDhaka,
-    dailyUsageCount: 1,
-    ...nextCounts,
-    totalJobsCompleted: totalFromServer,
-  };
 }
 
 async function recordVideoUsageWithToken(
@@ -1047,135 +1205,190 @@ async function recordVideoUsageWithToken(
 }> {
   const docName = `projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/users/${encodeURIComponent(user.uid)}`;
   const todayDhaka = getTodayDhaka();
-  const act = buildActivityWriteParts(user.activityDate, todayDhaka, 'motion', 1);
 
-  if (isProActive) {
-    const res = await fetch(`${FIRESTORE_BASE}:commit`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${idToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        writes: [
-          {
-            update: {
-              name: docName,
-              fields: act.fields,
-            },
-            updateMask: { fieldPaths: act.fieldPaths },
-            updateTransforms: [
-              { fieldPath: 'totalJobsCompleted', increment: { integerValue: '1' } },
-              ...act.transforms,
-              { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+  return withUserCommitLock(user.uid, async () => {
+    let currentUser = user;
+    let resetMonth = shouldResetMonth;
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const act = buildActivityWriteParts(currentUser.activityDate, todayDhaka, 'motion', 1);
+
+      if (isProActive) {
+        const res = await fetch(`${FIRESTORE_BASE}:commit`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${idToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            writes: [
+              {
+                update: {
+                  name: docName,
+                  fields: act.fields,
+                },
+                updateMask: { fieldPaths: act.fieldPaths },
+                updateTransforms: [
+                  { fieldPath: 'totalJobsCompleted', increment: { integerValue: '1' } },
+                  ...act.transforms,
+                  { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+                ],
+              },
             ],
-          },
-        ],
-      }),
-    });
-    if (!res.ok) {
-      const text = await res.text().catch(() => '');
-      throw new Error(`FIRESTORE_COMMIT_FAILED:${res.status}:${text.slice(0, 200)}`);
-    }
-    const json = (await res.json().catch(() => ({}))) as FirestoreCommitResponse;
-    const totalFromServer = Number(
-      json.writeResults?.[0]?.transformResults?.[0]?.integerValue ?? user.totalJobsCompleted + 1
-    );
-    return {
-      dailyUsageDate: user.dailyUsageDate,
-      dailyUsageCount: user.dailyUsageCount,
-      monthlyVideoMonth: user.monthlyVideoMonth,
-      monthlyVideoCount: user.monthlyVideoCount,
-      totalJobsCompleted: totalFromServer,
-    };
-  }
+          }),
+        });
+        if (!res.ok) {
+          if ((res.status === 400 || res.status === 403) && attempt === 0) {
+            const fresh = await fetchUserProfileWithToken(user.uid, idToken);
+            if (fresh) {
+              currentUser = fresh;
+              continue;
+            }
+          }
+          const text = await res.text().catch(() => '');
+          throw new Error(`FIRESTORE_COMMIT_FAILED:${res.status}:${text.slice(0, 200)}`);
+        }
+        const json = (await res.json().catch(() => ({}))) as FirestoreCommitResponse;
+        const totalFromServer = Number(
+          json.writeResults?.[0]?.transformResults?.[0]?.integerValue ?? currentUser.totalJobsCompleted + 1
+        );
+        touchActiveProCache(user.uid, {
+          activityDate: todayDhaka,
+          totalJobsCompleted: totalFromServer,
+        });
+        return {
+          dailyUsageDate: currentUser.dailyUsageDate,
+          dailyUsageCount: currentUser.dailyUsageCount,
+          monthlyVideoMonth: currentUser.monthlyVideoMonth,
+          monthlyVideoCount: currentUser.monthlyVideoCount,
+          totalJobsCompleted: totalFromServer,
+        };
+      }
 
-  if (!shouldResetMonth && user.monthlyVideoMonth === currentMonthDhaka) {
-    const res = await fetch(`${FIRESTORE_BASE}:commit`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${idToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        writes: [
-          {
-            update: {
-              name: docName,
-              fields: act.fields,
-            },
-            updateMask: { fieldPaths: act.fieldPaths },
-            updateTransforms: [
-              { fieldPath: 'monthlyVideoCount', increment: { integerValue: '1' } },
-              { fieldPath: 'totalJobsCompleted', increment: { integerValue: '1' } },
-              ...act.transforms,
-              { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+      if (!resetMonth && currentUser.monthlyVideoMonth === currentMonthDhaka) {
+        const res = await fetch(`${FIRESTORE_BASE}:commit`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${idToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            writes: [
+              {
+                update: {
+                  name: docName,
+                  fields: act.fields,
+                },
+                updateMask: { fieldPaths: act.fieldPaths },
+                updateTransforms: [
+                  { fieldPath: 'monthlyVideoCount', increment: { integerValue: '1' } },
+                  { fieldPath: 'totalJobsCompleted', increment: { integerValue: '1' } },
+                  ...act.transforms,
+                  { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+                ],
+              },
             ],
-          },
-        ],
-      }),
-    });
-    if (!res.ok) {
-      const text = await res.text().catch(() => '');
-      throw new Error(`FIRESTORE_COMMIT_FAILED:${res.status}:${text.slice(0, 200)}`);
-    }
-    const json = (await res.json().catch(() => ({}))) as FirestoreCommitResponse;
-    const transforms = json.writeResults?.[0]?.transformResults ?? [];
-    return {
-      dailyUsageDate: user.dailyUsageDate,
-      dailyUsageCount: user.dailyUsageCount,
-      monthlyVideoMonth: user.monthlyVideoMonth,
-      monthlyVideoCount: Number(transforms[0]?.integerValue ?? user.monthlyVideoCount + 1),
-      totalJobsCompleted: Number(transforms[1]?.integerValue ?? user.totalJobsCompleted + 1),
-    };
-  }
+          }),
+        });
+        if (!res.ok) {
+          if ((res.status === 400 || res.status === 403) && attempt === 0) {
+            const fresh = await fetchUserProfileWithToken(user.uid, idToken);
+            if (fresh) {
+              currentUser = fresh;
+              const evalV = evaluateMonthlyVideoAllowance({
+                currentMonthDhaka,
+                monthlyVideoMonth: fresh.monthlyVideoMonth,
+                monthlyVideoCount: fresh.monthlyVideoCount,
+                lastVideoResetAtMs: fresh.lastVideoResetAtMs,
+                videoLimit: 1,
+                inFlightCount: 0,
+                nowMs: Date.now(),
+              });
+              resetMonth = evalV.shouldResetMonth;
+              continue;
+            }
+          }
+          const text = await res.text().catch(() => '');
+          throw new Error(`FIRESTORE_COMMIT_FAILED:${res.status}:${text.slice(0, 200)}`);
+        }
+        const json = (await res.json().catch(() => ({}))) as FirestoreCommitResponse;
+        const transforms = json.writeResults?.[0]?.transformResults ?? [];
+        return {
+          dailyUsageDate: currentUser.dailyUsageDate,
+          dailyUsageCount: currentUser.dailyUsageCount,
+          monthlyVideoMonth: currentUser.monthlyVideoMonth,
+          monthlyVideoCount: Number(transforms[0]?.integerValue ?? currentUser.monthlyVideoCount + 1),
+          totalJobsCompleted: Number(transforms[1]?.integerValue ?? currentUser.totalJobsCompleted + 1),
+        };
+      }
 
-  const res = await fetch(`${FIRESTORE_BASE}:commit`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${idToken}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      writes: [
-        {
-          update: {
-            name: docName,
-            fields: {
-              monthlyVideoMonth: { stringValue: currentMonthDhaka },
-              monthlyVideoCount: { integerValue: '1' },
-              ...act.fields,
-            },
-          },
-          updateMask: { fieldPaths: ['monthlyVideoMonth', 'monthlyVideoCount', ...act.fieldPaths] },
-          updateTransforms: [
-            { fieldPath: 'totalJobsCompleted', increment: { integerValue: '1' } },
-            { fieldPath: 'lastVideoResetAt', setToServerValue: 'REQUEST_TIME' },
-            ...act.transforms,
-            { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
-          ],
+      const res = await fetch(`${FIRESTORE_BASE}:commit`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+          'Content-Type': 'application/json',
         },
-      ],
-    }),
+        body: JSON.stringify({
+          writes: [
+            {
+              update: {
+                name: docName,
+                fields: {
+                  monthlyVideoMonth: { stringValue: currentMonthDhaka },
+                  monthlyVideoCount: { integerValue: '1' },
+                  ...act.fields,
+                },
+              },
+              updateMask: { fieldPaths: ['monthlyVideoMonth', 'monthlyVideoCount', ...act.fieldPaths] },
+              updateTransforms: [
+                { fieldPath: 'totalJobsCompleted', increment: { integerValue: '1' } },
+                { fieldPath: 'lastVideoResetAt', setToServerValue: 'REQUEST_TIME' },
+                ...act.transforms,
+                { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+              ],
+            },
+          ],
+        }),
+      });
+
+      if (!res.ok) {
+        if ((res.status === 400 || res.status === 403) && attempt === 0) {
+          const fresh = await fetchUserProfileWithToken(user.uid, idToken);
+          if (fresh) {
+            currentUser = fresh;
+            const evalV = evaluateMonthlyVideoAllowance({
+              currentMonthDhaka,
+              monthlyVideoMonth: fresh.monthlyVideoMonth,
+              monthlyVideoCount: fresh.monthlyVideoCount,
+              lastVideoResetAtMs: fresh.lastVideoResetAtMs,
+              videoLimit: 1,
+              inFlightCount: 0,
+              nowMs: Date.now(),
+            });
+            resetMonth = evalV.shouldResetMonth;
+            continue;
+          }
+        }
+        const text = await res.text().catch(() => '');
+        throw new Error(`FIRESTORE_COMMIT_FAILED:${res.status}:${text.slice(0, 200)}`);
+      }
+
+      const json = (await res.json().catch(() => ({}))) as FirestoreCommitResponse;
+      const totalFromServer = Number(
+        json.writeResults?.[0]?.transformResults?.[0]?.integerValue ?? currentUser.totalJobsCompleted + 1
+      );
+
+      return {
+        dailyUsageDate: currentUser.dailyUsageDate,
+        dailyUsageCount: currentUser.dailyUsageCount,
+        monthlyVideoMonth: currentMonthDhaka,
+        monthlyVideoCount: 1,
+        totalJobsCompleted: totalFromServer,
+      };
+    }
+
+    throw new Error('FIRESTORE_COMMIT_FAILED:500:Retry exhausted');
   });
-
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(`FIRESTORE_COMMIT_FAILED:${res.status}:${text.slice(0, 200)}`);
-  }
-
-  const json = (await res.json().catch(() => ({}))) as FirestoreCommitResponse;
-  const totalFromServer = Number(
-    json.writeResults?.[0]?.transformResults?.[0]?.integerValue ?? user.totalJobsCompleted + 1
-  );
-
-  return {
-    dailyUsageDate: user.dailyUsageDate,
-    dailyUsageCount: user.dailyUsageCount,
-    monthlyVideoMonth: currentMonthDhaka,
-    monthlyVideoCount: 1,
-    totalJobsCompleted: totalFromServer,
-  };
 }
 
 interface AuthedRequest extends Request {
@@ -1268,10 +1481,11 @@ async function enforceQuotaOrReject(
   const idToken = req.idToken!;
   const todayDhaka = getTodayDhaka();
   const currentMonthDhaka = getCurrentMonthDhaka();
-  const limits = await fetchFreeQuotaSettingsServer();
-
+  const nowMs = Date.now();
   const admin = isAdminUser(decoded);
+
   if (admin) {
+    const limits = await fetchFreeQuotaSettingsServer();
     return {
       allowed: true,
       usingUserKey: Boolean(userKey),
@@ -1285,6 +1499,56 @@ async function enforceQuotaOrReject(
       userDoc: null,
       limits,
     };
+  }
+
+  // Fast-path when both settings/quotas cache AND active Pro cache (Metadata Pro or Video Pro) are warm.
+  const cachedPro = quotaKind === 'video' ? undefined : activeProCache.get(decoded.uid);
+  const proCacheHitValid =
+    cachedPro !== undefined &&
+    cachedPro.expiresAtMs > nowMs &&
+    resolvePlanEntitlements({ ...cachedPro.state, nowMs }).hasAnyProActive;
+
+  const cachedLimits =
+    freeQuotaSettingsCache && freeQuotaSettingsCache.expiresAtMs > nowMs
+      ? freeQuotaSettingsCache.value
+      : null;
+
+  if (cachedLimits && !isFeatureEnabledForQuotaKind(cachedLimits, quotaKind)) {
+    const label = getFeatureLabelBn(quotaKind);
+    res.status(403).json({
+      code: 'FEATURE_DISABLED',
+      feature: quotaKind,
+      message: `অ্যাডমিন সাময়িকভাবে "${label}" ফিচারটি বন্ধ রেখেছেন। চালু হলে আপনি আবার ব্যবহার করতে পারবেন।`,
+    });
+    return {
+      allowed: false,
+      usingUserKey: false,
+      bypassLimits: false,
+      isAdmin: false,
+      isProActive: false,
+      shouldResetDay: false,
+      shouldResetMonth: false,
+      todayDhaka,
+      currentMonthDhaka,
+      userDoc: null,
+      limits: cachedLimits,
+    };
+  }
+
+  let limits: FreeQuotaSettingsShape;
+  let userDoc: FirestoreUserState | null = null;
+
+  if (proCacheHitValid && cachedPro) {
+    limits = cachedLimits ?? (await fetchFreeQuotaSettingsServer());
+    userDoc = cachedPro.state;
+  } else {
+    // Run quota settings read + user profile fetch in parallel so cold requests cost only 1 network round-trip.
+    const [fetchedLimits, fetchedUser] = await Promise.all([
+      cachedLimits ? Promise.resolve(cachedLimits) : fetchFreeQuotaSettingsServer(),
+      fetchUserProfileWithToken(decoded.uid, idToken),
+    ]);
+    limits = fetchedLimits;
+    userDoc = fetchedUser;
   }
 
   // Strictly enforce admin ON/OFF feature toggle for all non-admin users (live from settings/quotas)
@@ -1305,9 +1569,21 @@ async function enforceQuotaOrReject(
       shouldResetMonth: false,
       todayDhaka,
       currentMonthDhaka,
-      userDoc: null,
+      userDoc,
       limits,
     };
+  }
+
+  const entitlements = userDoc ? resolvePlanEntitlements({ ...userDoc, nowMs }) : null;
+  if (entitlements?.hasAnyProActive && userDoc) {
+    if (!proCacheHitValid) {
+      activeProCache.set(decoded.uid, {
+        expiresAtMs: nowMs + PRO_CACHE_TTL_MS,
+        state: userDoc,
+      });
+    }
+  } else {
+    activeProCache.delete(decoded.uid);
   }
 
   // Only allow users' own Google API key to bypass limits when admin EXPLICITLY enables allowOwnKeyBypassLimits.
@@ -1318,43 +1594,17 @@ async function enforceQuotaOrReject(
       usingUserKey: true,
       bypassLimits: true,
       isAdmin: false,
-      isProActive: true,
+      isProActive: entitlements?.hasAnyProActive ?? false,
       shouldResetDay: false,
       shouldResetMonth: false,
       todayDhaka,
       currentMonthDhaka,
-      userDoc: null,
+      userDoc,
       limits,
     };
   }
 
-  const nowMs = Date.now();
-  // Never serve cached Pro status for video — Video Pro revocations and monthly limits are always verified live.
-  const cachedPro = quotaKind === 'video' ? undefined : activeProCache.get(decoded.uid);
-  if (cachedPro && cachedPro.expiresAtMs > nowMs) {
-    const cachedMetadataActive =
-      cachedPro.state.plan === 'pro' &&
-      cachedPro.state.proExpiresAtMs !== null &&
-      cachedPro.state.proExpiresAtMs > nowMs;
-    if (cachedMetadataActive) {
-      return {
-        allowed: true,
-        usingUserKey: Boolean(userKey),
-        bypassLimits: true,
-        isAdmin: false,
-        isProActive: true,
-        shouldResetDay: false,
-        shouldResetMonth: false,
-        todayDhaka,
-        currentMonthDhaka,
-        userDoc: cachedPro.state,
-        limits,
-      };
-    }
-  }
-
-  const userDoc = await fetchUserProfileWithToken(decoded.uid, idToken);
-  if (!userDoc) {
+  if (!userDoc || !entitlements) {
     res.status(403).json({
       code: 'PROFILE_MISSING',
       message: 'অ্যাকাউন্ট প্রোফাইল তৈরি হয়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।',
@@ -1374,24 +1624,7 @@ async function enforceQuotaOrReject(
     };
   }
 
-  const metadataProActive =
-    userDoc.plan === 'pro' &&
-    userDoc.proExpiresAtMs !== null &&
-    userDoc.proExpiresAtMs > nowMs;
-  const videoProActive =
-    userDoc.videoPlan === 'pro' &&
-    userDoc.videoExpiresAtMs !== null &&
-    userDoc.videoExpiresAtMs > nowMs;
-
-  if (metadataProActive || videoProActive) {
-    activeProCache.set(decoded.uid, {
-      expiresAtMs: nowMs + PRO_CACHE_TTL_MS,
-      state: userDoc,
-    });
-  } else {
-    activeProCache.delete(decoded.uid);
-  }
-
+  const { metadataProActive, videoProActive } = entitlements;
   const entitledForThisKind =
     quotaKind === 'video' ? videoProActive : metadataProActive || videoProActive;
   if (entitledForThisKind) {
@@ -1412,25 +1645,25 @@ async function enforceQuotaOrReject(
 
   if (quotaKind === 'video') {
     const videoLimit = limits.freeMonthlyVideoLimit;
-    const isMissingMonth = !userDoc.monthlyVideoMonth;
-    const isNewMonth = currentMonthDhaka > userDoc.monthlyVideoMonth;
-    const resetEligible =
-      isMissingMonth ||
-      (isNewMonth &&
-        (userDoc.monthlyVideoCount === 0 ||
-          userDoc.lastVideoResetAtMs === 0 ||
-          nowMs >= userDoc.lastVideoResetAtMs + 27 * 24 * 60 * 60 * 1000));
-    const effectiveVideoUsed = resetEligible ? 0 : userDoc.monthlyVideoCount;
     const inFlightVideos = inFlightFreeRequests.get(`${decoded.uid}:video`) ?? 0;
+    const videoEval = evaluateMonthlyVideoAllowance({
+      currentMonthDhaka,
+      monthlyVideoMonth: userDoc.monthlyVideoMonth,
+      monthlyVideoCount: userDoc.monthlyVideoCount,
+      lastVideoResetAtMs: userDoc.lastVideoResetAtMs,
+      videoLimit,
+      inFlightCount: inFlightVideos,
+      nowMs,
+    });
 
-    if (effectiveVideoUsed + inFlightVideos >= videoLimit) {
+    if (!videoEval.allowed) {
       res.status(402).json({
         code: 'QUOTA_EXCEEDED',
         quotaType: 'video',
         message: metadataProActive
           ? `আপনার মেটাডেটা প্রো চালু আছে, তবে এই মাসের ${videoLimit}টি ভিডিও লিমিট শেষ! আনলিমিটেড ভিডিওর জন্য আলাদা ভিডিও প্রো পাস-কি নিন।`
           : `এই মাসের ${videoLimit}টি ফ্রি ভিডিও শেষ হয়ে গেছে! আনলিমিটেড ভিডিও বানাতে আলাদা ভিডিও প্রো পাস-কি নিন অথবা হোয়াটসঅ্যাপে যোগাযোগ করুন।`,
-        usedThisMonth: effectiveVideoUsed,
+        usedThisMonth: videoEval.effectiveUsed,
         limit: videoLimit,
       });
       return {
@@ -1456,7 +1689,7 @@ async function enforceQuotaOrReject(
       isAdmin: false,
       isProActive: false,
       shouldResetDay: false,
-      shouldResetMonth: resetEligible,
+      shouldResetMonth: videoEval.shouldResetMonth,
       todayDhaka,
       currentMonthDhaka,
       userDoc,
@@ -1467,19 +1700,23 @@ async function enforceQuotaOrReject(
   const scope: DailyQuotaScope = quotaKind;
   const scopeCfg = DAILY_SCOPE_CONFIG[scope];
   const scopeLimit = getLiveScopeLimit(limits, scope);
-  const isNewDay = todayDhaka > userDoc.dailyUsageDate;
-  const resetEligible = isNewDay;
-  const effectiveUsed = resetEligible ? 0 : userDoc[scopeCfg.field];
   const inFlightCount = inFlightFreeRequests.get(`${decoded.uid}:${scope}`) ?? 0;
+  const dailyEval = evaluateDailyQuotaAllowance({
+    todayDhaka,
+    dailyUsageDate: userDoc.dailyUsageDate,
+    currentScopeCount: userDoc[scopeCfg.field],
+    scopeLimit,
+    inFlightCount,
+  });
 
-  if (effectiveUsed + inFlightCount >= scopeLimit) {
+  if (!dailyEval.allowed) {
     res.status(402).json({
       code: 'QUOTA_EXCEEDED',
       quotaType: scope,
       message: videoProActive
         ? `আপনার ভিডিও প্রো চালু আছে, তবে আজকের ${scopeLimit}টি ফ্রি ${scopeCfg.labelBn} লিমিট শেষ! আনলিমিটেড ব্যবহারের জন্য মেটাডেটা প্রো পাস-কি নিন।`
         : `আজকের ${scopeLimit}টি ফ্রি ${scopeCfg.labelBn} লিমিট শেষ হয়ে গেছে! আনলিমিটেড ব্যবহারের জন্য প্রো পাস-কি নিন অথবা হোয়াটসঅ্যাপে যোগাযোগ করুন।`,
-      usedToday: effectiveUsed,
+      usedToday: dailyEval.effectiveUsed,
       limit: scopeLimit,
     });
     return {
@@ -1504,7 +1741,7 @@ async function enforceQuotaOrReject(
     bypassLimits: false,
     isAdmin: false,
     isProActive: false,
-    shouldResetDay: resetEligible,
+    shouldResetDay: dailyEval.shouldResetDay,
     shouldResetMonth: false,
     todayDhaka,
     currentMonthDhaka,
@@ -2168,6 +2405,7 @@ app.post('/api/ai/metadata', requireAuth, async (req: AuthedRequest, res: Respon
     const metadata = normalizeMetadata(parsed, assetType, maxTitleLength, keywordCount, bannedList);
 
     let updatedUsage: DailyUsageResult | null = null;
+    let bypassActivity: ToolActivityCommitResult | null = null;
 
     if (!quota.isAdmin && quota.userDoc && req.idToken && !(quota.usingUserKey && quota.limits.allowOwnKeyBypassLimits)) {
       try {
@@ -2191,27 +2429,25 @@ app.post('/api/ai/metadata', requireAuth, async (req: AuthedRequest, res: Respon
         }
       }
     } else if (req.authUser && req.idToken && quota.usingUserKey && quota.limits.allowOwnKeyBypassLimits) {
-      await recordToolActivityWithToken(req.authUser.uid, req.idToken, 'metadata', 1, quota.userDoc);
+      bypassActivity = await recordToolActivityWithToken(
+        req.authUser.uid,
+        req.idToken,
+        'metadata',
+        1,
+        quota.userDoc
+      );
     }
 
     res.json({
       metadata,
       model: GEMINI_MODEL,
-      quota: updatedUsage
-        ? {
-            dailyUsageDate: updatedUsage.dailyUsageDate,
-            dailyUsageCount: updatedUsage.dailyUsageCount,
-            dailyMetadataCount: updatedUsage.dailyMetadataCount,
-            dailyPromptCount: updatedUsage.dailyPromptCount,
-            dailyTrackerCount: updatedUsage.dailyTrackerCount,
-            dailyTrendsCount: updatedUsage.dailyTrendsCount,
-            dailyCheckerCount: updatedUsage.dailyCheckerCount,
-            totalJobsCompleted: updatedUsage.totalJobsCompleted,
-            limit: quota.limits.freeDailyMetadataLimit,
-            scope: 'metadata',
-            unlimited: quota.bypassLimits,
-          }
-        : null,
+      quota: buildQuotaResponsePayload(
+        quota,
+        'metadata',
+        quota.limits.freeDailyMetadataLimit,
+        updatedUsage,
+        bypassActivity
+      ),
     });
   } catch (err) {
     const { status, code, message } = formatGeminiErrorMessage(err, Boolean(userKey));
@@ -2432,6 +2668,7 @@ app.post('/api/ai/metadata-batch', requireAuth, async (req: AuthedRequest, res: 
     });
 
     let updatedUsage: DailyUsageResult | null = null;
+    let bypassActivity: ToolActivityCommitResult | null = null;
 
     const succeededBatchCount = Math.max(1, results.filter((r) => r.ok).length);
     if (!quota.isAdmin && quota.userDoc && req.idToken && !(quota.usingUserKey && quota.limits.allowOwnKeyBypassLimits)) {
@@ -2456,7 +2693,7 @@ app.post('/api/ai/metadata-batch', requireAuth, async (req: AuthedRequest, res: 
         }
       }
     } else if (req.authUser && req.idToken && quota.usingUserKey && quota.limits.allowOwnKeyBypassLimits) {
-      await recordToolActivityWithToken(
+      bypassActivity = await recordToolActivityWithToken(
         req.authUser.uid,
         req.idToken,
         'metadata',
@@ -2468,21 +2705,13 @@ app.post('/api/ai/metadata-batch', requireAuth, async (req: AuthedRequest, res: 
     res.json({
       results,
       model: GEMINI_MODEL,
-      quota: updatedUsage
-        ? {
-            dailyUsageDate: updatedUsage.dailyUsageDate,
-            dailyUsageCount: updatedUsage.dailyUsageCount,
-            dailyMetadataCount: updatedUsage.dailyMetadataCount,
-            dailyPromptCount: updatedUsage.dailyPromptCount,
-            dailyTrackerCount: updatedUsage.dailyTrackerCount,
-            dailyTrendsCount: updatedUsage.dailyTrendsCount,
-            dailyCheckerCount: updatedUsage.dailyCheckerCount,
-            totalJobsCompleted: updatedUsage.totalJobsCompleted,
-            limit: quota.limits.freeDailyMetadataLimit,
-            scope: 'metadata',
-            unlimited: quota.bypassLimits,
-          }
-        : null,
+      quota: buildQuotaResponsePayload(
+        quota,
+        'metadata',
+        quota.limits.freeDailyMetadataLimit,
+        updatedUsage,
+        bypassActivity
+      ),
     });
   } catch (err) {
     const { status, code, message } = formatGeminiErrorMessage(err, Boolean(userKey));
@@ -2631,6 +2860,7 @@ app.post('/api/ai/prompt', requireAuth, async (req: AuthedRequest, res: Response
     const parsed = parseJsonSafe<{ googleFlow?: string; adobeFirefly?: string }>(rawText);
 
     let updatedUsage: DailyUsageResult | null = null;
+    let bypassActivity: ToolActivityCommitResult | null = null;
 
     if (!quota.isAdmin && quota.userDoc && req.idToken && !(quota.usingUserKey && quota.limits.allowOwnKeyBypassLimits)) {
       try {
@@ -2654,7 +2884,13 @@ app.post('/api/ai/prompt', requireAuth, async (req: AuthedRequest, res: Response
         }
       }
     } else if (req.authUser && req.idToken && quota.usingUserKey && quota.limits.allowOwnKeyBypassLimits) {
-      await recordToolActivityWithToken(req.authUser.uid, req.idToken, 'prompt', 1, quota.userDoc);
+      bypassActivity = await recordToolActivityWithToken(
+        req.authUser.uid,
+        req.idToken,
+        'prompt',
+        1,
+        quota.userDoc
+      );
     }
 
     res.json({
@@ -2662,21 +2898,13 @@ app.post('/api/ai/prompt', requireAuth, async (req: AuthedRequest, res: Response
         googleFlow: String(parsed.googleFlow || '').trim(),
         adobeFirefly: String(parsed.adobeFirefly || '').trim(),
       },
-      quota: updatedUsage
-        ? {
-            dailyUsageDate: updatedUsage.dailyUsageDate,
-            dailyUsageCount: updatedUsage.dailyUsageCount,
-            dailyMetadataCount: updatedUsage.dailyMetadataCount,
-            dailyPromptCount: updatedUsage.dailyPromptCount,
-            dailyTrackerCount: updatedUsage.dailyTrackerCount,
-            dailyTrendsCount: updatedUsage.dailyTrendsCount,
-            dailyCheckerCount: updatedUsage.dailyCheckerCount,
-            totalJobsCompleted: updatedUsage.totalJobsCompleted,
-            limit: quota.limits.freeDailyPromptLimit,
-            scope: 'prompt',
-            unlimited: quota.bypassLimits,
-          }
-        : null,
+      quota: buildQuotaResponsePayload(
+        quota,
+        'prompt',
+        quota.limits.freeDailyPromptLimit,
+        updatedUsage,
+        bypassActivity
+      ),
     });
   } catch (err) {
     const { status, code, message } = formatGeminiErrorMessage(err, Boolean(userKey));
@@ -2902,6 +3130,7 @@ app.post('/api/ai/rejection-scan', requireAuth, async (req: AuthedRequest, res: 
       : undefined;
 
     let updatedUsage: DailyUsageResult | null = null;
+    let bypassActivity: ToolActivityCommitResult | null = null;
     if (!quota.isAdmin && quota.userDoc && req.idToken && !(quota.usingUserKey && quota.limits.allowOwnKeyBypassLimits)) {
       try {
         updatedUsage = await recordJobUsageWithToken(
@@ -2924,7 +3153,13 @@ app.post('/api/ai/rejection-scan', requireAuth, async (req: AuthedRequest, res: 
         }
       }
     } else if (req.authUser && req.idToken && quota.usingUserKey && quota.limits.allowOwnKeyBypassLimits) {
-      await recordToolActivityWithToken(req.authUser.uid, req.idToken, 'checker', 1, quota.userDoc);
+      bypassActivity = await recordToolActivityWithToken(
+        req.authUser.uid,
+        req.idToken,
+        'checker',
+        1,
+        quota.userDoc
+      );
     }
 
     res.json({
@@ -2943,21 +3178,13 @@ app.post('/api/ai/rejection-scan', requireAuth, async (req: AuthedRequest, res: 
         alternativePrompt,
         ...(similarContentRisk ? { similarContentRisk } : {}),
       },
-      quota: updatedUsage
-        ? {
-            dailyUsageDate: updatedUsage.dailyUsageDate,
-            dailyUsageCount: updatedUsage.dailyUsageCount,
-            dailyMetadataCount: updatedUsage.dailyMetadataCount,
-            dailyPromptCount: updatedUsage.dailyPromptCount,
-            dailyTrackerCount: updatedUsage.dailyTrackerCount,
-            dailyTrendsCount: updatedUsage.dailyTrendsCount,
-            dailyCheckerCount: updatedUsage.dailyCheckerCount,
-            totalJobsCompleted: updatedUsage.totalJobsCompleted,
-            limit: quota.limits.freeDailyCheckerLimit,
-            scope: 'checker',
-            unlimited: quota.bypassLimits,
-          }
-        : null,
+      quota: buildQuotaResponsePayload(
+        quota,
+        'checker',
+        quota.limits.freeDailyCheckerLimit,
+        updatedUsage,
+        bypassActivity
+      ),
     });
   } catch (err) {
     const { status, code, message } = formatGeminiErrorMessage(err, Boolean(userKey));
@@ -3562,10 +3789,40 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
 
 // Server-side Microstock Market Trend Analyzer (upcoming 30 / 60 days, strictly 5 canonical shared niches)
 app.post('/api/ai/trending-niches', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const userKey = readUserApiKey(req);
   const userKeys = readUserApiKeys(req);
   try {
     const allowed = await enforceFeatureOnlyOrReject(req, res, 'trends');
     if (!allowed) return;
+    const limits = await fetchFreeQuotaSettingsServer();
+    const isAdmin = req.authUser ? isAdminUser(req.authUser) : false;
+    let trendUserDoc: FirestoreUserState | null = null;
+    if (req.authUser && req.idToken && !isAdmin) {
+      const cachedPro = activeProCache.get(req.authUser.uid);
+      const nowMs = Date.now();
+      trendUserDoc =
+        cachedPro &&
+        cachedPro.expiresAtMs > nowMs &&
+        resolvePlanEntitlements({ ...cachedPro.state, nowMs }).hasAnyProActive
+          ? cachedPro.state
+          : await fetchUserProfileWithToken(req.authUser.uid, req.idToken);
+      const hasPro = trendUserDoc
+        ? resolvePlanEntitlements({ ...trendUserDoc, nowMs }).hasAnyProActive
+        : false;
+      const canBypassWithOwnKey = Boolean(userKey && limits.allowOwnKeyBypassLimits);
+      if (!hasPro && !canBypassWithOwnKey && limits.freeDailyTrendsLimit <= 0) {
+        res.status(402).json({
+          code: 'QUOTA_EXCEEDED',
+          quotaType: 'trends',
+          message:
+            'ফ্রি প্ল্যানে ট্রেন্ডিং নিস সীমা ০ সেট করা আছে! আনলিমিটেড ব্যবহারের জন্য প্রো প্ল্যান নিন অথবা হোয়াটসঅ্যাপে যোগাযোগ করুন।',
+          usedToday: 0,
+          limit: 0,
+        });
+        return;
+      }
+    }
+
     const body = (req.body || {}) as {
       windowDays?: unknown;
       assetFilter?: unknown;
@@ -3581,18 +3838,30 @@ app.post('/api/ai/trending-niches', requireAuth, async (req: AuthedRequest, res:
     const cacheKey = `upcoming|${todayDhaka}|${windowDays}|${assetFilter}|${focusTopic.toLowerCase()}`;
     const canonicalSeed = computeCanonicalTrendSeed(cacheKey);
 
-    if (req.authUser && req.idToken && !isAdminUser(req.authUser)) {
-      void recordToolActivityWithToken(req.authUser.uid, req.idToken, 'trends', 1);
-    }
+    const recordTrendJob = async (): Promise<ToolActivityCommitResult | null> => {
+      if (!req.authUser || !req.idToken || isAdmin) return null;
+      return recordToolActivityWithToken(req.authUser.uid, req.idToken, 'trends', 1, trendUserDoc);
+    };
 
     // Canonical 24h shared cache: ALL users searching the same (date, upcoming 30|60, format, topic) receive the exact same 5 upcoming niches
     const cached = trendAnalysisCache.get(cacheKey);
     if (!forceRefresh && cached && cached.expiresAtMs > Date.now()) {
+      const act = await recordTrendJob();
       res.json({
         ...cached.payload,
         niches: cached.payload.niches.slice(0, 5),
         cached: true,
-        quota: null,
+        quota: act
+          ? {
+              dailyUsageDate: trendUserDoc?.dailyUsageDate ?? todayDhaka,
+              dailyUsageCount: trendUserDoc?.dailyUsageCount ?? 0,
+              dailyTrendsCount: trendUserDoc?.dailyTrendsCount ?? 0,
+              totalJobsCompleted: act.totalJobsCompleted,
+              limit: limits.freeDailyTrendsLimit,
+              scope: 'trends' as const,
+              unlimited: false,
+            }
+          : null,
       });
       return;
     }
@@ -3730,10 +3999,21 @@ app.post('/api/ai/trending-niches', requireAuth, async (req: AuthedRequest, res:
       if (oldestKey) trendAnalysisCache.delete(oldestKey);
     }
 
+    const act = await recordTrendJob();
     res.json({
       ...payload,
       cached: false,
-      quota: null,
+      quota: act
+        ? {
+            dailyUsageDate: trendUserDoc?.dailyUsageDate ?? todayDhaka,
+            dailyUsageCount: trendUserDoc?.dailyUsageCount ?? 0,
+            dailyTrendsCount: trendUserDoc?.dailyTrendsCount ?? 0,
+            totalJobsCompleted: act.totalJobsCompleted,
+            limit: limits.freeDailyTrendsLimit,
+            scope: 'trends' as const,
+            unlimited: false,
+          }
+        : null,
     });
   } catch (err) {
     const windowDays = parseTrendWindow((req.body as { windowDays?: unknown } | undefined)?.windowDays);
@@ -3914,6 +4194,7 @@ app.post('/api/ai/niche-prompts', requireAuth, async (req: AuthedRequest, res: R
     );
 
     let updatedUsage: DailyUsageResult | null = null;
+    let bypassActivity: ToolActivityCommitResult | null = null;
 
     if (!quota.isAdmin && quota.userDoc && req.idToken && !(quota.usingUserKey && quota.limits.allowOwnKeyBypassLimits)) {
       try {
@@ -3937,7 +4218,13 @@ app.post('/api/ai/niche-prompts', requireAuth, async (req: AuthedRequest, res: R
         }
       }
     } else if (req.authUser && req.idToken && quota.usingUserKey && quota.limits.allowOwnKeyBypassLimits) {
-      await recordToolActivityWithToken(req.authUser.uid, req.idToken, 'trends', 1, quota.userDoc);
+      bypassActivity = await recordToolActivityWithToken(
+        req.authUser.uid,
+        req.idToken,
+        'trends',
+        1,
+        quota.userDoc
+      );
     }
 
     res.json({
@@ -3945,21 +4232,13 @@ app.post('/api/ai/niche-prompts', requireAuth, async (req: AuthedRequest, res: R
       assetType,
       prompts,
       model: usedModel,
-      quota: updatedUsage
-        ? {
-            dailyUsageDate: updatedUsage.dailyUsageDate,
-            dailyUsageCount: updatedUsage.dailyUsageCount,
-            dailyMetadataCount: updatedUsage.dailyMetadataCount,
-            dailyPromptCount: updatedUsage.dailyPromptCount,
-            dailyTrackerCount: updatedUsage.dailyTrackerCount,
-            dailyTrendsCount: updatedUsage.dailyTrendsCount,
-            dailyCheckerCount: updatedUsage.dailyCheckerCount,
-            totalJobsCompleted: updatedUsage.totalJobsCompleted,
-            limit: quota.limits.freeDailyTrendsLimit,
-            scope: 'trends',
-            unlimited: quota.bypassLimits,
-          }
-        : null,
+      quota: buildQuotaResponsePayload(
+        quota,
+        'trends',
+        quota.limits.freeDailyTrendsLimit,
+        updatedUsage,
+        bypassActivity
+      ),
     });
   } catch (err) {
     const { status, code, message } = formatGeminiErrorMessage(err, Boolean(userKey));
@@ -4228,6 +4507,7 @@ app.post('/api/adobe-tracker/search', requireAuth, async (req: AuthedRequest, re
     }
 
     let updatedUsage: DailyUsageResult | null = null;
+    let bypassActivity: ToolActivityCommitResult | null = null;
     if (!quota.isAdmin && quota.userDoc && req.idToken && !(quota.usingUserKey && quota.limits.allowOwnKeyBypassLimits)) {
       try {
         updatedUsage = await recordJobUsageWithToken(
@@ -4250,7 +4530,13 @@ app.post('/api/adobe-tracker/search', requireAuth, async (req: AuthedRequest, re
         }
       }
     } else if (req.authUser && req.idToken && quota.usingUserKey && quota.limits.allowOwnKeyBypassLimits) {
-      await recordToolActivityWithToken(req.authUser.uid, req.idToken, 'tracker', 1, quota.userDoc);
+      bypassActivity = await recordToolActivityWithToken(
+        req.authUser.uid,
+        req.idToken,
+        'tracker',
+        1,
+        quota.userDoc
+      );
     }
 
     res.json({
@@ -4279,21 +4565,13 @@ app.post('/api/adobe-tracker/search', requireAuth, async (req: AuthedRequest, re
         filteredOutCount: validated.filteredOutCount,
         downloadsMissingCount: validated.downloadsMissingCount,
       },
-      quota: updatedUsage
-        ? {
-            dailyUsageDate: updatedUsage.dailyUsageDate,
-            dailyUsageCount: updatedUsage.dailyUsageCount,
-            dailyMetadataCount: updatedUsage.dailyMetadataCount,
-            dailyPromptCount: updatedUsage.dailyPromptCount,
-            dailyTrackerCount: updatedUsage.dailyTrackerCount,
-            dailyTrendsCount: updatedUsage.dailyTrendsCount,
-            dailyCheckerCount: updatedUsage.dailyCheckerCount,
-            totalJobsCompleted: updatedUsage.totalJobsCompleted,
-            limit: quota.limits.freeDailyTrackerLimit,
-            scope: 'tracker',
-            unlimited: quota.isAdmin || quota.isProActive,
-          }
-        : null,
+      quota: buildQuotaResponsePayload(
+        quota,
+        'tracker',
+        quota.limits.freeDailyTrackerLimit,
+        updatedUsage,
+        bypassActivity
+      ),
     });
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {

@@ -663,7 +663,45 @@ export default function App() {
   const trackToolActivity = useCallback(
     (tool: ActivityToolKey, delta = 1) => {
       if (!authUser?.uid || isAdmin) return;
-      void recordToolActivity(authUser.uid, profile, tool, delta);
+      const safeDelta = Math.max(1, Math.min(50, Math.round(delta)));
+      const today = getTodayDhaka();
+      const fieldMap: Record<ActivityToolKey, keyof UserProfile> = {
+        metadata: 'activityMetadataToday',
+        prompt: 'activityPromptToday',
+        seo: 'activitySeoToday',
+        tracker: 'activityTrackerToday',
+        motion: 'activityMotionToday',
+        upscale: 'activityUpscaleToday',
+        trends: 'activityTrendsToday',
+        calendar: 'activityCalendarToday',
+        checker: 'activityCheckerToday',
+      };
+      const targetField = fieldMap[tool];
+      setProfile((prev) => {
+        if (!prev) return prev;
+        const isSameDay = prev.activityDate === today;
+        const prevCount = isSameDay ? Number(prev[targetField] ?? 0) : 0;
+        return {
+          ...prev,
+          activityDate: today,
+          lastToolUsed: tool,
+          totalJobsCompleted: (prev.totalJobsCompleted ?? 0) + safeDelta,
+          ...(isSameDay
+            ? { [targetField]: prevCount + safeDelta }
+            : {
+                activityMetadataToday: tool === 'metadata' ? safeDelta : 0,
+                activityPromptToday: tool === 'prompt' ? safeDelta : 0,
+                activitySeoToday: tool === 'seo' ? safeDelta : 0,
+                activityTrackerToday: tool === 'tracker' ? safeDelta : 0,
+                activityMotionToday: tool === 'motion' ? safeDelta : 0,
+                activityUpscaleToday: tool === 'upscale' ? safeDelta : 0,
+                activityTrendsToday: tool === 'trends' ? safeDelta : 0,
+                activityCalendarToday: tool === 'calendar' ? safeDelta : 0,
+                activityCheckerToday: tool === 'checker' ? safeDelta : 0,
+              }),
+        };
+      });
+      void recordToolActivity(authUser.uid, profile, tool, safeDelta);
     },
     [authUser?.uid, isAdmin, profile]
   );
@@ -2631,6 +2669,7 @@ export default function App() {
             items={items}
             onAddJpgFiles={(files) => void handleFilesSelected(files)}
             onClearFiles={handleClearAll}
+            onRecordActivity={(count) => trackToolActivity('seo', count ?? 1)}
             onToast={(m, t) => showToast(m, t ?? 'success')}
           />
         </main>
@@ -2666,7 +2705,7 @@ export default function App() {
 
       {activeTab === 'upscale' && (
         <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-6">
-          <UpscaleTab />
+          <UpscaleTab onRecordActivity={() => trackToolActivity('upscale', 1)} />
         </main>
       )}
 
@@ -2686,6 +2725,7 @@ export default function App() {
       {activeTab === 'calendar' && (
         <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6">
           <EventCalendarTab
+            onRecordActivity={() => trackToolActivity('calendar', 1)}
             onToast={(m, t) => showToast(m, t ?? 'success')}
           />
         </main>
