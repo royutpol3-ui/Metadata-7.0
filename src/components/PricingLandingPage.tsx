@@ -12,18 +12,19 @@ import type { ThemeMode } from '../hooks/useTheme';
 import {
   DEFAULT_FREE_QUOTA_SETTINGS,
   DEFAULT_PAYMENT_SETTINGS,
-  PRO_SIX_MONTH_PRICE_BDT,
   type FreeQuotaSettings,
   type PaymentSettings,
 } from '../services/accountService';
 import {
   buildWhatsAppHelpUrl,
+  resolveTwoMonthPriceBdt,
   resolveVideoDurationDays,
   resolveVideoPriceBdt,
+  resolveVideoTwoMonthPriceBdt,
 } from '../utils/paymentPricing';
 import { PWAInstallButton } from './PWAInstallButton';
 
-export type BillingCycle = '1m' | '6m' | '1y';
+export type BillingCycle = '1m' | '2m' | '1y';
 export type PricingRegion = 'BD' | 'GLOBAL';
 
 const REGION_STORAGE_KEY = 'roy-metadata-pro:pricing-region:v1';
@@ -43,7 +44,7 @@ interface PricingLandingPageProps {
 
 const BILLING_LABELS: Record<BillingCycle, { short: string; suffix: string; months: number; discount: number }> = {
   '1m': { short: '1 Month', suffix: '/ 1 Month', months: 1, discount: 1 },
-  '6m': { short: '6 Months', suffix: '/ 6 Months', months: 6, discount: 0.9 },
+  '2m': { short: '2 Months', suffix: '/ 2 Months', months: 2, discount: 1 },
   '1y': { short: '1 Year', suffix: '/ 1 Year', months: 12, discount: 0.8 },
 };
 
@@ -164,20 +165,23 @@ export function PricingLandingPage({
   }, [helpOpen]);
 
   const baseProBdt = Math.max(10, Number(paymentSettings.priceBdt) || 99);
+  const twoMonthProBdt = resolveTwoMonthPriceBdt(paymentSettings);
   const baseVideoProBdt = Math.max(10, resolveVideoPriceBdt(paymentSettings));
+  const twoMonthVideoProBdt = resolveVideoTwoMonthPriceBdt(paymentSettings);
   const videoProDays = resolveVideoDurationDays(paymentSettings);
   const proPrice = formatPlanPrice(
     baseProBdt,
     1,
     cycle,
     region,
-    cycle === '6m' && region === 'BD' ? PRO_SIX_MONTH_PRICE_BDT : undefined
+    cycle === '2m' && region === 'BD' ? twoMonthProBdt : undefined
   );
   const superProPrice = formatPlanPrice(
     baseVideoProBdt,
     Math.max(1, Number((baseVideoProBdt / 100).toFixed(1))),
     cycle,
-    region
+    region,
+    cycle === '2m' && region === 'BD' ? twoMonthVideoProBdt : undefined
   );
 
   const handleToggleRegion = () => {
@@ -251,7 +255,7 @@ export function PricingLandingPage({
               <button
                 type="button"
                 onClick={onBackToWorkspace}
-                className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-[13px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-accent hover:bg-accent-hover text-accent-ink text-[13px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <span>Open App</span>
                 <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -261,7 +265,7 @@ export function PricingLandingPage({
                 type="button"
                 onClick={onStartFree}
                 disabled={signingIn}
-                className="inline-flex items-center gap-1.5 h-9 px-4 sm:px-5 rounded-full bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-[13px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 h-9 px-4 sm:px-5 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-60 text-accent-ink text-[13px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <span>{signingIn ? 'Signing in...' : 'Start free'}</span>
                 {!signingIn && <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />}
@@ -273,22 +277,22 @@ export function PricingLandingPage({
 
       {/* Main Content */}
       <main className="flex-1">
-        {/* Editorial Pricing Hero (inspired by CSVGen Pro layout) */}
+        {/* Editorial Pricing Hero */}
         <section id="pricing" className="max-w-5xl mx-auto px-4 sm:px-6 pt-8 sm:pt-10 pb-14">
           <div className="text-center max-w-3xl mx-auto">
-            <p className="text-[11.5px] font-semibold tracking-[0.18em] text-indigo-600 dark:text-indigo-400">
+            <p className="text-[11.5px] font-semibold tracking-[0.18em] text-ink-muted">
               Pricing
             </p>
             <h1 className="mt-2.5 font-display font-bold tracking-tight text-ink leading-[1.06] text-[clamp(2.1rem,4.2vw,3.4rem)] text-balance">
               One plan for metadata.{' '}
-              <span className="italic font-semibold text-violet-600 dark:text-violet-400">
+              <span className="italic font-semibold text-ink-secondary">
                 Video Pro
               </span>{' '}
               for 4K motion.
             </h1>
             <p className="mt-3 text-[14.5px] sm:text-[15.5px] text-ink-muted max-w-xl mx-auto leading-relaxed">
               Free gives you {quotaSettings.freeDailyMetadataLimit} metadata, {quotaSettings.freeDailyPromptLimit} prompts, {quotaSettings.freeDailyTrackerLimit} Adobe Tracker search, and {quotaSettings.freeDailyTrendsLimit} trending niche selection daily — plus {quotaSettings.freeMonthlyVideoLimit} monthly 4K videos.
-              Pro and Video Pro are separate subscriptions.
+              Video Pro unlocks every feature plus unlimited 4K videos.
             </p>
 
             {/* Sign-in Error Feedback */}
@@ -313,7 +317,7 @@ export function PricingLandingPage({
                 <button
                   type="button"
                   onClick={handleToggleRegion}
-                  className="px-3.5 py-1.5 rounded-full border border-line hover:border-indigo-400/60 bg-surface-subtle hover:bg-surface-hover text-xs font-semibold text-indigo-700 dark:text-indigo-300 transition-colors whitespace-nowrap cursor-pointer"
+                  className="px-3.5 py-1.5 rounded-full border border-line hover:border-line-strong bg-surface-subtle hover:bg-surface-hover text-xs font-semibold text-ink transition-colors whitespace-nowrap cursor-pointer"
                 >
                   Change
                 </button>
@@ -325,7 +329,7 @@ export function PricingLandingPage({
                 aria-label="Billing cycle"
                 className="inline-flex items-center gap-1 rounded-full border border-line bg-surface p-1 shadow-xs"
               >
-                {(['1m', '6m', '1y'] as const).map((id) => {
+                {(['1m', '2m', '1y'] as const).map((id) => {
                   const active = cycle === id;
                   return (
                     <button
@@ -353,10 +357,10 @@ export function PricingLandingPage({
             {/* Plan 1: Free */}
             <article className="surface-card rounded-3xl p-5 sm:p-6 flex flex-col justify-between">
               <div>
-                <p className="text-[11px] font-semibold tracking-[0.12em] uppercase text-sky-700 dark:text-sky-400">
+                <span className="inline-block text-[10.5px] font-bold tracking-[0.1em] uppercase px-2.5 py-1 rounded-full bg-surface-subtle border border-line text-ink-secondary">
                   Starter
-                </p>
-                <h2 className="mt-2 text-xl font-bold text-ink">Free Plan</h2>
+                </span>
+                <h2 className="mt-3 text-xl font-bold text-ink">Free Plan</h2>
                 <div className="mt-1.5 flex items-baseline gap-1.5 tabular-nums">
                   <span className="text-4xl font-bold tracking-tight text-ink">Free</span>
                 </div>
@@ -364,7 +368,7 @@ export function PricingLandingPage({
                   লগইন করে আপনার Gemini API Key সেট করুন
                 </p>
 
-                <ul className="mt-4 space-y-2 text-[13px] leading-snug text-ink-secondary">
+                <ul className="mt-4 pt-4 border-t border-line space-y-2.5 text-[13px] leading-snug text-ink-secondary">
                   {[
                     `প্রতিদিন ${quotaSettings.freeDailyMetadataLimit}টি মেটাডেটা ও CSV তৈরি`,
                     `প্রতিদিন ${quotaSettings.freeDailyPromptLimit}টি Image to Prompt`,
@@ -377,6 +381,10 @@ export function PricingLandingPage({
                       <span>{line}</span>
                     </li>
                   ))}
+                  <li className="flex items-start gap-2.5 text-ink-muted">
+                    <X className="w-4 h-4 text-rose-500 dark:text-rose-400 shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>আনলিমিটেড 4K মোশন ভিডিও জেনারেট</span>
+                  </li>
                 </ul>
               </div>
 
@@ -393,10 +401,10 @@ export function PricingLandingPage({
             {/* Plan 2: Pro */}
             <article className="surface-card rounded-3xl p-5 sm:p-6 flex flex-col justify-between">
               <div>
-                <p className="text-[11px] font-semibold tracking-[0.12em] uppercase text-indigo-700 dark:text-indigo-400">
+                <span className="inline-block text-[10.5px] font-bold tracking-[0.1em] uppercase px-2.5 py-1 rounded-full bg-surface-subtle border border-line text-ink">
                   Metadata Pro
-                </p>
-                <h2 className="mt-2 text-xl font-bold text-ink">Pro</h2>
+                </span>
+                <h2 className="mt-3 text-xl font-bold text-ink">Pro</h2>
                 <div className="mt-1.5 flex items-baseline gap-1.5 tabular-nums">
                   <span className="text-4xl font-bold tracking-tight text-ink">
                     {proPrice.amount}
@@ -404,10 +412,10 @@ export function PricingLandingPage({
                   <span className="text-xs font-medium text-ink-muted">{proPrice.unit}</span>
                 </div>
                 <p className="mt-1 text-xs text-ink-muted min-h-[16px]">
-                  {proPrice.note ?? 'বিকাশ / নগদ / রকেট পাস-কি দিয়ে চালু'}
+                  {proPrice.note ?? 'বিকাশ / নগদ / রকেট পেমেন্টে চালু'}
                 </p>
 
-                <ul className="mt-4 space-y-2 text-[13px] leading-snug text-ink-secondary">
+                <ul className="mt-4 pt-4 border-t border-line space-y-2.5 text-[13px] leading-snug text-ink-secondary">
                   {[
                     'আনলিমিটেড AI মেটাডেটা ও কিওয়ার্ড',
                     'আনলিমিটেড Image to Prompt',
@@ -416,10 +424,14 @@ export function PricingLandingPage({
                     `প্রতি মাসে ${quotaSettings.freeMonthlyVideoLimit}টি 4K মোশন ভিডিও`,
                   ].map((line) => (
                     <li key={line} className="flex items-start gap-2.5">
-                      <Check className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" aria-hidden="true" />
+                      <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
                       <span>{line}</span>
                     </li>
                   ))}
+                  <li className="flex items-start gap-2.5 text-ink-muted">
+                    <X className="w-4 h-4 text-rose-500 dark:text-rose-400 shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>আনলিমিটেড 4K মোশন ভিডিও জেনারেট</span>
+                  </li>
                 </ul>
               </div>
 
@@ -427,44 +439,48 @@ export function PricingLandingPage({
                 type="button"
                 onClick={() => handlePaidClick('pro')}
                 disabled={signingIn}
-                className="mt-5 w-full h-11 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition-colors cursor-pointer disabled:opacity-60"
+                className="mt-5 w-full h-11 rounded-xl bg-accent hover:bg-accent-hover text-accent-ink text-sm font-semibold transition-colors cursor-pointer disabled:opacity-60"
               >
                 Buy Pro
               </button>
             </article>
 
-            {/* Plan 3: Super Pro (Highlighted Indigo → Violet → Sky Card) */}
-            <article className="rounded-3xl p-5 sm:p-6 flex flex-col justify-between bg-gradient-to-br from-indigo-600 via-violet-600 to-sky-600 text-white shadow-sm">
+            {/* Plan 3: Video Pro (Highlighted Site-Matched Charcoal / Light Surface Card) */}
+            <article className="rounded-3xl p-5 sm:p-6 flex flex-col justify-between bg-[#1c1c1e] dark:bg-[#f4f4f5] text-white dark:text-[#111113] border border-[#1c1c1e] dark:border-[#f4f4f5] shadow-md">
               <div>
-                <p className="text-[11px] font-semibold tracking-[0.12em] uppercase text-amber-200">
-                  Motion Studio Only
-                </p>
-                <h2 className="mt-2 text-xl font-bold text-white">Video Pro Only</h2>
+                <span className="inline-block text-[10.5px] font-bold tracking-[0.1em] uppercase px-2.5 py-1 rounded-full bg-white/15 dark:bg-black/10 text-white dark:text-[#111113]">
+                  All Access + 4K
+                </span>
+                <h2 className="mt-3 text-xl font-bold text-white dark:text-[#111113]">Video Pro</h2>
                 <div className="mt-1.5 flex items-baseline gap-1.5 tabular-nums">
-                  <span className="text-4xl font-bold tracking-tight text-white">
+                  <span className="text-4xl font-bold tracking-tight text-white dark:text-[#111113]">
                     {superProPrice.amount}
                   </span>
-                  <span className="text-xs font-medium text-white/85">
+                  <span className="text-xs font-medium text-white/75 dark:text-[#111113]/70">
                     {cycle === '1m' ? `/ ${videoProDays} Days` : superProPrice.unit}
                   </span>
                 </div>
-                <p className="mt-1 text-xs text-white/85 min-h-[16px]">
-                  {superProPrice.note ?? 'আলাদা ভিডিও সাবস্ক্রিপশন (মেটাডেটার জন্য আলাদা পেমেন্ট)'}
+                <p className="mt-1 text-xs text-white/75 dark:text-[#111113]/70 min-h-[16px]">
+                  {superProPrice.note ?? 'মেটাডেটাসহ সব ফিচার + আনলিমিটেড 4K ভিডিও'}
                 </p>
 
-                <ul className="mt-4 space-y-2 text-[13px] leading-snug text-white/95">
+                <ul className="mt-4 pt-4 border-t border-white/15 dark:border-black/10 space-y-2.5 text-[13px] leading-snug text-white/90 dark:text-[#111113]/90">
                   {[
-                    'আনলিমিটেড 4K Motion Studio ভিডিও',
-                    'ইমেজ ও প্রম্পট থেকে সিমলেস লুপ MP4',
-                    'নিচে লেয়ার এডিটর ও স্টক-সেফ ইউনিকনেস',
-                    `মেটাডেটা ও প্রম্পট দৈনিক ${quotaSettings.freeDailyMetadataLimit}টি করে ফ্রি`,
-                    'নিজের ডুয়াল Gemini API Key সাপোর্ট',
+                    'আনলিমিটেড AI মেটাডেটা ও CSV',
+                    'Embed Metadata (JPG, EPS, AI, SVG)',
+                    'আনলিমিটেড Image to Prompt',
+                    'আনলিমিটেড Adobe Tracker ও নিস ট্রেন্ডস',
+                    'নিজের ডুয়াল Gemini API ও WhatsApp সাপোর্ট',
                   ].map((line) => (
                     <li key={line} className="flex items-start gap-2.5">
-                      <Check className="w-4 h-4 text-amber-200 shrink-0 mt-0.5" aria-hidden="true" />
+                      <Check className="w-4 h-4 text-emerald-400 dark:text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
                       <span>{line}</span>
                     </li>
                   ))}
+                  <li className="rounded-xl bg-white/10 dark:bg-black/8 border border-white/20 dark:border-black/15 px-3 py-2 flex items-start gap-2.5 font-semibold text-white dark:text-[#111113]">
+                    <Check className="w-4 h-4 text-emerald-400 dark:text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>আনলিমিটেড 4K Motion Studio ভিডিও জেনারেট</span>
+                  </li>
                 </ul>
               </div>
 
@@ -472,7 +488,7 @@ export function PricingLandingPage({
                 type="button"
                 onClick={() => handlePaidClick('super_pro')}
                 disabled={signingIn}
-                className="mt-5 w-full h-11 rounded-xl bg-white hover:bg-indigo-50 text-indigo-700 text-sm font-bold transition-colors cursor-pointer disabled:opacity-60"
+                className="mt-5 w-full h-11 rounded-xl bg-white hover:bg-[#eceae4] dark:bg-[#111113] dark:hover:bg-[#2a2a2f] text-[#1c1c1e] dark:text-white text-sm font-bold transition-colors cursor-pointer disabled:opacity-60"
               >
                 Buy Video Pro
               </button>
@@ -525,7 +541,7 @@ export function PricingLandingPage({
       <button
         type="button"
         onClick={() => setHelpOpen(true)}
-        className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 h-11 px-4 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-md transition-colors cursor-pointer"
+        className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 h-11 px-4 rounded-full bg-accent hover:bg-accent-hover text-accent-ink text-xs font-semibold shadow-md transition-colors cursor-pointer"
         aria-label="Help and payment guide"
       >
         <HelpCircle className="w-4 h-4" aria-hidden="true" />

@@ -19,12 +19,19 @@ import type { ThemeMode } from '../hooks/useTheme';
 import {
   DEFAULT_FREE_QUOTA_SETTINGS,
   DEFAULT_PAYMENT_SETTINGS,
-  PRO_SIX_MONTH_PRICE_BDT,
   type FreeQuotaSettings,
   type PaymentSettings,
   type SiteNotice,
 } from '../services/accountService';
-import { resolveVideoPriceBdt } from '../utils/paymentPricing';
+import {
+  calcTwoMonthSavings,
+  resolveTwoMonthDurationDays,
+  resolveTwoMonthPriceBdt,
+  resolveVideoDurationDays,
+  resolveVideoPriceBdt,
+  resolveVideoTwoMonthDurationDays,
+  resolveVideoTwoMonthPriceBdt,
+} from '../utils/paymentPricing';
 import {
   buildAndroidChromeIntentUrl,
   isAndroidDevice,
@@ -138,7 +145,14 @@ export function LoginScreen({
   const [linkCopied, setLinkCopied] = useState(false);
   const priceBdt = Number(paymentSettings.priceBdt) || 99;
   const durationDays = Number(paymentSettings.durationDays) || 30;
+  const twoMonthPriceBdt = resolveTwoMonthPriceBdt(paymentSettings);
+  const twoMonthDurationDays = resolveTwoMonthDurationDays(paymentSettings);
   const videoPriceBdt = resolveVideoPriceBdt(paymentSettings);
+  const videoDurationDays = resolveVideoDurationDays(paymentSettings);
+  const videoTwoMonthPriceBdt = resolveVideoTwoMonthPriceBdt(paymentSettings);
+  const videoTwoMonthDurationDays = resolveVideoTwoMonthDurationDays(paymentSettings);
+  const proSavings = calcTwoMonthSavings(priceBdt, twoMonthPriceBdt);
+  const videoSavings = calcTwoMonthSavings(videoPriceBdt, videoTwoMonthPriceBdt);
   const reviewSummary = useMemo(() => computeReviewsSummary(reviews), [reviews]);
   const inIframe = useMemo(() => isInIframe(), []);
   const chromeIntentUrl = useMemo(() => {
@@ -267,11 +281,11 @@ export function LoginScreen({
                     </span>
                     <span className="mx-1.5 text-ink-muted" aria-hidden="true">·</span>
                     <span className="text-ink font-semibold tabular-nums">
-                      {PRO_SIX_MONTH_PRICE_BDT}৳ / ৬ মাস
+                      {twoMonthPriceBdt}৳ / {twoMonthDurationDays} দিন
                     </span>
                     <span className="mx-1.5 text-ink-muted" aria-hidden="true">·</span>
                     <span className="text-ink font-semibold tabular-nums">
-                      ভিডিও {videoPriceBdt}৳
+                      ভিডিও {videoPriceBdt}৳ / {videoTwoMonthPriceBdt}৳
                     </span>{' '}
                     <span className="text-ink-muted">(বিকাশ / নগদ / রকেট)</span>
                   </p>
@@ -337,14 +351,24 @@ export function LoginScreen({
                   </div>
                   <div className="flex items-center justify-between gap-4 py-3">
                     <dt className="text-ink-muted shrink-0">প্রো মোড</dt>
-                    <dd className="text-right font-semibold text-ink tabular-nums">
-                      {priceBdt}৳ / {durationDays} দিন
+                    <dd className="text-right font-semibold text-ink tabular-nums text-[12px]">
+                      {priceBdt}৳ ({durationDays} দিন) · {twoMonthPriceBdt}৳ ({twoMonthDurationDays} দিন)
+                      {proSavings.isCheaper && (
+                        <span className="ml-1.5 text-[10.5px] font-bold text-emerald-700 dark:text-emerald-400">
+                          {proSavings.amount}৳ সাশ্রয়
+                        </span>
+                      )}
                     </dd>
                   </div>
                   <div className="flex items-center justify-between gap-4 py-3">
-                    <dt className="text-ink-muted shrink-0">৬ মাস / ভিডিও</dt>
-                    <dd className="text-right font-semibold text-ink tabular-nums">
-                      {PRO_SIX_MONTH_PRICE_BDT}৳ · ভিডিও {videoPriceBdt}৳
+                    <dt className="text-ink-muted shrink-0">ভিডিও প্রো</dt>
+                    <dd className="text-right font-semibold text-ink tabular-nums text-[12px]">
+                      {videoPriceBdt}৳ ({videoDurationDays} দিন) · {videoTwoMonthPriceBdt}৳ ({videoTwoMonthDurationDays} দিন)
+                      {videoSavings.isCheaper && (
+                        <span className="ml-1.5 text-[10.5px] font-bold text-emerald-700 dark:text-emerald-400">
+                          {videoSavings.amount}৳ সাশ্রয়
+                        </span>
+                      )}
                     </dd>
                   </div>
                 </dl>

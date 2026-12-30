@@ -36,6 +36,7 @@ import {
   normalizePaymentPricing,
   PassKeyPlanType,
   PRO_ONE_MONTH_DAYS,
+  PRO_TWO_MONTH_DAYS,
   PRO_SIX_MONTH_DAYS,
   PRO_SIX_MONTH_PRICE_BDT,
   PRO_VIDEO_DEFAULT_DAYS,
@@ -53,6 +54,7 @@ import {
 export {
   DEFAULT_FREE_QUOTA_SETTINGS,
   PRO_ONE_MONTH_DAYS,
+  PRO_TWO_MONTH_DAYS,
   PRO_SIX_MONTH_DAYS,
   PRO_SIX_MONTH_PRICE_BDT,
   PRO_VIDEO_DEFAULT_DAYS,
@@ -183,8 +185,12 @@ export interface PaymentSettings {
   rocketNumber: string;
   priceBdt: number;
   durationDays: number;
+  twoMonthPriceBdt?: number;
+  twoMonthDurationDays?: number;
   videoPriceBdt?: number;
   videoDurationDays?: number;
+  videoTwoMonthPriceBdt?: number;
+  videoTwoMonthDurationDays?: number;
   contactNote: string;
   whatsappNumber?: string;
   updatedAt?: Timestamp | null;
@@ -196,9 +202,13 @@ export const DEFAULT_PAYMENT_SETTINGS: PaymentSettings = {
   rocketNumber: '01XXXXXXXXX',
   priceBdt: 99,
   durationDays: PRO_ONE_MONTH_DAYS,
+  twoMonthPriceBdt: 198,
+  twoMonthDurationDays: PRO_TWO_MONTH_DAYS,
   videoPriceBdt: PRO_VIDEO_DEFAULT_PRICE_BDT,
   videoDurationDays: PRO_VIDEO_DEFAULT_DAYS,
-  contactNote: 'পেমেন্টের পর TrxID সহ অ্যাডমিনকে মেসেজ দিন এবং প্রো / ভিডিও প্রো পাস-কি সংগ্রহ করুন।',
+  videoTwoMonthPriceBdt: PRO_VIDEO_DEFAULT_PRICE_BDT * 2,
+  videoTwoMonthDurationDays: PRO_TWO_MONTH_DAYS,
+  contactNote: 'পেমেন্টের পর TrxID সহ অ্যাডমিনকে মেসেজ দিন এবং প্রো / ভিডিও প্রো চালু করে নিন।',
   whatsappNumber: '',
 };
 
@@ -239,8 +249,15 @@ export function isAdminEmail(email: string | null | undefined, verified?: boolea
 
 export function isProCurrentlyActive(profile: UserProfile | null, isAdmin: boolean): boolean {
   if (isAdmin) return true;
-  if (!profile || profile.plan !== 'pro' || !profile.proExpiresAt) return false;
-  return profile.proExpiresAt.toMillis() > Date.now();
+  if (!profile) return false;
+  const now = Date.now();
+  const hasMetadataPro =
+    profile.plan === 'pro' &&
+    Boolean(profile.proExpiresAt && profile.proExpiresAt.toMillis() > now);
+  const hasVideoPro =
+    profile.videoPlan === 'pro' &&
+    Boolean(profile.videoExpiresAt && profile.videoExpiresAt.toMillis() > now);
+  return hasMetadataPro || hasVideoPro;
 }
 
 export function getRemainingProDays(profile: UserProfile | null): number {
@@ -720,21 +737,119 @@ export async function fetchPaymentSettings(): Promise<PaymentSettings> {
   }
 }
 
+export function subscribePaymentSettings(
+  onUpdate: (settings: PaymentSettings) => void
+): () => void {
+  const ref = doc(db, 'settings', 'payment');
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate(DEFAULT_PAYMENT_SETTINGS);
+        return;
+      }
+      onUpdate(
+        normalizePaymentPricing(snap.data() as Partial<PaymentSettings>, DEFAULT_PAYMENT_SETTINGS)
+      );
+    },
+    () => {
+      // Keep current state silently if listener disconnects
+    }
+  );
+}
+
+export type PublicPricingFields = Pick<
+  PaymentSettings,
+  | 'priceBdt'
+  | 'durationDays'
+  | 'twoMonthPriceBdt'
+  | 'twoMonthDurationDays'
+  | 'videoPriceBdt'
+  | 'videoDurationDays'
+  | 'videoTwoMonthPriceBdt'
+  | 'videoTwoMonthDurationDays'
+>;
+
+export function subscribePublicPricing(
+  onUpdate: (pricing: PublicPricingFields) => void
+): () => void {
+  const ref = doc(db, 'settings', 'pricing');
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) return;
+      const normalized = normalizePaymentPricing(
+        snap.data() as Partial<PaymentSettings>,
+        DEFAULT_PAYMENT_SETTINGS
+      );
+      onUpdate({
+        priceBdt: normalized.priceBdt,
+        durationDays: normalized.durationDays,
+        twoMonthPriceBdt: normalized.twoMonthPriceBdt,
+        twoMonthDurationDays: normalized.twoMonthDurationDays,
+        videoPriceBdt: normalized.videoPriceBdt,
+        videoDurationDays: normalized.videoDurationDays,
+        videoTwoMonthPriceBdt: normalized.videoTwoMonthPriceBdt,
+        videoTwoMonthDurationDays: normalized.videoTwoMonthDurationDays,
+      });
+    },
+    () => {
+      // Keep current state silently if listener disconnects
+    }
+  );
+}
+
 export async function savePaymentSettings(settings: Omit<PaymentSettings, 'updatedAt'>): Promise<void> {
   const path = 'settings/payment';
   try {
-    await setDoc(doc(db, 'settings', 'payment'), {
-      bkashNumber: settings.bkashNumber.trim().slice(0, 40),
-      nagadNumber: settings.nagadNumber.trim().slice(0, 40),
-      rocketNumber: settings.rocketNumber.trim().slice(0, 40),
-      priceBdt: clampPriceBdt(settings.priceBdt, 99),
-      durationDays: clampDurationDays(settings.durationDays, PRO_ONE_MONTH_DAYS),
-      videoPriceBdt: clampPriceBdt(settings.videoPriceBdt, PRO_VIDEO_DEFAULT_PRICE_BDT),
-      videoDurationDays: clampDurationDays(settings.videoDurationDays, PRO_VIDEO_DEFAULT_DAYS),
-      contactNote: settings.contactNote.trim().slice(0, 300),
-      whatsappNumber: (settings.whatsappNumber ?? '').trim().slice(0, 40),
-      updatedAt: serverTimestamp(),
-    });
+    const oneMonthPrice = clampPriceBdt(settings.priceBdt, 99);
+    const oneMonthDays = clampDurationDays(settings.durationDays, PRO_ONE_MONTH_DAYS);
+    const twoMonthPrice = clampPriceBdt(
+      settings.twoMonthPriceBdt,
+      Math.min(100000, oneMonthPrice * 2)
+    );
+    const twoMonthDays = clampDurationDays(settings.twoMonthDurationDays, PRO_TWO_MONTH_DAYS);
+    const videoOneMonthPrice = clampPriceBdt(settings.videoPriceBdt, PRO_VIDEO_DEFAULT_PRICE_BDT);
+    const videoOneMonthDays = clampDurationDays(settings.videoDurationDays, PRO_VIDEO_DEFAULT_DAYS);
+    const videoTwoMonthPrice = clampPriceBdt(
+      settings.videoTwoMonthPriceBdt,
+      Math.min(100000, videoOneMonthPrice * 2)
+    );
+    const videoTwoMonthDays = clampDurationDays(
+      settings.videoTwoMonthDurationDays,
+      PRO_TWO_MONTH_DAYS
+    );
+    const nowTs = serverTimestamp();
+
+    await Promise.all([
+      setDoc(doc(db, 'settings', 'payment'), {
+        bkashNumber: settings.bkashNumber.trim().slice(0, 40),
+        nagadNumber: settings.nagadNumber.trim().slice(0, 40),
+        rocketNumber: settings.rocketNumber.trim().slice(0, 40),
+        priceBdt: oneMonthPrice,
+        durationDays: oneMonthDays,
+        twoMonthPriceBdt: twoMonthPrice,
+        twoMonthDurationDays: twoMonthDays,
+        videoPriceBdt: videoOneMonthPrice,
+        videoDurationDays: videoOneMonthDays,
+        videoTwoMonthPriceBdt: videoTwoMonthPrice,
+        videoTwoMonthDurationDays: videoTwoMonthDays,
+        contactNote: settings.contactNote.trim().slice(0, 300),
+        whatsappNumber: (settings.whatsappNumber ?? '').trim().slice(0, 40),
+        updatedAt: nowTs,
+      }),
+      setDoc(doc(db, 'settings', 'pricing'), {
+        priceBdt: oneMonthPrice,
+        durationDays: oneMonthDays,
+        twoMonthPriceBdt: twoMonthPrice,
+        twoMonthDurationDays: twoMonthDays,
+        videoPriceBdt: videoOneMonthPrice,
+        videoDurationDays: videoOneMonthDays,
+        videoTwoMonthPriceBdt: videoTwoMonthPrice,
+        videoTwoMonthDurationDays: videoTwoMonthDays,
+        updatedAt: nowTs,
+      }),
+    ]);
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }

@@ -1,12 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Ban,
-  Check,
-  Copy,
   Crown,
   Eraser,
   Film,
-  KeyRound,
   Lock,
   MessageCircle,
   Minus,
@@ -27,21 +23,14 @@ import {
 } from 'lucide-react';
 import {
   ACTIVITY_TOOL_LABELS,
-  adminClearInactivePassKeys,
   adminClearUserHistory,
-  adminCreatePassKey,
-  adminDeletePassKey,
   adminDeleteUserAccount,
-  adminDisablePassKey,
   adminGrantUserPro,
   adminGrantUserVideoPro,
-  adminListPassKeys,
   adminListUsers,
   adminResetUserDailyQuota,
-  adminRestoreUsedPassKey,
   adminRevokeUserPro,
   adminRevokeUserVideoPro,
-  adminUpdatePassKeyStatus,
   DEFAULT_FREE_QUOTA_SETTINGS,
   FreeQuotaSettings,
   FreeQuotaSettingsShape,
@@ -52,11 +41,9 @@ import {
   getRemainingProDays,
   getRemainingVideoProDays,
   isUserActiveToday,
-  PassKeyRecord,
   PaymentSettings,
   PRO_ONE_MONTH_DAYS,
-  PRO_SIX_MONTH_DAYS,
-  PRO_SIX_MONTH_PRICE_BDT,
+  PRO_TWO_MONTH_DAYS,
   PRO_VIDEO_DEFAULT_DAYS,
   PRO_VIDEO_DEFAULT_PRICE_BDT,
   saveFreeQuotaSettings,
@@ -67,14 +54,16 @@ import {
 import { ADMIN_EMAIL } from '../services/firebase';
 import { clampQuotaLimit, FREE_QUOTA_MAX, FREE_QUOTA_MIN } from '../utils/quotaSettings';
 import {
+  calcTwoMonthSavings,
   clampDurationDays,
   clampPriceBdt,
-  isLikelyVideoPassKey,
-  resolvePassKeyType,
+  resolveTwoMonthDurationDays,
+  resolveTwoMonthPriceBdt,
   resolveVideoDurationDays,
   resolveVideoPriceBdt,
+  resolveVideoTwoMonthDurationDays,
+  resolveVideoTwoMonthPriceBdt,
 } from '../utils/paymentPricing';
-import { copyTextToClipboard } from '../utils/csvExporter';
 
 interface OwnerAdminModalProps {
   open: boolean;
@@ -87,7 +76,7 @@ interface OwnerAdminModalProps {
   onToast: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
-type AdminTab = 'control' | 'keys' | 'users' | 'payment';
+type AdminTab = 'control' | 'users' | 'payment';
 type UserFilter = 'all' | 'active' | 'pro' | 'video' | 'free';
 type UserSort = 'recent' | 'jobs' | 'name';
 
@@ -128,20 +117,10 @@ export function OwnerAdminModal({
   onToast,
 }: OwnerAdminModalProps) {
   const [tab, setTab] = useState<AdminTab>('control');
-  const [keys, setKeys] = useState<PassKeyRecord[]>([]);
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [liveSynced, setLiveSynced] = useState(false);
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [loading, setLoading] = useState(false);
-
-  // New pass-key form
-  const [keyPlan, setKeyPlan] = useState<'1m' | '6m' | 'video'>('1m');
-  const [noteInput, setNoteInput] = useState('');
-  const [customCode, setCustomCode] = useState('');
-  const [keyFilter, setKeyFilter] = useState<'all' | 'active' | 'used' | 'revoked'>('all');
-  const [keySearch, setKeySearch] = useState('');
-  const [copiedCode, setCopiedCode] = useState<string | null>(null);
-  const [busyCode, setBusyCode] = useState<string | null>(null);
 
   // Users tab controls
   const [userSearch, setUserSearch] = useState('');
@@ -153,7 +132,6 @@ export function OwnerAdminModal({
     | null
     | { type: 'delete-user'; user: UserProfile }
     | { type: 'clear-history'; user: UserProfile }
-    | { type: 'clear-passkeys' }
   >(null);
 
   // Payment settings form
@@ -162,11 +140,23 @@ export function OwnerAdminModal({
   const [rocket, setRocket] = useState(paymentSettings.rocketNumber);
   const [priceBdt, setPriceBdt] = useState(String(paymentSettings.priceBdt));
   const [durationDays, setDurationDays] = useState(String(paymentSettings.durationDays));
+  const [twoMonthPriceBdt, setTwoMonthPriceBdt] = useState(
+    String(resolveTwoMonthPriceBdt(paymentSettings))
+  );
+  const [twoMonthDurationDays, setTwoMonthDurationDays] = useState(
+    String(resolveTwoMonthDurationDays(paymentSettings))
+  );
   const [videoPriceBdt, setVideoPriceBdt] = useState(
     String(resolveVideoPriceBdt(paymentSettings))
   );
   const [videoDurationDays, setVideoDurationDays] = useState(
     String(resolveVideoDurationDays(paymentSettings))
+  );
+  const [videoTwoMonthPriceBdt, setVideoTwoMonthPriceBdt] = useState(
+    String(resolveVideoTwoMonthPriceBdt(paymentSettings))
+  );
+  const [videoTwoMonthDurationDays, setVideoTwoMonthDurationDays] = useState(
+    String(resolveVideoTwoMonthDurationDays(paymentSettings))
   );
   const [contactNote, setContactNote] = useState(paymentSettings.contactNote);
   const [whatsappNumber, setWhatsappNumber] = useState(paymentSettings.whatsappNumber ?? '');
@@ -215,8 +205,12 @@ export function OwnerAdminModal({
     setRocket(paymentSettings.rocketNumber);
     setPriceBdt(String(paymentSettings.priceBdt));
     setDurationDays(String(paymentSettings.durationDays));
+    setTwoMonthPriceBdt(String(resolveTwoMonthPriceBdt(paymentSettings)));
+    setTwoMonthDurationDays(String(resolveTwoMonthDurationDays(paymentSettings)));
     setVideoPriceBdt(String(resolveVideoPriceBdt(paymentSettings)));
     setVideoDurationDays(String(resolveVideoDurationDays(paymentSettings)));
+    setVideoTwoMonthPriceBdt(String(resolveVideoTwoMonthPriceBdt(paymentSettings)));
+    setVideoTwoMonthDurationDays(String(resolveVideoTwoMonthDurationDays(paymentSettings)));
     setContactNote(paymentSettings.contactNote);
     setWhatsappNumber(paymentSettings.whatsappNumber ?? '');
   }, [paymentSettings]);
@@ -239,11 +233,7 @@ export function OwnerAdminModal({
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [keyList, userList] = await Promise.all([
-        adminListPassKeys(),
-        adminListUsers(),
-      ]);
-      setKeys(keyList);
+      const userList = await adminListUsers();
       setUsers(userList);
     } catch (err) {
       onToast(
@@ -286,146 +276,17 @@ export function OwnerAdminModal({
 
   const regularPriceNum = clampPriceBdt(priceBdt, 99);
   const regularDaysNum = clampDurationDays(durationDays, PRO_ONE_MONTH_DAYS);
+  const twoMonthPriceNum = clampPriceBdt(twoMonthPriceBdt, Math.min(100000, regularPriceNum * 2));
+  const twoMonthDaysNum = clampDurationDays(twoMonthDurationDays, PRO_TWO_MONTH_DAYS);
   const videoPriceNum = clampPriceBdt(videoPriceBdt, PRO_VIDEO_DEFAULT_PRICE_BDT);
   const videoDaysNum = clampDurationDays(videoDurationDays, PRO_VIDEO_DEFAULT_DAYS);
-
-  const selectedKeyDays =
-    keyPlan === '6m'
-      ? PRO_SIX_MONTH_DAYS
-      : keyPlan === 'video'
-        ? videoDaysNum
-        : regularDaysNum;
-  const selectedKeyPrice =
-    keyPlan === '6m'
-      ? PRO_SIX_MONTH_PRICE_BDT
-      : keyPlan === 'video'
-        ? videoPriceNum
-        : regularPriceNum;
-
-  const handleGenerateKey = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      const passType = keyPlan === 'video' ? 'video' : 'metadata';
-      const created = await adminCreatePassKey(
-        adminUid,
-        noteInput,
-        selectedKeyPrice,
-        customCode.trim() || undefined,
-        selectedKeyDays,
-        passType
-      );
-      setKeys((prev) => [created, ...prev]);
-      setNoteInput('');
-      setCustomCode('');
-      await copyTextToClipboard(created.code);
-      setCopiedCode(created.code);
-      window.setTimeout(() => setCopiedCode(null), 2000);
-      const planLabel =
-        keyPlan === 'video'
-          ? 'ভিডিও প্রো'
-          : keyPlan === '6m'
-            ? '৬ মাস প্রো'
-            : 'মেটাডেটা প্রো';
-      onToast(
-        `নতুন ${planLabel} — ${created.durationDays} দিনের (${created.priceBdt}৳) পাস-কি তৈরি ও কপি হয়েছে: ${created.code}`,
-        'success'
-      );
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'পাস-কি তৈরি হয়নি।', 'error');
-    }
-  };
-
-  const handleCopyMessage = async (k: PassKeyRecord) => {
-    const isVideoKey =
-      k.passType === 'video' ||
-      (!k.passType && isLikelyVideoPassKey(k.priceBdt, k.durationDays, regularPriceNum));
-    const liveVideoLimit = quotaSettings.freeMonthlyVideoLimit;
-    const planText = isVideoKey
-      ? 'শুধু ভিডিও প্রো (আনলিমিটেড 4K ভিডিও)'
-      : `মেটাডেটা প্রো (মাসে ${liveVideoLimit}টি ভিডিও ফ্রি)`;
-    const durationText =
-      k.durationDays >= 180 ? `৬ মাস (${k.durationDays} দিন)` : `${k.durationDays} দিন`;
-    const msg = `ধন্যবাদ! Roy Metadata Pro-এর ${durationText} ${planText} অ্যাক্টিভেশন পাস-কি (${k.priceBdt}৳):\n\nPass-Key: ${k.code}\n\nব্যবহারের নিয়ম:\n১) সাইটে আপনার Google/ইমেইল দিয়ে লগইন করুন।\n২) উপরে "প্রো মোড" বাটনে ক্লিক করুন।\n৩) এই পাস-কি বসিয়ে "আনলক করুন" চাপুন।\n\n(এই কি টি একবারই ব্যবহারযোগ্য এবং ${durationText} চলবে।)`;
-    const ok = await copyTextToClipboard(msg);
-    if (ok) onToast('কাস্টমারকে পাঠানোর মেসেজ কপি হয়েছে!', 'success');
-  };
-
-  const handleCopyCode = async (code: string) => {
-    const ok = await copyTextToClipboard(code);
-    if (ok) {
-      setCopiedCode(code);
-      onToast(`পাস-কি কপি হয়েছে: ${code}`, 'success');
-      window.setTimeout(() => setCopiedCode(null), 1500);
-    }
-  };
-
-  const handleDisableKey = async (k: PassKeyRecord) => {
-    setBusyCode(k.code);
-    try {
-      const result = await adminDisablePassKey(k);
-      setKeys((prev) => prev.map((x) => (x.code === k.code ? { ...x, status: 'revoked' } : x)));
-      if (result.downgradedUser) {
-        setUsers((prev) =>
-          prev.map((u) =>
-            u.uid === k.usedByUid
-              ? { ...u, plan: 'free', proExpiresAt: null, proStartedAt: null }
-              : u
-          )
-        );
-        onToast(
-          `পাস-কি ${k.code} ডিজেবল করা হয়েছে এবং ${result.targetEmail || 'ইউজারের'} প্রো অ্যাক্সেস সাথে সাথে বন্ধ হয়েছে!`,
-          'info'
-        );
-      } else if (result.activeNewerKey) {
-        onToast(
-          `পাস-কি ${k.code} ডিজেবল হয়েছে (ইউজার ${result.targetEmail || ''} নতুন অন্য একটি কোডে প্রো চালাচ্ছেন)।`,
-          'info'
-        );
-      } else {
-        onToast(`পাস-কি ${k.code} ডিজেবল করা হয়েছে — আর ব্যবহার করা যাবে না।`, 'info');
-      }
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'ডিজেবল করা যায়নি।', 'error');
-    } finally {
-      setBusyCode(null);
-    }
-  };
-
-  const handleEnableKey = async (k: PassKeyRecord) => {
-    setBusyCode(k.code);
-    try {
-      if (!k.usedByUid) {
-        await adminUpdatePassKeyStatus(k.code, 'active');
-        setKeys((prev) => prev.map((x) => (x.code === k.code ? { ...x, status: 'active' } : x)));
-        onToast(`পাস-কি ${k.code} আবার চালু করা হয়েছে!`, 'success');
-      } else {
-        const restoreDays = Math.max(1, Number(k.durationDays) || PRO_ONE_MONTH_DAYS);
-        await adminRestoreUsedPassKey(k, restoreDays);
-        onToast(
-          `পাস-কি ${k.code} পুনরায় চালু হয়েছে এবং ${k.usedByEmail || 'ইউজারকে'} ${restoreDays} দিনের প্রো দেওয়া হয়েছে।`,
-          'success'
-        );
-        void loadData();
-      }
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'চালু করা যায়নি।', 'error');
-    } finally {
-      setBusyCode(null);
-    }
-  };
-
-  const handleDeleteKey = async (code: string) => {
-    setBusyCode(code);
-    try {
-      await adminDeletePassKey(code);
-      setKeys((prev) => prev.filter((x) => x.code !== code));
-      onToast(`পাস-কি ${code} মুছে ফেলা হয়েছে।`, 'info');
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'মুছতে সমস্যা হয়েছে।', 'error');
-    } finally {
-      setBusyCode(null);
-    }
-  };
+  const videoTwoMonthPriceNum = clampPriceBdt(
+    videoTwoMonthPriceBdt,
+    Math.min(100000, videoPriceNum * 2)
+  );
+  const videoTwoMonthDaysNum = clampDurationDays(videoTwoMonthDurationDays, PRO_TWO_MONTH_DAYS);
+  const proTwoMonthSavings = calcTwoMonthSavings(regularPriceNum, twoMonthPriceNum);
+  const videoTwoMonthSavings = calcTwoMonthSavings(videoPriceNum, videoTwoMonthPriceNum);
 
   const handleSaveControlCenter = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -487,40 +348,26 @@ export function OwnerAdminModal({
         bkashNumber: bkash.trim(),
         nagadNumber: nagad.trim(),
         rocketNumber: rocket.trim(),
-        priceBdt: clampPriceBdt(priceBdt, 99),
-        durationDays: clampDurationDays(durationDays, PRO_ONE_MONTH_DAYS),
-        videoPriceBdt: clampPriceBdt(videoPriceBdt, PRO_VIDEO_DEFAULT_PRICE_BDT),
-        videoDurationDays: clampDurationDays(videoDurationDays, PRO_VIDEO_DEFAULT_DAYS),
+        priceBdt: regularPriceNum,
+        durationDays: regularDaysNum,
+        twoMonthPriceBdt: twoMonthPriceNum,
+        twoMonthDurationDays: twoMonthDaysNum,
+        videoPriceBdt: videoPriceNum,
+        videoDurationDays: videoDaysNum,
+        videoTwoMonthPriceBdt: videoTwoMonthPriceNum,
+        videoTwoMonthDurationDays: videoTwoMonthDaysNum,
         contactNote: contactNote.trim(),
         whatsappNumber: whatsappNumber.trim(),
       };
       await savePaymentSettings(next);
       onPaymentSettingsUpdated(next);
-      onToast('পেমেন্ট তথ্য ও রেট সেটিংস সেভ হয়েছে!', 'success');
+      onToast('১ মাস ও ২ মাসের পেমেন্ট রেট লাইভ সেভ হয়েছে!', 'success');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'সেভ করা যায়নি।', 'error');
     } finally {
       setSavingSettings(false);
     }
   };
-
-  const activeKeyCount = keys.filter((k) => k.status === 'active').length;
-  const usedKeyCount = keys.filter((k) => k.status === 'used').length;
-  const revokedKeyCount = keys.filter((k) => k.status === 'revoked').length;
-  const inactiveKeyCodes = keys
-    .filter((k) => k.status === 'used' || k.status === 'revoked')
-    .map((k) => k.code);
-
-  const normalizedKeySearch = keySearch.trim().toLowerCase();
-  const filteredKeys = keys.filter((k) => {
-    if (keyFilter !== 'all' && k.status !== keyFilter) return false;
-    if (!normalizedKeySearch) return true;
-    return (
-      k.code.toLowerCase().includes(normalizedKeySearch) ||
-      (k.note || '').toLowerCase().includes(normalizedKeySearch) ||
-      (k.usedByEmail || '').toLowerCase().includes(normalizedKeySearch)
-    );
-  });
 
   const normalizedUserSearch = userSearch.trim().toLowerCase();
   const filteredUsers = users
@@ -599,10 +446,6 @@ export function OwnerAdminModal({
           `${target.email}-এর অ্যাকাউন্ট প্রোফাইল ও হিস্টরি${deletedTrackerCount > 0 ? ` (${deletedTrackerCount}টি ট্র্যাকার এন্ট্রি সহ)` : ''} ডিলিট হয়েছে।`,
           'info'
         );
-      } else if (confirmAction.type === 'clear-passkeys') {
-        const count = await adminClearInactivePassKeys(inactiveKeyCodes);
-        setKeys((prev) => prev.filter((k) => k.status === 'active'));
-        onToast(`${count}টি ব্যবহৃত/ডিজেবল পাস-কি হিস্টরি মুছে ফেলা হয়েছে।`, 'info');
       }
       setConfirmAction(null);
     } catch (err) {
@@ -643,7 +486,7 @@ export function OwnerAdminModal({
                 ওনার অ্যাডমিন প্যানেল
               </h2>
               <p className="text-[11.5px] text-ink-muted truncate">
-                ০১. কন্ট্রোল সেন্টার • ০২. পাস-কি • ০৩. ইউজার • ০৪. পেমেন্ট সেটিংস
+                ০১. কন্ট্রোল সেন্টার • ০২. ইউজার • ০৩. পেমেন্ট সেটিংস
               </p>
             </div>
           </div>
@@ -673,9 +516,8 @@ export function OwnerAdminModal({
         <div className="flex items-center gap-1.5 px-5 sm:px-6 pt-2.5 border-b border-line bg-canvas-deep/35 dark:bg-[#0b1022]/70 overflow-x-auto shrink-0">
           {[
             { id: 'control' as const, num: '01', label: 'কন্ট্রোল সেন্টার', count: null, icon: SlidersHorizontal },
-            { id: 'keys' as const, num: '02', label: 'পাস-কি ম্যানেজমেন্ট', count: keys.length, icon: KeyRound },
-            { id: 'users' as const, num: '03', label: 'ইউজার তালিকা', count: users.length, icon: Users },
-            { id: 'payment' as const, num: '04', label: 'পেমেন্ট ও রেট সেটিংস', count: null, icon: Settings2 },
+            { id: 'users' as const, num: '02', label: 'ইউজার তালিকা', count: users.length, icon: Users },
+            { id: 'payment' as const, num: '03', label: 'পেমেন্ট ও রেট সেটিংস', count: null, icon: Settings2 },
           ].map((item) => {
             const Icon = item.icon;
             const active = tab === item.id;
@@ -730,16 +572,12 @@ export function OwnerAdminModal({
                 <p className="text-xs sm:text-[13px] font-bold text-rose-700 dark:text-rose-300">
                   {confirmAction.type === 'delete-user'
                     ? `অ্যাকাউন্ট ডিলিট করবেন? (${confirmAction.user.email})`
-                    : confirmAction.type === 'clear-history'
-                      ? `ইউজার হিস্টরি মুছবেন? (${confirmAction.user.email})`
-                      : `${inactiveKeyCodes.length}টি ব্যবহৃত/ডিজেবল পাস-কি হিস্টরি মুছবেন?`}
+                    : `ইউজার হিস্টরি মুছবেন? (${confirmAction.user.email})`}
                 </p>
                 <p className="text-[11.5px] text-ink-secondary leading-relaxed">
                   {confirmAction.type === 'delete-user'
                     ? 'ইউজারের ডাটাবেজ প্রোফাইল, সক্রিয় সাবস্ক্রিপশন ও সব Adobe Tracker হিস্টরি মুছে যাবে। পরে আবার লগইন করলে নতুন Free অ্যাকাউন্ট হিসেবে শুরু হবে।'
-                    : confirmAction.type === 'clear-history'
-                      ? 'মোট কাজ, আজকের/মাসিক কাউন্টার, পাস-কি রেফারেন্স ও সব Adobe Tracker হিস্টরি শূন্য করা হবে (অ্যাকাউন্ট ও প্রো মেয়াদ অক্ষত থাকবে)।'
-                      : 'শুধু ব্যবহৃত ও ডিজেবল কোডগুলো মুছে যাবে; সক্রিয় (READY) পাস-কি অক্ষত থাকবে।'}
+                    : 'মোট কাজ, আজকের/মাসিক কাউন্টার, পাস-কি রেফারেন্স ও সব Adobe Tracker হিস্টরি শূন্য করা হবে (অ্যাকাউন্ট ও প্রো মেয়াদ অক্ষত থাকবে)।'}
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
@@ -1140,328 +978,6 @@ export function OwnerAdminModal({
               </form>
             );
           })()}
-
-          {/* ================= TAB 02: PASS-KEYS ================= */}
-          {tab === 'keys' && (
-            <div className="space-y-5">
-              {/* Summary Strip */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                {[
-                  { label: 'মোট পাস-কি', value: keys.length, bar: 'from-cyan-400 to-indigo-500', txt: 'text-ink' },
-                  { label: 'সক্রিয় (Ready)', value: activeKeyCount, bar: 'from-emerald-400 to-teal-500', txt: 'text-emerald-700 dark:text-emerald-300' },
-                  { label: 'ব্যবহৃত (Used)', value: usedKeyCount, bar: 'from-indigo-400 to-violet-500', txt: 'text-indigo-700 dark:text-indigo-300' },
-                  { label: 'ডিজেবল (Disabled)', value: revokedKeyCount, bar: 'from-rose-400 to-pink-500', txt: 'text-rose-700 dark:text-rose-300' },
-                ].map((stat) => (
-                  <div
-                    key={stat.label}
-                    className="relative overflow-hidden rounded-2xl border border-line bg-surface/80 px-4 py-3"
-                  >
-                    <span
-                      aria-hidden="true"
-                      className={`absolute inset-x-0 top-0 h-[2.5px] bg-gradient-to-r ${stat.bar}`}
-                    />
-                    <p className="text-[11px] font-medium text-ink-muted">{stat.label}</p>
-                    <p className={`mt-0.5 text-xl font-extrabold font-mono tabular-nums ${stat.txt}`}>
-                      {stat.value}
-                    </p>
-                  </div>
-                ))}
-              </div>
-
-              {/* Section 01: Create Pass-Key */}
-              <form
-                onSubmit={handleGenerateKey}
-                className="rounded-2xl border border-line bg-surface/75 p-4 sm:p-5 space-y-4"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-[10.5px] font-bold px-2 py-0.5 rounded-md bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border border-cyan-400/30">
-                      01
-                    </span>
-                    <h3 className="text-sm font-bold text-ink">নতুন পাস-কি তৈরি করুন</h3>
-                  </div>
-                  <span className="text-[11px] font-mono text-ink-muted tabular-nums">
-                    {selectedKeyDays} দিন • {selectedKeyPrice}৳
-                  </span>
-                </div>
-
-                {/* Plan Segmented Buttons */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setKeyPlan('1m')}
-                    className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                      keyPlan === '1m'
-                        ? 'bg-gradient-to-r from-indigo-500/22 to-cyan-500/16 border-cyan-400/60 text-ink shadow-[0_0_16px_rgba(56,189,248,0.16)]'
-                        : 'bg-surface-subtle/60 border-line text-ink-secondary hover:text-ink'
-                    }`}
-                  >
-                    <span className="text-xs font-bold">১ মাস মেটাডেটা প্রো</span>
-                    <span className="font-mono text-[11px] text-ink-muted">{regularPriceNum}৳</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setKeyPlan('6m')}
-                    className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                      keyPlan === '6m'
-                        ? 'bg-gradient-to-r from-violet-500/24 to-fuchsia-500/16 border-violet-400/60 text-ink shadow-[0_0_16px_rgba(139,92,246,0.2)]'
-                        : 'bg-surface-subtle/60 border-line text-ink-secondary hover:text-ink'
-                    }`}
-                  >
-                    <span className="text-xs font-bold">৬ মাস মেটাডেটা প্রো</span>
-                    <span className="font-mono text-[11px] text-ink-muted">{PRO_SIX_MONTH_PRICE_BDT}৳</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setKeyPlan('video')}
-                    className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                      keyPlan === 'video'
-                        ? 'bg-gradient-to-r from-amber-500/25 to-orange-500/16 border-amber-400/65 text-ink shadow-[0_0_16px_rgba(245,158,11,0.2)]'
-                        : 'bg-surface-subtle/60 border-amber-500/30 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10'
-                    }`}
-                  >
-                    <span className="text-xs font-bold">ভিডিও প্রো (Super)</span>
-                    <span className="font-mono text-[11px]">{videoPriceNum}৳</span>
-                  </button>
-                </div>
-
-                {/* Form Inputs */}
-                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-                  <div className="sm:col-span-5">
-                    <label className="block text-[11px] font-semibold text-ink-muted mb-1.5">
-                      কাস্টমারের নাম / TrxID নোট
-                    </label>
-                    <input
-                      type="text"
-                      value={noteInput}
-                      onChange={(e) => setNoteInput(e.target.value)}
-                      placeholder="যেমন: Rahim - bKash TRX123"
-                      className="w-full rounded-xl border border-line bg-canvas-deep/45 dark:bg-[#0b1022]/80 px-3.5 py-2.5 text-xs text-ink placeholder:text-ink-muted/75 focus:border-cyan-400/60 focus:outline-none"
-                    />
-                  </div>
-                  <div className="sm:col-span-4">
-                    <label className="block text-[11px] font-semibold text-ink-muted mb-1.5">
-                      কাস্টম কোড (ঐচ্ছিক)
-                    </label>
-                    <input
-                      type="text"
-                      value={customCode}
-                      onChange={(e) => setCustomCode(e.target.value.toUpperCase())}
-                      placeholder="ফাঁকা রাখলে অটো তৈরি হবে"
-                      className="w-full rounded-xl border border-line bg-canvas-deep/45 dark:bg-[#0b1022]/80 px-3.5 py-2.5 text-xs font-mono uppercase text-ink placeholder:text-ink-muted/75 focus:border-cyan-400/60 focus:outline-none"
-                    />
-                  </div>
-                  <div className="sm:col-span-3">
-                    <button
-                      type="submit"
-                      className="cosmic-cta w-full inline-flex items-center justify-center gap-1.5 h-[40px] px-4 rounded-xl text-white text-xs font-bold cursor-pointer whitespace-nowrap"
-                    >
-                      <Plus className="w-4 h-4" aria-hidden="true" />
-                      পাস-কি তৈরি
-                    </button>
-                  </div>
-                </div>
-              </form>
-
-              {/* Section 02: Serial Pass-Key List */}
-              <div className="rounded-2xl border border-line bg-surface/75 overflow-hidden">
-                <div className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-5 py-3.5 border-b border-line">
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-[10.5px] font-bold px-2 py-0.5 rounded-md bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-400/30">
-                      02
-                    </span>
-                    <h3 className="text-sm font-bold text-ink">
-                      পাস-কি তালিকা ({filteredKeys.length})
-                    </h3>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div className="relative">
-                      <Search
-                        className="w-3.5 h-3.5 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                        aria-hidden="true"
-                      />
-                      <input
-                        type="text"
-                        value={keySearch}
-                        onChange={(e) => setKeySearch(e.target.value)}
-                        placeholder="কোড বা ইমেইল খুঁজুন..."
-                        className="w-44 sm:w-52 rounded-xl border border-line bg-canvas-deep/45 dark:bg-[#0b1022]/75 pl-8 pr-3 py-1.5 text-xs text-ink placeholder:text-ink-muted/75 focus:border-cyan-400/60 focus:outline-none"
-                      />
-                    </div>
-
-                    <div className="flex items-center gap-1 p-1 rounded-xl bg-canvas-deep/45 dark:bg-[#0b1022]/75 border border-line">
-                      {(['all', 'active', 'used', 'revoked'] as const).map((f) => (
-                        <button
-                          key={f}
-                          type="button"
-                          onClick={() => setKeyFilter(f)}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors ${
-                            keyFilter === f
-                              ? 'bg-accent text-accent-ink'
-                              : 'text-ink-muted hover:text-ink'
-                          }`}
-                        >
-                          {f === 'all' ? 'সব' : f === 'active' ? 'সক্রিয়' : f === 'used' ? 'ব্যবহৃত' : 'ডিজেবল'}
-                        </button>
-                      ))}
-                    </div>
-
-                    {inactiveKeyCodes.length > 0 && (
-                      <button
-                        type="button"
-                        disabled={actionBusy}
-                        onClick={() => setConfirmAction({ type: 'clear-passkeys' })}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300 hover:bg-rose-600 hover:text-white text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-50"
-                      >
-                        <Eraser className="w-3 h-3" aria-hidden="true" />
-                        হিস্টরি মুছুন ({inactiveKeyCodes.length})
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {filteredKeys.length === 0 ? (
-                  <p className="text-center text-xs text-ink-muted py-12">
-                    কোনো পাস-কি পাওয়া যায়নি। উপরে থেকে নতুন পাস-কি তৈরি করুন।
-                  </p>
-                ) : (
-                  <div className="divide-y divide-line">
-                    {filteredKeys.map((k, idx) => {
-                      const isVideoKey =
-                        resolvePassKeyType(k) === 'video' ||
-                        (!k.passType && isLikelyVideoPassKey(k.priceBdt, k.durationDays, regularPriceNum));
-                      return (
-                        <div
-                          key={k.code}
-                          className="flex flex-col lg:flex-row lg:items-center gap-3 px-4 sm:px-5 py-3.5 hover:bg-surface-subtle/40 transition-colors"
-                        >
-                          {/* Serial Number */}
-                          <span className="hidden sm:inline-flex items-center justify-center w-8 h-8 rounded-lg bg-canvas-deep/55 dark:bg-[#0b1022]/85 border border-line font-mono text-[11.5px] font-bold text-ink-muted shrink-0 tabular-nums">
-                            {formatSerial(idx)}
-                          </span>
-
-                          {/* Key Info */}
-                          <div className="flex-1 min-w-0 space-y-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="sm:hidden font-mono text-[10.5px] font-bold text-ink-muted">
-                                #{formatSerial(idx)}
-                              </span>
-                              <span className="font-mono font-bold text-[13.5px] text-ink tracking-wide">
-                                {k.code}
-                              </span>
-                              <span
-                                className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                                  k.status === 'active'
-                                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/40'
-                                    : k.status === 'used'
-                                      ? 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-400/40'
-                                      : 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/40'
-                                }`}
-                              >
-                                {k.status === 'active' ? 'READY' : k.status === 'used' ? 'USED' : 'DISABLED'}
-                              </span>
-                              <span
-                                className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                                  isVideoKey
-                                    ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/40'
-                                    : 'bg-cyan-500/12 text-cyan-700 dark:text-cyan-300 border-cyan-400/35'
-                                }`}
-                              >
-                                {isVideoKey ? 'VIDEO PRO' : 'META PRO'}
-                              </span>
-                              <span className="text-[11px] font-mono text-ink-muted tabular-nums">
-                                {k.durationDays} দিন • {k.priceBdt}৳
-                              </span>
-                            </div>
-
-                            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-ink-muted">
-                              {k.note && <span className="truncate max-w-xs">নোট: {k.note}</span>}
-                              {k.usedByEmail && (
-                                <span
-                                  className={
-                                    k.status === 'revoked'
-                                      ? 'text-rose-700 dark:text-rose-300'
-                                      : 'text-emerald-700 dark:text-emerald-300'
-                                  }
-                                >
-                                  ব্যবহারকারী: {k.usedByEmail}
-                                  {k.usedAt ? ` (${k.usedAt.toDate().toLocaleDateString('bn-BD')})` : ''}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-
-                          {/* Aligned Actions */}
-                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => void handleCopyCode(k.code)}
-                              className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg bg-surface border border-line hover:border-cyan-400/50 text-[11px] font-medium text-ink cursor-pointer"
-                            >
-                              {copiedCode === k.code ? (
-                                <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                              ) : (
-                                <Copy className="w-3 h-3" aria-hidden="true" />
-                              )}
-                              কোড
-                            </button>
-                            {k.status === 'active' && (
-                              <button
-                                type="button"
-                                onClick={() => void handleCopyMessage(k)}
-                                className="h-8 px-2.5 rounded-lg bg-accent-soft border border-accent/35 hover:bg-accent-soft-hover text-[11px] text-ink font-semibold cursor-pointer"
-                              >
-                                মেসেজ কপি
-                              </button>
-                            )}
-                            {k.status !== 'revoked' ? (
-                              <button
-                                type="button"
-                                disabled={busyCode === k.code}
-                                onClick={() => void handleDisableKey(k)}
-                                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg bg-rose-500/12 border border-rose-500/35 text-rose-700 dark:text-rose-300 hover:bg-rose-600 hover:text-white disabled:opacity-50 text-[11px] font-semibold cursor-pointer transition-colors"
-                              >
-                                <Ban className="w-3 h-3" aria-hidden="true" />
-                                {busyCode === k.code
-                                  ? 'বন্ধ হচ্ছে...'
-                                  : k.status === 'used'
-                                    ? 'প্রো বন্ধ'
-                                    : 'ডিজেবল'}
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                disabled={busyCode === k.code}
-                                onClick={() => void handleEnableKey(k)}
-                                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg bg-emerald-500/12 border border-emerald-500/35 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600 hover:text-white disabled:opacity-50 text-[11px] font-semibold cursor-pointer transition-colors"
-                              >
-                                <RotateCcw className="w-3 h-3" aria-hidden="true" />
-                                {busyCode === k.code
-                                  ? 'চালু হচ্ছে...'
-                                  : k.usedByUid
-                                    ? 'পুনরায় চালু'
-                                    : 'চালু করুন'}
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              disabled={busyCode === k.code}
-                              onClick={() => void handleDeleteKey(k.code)}
-                              title="মুছুন"
-                              className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-surface border border-line text-ink-muted hover:text-rose-600 dark:hover:text-rose-400 hover:border-rose-400/50 disabled:opacity-50 cursor-pointer transition-colors"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
 
           {/* ================= TAB 02: USERS ================= */}
           {tab === 'users' && (
@@ -1870,8 +1386,8 @@ export function OwnerAdminModal({
                                 onClick={() =>
                                   void runUserMutation(u.uid, async () => {
                                     try {
-                                      await adminGrantUserPro(u.uid, PRO_SIX_MONTH_DAYS, u);
-                                      onToast(`${u.email}-কে ৬ মাসের মেটাডেটা প্রো দেওয়া হয়েছে (আজ থেকে কাউনডাউন শুরু)।`, 'success');
+                                      await adminGrantUserPro(u.uid, PRO_TWO_MONTH_DAYS, u);
+                                      onToast(`${u.email}-কে ২ মাসের (${PRO_TWO_MONTH_DAYS} দিন) মেটাডেটা প্রো দেওয়া হয়েছে (আজ থেকে কাউনডাউন শুরু)।`, 'success');
                                       void loadData();
                                     } catch (err) {
                                       onToast(err instanceof Error ? err.message : 'প্রো চালু করা যায়নি।', 'error');
@@ -1881,7 +1397,7 @@ export function OwnerAdminModal({
                                 className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-violet-500/15 border border-violet-500/40 text-violet-700 dark:text-violet-300 hover:bg-violet-600 hover:text-white text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-50"
                               >
                                 <Crown className="w-3 h-3" aria-hidden="true" />
-                                +৬ মাস প্রো
+                                +২ মাস প্রো
                               </button>
                               <button
                                 type="button"
@@ -1901,6 +1417,25 @@ export function OwnerAdminModal({
                               >
                                 <Film className="w-3 h-3" aria-hidden="true" />
                                 +ভিডিও প্রো
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isRowBusy}
+                                onClick={() =>
+                                  void runUserMutation(u.uid, async () => {
+                                    try {
+                                      await adminGrantUserVideoPro(u.uid, PRO_TWO_MONTH_DAYS, u);
+                                      onToast(`${u.email}-কে ২ মাসের (${PRO_TWO_MONTH_DAYS} দিন) ভিডিও প্রো দেওয়া হয়েছে (আজ থেকে কাউনডাউন শুরু)।`, 'success');
+                                      void loadData();
+                                    } catch (err) {
+                                      onToast(err instanceof Error ? err.message : 'ভিডিও প্রো চালু করা যায়নি।', 'error');
+                                    }
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-800 dark:text-amber-300 hover:bg-amber-500 hover:text-slate-950 text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-50"
+                              >
+                                <Film className="w-3 h-3" aria-hidden="true" />
+                                +২ মাস ভিডিও
                               </button>
                             </div>
 
@@ -2051,8 +1586,8 @@ export function OwnerAdminModal({
 
                 {/* Step 02 & 03: Pricing Cards Stacked Cleanly */}
                 <div className="space-y-4">
-                  <section className="rounded-2xl border border-indigo-400/30 bg-indigo-500/8 p-4 sm:p-5 space-y-3">
-                    <div className="flex items-center justify-between gap-2">
+                  <section className="rounded-2xl border border-indigo-400/30 bg-indigo-500/8 p-4 sm:p-5 space-y-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <span className="font-mono text-[10.5px] font-bold px-2 py-0.5 rounded-md bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 border border-indigo-400/35">
                           02
@@ -2061,44 +1596,97 @@ export function OwnerAdminModal({
                         <h3 className="text-sm font-bold text-ink">মেটাডেটা প্রো রেট</h3>
                       </div>
                       <span className="text-[11px] font-mono font-bold text-indigo-700 dark:text-indigo-300">
-                        {regularPriceNum}৳ / {regularDaysNum} দিন
+                        {regularPriceNum}৳ ({regularDaysNum} দিন) • {twoMonthPriceNum}৳ ({twoMonthDaysNum} দিন)
                       </span>
                     </div>
                     <p className="text-[11px] text-ink-muted">
-                      এই প্যাকেজে মেটাডেটা আনলিমিটেড থাকবে এবং মাসে সর্বোচ্চ {quotaSettings.freeMonthlyVideoLimit}টি ভিডিও ফ্রি বানানো যাবে।
+                      ১ মাস ও ২ মাসের রেট আলাদাভাবে বসান — এখানে সেভ করা মাত্র ইউজারদের প্রো অপশনে আপডেট হয়ে যাবে।
                     </p>
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-[11px] font-semibold text-ink-muted mb-1">
-                          প্রো মূল্য (৳)
-                        </label>
-                        <input
-                          type="number"
-                          min="0"
-                          max="100000"
-                          value={priceBdt}
-                          onChange={(e) => setPriceBdt(e.target.value)}
-                          className="w-full rounded-xl border border-line bg-surface px-3.5 py-2 text-xs font-mono text-ink focus:border-indigo-400/60 focus:outline-none"
-                        />
+
+                    <div className="space-y-2.5">
+                      <div className="rounded-xl bg-surface/75 border border-line p-3 space-y-2">
+                        <p className="text-[11px] font-bold text-ink">১ মাস প্যাকেজ</p>
+                        <div className="grid grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-[10.5px] font-semibold text-ink-muted mb-1">
+                              ১ মাস মূল্য (৳)
+                            </label>
+                            <input
+                              type="number"
+                              min="0"
+                              max="100000"
+                              value={priceBdt}
+                              onChange={(e) => setPriceBdt(e.target.value)}
+                              className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-xs font-mono text-ink focus:border-indigo-400/60 focus:outline-none"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10.5px] font-semibold text-ink-muted mb-1">
+                              মেয়াদ (দিন)
+                            </label>
+                            <input
+                              type="number"
+                              min="1"
+                              max="365"
+                              value={durationDays}
+                              onChange={(e) => setDurationDays(e.target.value)}
+                              className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-xs font-mono text-ink focus:border-indigo-400/60 focus:outline-none"
+                            />
+                          </div>
+                        </div>
                       </div>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-ink-muted mb-1">
-                          মেয়াদ (দিন)
-                        </label>
-                        <input
-                          type="number"
-                          min="1"
-                          max="365"
-                          value={durationDays}
-                          onChange={(e) => setDurationDays(e.target.value)}
-                          className="w-full rounded-xl border border-line bg-surface px-3.5 py-2 text-xs font-mono text-ink focus:border-indigo-400/60 focus:outline-none"
-                        />
+
+                      <div className="rounded-xl bg-surface/75 border border-indigo-400/35 p-3 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-[11px] font-bold text-ink">২ মাস প্যাকেজ</p>
+                          {proTwoMonthSavings.isCheaper ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                              সাশ্রয়ী: {proTwoMonthSavings.amount}৳ সাশ্রয় ({proTwoMonthSavings.percent}%)
+                            </span>
+                          ) : proTwoMonthSavings.isMoreExpensive ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-rose-500/12 border border-rose-500/35 text-[10px] font-bold text-rose-700 dark:text-rose-300 tabular-nums">
+                              ১ মাসের তুলনায় {proTwoMonthSavings.extra}৳ বেশি
+                            </span>
+                          ) : (
+                            <span className="text-[10px] font-medium text-ink-muted">
+                              সাধারণ রেট (২×১ মাস)
+                            </span>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-[10.5px] font-semibold text-ink-muted mb-1">
+                              ২ মাস মূল্য (৳)
+                            </label>
+                            <input
+                              type="number"
+                              min="0"
+                              max="100000"
+                              value={twoMonthPriceBdt}
+                              onChange={(e) => setTwoMonthPriceBdt(e.target.value)}
+                              className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-xs font-mono text-ink focus:border-indigo-400/60 focus:outline-none"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10.5px] font-semibold text-ink-muted mb-1">
+                              মেয়াদ (দিন)
+                            </label>
+                            <input
+                              type="number"
+                              min="1"
+                              max="365"
+                              value={twoMonthDurationDays}
+                              onChange={(e) => setTwoMonthDurationDays(e.target.value)}
+                              className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-xs font-mono text-ink focus:border-indigo-400/60 focus:outline-none"
+                            />
+                          </div>
+                        </div>
                       </div>
                     </div>
                   </section>
 
-                  <section className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 sm:p-5 space-y-3">
-                    <div className="flex items-center justify-between gap-2">
+                  <section className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 sm:p-5 space-y-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <span className="font-mono text-[10.5px] font-bold px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-500/40">
                           03
@@ -2107,40 +1695,95 @@ export function OwnerAdminModal({
                         <h3 className="text-sm font-bold text-ink">ভিডিও প্রো রেট (Super Pro)</h3>
                       </div>
                       <span className="text-[11px] font-mono font-bold text-amber-800 dark:text-amber-300">
-                        {videoPriceNum}৳ / {videoDaysNum} দিন
+                        {videoPriceNum}৳ ({videoDaysNum} দিন) • {videoTwoMonthPriceNum}৳ ({videoTwoMonthDaysNum} দিন)
                       </span>
                     </div>
                     <p className="text-[11px] text-ink-muted">
-                      আনলিমিটেড 4K ভিডিও বানানোর আলাদা সাবস্ক্রিপশন মূল্য এখানে নির্ধারণ করুন।
+                      সব ফিচার + আনলিমিটেড 4K ভিডিও বানানোর Video Pro-এর ১ মাস ও ২ মাসের রেট নির্ধারণ করুন।
                     </p>
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-[11px] font-semibold text-amber-800 dark:text-amber-300 mb-1">
-                          ভিডিও মূল্য (৳)
-                        </label>
-                        <input
-                          type="number"
-                          min="0"
-                          max="100000"
-                          value={videoPriceBdt}
-                          onChange={(e) => setVideoPriceBdt(e.target.value)}
-                          placeholder={String(PRO_VIDEO_DEFAULT_PRICE_BDT)}
-                          className="w-full rounded-xl border border-amber-500/40 bg-surface px-3.5 py-2 text-xs font-mono text-ink focus:border-amber-400 focus:outline-none"
-                        />
+
+                    <div className="space-y-2.5">
+                      <div className="rounded-xl bg-surface/75 border border-amber-500/30 p-3 space-y-2">
+                        <p className="text-[11px] font-bold text-ink">১ মাস প্যাকেজ</p>
+                        <div className="grid grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-[10.5px] font-semibold text-amber-800 dark:text-amber-300 mb-1">
+                              ১ মাস মূল্য (৳)
+                            </label>
+                            <input
+                              type="number"
+                              min="0"
+                              max="100000"
+                              value={videoPriceBdt}
+                              onChange={(e) => setVideoPriceBdt(e.target.value)}
+                              placeholder={String(PRO_VIDEO_DEFAULT_PRICE_BDT)}
+                              className="w-full rounded-xl border border-amber-500/40 bg-surface px-3 py-2 text-xs font-mono text-ink focus:border-amber-400 focus:outline-none"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10.5px] font-semibold text-amber-800 dark:text-amber-300 mb-1">
+                              মেয়াদ (দিন)
+                            </label>
+                            <input
+                              type="number"
+                              min="1"
+                              max="365"
+                              value={videoDurationDays}
+                              onChange={(e) => setVideoDurationDays(e.target.value)}
+                              placeholder={String(PRO_VIDEO_DEFAULT_DAYS)}
+                              className="w-full rounded-xl border border-amber-500/40 bg-surface px-3 py-2 text-xs font-mono text-ink focus:border-amber-400 focus:outline-none"
+                            />
+                          </div>
+                        </div>
                       </div>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-amber-800 dark:text-amber-300 mb-1">
-                          মেয়াদ (দিন)
-                        </label>
-                        <input
-                          type="number"
-                          min="1"
-                          max="365"
-                          value={videoDurationDays}
-                          onChange={(e) => setVideoDurationDays(e.target.value)}
-                          placeholder={String(PRO_VIDEO_DEFAULT_DAYS)}
-                          className="w-full rounded-xl border border-amber-500/40 bg-surface px-3.5 py-2 text-xs font-mono text-ink focus:border-amber-400 focus:outline-none"
-                        />
+
+                      <div className="rounded-xl bg-surface/75 border border-amber-500/45 p-3 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-[11px] font-bold text-ink">২ মাস প্যাকেজ</p>
+                          {videoTwoMonthSavings.isCheaper ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                              সাশ্রয়ী: {videoTwoMonthSavings.amount}৳ সাশ্রয় ({videoTwoMonthSavings.percent}%)
+                            </span>
+                          ) : videoTwoMonthSavings.isMoreExpensive ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-rose-500/12 border border-rose-500/35 text-[10px] font-bold text-rose-700 dark:text-rose-300 tabular-nums">
+                              ১ মাসের তুলনায় {videoTwoMonthSavings.extra}৳ বেশি
+                            </span>
+                          ) : (
+                            <span className="text-[10px] font-medium text-ink-muted">
+                              সাধারণ রেট (২×১ মাস)
+                            </span>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-[10.5px] font-semibold text-amber-800 dark:text-amber-300 mb-1">
+                              ২ মাস মূল্য (৳)
+                            </label>
+                            <input
+                              type="number"
+                              min="0"
+                              max="100000"
+                              value={videoTwoMonthPriceBdt}
+                              onChange={(e) => setVideoTwoMonthPriceBdt(e.target.value)}
+                              placeholder={String(PRO_VIDEO_DEFAULT_PRICE_BDT * 2)}
+                              className="w-full rounded-xl border border-amber-500/40 bg-surface px-3 py-2 text-xs font-mono text-ink focus:border-amber-400 focus:outline-none"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10.5px] font-semibold text-amber-800 dark:text-amber-300 mb-1">
+                              মেয়াদ (দিন)
+                            </label>
+                            <input
+                              type="number"
+                              min="1"
+                              max="365"
+                              value={videoTwoMonthDurationDays}
+                              onChange={(e) => setVideoTwoMonthDurationDays(e.target.value)}
+                              placeholder={String(PRO_TWO_MONTH_DAYS)}
+                              className="w-full rounded-xl border border-amber-500/40 bg-surface px-3 py-2 text-xs font-mono text-ink focus:border-amber-400 focus:outline-none"
+                            />
+                          </div>
+                        </div>
                       </div>
                     </div>
                   </section>

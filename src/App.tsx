@@ -88,6 +88,8 @@ import {
   redeemPassKeyForUser,
   SiteNotice,
   subscribeFreeQuotaSettings,
+  subscribePaymentSettings,
+  subscribePublicPricing,
   subscribeSiteNotice,
   subscribeUserProfile,
   UserProfile,
@@ -221,6 +223,7 @@ export default function App() {
   const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
   const [proModalOpen, setProModalOpen] = useState(false);
   const [proInitialPlan, setProInitialPlan] = useState<'1m' | '6m' | 'video'>('1m');
+  const [proInitialDuration, setProInitialDuration] = useState<'1m' | '2m'>('1m');
   const [adminModalOpen, setAdminModalOpen] = useState(false);
   const [reviewsModalOpen, setReviewsModalOpen] = useState(false);
   const [reviews, setReviews] = useState<UserReview[]>([]);
@@ -375,6 +378,17 @@ export default function App() {
     return () => unsub();
   }, []);
 
+  // Subscribe to public non-PII pricing rates so LoginScreen updates live when admin saves rates
+  useEffect(() => {
+    const unsub = subscribePublicPricing((pricing) => {
+      setPaymentSettings((prev) => ({
+        ...prev,
+        ...pricing,
+      }));
+    });
+    return () => unsub();
+  }, []);
+
   const reviewSummary = useMemo(() => computeReviewsSummary(reviews), [reviews]);
 
   // Simple auth listener & silent redirect result check
@@ -412,10 +426,18 @@ export default function App() {
         }
       });
 
+    let unsubPayment: (() => void) | null = null;
     const unsub = onAuthStateChanged(auth, async (user) => {
       if (!active) return;
+      if (unsubPayment) {
+        unsubPayment();
+        unsubPayment = null;
+      }
       setAuthUser(user);
       if (user) {
+        unsubPayment = subscribePaymentSettings((pay) => {
+          if (active) setPaymentSettings(pay);
+        });
         try {
           const [prof, pay] = await Promise.all([
             ensureUserProfile(user),
@@ -445,6 +467,7 @@ export default function App() {
 
     return () => {
       active = false;
+      if (unsubPayment) unsubPayment();
       unsub();
     };
   }, [showToast]);
@@ -2028,7 +2051,8 @@ export default function App() {
         onStartFree={() => setShowPricing(false)}
         onBackToWorkspace={() => setShowPricing(false)}
         onSelectPaidPlan={(plan, cycle) => {
-          setProInitialPlan(plan === 'super_pro' ? 'video' : cycle === '6m' ? '6m' : '1m');
+          setProInitialPlan(plan === 'super_pro' ? 'video' : '1m');
+          setProInitialDuration(cycle === '2m' ? '2m' : '1m');
           setShowPricing(false);
           setProModalOpen(true);
         }}
@@ -2698,6 +2722,7 @@ export default function App() {
         paymentSettings={paymentSettings}
         quotaSettings={quotaSettings}
         initialPlan={proInitialPlan}
+        initialDuration={proInitialDuration}
         onRedeemKey={handleRedeemPassKey}
         onOpenAdmin={isAdmin ? () => setAdminModalOpen(true) : undefined}
         onOpenPricing={() => {

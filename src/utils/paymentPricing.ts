@@ -1,4 +1,5 @@
 export const PRO_ONE_MONTH_DAYS = 30;
+export const PRO_TWO_MONTH_DAYS = 60;
 export const PRO_SIX_MONTH_DAYS = 180;
 export const PRO_SIX_MONTH_PRICE_BDT = 445;
 export const PRO_VIDEO_DEFAULT_DAYS = 30;
@@ -10,8 +11,12 @@ export interface PaymentPricingShape {
   rocketNumber: string;
   priceBdt: number;
   durationDays: number;
+  twoMonthPriceBdt?: number;
+  twoMonthDurationDays?: number;
   videoPriceBdt?: number;
   videoDurationDays?: number;
+  videoTwoMonthPriceBdt?: number;
+  videoTwoMonthDurationDays?: number;
   contactNote: string;
   whatsappNumber?: string;
 }
@@ -34,6 +39,19 @@ export function clampDurationDays(value: unknown, fallback: number): number {
   return Math.max(1, Math.min(365, Math.round(n)));
 }
 
+export function resolveTwoMonthPriceBdt(
+  settings: { priceBdt?: number; twoMonthPriceBdt?: number } | null | undefined
+): number {
+  const oneMonth = clampPriceBdt(settings?.priceBdt, 99);
+  return clampPriceBdt(settings?.twoMonthPriceBdt, Math.min(100000, oneMonth * 2));
+}
+
+export function resolveTwoMonthDurationDays(
+  settings: { twoMonthDurationDays?: number } | null | undefined
+): number {
+  return clampDurationDays(settings?.twoMonthDurationDays, PRO_TWO_MONTH_DAYS);
+}
+
 export function resolveVideoPriceBdt(settings: { videoPriceBdt?: number } | null | undefined): number {
   return clampPriceBdt(settings?.videoPriceBdt, PRO_VIDEO_DEFAULT_PRICE_BDT);
 }
@@ -44,11 +62,63 @@ export function resolveVideoDurationDays(
   return clampDurationDays(settings?.videoDurationDays, PRO_VIDEO_DEFAULT_DAYS);
 }
 
+export function resolveVideoTwoMonthPriceBdt(
+  settings: { videoPriceBdt?: number; videoTwoMonthPriceBdt?: number } | null | undefined
+): number {
+  const oneMonth = resolveVideoPriceBdt(settings);
+  return clampPriceBdt(settings?.videoTwoMonthPriceBdt, Math.min(100000, oneMonth * 2));
+}
+
+export function resolveVideoTwoMonthDurationDays(
+  settings: { videoTwoMonthDurationDays?: number } | null | undefined
+): number {
+  return clampDurationDays(settings?.videoTwoMonthDurationDays, PRO_TWO_MONTH_DAYS);
+}
+
+export function calcTwoMonthSavings(
+  oneMonthPrice: number,
+  twoMonthPrice: number
+): { amount: number; percent: number; isCheaper: boolean; isMoreExpensive: boolean; extra: number } {
+  const baseline = Math.max(0, Math.round(oneMonthPrice) * 2);
+  const actual = Math.max(0, Math.round(twoMonthPrice));
+  const diff = baseline - actual;
+  if (diff > 0) {
+    return {
+      amount: diff,
+      percent: baseline > 0 ? Math.round((diff / baseline) * 100) : 0,
+      isCheaper: true,
+      isMoreExpensive: false,
+      extra: 0,
+    };
+  }
+  return {
+    amount: 0,
+    percent: 0,
+    isCheaper: false,
+    isMoreExpensive: diff < 0,
+    extra: diff < 0 ? Math.abs(diff) : 0,
+  };
+}
+
 export function normalizePaymentPricing<T extends PaymentPricingShape>(
   raw: Partial<T> | null | undefined,
   defaults: T
 ): T {
   const src: Partial<T> = raw ?? {};
+  const priceBdt = clampPriceBdt(src.priceBdt, defaults.priceBdt);
+  const videoPriceBdt = clampPriceBdt(
+    src.videoPriceBdt,
+    defaults.videoPriceBdt ?? PRO_VIDEO_DEFAULT_PRICE_BDT
+  );
+  const fallbackTwoMonth =
+    src.twoMonthPriceBdt !== undefined
+      ? defaults.twoMonthPriceBdt ?? Math.min(100000, priceBdt * 2)
+      : Math.min(100000, priceBdt * 2);
+  const fallbackVideoTwoMonth =
+    src.videoTwoMonthPriceBdt !== undefined
+      ? defaults.videoTwoMonthPriceBdt ?? Math.min(100000, videoPriceBdt * 2)
+      : Math.min(100000, videoPriceBdt * 2);
+
   return {
     ...defaults,
     ...src,
@@ -64,15 +134,22 @@ export function normalizePaymentPricing<T extends PaymentPricingShape>(
       typeof src.rocketNumber === 'string'
         ? src.rocketNumber.trim().slice(0, 40)
         : defaults.rocketNumber,
-    priceBdt: clampPriceBdt(src.priceBdt, defaults.priceBdt),
+    priceBdt,
     durationDays: clampDurationDays(src.durationDays, defaults.durationDays),
-    videoPriceBdt: clampPriceBdt(
-      src.videoPriceBdt,
-      defaults.videoPriceBdt ?? PRO_VIDEO_DEFAULT_PRICE_BDT
+    twoMonthPriceBdt: clampPriceBdt(src.twoMonthPriceBdt, fallbackTwoMonth),
+    twoMonthDurationDays: clampDurationDays(
+      src.twoMonthDurationDays,
+      defaults.twoMonthDurationDays ?? PRO_TWO_MONTH_DAYS
     ),
+    videoPriceBdt,
     videoDurationDays: clampDurationDays(
       src.videoDurationDays,
       defaults.videoDurationDays ?? PRO_VIDEO_DEFAULT_DAYS
+    ),
+    videoTwoMonthPriceBdt: clampPriceBdt(src.videoTwoMonthPriceBdt, fallbackVideoTwoMonth),
+    videoTwoMonthDurationDays: clampDurationDays(
+      src.videoTwoMonthDurationDays,
+      defaults.videoTwoMonthDurationDays ?? PRO_TWO_MONTH_DAYS
     ),
     contactNote:
       typeof src.contactNote === 'string'

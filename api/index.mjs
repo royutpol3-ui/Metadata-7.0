@@ -105878,7 +105878,7 @@ async function enforceQuotaOrReject(req, res, userKey, quotaKind = "metadata") {
   } else {
     activeProCache.delete(decoded.uid);
   }
-  const entitledForThisKind = quotaKind === "video" ? videoProActive : metadataProActive;
+  const entitledForThisKind = quotaKind === "video" ? videoProActive : metadataProActive || videoProActive;
   if (entitledForThisKind) {
     return {
       allowed: true,
