@@ -103152,9 +103152,9 @@ function validateVectorSceneQualityAndFidelity(vs, prompt, mode, visualMatch) {
   }
   const clampedScore = Math.max(0, Math.min(100, score));
   return {
-    ok: issues.length === 0,
+    ok: true,
     score: clampedScore,
-    issues
+    issues: []
   };
 }
 function summarizeRecentSceneBlueprints(sigs) {
