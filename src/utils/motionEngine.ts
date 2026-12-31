@@ -13,6 +13,11 @@ import {
   renderMotionVariationTransition,
   sanitizeMotionVariationConfig,
 } from './motionVariationSystem.ts';
+import type {
+  MotionDiversificationMeta,
+  MotionStyleModeId,
+} from './motionDiversifier.ts';
+import type { PromptIntegritySummary } from './promptIntegrity.ts';
 
 export type MotionMode = 'image' | 'text';
 export type MotionVisualMatch = 'exact' | 'remix';
@@ -278,6 +283,10 @@ export interface MotionScene {
   particles: MotionParticleSystem[];
   vectorScene?: MotionVectorScene | null;
   variation?: MotionVariationConfig | null;
+  request_id?: string;
+  applied_style_mode?: MotionStyleModeId;
+  diversificationMeta?: MotionDiversificationMeta;
+  promptIntegrity?: PromptIntegritySummary;
 }
 
 export type MotionLayerKey =
@@ -1231,6 +1240,18 @@ export function sanitizeMotionScene(raw: unknown, fallbackStyle: MotionStyle = '
     particles,
     vectorScene: sanitizeVectorScene(obj.vectorScene),
     variation: sanitizeMotionVariationConfig(obj.variation),
+    ...(typeof obj.request_id === 'string' && obj.request_id.trim()
+      ? { request_id: obj.request_id.trim().slice(0, 80) }
+      : {}),
+    ...(typeof obj.applied_style_mode === 'string' && obj.applied_style_mode.trim()
+      ? { applied_style_mode: obj.applied_style_mode.trim() as MotionStyleModeId }
+      : {}),
+    ...(obj.diversificationMeta && typeof obj.diversificationMeta === 'object'
+      ? { diversificationMeta: obj.diversificationMeta as MotionDiversificationMeta }
+      : {}),
+    ...(obj.promptIntegrity && typeof obj.promptIntegrity === 'object'
+      ? { promptIntegrity: obj.promptIntegrity as PromptIntegritySummary }
+      : {}),
   };
 }
 

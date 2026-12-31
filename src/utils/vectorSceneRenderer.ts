@@ -187,7 +187,8 @@ export type VectorCameraMode =
   | 'crane_vertical'
   | 'figure_eight'
   | 'dutch_drift'
-  | 'diagonal_glide';
+  | 'diagonal_glide'
+  | 'static';
 
 export const ALL_VECTOR_CAMERA_MODES: VectorCameraMode[] = [
   'orbit',
@@ -198,7 +199,12 @@ export const ALL_VECTOR_CAMERA_MODES: VectorCameraMode[] = [
   'figure_eight',
   'dutch_drift',
   'diagonal_glide',
+  'static',
 ];
+
+export const RANDOMIZABLE_VECTOR_CAMERA_MODES: VectorCameraMode[] = ALL_VECTOR_CAMERA_MODES.filter(
+  (m) => m !== 'static'
+);
 
 export interface MotionVectorScene {
   artStyle: MotionArtStyle;
@@ -818,9 +824,13 @@ export function diversifyVectorScene(
   const preserveColors = Boolean(avoid?.preserveColors);
   const blockedCams = new Set<VectorCameraMode>(avoid?.cameraModes ?? []);
   if (vs.cameraMode) blockedCams.add(vs.cameraMode);
-  const freeCams = ALL_VECTOR_CAMERA_MODES.filter((m) => !blockedCams.has(m));
-  const camPool = freeCams.length > 0 ? freeCams : ALL_VECTOR_CAMERA_MODES;
-  const nextCameraMode = camPool[safeSeed % camPool.length];
+  const freeCams = RANDOMIZABLE_VECTOR_CAMERA_MODES.filter((m) => !blockedCams.has(m));
+  const nextCameraMode =
+    vs.cameraMode === 'static'
+      ? 'static'
+      : (freeCams.length > 0 ? freeCams : RANDOMIZABLE_VECTOR_CAMERA_MODES)[
+          safeSeed % (freeCams.length > 0 ? freeCams.length : RANDOMIZABLE_VECTOR_CAMERA_MODES.length)
+        ];
 
   const recentAngles = avoid?.bgAngles ?? [];
   let nextBgAngle = (vs.bgAngleDeg + 53 + (safeSeed % 97)) % 360;
@@ -2675,15 +2685,20 @@ export function renderVectorSceneFrame(
     }
   }
 
-  // 2. Diverse seamless camera trajectories (prevents every vector scene from having identical wobble!)
+  // 2. Diverse seamless camera trajectories (strictly honors 'static' tripod mode!)
   const camMode: VectorCameraMode = vs.cameraMode ?? 'orbit';
-  const baseZoom = Math.max(0.025, vs.cameraZoom * zoomBoost);
-  let camZoom = 1 + baseZoom + Math.sin(phase) * (baseZoom * 0.4);
+  const baseZoom = camMode === 'static' ? 0 : Math.max(0.025, vs.cameraZoom * zoomBoost);
+  let camZoom = camMode === 'static' ? 1 : 1 + baseZoom + Math.sin(phase) * (baseZoom * 0.4);
   let camX = 0;
   let camY = 0;
-  let camRollRad = ((vs.cameraRollDeg ?? 0) * Math.PI) / 180;
+  let camRollRad = camMode === 'static' ? 0 : ((vs.cameraRollDeg ?? 0) * Math.PI) / 180;
 
-  if (camMode === 'dolly_in') {
+  if (camMode === 'static') {
+    camZoom = 1;
+    camX = 0;
+    camY = 0;
+    camRollRad = 0;
+  } else if (camMode === 'dolly_in') {
     camZoom = 1 + baseZoom * 0.6 + (0.5 - 0.5 * Math.cos(phase)) * (baseZoom * 1.45);
     camX = Math.sin(phase) * vs.cameraDriftX * 0.3 * zoomBoost;
   } else if (camMode === 'dolly_out') {

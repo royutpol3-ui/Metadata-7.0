@@ -111,8 +111,9 @@ test('enrichMotionSceneFromPrompt preserves valid custom vectorScene without add
   assert.equal(enriched.mountains.length, 0);
 });
 
-test('sanitizeVectorScene preserves all 8 cameraMode values and clamps cameraZoom safely', () => {
-  assert.equal(ALL_VECTOR_CAMERA_MODES.length, 8);
+test('sanitizeVectorScene preserves all 9 cameraMode values (including static) and clamps cameraZoom safely', () => {
+  assert.equal(ALL_VECTOR_CAMERA_MODES.length, 9);
+  assert.ok(ALL_VECTOR_CAMERA_MODES.includes('static'));
   for (const mode of ALL_VECTOR_CAMERA_MODES) {
     const vs = sanitizeVectorScene({
       cameraMode: mode,

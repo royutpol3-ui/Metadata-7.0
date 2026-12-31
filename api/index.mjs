@@ -101224,8 +101224,12 @@ var ALL_VECTOR_CAMERA_MODES = [
   "crane_vertical",
   "figure_eight",
   "dutch_drift",
-  "diagonal_glide"
+  "diagonal_glide",
+  "static"
 ];
+var RANDOMIZABLE_VECTOR_CAMERA_MODES = ALL_VECTOR_CAMERA_MODES.filter(
+  (m2) => m2 !== "static"
+);
 var TWO_PI = Math.PI * 2;
 var VIEW_W = 1920;
 var VIEW_H = 1080;
@@ -101699,9 +101703,8 @@ function diversifyVectorScene(vs, seed, avoid) {
   const preserveColors = Boolean(avoid?.preserveColors);
   const blockedCams = new Set(avoid?.cameraModes ?? []);
   if (vs.cameraMode) blockedCams.add(vs.cameraMode);
-  const freeCams = ALL_VECTOR_CAMERA_MODES.filter((m2) => !blockedCams.has(m2));
-  const camPool = freeCams.length > 0 ? freeCams : ALL_VECTOR_CAMERA_MODES;
-  const nextCameraMode = camPool[safeSeed % camPool.length];
+  const freeCams = RANDOMIZABLE_VECTOR_CAMERA_MODES.filter((m2) => !blockedCams.has(m2));
+  const nextCameraMode = vs.cameraMode === "static" ? "static" : (freeCams.length > 0 ? freeCams : RANDOMIZABLE_VECTOR_CAMERA_MODES)[safeSeed % (freeCams.length > 0 ? freeCams.length : RANDOMIZABLE_VECTOR_CAMERA_MODES.length)];
   const recentAngles = avoid?.bgAngles ?? [];
   let nextBgAngle = (vs.bgAngleDeg + 53 + safeSeed % 97) % 360;
   for (let step = 0; step < 12; step++) {
@@ -102406,7 +102409,11 @@ function sanitizeMotionScene(raw, fallbackStyle = "smooth") {
     ribbons,
     particles,
     vectorScene: sanitizeVectorScene(obj.vectorScene),
-    variation: sanitizeMotionVariationConfig(obj.variation)
+    variation: sanitizeMotionVariationConfig(obj.variation),
+    ...typeof obj.request_id === "string" && obj.request_id.trim() ? { request_id: obj.request_id.trim().slice(0, 80) } : {},
+    ...typeof obj.applied_style_mode === "string" && obj.applied_style_mode.trim() ? { applied_style_mode: obj.applied_style_mode.trim() } : {},
+    ...obj.diversificationMeta && typeof obj.diversificationMeta === "object" ? { diversificationMeta: obj.diversificationMeta } : {},
+    ...obj.promptIntegrity && typeof obj.promptIntegrity === "object" ? { promptIntegrity: obj.promptIntegrity } : {}
   };
 }
 function enrichMotionSceneFromPrompt(base, prompt, exactImageOverlay = false) {
@@ -103163,6 +103170,1640 @@ function summarizeRecentSceneBlueprints(sigs) {
     const elems = sig2.elementKey.split(",").filter(Boolean).slice(0, 6).join(",");
     return `#${idx + 1}: style=${sig2.artStyle}, cam=${sig2.cameraMode}, bg=${sig2.bgType}@${sig2.bgAngleDeg}deg (${families || "mixed"}), elements=[${elems}]`;
   });
+}
+
+// src/utils/motionDiversifier.ts
+var MOTION_STYLE_VARIATION_PROFILES = [
+  {
+    id: "cinematic_live_action",
+    label: "Cinematic Live-Action",
+    rendererStyle: "3d_render",
+    directionHint: "Photoreal-feeling cinematic composition with strong foreground/midground/background depth separation, shallow-focus bokeh atmospheric haze, directional key lighting, and sweeping feature-film camera motion.",
+    colorGradeDefault: "warm anamorphic amber-teal cinema grade with rich shadow roll-off",
+    lightingBias: "golden-hour directional key light with crisp atmospheric backlight",
+    preferredBgTypes: ["linear", "radial"]
+  },
+  {
+    id: "3d_stylized",
+    label: "3D Stylized",
+    rendererStyle: "3d_render",
+    directionHint: "Sculpted stylized 3D motion-design world with soft beveled depth planes, subsurface-like luminous glows, crisp rim highlights, floating volumetric accents, and smooth orbital parallax.",
+    colorGradeDefault: "vibrant sculpted satin 3D grade with luminous specular highlights",
+    lightingBias: "three-point studio rim lighting with soft bounced fill",
+    preferredBgTypes: ["radial", "linear"]
+  },
+  {
+    id: "vector_motion_graphic",
+    label: "Vector / Motion Graphic",
+    rendererStyle: "2d_vector",
+    directionHint: "Crisp flat-editorial commercial motion graphics with razor-sharp geometry, bold figure-ground hierarchy, rhythmic kinetic easing, clean layered shapes, and zero muddy clutter.",
+    colorGradeDefault: "crisp high-contrast editorial studio palette with vivid spot accents",
+    lightingBias: "clean even editorial illumination with crisp tonal stepping",
+    preferredBgTypes: ["linear", "radial"]
+  },
+  {
+    id: "neo_noir",
+    label: "Neo-Noir",
+    rendererStyle: "line_art",
+    directionHint: "Moody high-contrast neo-noir visual grammar featuring deep velvety shadows, razor-thin electric rim lines, misty light shafts, wet specular reflections, and deliberate suspenseful drift.",
+    colorGradeDefault: "deep obsidian chiaroscuro grade with electric cyan/crimson rim glow",
+    lightingBias: "sharp backlit silhouettes with narrow volumetric light shafts",
+    preferredBgTypes: ["radial", "linear"]
+  },
+  {
+    id: "documentary_handheld",
+    label: "Documentary Handheld",
+    rendererStyle: "abstract",
+    directionHint: "Organic observational documentary framing with natural asymmetric off-center subjects, authentic subtle ambient drift, layered atmospheric depth, and grounded earthy restraint.",
+    colorGradeDefault: "natural muted filmic grade with soft organic tonal contrast",
+    lightingBias: "diffused natural overcast daylight with gentle atmospheric falloff",
+    preferredBgTypes: ["linear"]
+  },
+  {
+    id: "architectural_visualization",
+    label: "Architectural Visualization",
+    rendererStyle: "ui_mesh",
+    directionHint: "Ultra-clean contemporary architectural visualization with monumental perspective planes, crisp wireframe guides, structured rhythm, refined glass transparency, and poised linear tracking.",
+    colorGradeDefault: "refined gallery platinum, warm stone, and cool glass refraction grade",
+    lightingBias: "crisp oblique architectural sunbeam casting structured depth shadows",
+    preferredBgTypes: ["linear", "radial"]
+  },
+  {
+    id: "editorial_luxury_glass",
+    label: "Editorial Luxury Glass",
+    rendererStyle: "ui_mesh",
+    directionHint: "High-fashion commercial backdrop blending frosted translucent layers, silky glowing light ribbons, delicate specular dust, expansive breathing room, and serene prestige pacing.",
+    colorGradeDefault: "frosted pearl-champagne and deep jewel luxury refraction grade",
+    lightingBias: "soft diffused beauty softbox glow with crystalline edge catchlights",
+    preferredBgTypes: ["radial", "linear"]
+  },
+  {
+    id: "kinetic_retro_synth",
+    label: "Kinetic Retro Synth",
+    rendererStyle: "abstract",
+    directionHint: "High-energy retro-futuristic kinetic composition with bold horizon perspective, glowing chromatic waves, energetic geometric repetition, electric atmosphere, and crisp rhythmic forward flow.",
+    colorGradeDefault: "vivid electric duotone twilight grade with crisp neon saturation",
+    lightingBias: "intense chromatic split-lighting with glowing horizon radiance",
+    preferredBgTypes: ["linear", "radial"]
+  }
+];
+var ALL_MOTION_STYLE_MODE_IDS = MOTION_STYLE_VARIATION_PROFILES.map((p) => p.id);
+var LIGHTING_VARIATION_PROFILES = [
+  "soft architectural key light with brushed metallic rim sheen",
+  "anamorphic horizontal lens gleam with deep executive contrast",
+  "volumetric diagonal studio light shafts with velvety shadows",
+  "frosted glass refraction with crisp platinum catchlights",
+  "warm editorial backlit glow with subtle bokeh depth haze",
+  "minimal gallery lighting with ultra-smooth tonal gradation",
+  "sunlit bright editorial daylight with clean airy highlights",
+  "vivid duotone split-lighting with crisp chromatic contrast",
+  "moody chiaroscuro top-down spotlight with long soft falloff",
+  "cool twilight ambient bounce with sharp luminous edge accents"
+];
+var FRAMING_VARIATION_PROFILES = [
+  "left-weighted focal composition with open breathing room on the right",
+  "right-weighted focal composition with cinematic negative space on the left",
+  "low heroic horizon angle emphasizing tall vertical depth and sky expanse",
+  "high panoramic elevated vantage revealing broad layered perspective",
+  "diagonal sweeping composition guiding the eye corner-to-corner",
+  "centered symmetrical showcase with radial depth layers receding outward",
+  "intimate macro off-center close-up with exaggerated foreground parallax",
+  "wide theatrical split-plane framing balancing upper and lower motion rhythms",
+  "rule-of-thirds upper-left anchor with sweeping diagonal counter-balance",
+  "deep layered corridor perspective pulling gaze toward an asymmetric vanishing point"
+];
+var COLOR_GRADE_PROFILES = [
+  "warm amber-teal cinema LUT with velvety deep shadows",
+  "crisp cool platinum-slate commercial grade with clean whites",
+  "rich emerald-gold luxury editorial grading",
+  "vivid duotone coral-indigo chromatic split grade",
+  "muted organic sage-cream Nordic documentary grade",
+  "deep obsidian noir with electric rim highlights",
+  "sun-drenched apricot-terracotta golden hour grade",
+  "luminous sapphire-violet futuristic glass grade",
+  "soft rose-pearl pastel high-fashion grade",
+  "high-contrast monochrome-accent silver-graphite grade"
+];
+var MOTION_VECTOR_SPECS = [
+  {
+    id: "left_to_right_sweep",
+    label: "Left-to-Right Horizontal Sweep",
+    driftXSign: 1,
+    driftYSign: 0.15,
+    flowDirection: 1,
+    zoomMin: 0.022,
+    zoomMax: 0.042,
+    rollBiasDeg: 0,
+    preferredCameraModes: ["pan_horizontal", "diagonal_glide"]
+  },
+  {
+    id: "right_to_left_drift",
+    label: "Right-to-Left Counter Drift",
+    driftXSign: -1,
+    driftYSign: -0.15,
+    flowDirection: -1,
+    zoomMin: 0.024,
+    zoomMax: 0.045,
+    rollBiasDeg: -0.8,
+    preferredCameraModes: ["pan_horizontal", "figure_eight"]
+  },
+  {
+    id: "radial_zoom_expand",
+    label: "Radial Forward Push-In",
+    driftXSign: 0.25,
+    driftYSign: -0.2,
+    flowDirection: 1,
+    zoomMin: 0.048,
+    zoomMax: 0.078,
+    rollBiasDeg: 0,
+    preferredCameraModes: ["dolly_in", "orbit"]
+  },
+  {
+    id: "radial_converge_pull",
+    label: "Radial Pull-Back Reveal",
+    driftXSign: -0.25,
+    driftYSign: 0.2,
+    flowDirection: -1,
+    zoomMin: 0.044,
+    zoomMax: 0.072,
+    rollBiasDeg: 0.6,
+    preferredCameraModes: ["dolly_out", "orbit"]
+  },
+  {
+    id: "diagonal_ascend_ne",
+    label: "Diagonal Ascending Glide (SW\u2192NE)",
+    driftXSign: 0.85,
+    driftYSign: -0.85,
+    flowDirection: 1,
+    zoomMin: 0.032,
+    zoomMax: 0.056,
+    rollBiasDeg: 1.4,
+    preferredCameraModes: ["diagonal_glide", "crane_vertical"]
+  },
+  {
+    id: "diagonal_descend_sw",
+    label: "Diagonal Descending Glide (NE\u2192SW)",
+    driftXSign: -0.85,
+    driftYSign: 0.85,
+    flowDirection: -1,
+    zoomMin: 0.03,
+    zoomMax: 0.052,
+    rollBiasDeg: -1.4,
+    preferredCameraModes: ["diagonal_glide", "dutch_drift"]
+  },
+  {
+    id: "vertical_lift_reveal",
+    label: "Vertical Crane Lift Reveal",
+    driftXSign: 0.18,
+    driftYSign: -1,
+    flowDirection: 1,
+    zoomMin: 0.026,
+    zoomMax: 0.048,
+    rollBiasDeg: 0,
+    preferredCameraModes: ["crane_vertical", "dolly_out"]
+  },
+  {
+    id: "orbital_counter_swirl",
+    label: "Orbital Counter-Swirl Parallax",
+    driftXSign: 0.6,
+    driftYSign: 0.5,
+    flowDirection: -1,
+    zoomMin: 0.036,
+    zoomMax: 0.06,
+    rollBiasDeg: 2.1,
+    preferredCameraModes: ["figure_eight", "dutch_drift", "orbit"]
+  }
+];
+var monotonicRequestCounter = 0;
+function fnv1a32(input) {
+  let h2 = 2166136261;
+  for (let i2 = 0; i2 < input.length; i2++) {
+    h2 ^= input.charCodeAt(i2);
+    h2 = Math.imul(h2, 16777619);
+  }
+  return h2 >>> 0;
+}
+function secureRandomHex(byteCount = 16) {
+  const gCrypto = globalThis.crypto;
+  if (gCrypto && typeof gCrypto.getRandomValues === "function") {
+    const buf = new Uint8Array(byteCount);
+    gCrypto.getRandomValues(buf);
+    return Array.from(buf, (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  let out = "";
+  for (let i2 = 0; i2 < byteCount; i2++) {
+    const mix = Math.floor((Math.random() * 256 + performanceNowMs() + monotonicRequestCounter) % 256);
+    out += (mix & 255).toString(16).padStart(2, "0");
+  }
+  return out;
+}
+function performanceNowMs() {
+  if (typeof globalThis.performance?.now === "function") {
+    return globalThis.performance.now();
+  }
+  return Date.now();
+}
+function generateMotionRequestId() {
+  monotonicRequestCounter = (monotonicRequestCounter + 1) % 1e9;
+  const gCrypto = globalThis.crypto;
+  if (gCrypto && typeof gCrypto.randomUUID === "function") {
+    return `ml-${gCrypto.randomUUID()}`;
+  }
+  const hex = secureRandomHex(16);
+  return `ml-${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+function normalizePromptKey(prompt) {
+  return prompt.toLowerCase().replace(/\s+/g, " ").replace(/[^\p{L}\p{N}\s-]/gu, "").trim().slice(0, 300);
+}
+function computePromptHash(prompt) {
+  const norm = normalizePromptKey(prompt) || "empty";
+  const h1 = fnv1a32(norm).toString(16).padStart(8, "0");
+  const h2 = fnv1a32(`salt:${norm}:len:${norm.length}`).toString(16).padStart(8, "0");
+  return `${h1}${h2}`;
+}
+function generateHighEntropySceneSeed(params) {
+  monotonicRequestCounter = (monotonicRequestCounter + 1) % 1e9;
+  const randomEntropy = secureRandomHex(8);
+  const raw = [
+    normalizePromptKey(params.prompt),
+    params.requestId,
+    params.uid || "anon",
+    String(params.nonce ?? 0),
+    String(params.attempt ?? 0),
+    String(monotonicRequestCounter),
+    String(Date.now()),
+    randomEntropy
+  ].join("|");
+  const hA = fnv1a32(raw);
+  const hB = fnv1a32(`mix:${randomEntropy}:${hA}:${params.attempt ?? 0}`);
+  const combined = ((hA ^ Math.imul(hB, 2654435761)) >>> 0) % 214e7;
+  return combined + 1e4;
+}
+function getStyleVariationProfile(id) {
+  return MOTION_STYLE_VARIATION_PROFILES.find((p) => p.id === id) ?? MOTION_STYLE_VARIATION_PROFILES[0];
+}
+function angleDistanceDeg(a, b) {
+  const d = Math.abs(a - b) % 360;
+  return Math.min(d, 360 - d);
+}
+function pickNonRepeating(pool, avoid, seed, stride = 1) {
+  const recentSet = new Set(avoid);
+  const free = pool.filter((item) => !recentSet.has(item));
+  if (free.length > 0) {
+    return free[Math.abs(seed * stride) % free.length];
+  }
+  if (avoid.length > 0) {
+    const mostRecentSet = new Set(avoid.slice(0, Math.max(1, pool.length - 2)));
+    const fallbackFree = pool.filter((item) => !mostRecentSet.has(item));
+    if (fallbackFree.length > 0) {
+      return fallbackFree[Math.abs(seed * stride) % fallbackFree.length];
+    }
+    const lastUsed = avoid[0];
+    const withoutLast = pool.filter((item) => item !== lastUsed);
+    if (withoutLast.length > 0) {
+      return withoutLast[Math.abs(seed * stride) % withoutLast.length];
+    }
+  }
+  return pool[Math.abs(seed) % pool.length];
+}
+function pickDistinctBgAngle(avoidAngles, seed, minGapDeg = 36) {
+  const base = Math.abs(seed * 7 + 19) % 360;
+  for (let step = 0; step < 36; step++) {
+    const candidate = (base + step * 37) % 360;
+    const tooClose = avoidAngles.some((prev) => angleDistanceDeg(candidate, prev) < minGapDeg);
+    if (!tooClose) return candidate;
+  }
+  let bestAngle = base;
+  let bestMinDist = -1;
+  for (let candidate = 0; candidate < 360; candidate += 10) {
+    const minDist = avoidAngles.reduce(
+      (min, prev) => Math.min(min, angleDistanceDeg(candidate, prev)),
+      180
+    );
+    if (minDist > bestMinDist) {
+      bestMinDist = minDist;
+      bestAngle = candidate;
+    }
+  }
+  return bestAngle;
+}
+function buildDiversificationBlueprint(params) {
+  const promptSpec = params.promptSpec;
+  const locked = promptSpec?.lockedAxes;
+  const request_id = params.requestId || generateMotionRequestId();
+  const prompt_hash = computePromptHash(params.prompt);
+  const seed = generateHighEntropySceneSeed({
+    prompt: params.prompt,
+    requestId: request_id,
+    nonce: params.nonce,
+    uid: params.uid,
+    attempt: params.attempt
+  });
+  const samePrompt = params.samePromptHistory ?? [];
+  const global2 = params.globalHistory ?? [];
+  const client = params.clientHistory;
+  const vecSigs = params.recentVectorSigs ?? [];
+  const avoidStyleModes = Array.from(
+    /* @__PURE__ */ new Set([
+      ...samePrompt.map((r2) => r2.applied_style_mode),
+      ...client?.avoidStyleModes ?? [],
+      ...global2.slice(0, 6).map((r2) => r2.applied_style_mode)
+    ])
+  );
+  const avoidArtStyles = Array.from(
+    /* @__PURE__ */ new Set([
+      ...samePrompt.map((r2) => r2.art_style),
+      ...params.avoidArtStyles ?? [],
+      ...client?.avoidArtStyles ?? [],
+      ...vecSigs.slice(0, 4).map((s2) => s2.artStyle),
+      ...global2.slice(0, 4).map((r2) => r2.art_style)
+    ])
+  );
+  const avoidCameraModes = Array.from(
+    /* @__PURE__ */ new Set([
+      ...samePrompt.map((r2) => r2.camera_mode),
+      ...params.avoidCameraModes ?? [],
+      ...client?.avoidCameraModes ?? [],
+      ...vecSigs.slice(0, 7).map((s2) => s2.cameraMode),
+      ...global2.slice(0, 7).map((r2) => r2.camera_mode)
+    ])
+  );
+  const avoidLightings = Array.from(
+    /* @__PURE__ */ new Set([
+      ...samePrompt.map((r2) => r2.lighting_profile),
+      ...client?.avoidLightings ?? [],
+      ...global2.slice(0, 8).map((r2) => r2.lighting_profile)
+    ])
+  );
+  const avoidFramings = Array.from(
+    /* @__PURE__ */ new Set([
+      ...samePrompt.map((r2) => r2.framing_profile),
+      ...client?.avoidFramings ?? [],
+      ...global2.slice(0, 8).map((r2) => r2.framing_profile)
+    ])
+  );
+  const avoidColorGrades = Array.from(
+    /* @__PURE__ */ new Set([
+      ...samePrompt.map((r2) => r2.color_grade),
+      ...client?.avoidColorGrades ?? [],
+      ...global2.slice(0, 8).map((r2) => r2.color_grade)
+    ])
+  );
+  const avoidMotionVectors = Array.from(
+    /* @__PURE__ */ new Set([
+      ...samePrompt.map((r2) => r2.motion_vector),
+      ...client?.avoidMotionVectors ?? [],
+      ...global2.slice(0, 7).map((r2) => r2.motion_vector)
+    ])
+  );
+  const avoidBgAngles = [
+    ...samePrompt.slice(0, 12).map((r2) => r2.bg_angle_deg),
+    ...(client?.avoidBgAngles ?? []).slice(0, 12),
+    ...vecSigs.slice(0, 10).map((s2) => s2.bgAngleDeg),
+    ...global2.slice(0, 10).map((r2) => r2.bg_angle_deg)
+  ];
+  const style_locked = Boolean(params.artStyleLocked || locked?.style);
+  let styleProfile;
+  let art_style;
+  if (locked?.style && promptSpec?.style.artStyle) {
+    art_style = promptSpec.style.artStyle;
+    styleProfile = promptSpec.style.styleModeHint ? getStyleVariationProfile(promptSpec.style.styleModeHint) : MOTION_STYLE_VARIATION_PROFILES.find((p) => p.rendererStyle === art_style) ?? MOTION_STYLE_VARIATION_PROFILES[0];
+  } else if (style_locked && params.requestedArtStyle && ALL_MOTION_ART_STYLES.includes(params.requestedArtStyle)) {
+    art_style = params.requestedArtStyle;
+    const matchingProfiles = MOTION_STYLE_VARIATION_PROFILES.filter(
+      (p) => p.rendererStyle === art_style
+    );
+    styleProfile = matchingProfiles.length > 0 ? pickNonRepeating(matchingProfiles, avoidStyleModes.map(getStyleVariationProfile), seed, 3) : MOTION_STYLE_VARIATION_PROFILES[seed % MOTION_STYLE_VARIATION_PROFILES.length];
+  } else {
+    const exactPromptStyleAvoid = samePrompt.slice(0, MOTION_STYLE_VARIATION_PROFILES.length - 1).map((r2) => r2.applied_style_mode);
+    const preferredPool = MOTION_STYLE_VARIATION_PROFILES.filter(
+      (p) => !avoidStyleModes.includes(p.id)
+    );
+    if (preferredPool.length > 0) {
+      styleProfile = preferredPool[seed % preferredPool.length];
+    } else {
+      const promptFreePool = MOTION_STYLE_VARIATION_PROFILES.filter(
+        (p) => !exactPromptStyleAvoid.includes(p.id)
+      );
+      if (promptFreePool.length > 0) {
+        styleProfile = promptFreePool[seed % promptFreePool.length];
+      } else {
+        const lastUsedId = exactPromptStyleAvoid[0] ?? avoidStyleModes[0];
+        const withoutLast = MOTION_STYLE_VARIATION_PROFILES.filter((p) => p.id !== lastUsedId);
+        styleProfile = withoutLast[seed % withoutLast.length] ?? MOTION_STYLE_VARIATION_PROFILES[0];
+      }
+    }
+    if (!avoidArtStyles.includes(styleProfile.rendererStyle)) {
+      art_style = styleProfile.rendererStyle;
+    } else {
+      art_style = pickNonRepeating(ALL_MOTION_ART_STYLES, avoidArtStyles, seed + 17, 5);
+    }
+  }
+  const lighting_profile = locked?.lighting && promptSpec?.lighting.length ? `prompt-locked lighting: ${promptSpec.lighting.join(", ")}` : pickNonRepeating(LIGHTING_VARIATION_PROFILES, avoidLightings, seed + 31, 3);
+  const framing_profile = locked?.framing && promptSpec?.positions.length ? `prompt-locked spatial positioning: ${promptSpec.positions.join(", ")}` : pickNonRepeating(FRAMING_VARIATION_PROFILES, avoidFramings, seed + 53, 7);
+  const color_grade = locked?.color && promptSpec?.colors.length ? `prompt-locked color palette: ${promptSpec.colors.join(", ")}` : pickNonRepeating(COLOR_GRADE_PROFILES, avoidColorGrades, seed + 79, 5);
+  const motionVector = pickNonRepeating(
+    MOTION_VECTOR_SPECS,
+    avoidMotionVectors.map((id) => MOTION_VECTOR_SPECS.find((m2) => m2.id === id) ?? MOTION_VECTOR_SPECS[0]),
+    seed + 101,
+    3
+  );
+  let camera_mode;
+  if (locked?.camera && promptSpec?.camera.mode) {
+    camera_mode = promptSpec.camera.mode;
+  } else {
+    const preferredFreeCams = motionVector.preferredCameraModes.filter(
+      (m2) => m2 !== "static" && !avoidCameraModes.includes(m2)
+    );
+    camera_mode = preferredFreeCams.length > 0 ? preferredFreeCams[seed % preferredFreeCams.length] : pickNonRepeating(RANDOMIZABLE_VECTOR_CAMERA_MODES, avoidCameraModes, seed + 131, 5);
+  }
+  const lastBgType = samePrompt[0]?.bg_type ?? client?.lastBgType ?? vecSigs[0]?.bgType ?? global2[0]?.bg_type;
+  const bg_type = lastBgType === "linear" ? "radial" : lastBgType === "radial" ? "linear" : styleProfile.preferredBgTypes[seed % styleProfile.preferredBgTypes.length];
+  const bg_angle_deg = pickDistinctBgAngle(avoidBgAngles, seed + 173, 36);
+  const isCamStatic = Boolean(promptSpec?.camera.isStatic);
+  const speedKind = promptSpec?.speed.kind ?? "normal";
+  const baseMagX = speedKind === "slow" ? 14 : speedKind === "fast" ? 32 : 18 + seed % 24;
+  const baseMagY = speedKind === "slow" ? 8 : speedKind === "fast" ? 20 : 10 + (seed >> 3) % 15;
+  const dirX = promptSpec?.camera.directionX ? promptSpec.camera.directionX : motionVector.driftXSign;
+  const dirY = promptSpec?.camera.directionY ? promptSpec.camera.directionY : motionVector.driftYSign;
+  const camera_drift_x = isCamStatic ? 0 : Math.max(-48, Math.min(48, Math.round(dirX * baseMagX)));
+  const camera_drift_y = isCamStatic ? 0 : Math.max(-28, Math.min(28, Math.round(dirY * baseMagY)));
+  const zoomSpan = motionVector.zoomMax - motionVector.zoomMin;
+  const rawZoom = Number((motionVector.zoomMin + seed % 100 / 100 * zoomSpan).toFixed(3));
+  const camera_zoom = isCamStatic ? 0 : speedKind === "slow" ? Math.min(rawZoom, 0.022) : speedKind === "fast" ? Math.max(rawZoom, 0.056) : rawZoom;
+  const rollNoise = (seed % 9 - 4) * 0.45;
+  const camera_roll_deg = isCamStatic ? 0 : Number(Math.max(-6, Math.min(6, motionVector.rollBiasDeg + rollNoise)).toFixed(2));
+  const quadrants = [
+    "top_left",
+    "top_right",
+    "center",
+    "lower_left",
+    "lower_right"
+  ];
+  let focal_quadrant = quadrants[(seed + samePrompt.length * 2) % quadrants.length];
+  if (promptSpec?.positions.includes("left")) focal_quadrant = promptSpec.positions.includes("top") ? "top_left" : "lower_left";
+  else if (promptSpec?.positions.includes("right")) focal_quadrant = promptSpec.positions.includes("top") ? "top_right" : "lower_right";
+  else if (promptSpec?.positions.includes("center")) focal_quadrant = "center";
+  const horizon_y_ratio = Number((0.42 + seed % 34 / 100).toFixed(2));
+  const composition_variant = (seed + samePrompt.length * 3 + global2.length) % 12;
+  const lastMirror = vecSigs[0]?.mirrorX;
+  const mirror_x = locked?.framing ? false : typeof lastMirror === "boolean" ? !lastMirror : seed % 2 === 1;
+  return {
+    request_id,
+    seed,
+    prompt_hash,
+    style_locked,
+    styleProfile,
+    applied_style_mode: styleProfile.id,
+    applied_style_label: styleProfile.label,
+    art_style,
+    camera_mode,
+    lighting_profile,
+    framing_profile,
+    color_grade,
+    motionVector,
+    motion_vector: motionVector.id,
+    bg_type,
+    bg_angle_deg,
+    camera_drift_x,
+    camera_drift_y,
+    camera_zoom,
+    camera_roll_deg,
+    flow_direction: promptSpec?.camera.directionX ? promptSpec.camera.directionX : motionVector.flowDirection,
+    mirror_x,
+    horizon_y_ratio,
+    focal_quadrant,
+    composition_variant,
+    locked_axes: locked
+  };
+}
+function scoreDiversificationSimilarity(cand, prev) {
+  let score = 0;
+  if (cand.applied_style_mode === prev.applied_style_mode) score += 22;
+  if (cand.camera_mode === prev.camera_mode) score += 18;
+  if (cand.lighting_profile === prev.lighting_profile) score += 14;
+  if (cand.framing_profile === prev.framing_profile) score += 12;
+  if (cand.color_grade === prev.color_grade) score += 12;
+  if (cand.motion_vector === prev.motion_vector) score += 10;
+  if (cand.bg_type === prev.bg_type) score += 4;
+  const angleDist = angleDistanceDeg(cand.bg_angle_deg, prev.bg_angle_deg);
+  if (angleDist < 34) {
+    score += Math.round((1 - angleDist / 34) * 8);
+  }
+  if (cand.element_key && prev.element_key && cand.element_key === prev.element_key) {
+    score += 12;
+  }
+  return Math.min(100, Math.max(0, score));
+}
+function evaluateAntiSimilarityGate(candidate, samePromptHistory, globalHistory, opts) {
+  let worstScore = 0;
+  const reasons = [];
+  const styleIsLocked = Boolean(opts?.styleLocked || opts?.lockedAxes?.style);
+  const cameraIsLocked = Boolean(opts?.lockedAxes?.camera);
+  for (const prev of samePromptHistory.slice(0, 8)) {
+    const score = scoreDiversificationSimilarity(candidate, prev);
+    if (score > worstScore) worstScore = score;
+    if (!styleIsLocked && candidate.applied_style_mode === prev.applied_style_mode) {
+      reasons.push(`same-prompt style collision (${candidate.applied_style_mode})`);
+    }
+    if (!cameraIsLocked && candidate.camera_mode === prev.camera_mode) {
+      reasons.push(`same-prompt camera collision (${candidate.camera_mode})`);
+    }
+    if (angleDistanceDeg(candidate.bg_angle_deg, prev.bg_angle_deg) < 28) {
+      reasons.push(`same-prompt gradient angle too close (${candidate.bg_angle_deg}\xB0 vs ${prev.bg_angle_deg}\xB0)`);
+    }
+    if (!styleIsLocked && !cameraIsLocked && score >= 38) {
+      reasons.push(`same-prompt similarity score ${score}/100 >= 38`);
+    }
+  }
+  for (const prev of globalHistory.slice(0, 12)) {
+    const score = scoreDiversificationSimilarity(candidate, prev);
+    if (score > worstScore) worstScore = score;
+    if (!styleIsLocked && !cameraIsLocked && score >= 54) {
+      reasons.push(`global similarity score ${score}/100 >= 54`);
+    }
+  }
+  return {
+    rejected: reasons.length > 0,
+    worstScore,
+    reasons: Array.from(new Set(reasons))
+  };
+}
+function buildDiversificationDirectiveLines(bp, samePromptHistory, globalHistory, attempt = 1) {
+  const sameStyles = Array.from(new Set(samePromptHistory.slice(0, 6).map((h2) => h2.applied_style_mode)));
+  const sameCams = Array.from(new Set(samePromptHistory.slice(0, 6).map((h2) => h2.camera_mode)));
+  const sameVectors = Array.from(new Set(samePromptHistory.slice(0, 6).map((h2) => h2.motion_vector)));
+  const sameGrades = Array.from(new Set(samePromptHistory.slice(0, 6).map((h2) => h2.color_grade)));
+  const recentGlobalElements = Array.from(
+    new Set(globalHistory.slice(0, 8).map((h2) => h2.element_key).filter(Boolean))
+  );
+  return [
+    `SECONDARY DIVERSIFICATION DIRECTIVE (request_id=${bp.request_id}, seed=${bp.seed}, attempt=${attempt}; NEVER override explicit user prompt locks):`,
+    `- STYLE VARIATION MODE${bp.style_locked ? " [USER-LOCKED]" : ""}: "${bp.applied_style_mode}" (${bp.applied_style_label}) \u2014 ${bp.styleProfile.directionHint}`,
+    `- RENDERER artStyle${bp.locked_axes?.style || bp.style_locked ? " [USER-LOCKED]" : ""}: "${bp.art_style}"`,
+    `- CAMERA MODE${bp.locked_axes?.camera ? " [USER-LOCKED]" : ""}: "${bp.camera_mode}" | MOTION VECTOR${bp.locked_axes?.motionDirection ? " [USER-LOCKED]" : ""}: "${bp.motion_vector}" (${bp.motionVector.label})`,
+    `- LIGHTING PROFILE${bp.locked_axes?.lighting ? " [USER-LOCKED]" : ""}: ${bp.lighting_profile}`,
+    `- SUBJECT FRAMING & COMPOSITION${bp.locked_axes?.framing ? " [USER-LOCKED \u2014 DO NOT MIRROR]" : ""}: ${bp.framing_profile} (focal quadrant: ${bp.focal_quadrant}, horizon ratio: ${bp.horizon_y_ratio}, variant #${bp.composition_variant})`,
+    `- COLOR GRADE TREATMENT${bp.locked_axes?.color ? " [USER-LOCKED]" : ""}: ${bp.color_grade}`,
+    `- BACKGROUND GRADIENT: bgType="${bp.bg_type}", bgAngleDeg=${bp.bg_angle_deg}`,
+    `- CAMERA KINEMATICS${bp.locked_axes?.camera || bp.locked_axes?.speed ? " [USER-LOCKED]" : ""}: cameraDriftX=${bp.camera_drift_x}, cameraDriftY=${bp.camera_drift_y}, cameraZoom=${bp.camera_zoom}, cameraRollDeg=${bp.camera_roll_deg}`,
+    ...sameStyles.length > 0 && !bp.style_locked ? [`- SAME-PROMPT DIVERGENCE (CRITICAL): This exact prompt was previously rendered in [${sameStyles.join(", ")}]. You MUST deliver a radically different visual treatment matching "${bp.applied_style_label}" while keeping 100% of prompt subjects & details intact!`] : [],
+    ...sameCams.length > 0 && !bp.locked_axes?.camera ? [`- BANNED FOR THIS PROMPT: cameras=[${sameCams.join(", ")}]`] : [],
+    ...sameVectors.length > 0 && !bp.locked_axes?.motionDirection ? [`- BANNED MOTION VECTORS FOR THIS PROMPT: [${sameVectors.join(", ")}]`] : [],
+    ...sameGrades.length > 0 && !bp.locked_axes?.color ? [`- BANNED COLOR GRADES FOR THIS PROMPT: ${sameGrades.slice(0, 3).join(" | ")}`] : [],
+    ...recentGlobalElements.length > 0 ? [`- GLOBAL ANTI-TEMPLATE RULE: NEVER reuse any prior unrequested filler template combination verbatim: ${recentGlobalElements.slice(0, 5).join(" || ")}`] : [],
+    ...attempt >= 2 ? [`- RETRY ESCALATION (attempt #${attempt}): Prior draft failed strict prompt fidelity or diversity checks. Fix EVERY listed mismatch first, keeping 100% of prompt details exact!`] : []
+  ];
+}
+function createDeterministicRng(seed) {
+  let s2 = Math.abs(Math.floor(seed)) % 2147483647 || 1337;
+  return () => {
+    s2 = s2 * 48271 % 2147483647;
+    return (s2 - 1) / 2147483646;
+  };
+}
+function buildUniqueProceduralVectorScene(params) {
+  const { prompt, blueprint: bp } = params;
+  const rng = createDeterministicRng(bp.seed ^ fnv1a32(bp.request_id));
+  const p = prompt.toLowerCase();
+  const rawPal = params.palette.filter((c) => /^#[0-9a-fA-F]{6}$/.test(c));
+  const pal = rawPal.length >= 4 ? rawPal : [rawPal[0] || "#0f172a", rawPal[1] || "#1e3a5f", rawPal[2] || "#38bdf8", rawPal[3] || "#f59e0b"];
+  const cDeep = pal[0];
+  const cMid = pal[1];
+  const cKey = pal[2];
+  const cAccent = pal[3];
+  const isSpace = /space|galaxy|cosmos|nebula|star|planet|sci-?fi|cyber|quantum|dna|helix|ai|neural/.test(p);
+  const isUrban = /city|street|urban|cyberpunk|neon|rain|building|tower|road|car|traffic|night/.test(p);
+  const isWater = /ocean|sea|water|lake|river|beach|harbor|boat|wave|underwater|coral|aqua/.test(p);
+  const isAbstract = /abstract|silk|wave|ribbon|luxury|glass|gold|minimal|gradient|saas|corporate|finance|tech|bg|background/.test(p);
+  const isNature = /mountain|valley|forest|pine|tree|sunset|sunrise|desert|dune|nature|landscape|hill|meadow/.test(p);
+  let family;
+  if (isSpace) family = "cosmic_orbit";
+  else if (isUrban) family = "stylized_urban";
+  else if (isWater) family = "waterfront_horizon";
+  else if (isNature) family = "editorial_nature";
+  else if (isAbstract) family = bp.composition_variant % 2 === 0 ? "kinetic_waves" : "architectural_grid";
+  else {
+    const allFamilies = [
+      "kinetic_waves",
+      "architectural_grid",
+      "cosmic_orbit",
+      "stylized_urban",
+      "editorial_nature",
+      "waterfront_horizon"
+    ];
+    family = allFamilies[bp.composition_variant % allFamilies.length];
+  }
+  if (bp.applied_style_mode === "architectural_visualization" && !isSpace) {
+    family = bp.composition_variant % 2 === 0 ? "architectural_grid" : family;
+  } else if (bp.applied_style_mode === "neo_noir" && !isNature) {
+    family = bp.composition_variant % 2 === 0 ? "stylized_urban" : "cosmic_orbit";
+  } else if (bp.applied_style_mode === "editorial_luxury_glass") {
+    family = bp.composition_variant % 2 === 0 ? "kinetic_waves" : "architectural_grid";
+  }
+  const focalX = bp.focal_quadrant === "top_left" || bp.focal_quadrant === "lower_left" ? Math.round(320 + rng() * 380) : bp.focal_quadrant === "top_right" || bp.focal_quadrant === "lower_right" ? Math.round(1180 + rng() * 440) : Math.round(760 + rng() * 400);
+  const focalY = bp.focal_quadrant === "top_left" || bp.focal_quadrant === "top_right" ? Math.round(200 + rng() * 200) : bp.focal_quadrant === "lower_left" || bp.focal_quadrant === "lower_right" ? Math.round(520 + rng() * 240) : Math.round(340 + rng() * 260);
+  const horizonY = Math.round(1080 * bp.horizon_y_ratio);
+  const dir = bp.flow_direction;
+  const elements = [];
+  if (family === "kinetic_waves") {
+    const waveCount = 4 + Math.floor(rng() * 3);
+    if (rng() > 0.35) {
+      elements.push({
+        type: "grid",
+        layer: "Backdrop Geometry",
+        y: Math.round(horizonY * (0.75 + rng() * 0.45)),
+        stroke: cAccent,
+        opacity: 0.14 + rng() * 0.12,
+        count: 10 + Math.floor(rng() * 10),
+        speed: 1 + Math.floor(rng() * 2)
+      });
+    }
+    for (let i2 = 0; i2 < waveCount; i2++) {
+      elements.push({
+        type: "waveRibbon",
+        layer: i2 < waveCount / 2 ? "Midground Silk" : "Hero Ribbons",
+        y: Math.round(140 + (i2 + 0.5) / waveCount * 820 + (rng() - 0.5) * 90),
+        h: Math.round(140 + rng() * 260),
+        amp: Math.round(45 + rng() * 105),
+        freq: Number((0.9 + rng() * 2.1).toFixed(2)),
+        fill: i2 % 2 === 0 ? cMid : cKey,
+        gradTo: i2 % 2 === 0 ? cKey : cAccent,
+        accentColor: cAccent,
+        opacity: Number((0.32 + rng() * 0.36).toFixed(2)),
+        blendMode: i2 % 2 === 0 ? "screen" : "source-over",
+        speed: 1 + i2 % 3,
+        direction: i2 % 2 === 0 ? dir : dir * -1,
+        seed: Math.floor(rng() * 99999)
+      });
+    }
+    elements.push({
+      type: "ringOrbit",
+      layer: "Hero Ribbons",
+      cx: focalX,
+      cy: focalY,
+      rx: Math.round(180 + rng() * 240),
+      ry: Math.round(90 + rng() * 140),
+      count: 2 + Math.floor(rng() * 4),
+      stroke: cAccent,
+      accentColor: cKey,
+      rotateDeg: Math.round(rng() * 180),
+      speed: 1 + Math.floor(rng() * 2)
+    });
+    elements.push({
+      type: "bokeh",
+      layer: "Atmosphere FX",
+      count: 14 + Math.floor(rng() * 16),
+      colors: [cKey, cAccent, "#ffffff"],
+      size: Math.round(28 + rng() * 46),
+      opacity: 0.36 + rng() * 0.25,
+      blendMode: "screen",
+      seed: Math.floor(rng() * 99999)
+    });
+  } else if (family === "architectural_grid") {
+    elements.push({
+      type: "grid",
+      layer: "Structural Plane",
+      y: horizonY,
+      stroke: cKey,
+      count: 12 + Math.floor(rng() * 12),
+      opacity: 0.32 + rng() * 0.22,
+      speed: 1 + Math.floor(rng() * 2)
+    });
+    const cardCount = 3 + Math.floor(rng() * 4);
+    for (let i2 = 0; i2 < cardCount; i2++) {
+      const w = Math.round(220 + rng() * 260);
+      const h2 = Math.round(140 + rng() * 200);
+      const x2 = Math.round(120 + i2 / Math.max(1, cardCount - 1) * (1560 - w) + (rng() - 0.5) * 140);
+      const y = Math.round(160 + rng() * 540);
+      elements.push({
+        type: "card",
+        layer: "Floating Planes",
+        x: x2,
+        y,
+        w,
+        h: h2,
+        rx: Math.round(12 + rng() * 26),
+        fill: i2 % 2 === 0 ? cMid : cDeep,
+        stroke: i2 % 2 === 0 ? cKey : cAccent,
+        strokeWidth: 2,
+        accentColor: cAccent,
+        cols: 3 + Math.floor(rng() * 4),
+        opacity: Number((0.46 + rng() * 0.34).toFixed(2)),
+        anim: {
+          kind: i2 % 2 === 0 ? "float" : "parallax",
+          ampX: Math.round(dir * (10 + rng() * 20)),
+          ampY: Math.round(8 + rng() * 18),
+          cycles: 1 + i2 % 2
+        }
+      });
+    }
+    elements.push({
+      type: "rays",
+      layer: "Architectural Light",
+      cx: focalX,
+      cy: Math.round(rng() * 260),
+      r: Math.round(680 + rng() * 540),
+      count: 4 + Math.floor(rng() * 5),
+      spreadDeg: Math.round(50 + rng() * 75),
+      angleDeg: Math.round(35 + rng() * 110),
+      fill: cAccent,
+      opacity: 0.24 + rng() * 0.16,
+      blendMode: "screen"
+    });
+    elements.push({
+      type: "particles",
+      layer: "Foreground FX",
+      count: 24 + Math.floor(rng() * 28),
+      shape: rng() > 0.5 ? "diamond" : "dot",
+      colors: [cKey, cAccent],
+      size: Math.round(4 + rng() * 8),
+      speed: 1 + Math.floor(rng() * 2),
+      opacity: 0.65,
+      seed: Math.floor(rng() * 99999)
+    });
+  } else if (family === "cosmic_orbit") {
+    elements.push({
+      type: "stars",
+      layer: "Deep Cosmos",
+      count: 90 + Math.floor(rng() * 90),
+      h: 1080,
+      fill: "#ffffff",
+      opacity: 0.82,
+      seed: Math.floor(rng() * 99999)
+    });
+    elements.push({
+      type: "aurora",
+      layer: "Nebula Drift",
+      y: Math.round(140 + rng() * 440),
+      h: Math.round(280 + rng() * 260),
+      count: 3 + Math.floor(rng() * 3),
+      fill: cMid,
+      gradTo: cKey,
+      accentColor: cAccent,
+      opacity: 0.42 + rng() * 0.24,
+      blendMode: "screen",
+      seed: Math.floor(rng() * 99999)
+    });
+    elements.push(
+      rng() > 0.45 ? {
+        type: "ringOrbit",
+        layer: "Hero System",
+        cx: focalX,
+        cy: focalY,
+        rx: Math.round(220 + rng() * 280),
+        ry: Math.round(110 + rng() * 140),
+        count: 3 + Math.floor(rng() * 4),
+        stroke: cKey,
+        accentColor: cAccent,
+        rotateDeg: Math.round(-45 + rng() * 90),
+        speed: 1 + Math.floor(rng() * 2)
+      } : {
+        type: "helix",
+        layer: "Hero System",
+        cx: focalX,
+        cy: 540,
+        w: Math.round(240 + rng() * 280),
+        amp: Math.round(90 + rng() * 90),
+        count: 16 + Math.floor(rng() * 10),
+        fill: cKey,
+        accentColor: cAccent,
+        speed: 1 + Math.floor(rng() * 2)
+      }
+    );
+    elements.push({
+      type: "particles",
+      layer: "Foreground FX",
+      count: 36 + Math.floor(rng() * 32),
+      shape: "spark",
+      colors: [cKey, cAccent, "#f8fafc"],
+      size: Math.round(5 + rng() * 9),
+      speed: 1 + Math.floor(rng() * 2),
+      opacity: 0.78,
+      seed: Math.floor(rng() * 99999)
+    });
+  } else if (family === "stylized_urban") {
+    const roadTop = Math.round(Math.max(580, horizonY + 80));
+    elements.push({
+      type: "cityRow",
+      layer: "Skyline Backdrop",
+      x: 0,
+      y: Math.round(roadTop - 360 - rng() * 160),
+      w: 1920,
+      h: Math.round(380 + rng() * 160),
+      count: 8 + Math.floor(rng() * 9),
+      fill: cDeep,
+      gradTo: cMid,
+      sideColor: cKey,
+      accentColor: cAccent,
+      litRatio: Number((0.28 + rng() * 0.42).toFixed(2)),
+      seed: Math.floor(rng() * 99999)
+    });
+    elements.push({
+      type: "wetRoad",
+      layer: "Reflective Street",
+      x: 0,
+      y: roadTop,
+      w: 1920,
+      h: 1080 - roadTop,
+      fill: cDeep,
+      gradTo: cMid,
+      sideColor: cKey,
+      colors: [cKey, cAccent, cMid],
+      speed: 1 + Math.floor(rng() * 2),
+      direction: dir,
+      seed: Math.floor(rng() * 99999)
+    });
+    const signCount = 2 + Math.floor(rng() * 3);
+    for (let i2 = 0; i2 < signCount; i2++) {
+      elements.push({
+        type: "neonSign",
+        layer: "Neon Accents",
+        x: Math.round(140 + i2 / signCount * 1500 + rng() * 120),
+        y: Math.round(roadTop - 220 - rng() * 200),
+        w: Math.round(60 + rng() * 110),
+        h: Math.round(110 + rng() * 140),
+        rx: 10,
+        stroke: i2 % 2 === 0 ? cAccent : cKey,
+        accentColor: cAccent,
+        glow: 0.9
+      });
+    }
+    elements.push({
+      type: "vehicle",
+      layer: "Kinetic Traffic",
+      cx: Math.round(240 + rng() * 1200),
+      y: Math.round(roadTop + 40 + rng() * 90),
+      w: Math.round(160 + rng() * 70),
+      h: Math.round(52 + rng() * 22),
+      fill: cMid,
+      accentColor: "#fef9c3",
+      glowColor: cAccent,
+      direction: dir,
+      speed: 1 + Math.floor(rng() * 2)
+    });
+    if (/rain|storm|monsoon|wet/.test(p) || bp.applied_style_mode === "neo_noir") {
+      elements.push({
+        type: "rain",
+        layer: "Weather FX",
+        count: 90 + Math.floor(rng() * 70),
+        fill: "#e2e8f0",
+        angleDeg: Math.round(dir * (10 + rng() * 14)),
+        size: Math.round(36 + rng() * 36),
+        speed: 2 + Math.floor(rng() * 2),
+        opacity: 0.34 + rng() * 0.16,
+        seed: Math.floor(rng() * 99999)
+      });
+    }
+    elements.push({
+      type: "bokeh",
+      layer: "Foreground FX",
+      count: 14 + Math.floor(rng() * 14),
+      colors: [cKey, cAccent],
+      size: Math.round(24 + rng() * 44),
+      opacity: 0.35 + rng() * 0.25,
+      blendMode: "screen",
+      seed: Math.floor(rng() * 99999)
+    });
+  } else if (family === "waterfront_horizon") {
+    elements.push({
+      type: rng() > 0.45 ? "sun" : "moon",
+      layer: "Sky Focal",
+      cx: focalX,
+      cy: Math.round(Math.min(horizonY - 90, 180 + rng() * 240)),
+      r: Math.round(70 + rng() * 85),
+      fill: cAccent,
+      gradTo: cKey,
+      glow: 0.8,
+      glowColor: cAccent
+    });
+    elements.push({
+      type: "cloud",
+      layer: "Sky Atmosphere",
+      cx: Math.round(260 + rng() * 1400),
+      cy: Math.round(140 + rng() * 220),
+      rx: Math.round(130 + rng() * 140),
+      ry: Math.round(36 + rng() * 34),
+      fill: cKey,
+      opacity: 0.42 + rng() * 0.28,
+      anim: { kind: "drift", ampX: Math.round(dir * (22 + rng() * 24)), cycles: 1 }
+    });
+    elements.push({
+      type: "water",
+      layer: "Ocean Plane",
+      x: 0,
+      y: horizonY,
+      w: 1920,
+      h: 1080 - horizonY,
+      fill: cDeep,
+      gradTo: cMid,
+      accentColor: cAccent,
+      sunX: focalX,
+      rippleCount: 16 + Math.floor(rng() * 14),
+      seed: Math.floor(rng() * 99999)
+    });
+    elements.push({
+      type: "boat",
+      layer: "Hero Subject",
+      cx: Math.round(focalX + (rng() > 0.5 ? 240 : -240) * (0.4 + rng() * 0.6)),
+      cy: Math.round(horizonY + 45 + rng() * 110),
+      rx: Math.round(70 + rng() * 48),
+      ry: Math.round(24 + rng() * 18),
+      fill: cDeep,
+      accentColor: cAccent,
+      anim: { kind: "sway", ampX: Math.round(dir * 16), ampDeg: 2.5, cycles: 1 }
+    });
+    elements.push({
+      type: "particles",
+      layer: "Sea Mist FX",
+      count: 24 + Math.floor(rng() * 26),
+      shape: "dust",
+      colors: [cKey, cAccent],
+      size: Math.round(5 + rng() * 8),
+      opacity: 0.48,
+      seed: Math.floor(rng() * 99999)
+    });
+  } else {
+    elements.push({
+      type: "rays",
+      layer: "Atmospheric Sky",
+      cx: focalX,
+      cy: Math.round(120 + rng() * 260),
+      r: Math.round(640 + rng() * 420),
+      count: 5 + Math.floor(rng() * 5),
+      spreadDeg: Math.round(45 + rng() * 75),
+      angleDeg: Math.round(25 + rng() * 130),
+      fill: cAccent,
+      opacity: 0.25 + rng() * 0.2,
+      blendMode: "screen"
+    });
+    elements.push({
+      type: "mountainRange",
+      layer: "Distant Ridges",
+      x: 0,
+      y: Math.round(horizonY - 120 - rng() * 100),
+      w: 1920,
+      h: Math.round(260 + rng() * 200),
+      count: 4 + Math.floor(rng() * 6),
+      fill: cMid,
+      sideColor: cDeep,
+      accentColor: cKey,
+      seed: Math.floor(rng() * 99999)
+    });
+    elements.push({
+      type: "fogBand",
+      layer: "Valley Mist",
+      x: 0,
+      y: Math.round(horizonY + 20 + rng() * 120),
+      w: 1920,
+      h: Math.round(80 + rng() * 110),
+      fill: cKey,
+      opacity: 0.2 + rng() * 0.18,
+      anim: { kind: "drift", ampX: Math.round(dir * (18 + rng() * 28)), cycles: 1 }
+    });
+    elements.push({
+      type: "pineRow",
+      layer: "Foreground Silhouettes",
+      x: 0,
+      y: Math.round(horizonY + 60 + rng() * 120),
+      w: 1920,
+      h: Math.round(180 + rng() * 140),
+      count: 10 + Math.floor(rng() * 12),
+      fill: cDeep,
+      sideColor: cMid,
+      treeStyle: rng() > 0.45 ? "pine" : "round",
+      seed: Math.floor(rng() * 99999)
+    });
+    elements.push({
+      type: "particles",
+      layer: "Ambient Pollen FX",
+      count: 26 + Math.floor(rng() * 32),
+      shape: rng() > 0.5 ? "petal" : "firefly",
+      colors: [cAccent, cKey],
+      size: Math.round(5 + rng() * 9),
+      opacity: 0.62,
+      seed: Math.floor(rng() * 99999)
+    });
+  }
+  if (elements.length < 6) {
+    elements.push({
+      type: "particles",
+      layer: "Kinetic Dust FX",
+      count: 30 + Math.floor(rng() * 24),
+      shape: "dot",
+      colors: [cKey, cAccent],
+      size: Math.round(4 + rng() * 7),
+      speed: 1 + Math.floor(rng() * 2),
+      opacity: 0.52,
+      seed: Math.floor(rng() * 99999)
+    });
+  }
+  const orderedLayers = Array.from(new Set(elements.map((e2) => e2.layer || "Scene Layer")));
+  const synthesized = sanitizeVectorScene({
+    artStyle: bp.art_style,
+    bgType: bp.bg_type,
+    bgAngleDeg: bp.bg_angle_deg,
+    bgColors: [cDeep, cMid, cKey],
+    cameraMode: bp.camera_mode,
+    cameraRollDeg: bp.camera_roll_deg,
+    cameraDriftX: bp.camera_drift_x,
+    cameraDriftY: bp.camera_drift_y,
+    cameraZoom: bp.camera_zoom,
+    mirrorX: bp.mirror_x,
+    layers: orderedLayers,
+    elements
+  });
+  if (synthesized) return synthesized;
+  return {
+    artStyle: bp.art_style,
+    bgType: bp.bg_type,
+    bgAngleDeg: bp.bg_angle_deg,
+    bgColors: [cDeep, cMid, cKey],
+    cameraMode: bp.camera_mode,
+    cameraRollDeg: bp.camera_roll_deg,
+    cameraDriftX: bp.camera_drift_x,
+    cameraDriftY: bp.camera_drift_y,
+    cameraZoom: bp.camera_zoom,
+    mirrorX: bp.mirror_x,
+    layers: orderedLayers,
+    elements
+  };
+}
+
+// src/utils/promptIntegrity.ts
+var WORD_NUMBERS = {
+  a: 1,
+  an: 1,
+  one: 1,
+  single: 1,
+  solo: 1,
+  lone: 1,
+  two: 2,
+  pair: 2,
+  couple: 2,
+  double: 2,
+  three: 3,
+  trio: 3,
+  triple: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+  eleven: 11,
+  twelve: 12,
+  \u098F\u0995\u099F\u09BF: 1,
+  \u098F\u0995\u099F\u09BE: 1,
+  \u09A6\u09C1\u0987\u099F\u09BF: 2,
+  \u09A6\u09C1\u099F\u09BF: 2,
+  \u09A6\u09C1\u099F\u09CB: 2,
+  \u09A4\u09BF\u09A8\u099F\u09BF: 3,
+  \u09A4\u09BF\u09A8\u099F\u09C7: 3,
+  \u099A\u09BE\u09B0\u099F\u09BF: 4,
+  \u09AA\u09BE\u0981\u099A\u099F\u09BF: 5,
+  \u099B\u09DF\u099F\u09BF: 6
+};
+var QUANTITY_ITEM_MAP = [
+  { pattern: "lanterns?|\u09AB\u09BE\u09A8\u09C1\u09B8", label: "lantern", types: ["lanterns"] },
+  { pattern: "boats?|ships?|yachts?|\u09A8\u09CC\u0995\u09BE|\u099C\u09BE\u09B9\u09BE\u099C", label: "boat", types: ["boat"] },
+  { pattern: "cars?|vehicles?|trucks?|buses?|taxis?|\u0997\u09BE\u09A1\u09BC\u09BF|\u0997\u09BE\u09DC\u09BF", label: "vehicle", types: ["vehicle"] },
+  { pattern: "people|persons?|men|man|women|woman|walkers?|figures?|\u09AE\u09BE\u09A8\u09C1\u09B7|\u09B2\u09CB\u0995|\u09AC\u09CD\u09AF\u0995\u09CD\u09A4\u09BF", label: "person", types: ["umbrellaPerson"] },
+  { pattern: "birds?|seagulls?|\u09AA\u09BE\u0996\u09BF", label: "bird", types: ["bird"] },
+  { pattern: "trees?|pines?|palms?|\u0997\u09BE\u099B", label: "tree", types: ["tree", "pineRow"] },
+  { pattern: "clouds?|\u09AE\u09C7\u0998", label: "cloud", types: ["cloud"] },
+  { pattern: "moons?|\u099A\u09BE\u0981\u09A6", label: "moon", types: ["moon"] },
+  { pattern: "suns?|\u09B8\u09C2\u09B0\u09CD\u09AF", label: "sun", types: ["sun"] },
+  { pattern: "mountains?|peaks?|\u09AA\u09BE\u09B9\u09BE\u09A1\u09BC|\u09AA\u09BE\u09B9\u09BE\u09DC|\u09AA\u09B0\u09CD\u09AC\u09A4", label: "mountain", types: ["mountain", "mountainRange"] },
+  { pattern: "buildings?|towers?|skyscrapers?|\u09AD\u09AC\u09A8|\u09AC\u09BF\u09B2\u09CD\u09A1\u09BF\u0982", label: "building", types: ["building", "cityRow"] },
+  { pattern: "neon signs?|signs?", label: "neonSign", types: ["neonSign"] },
+  { pattern: "cards?|panels?", label: "card", types: ["card"] },
+  { pattern: "rings?|orbits?", label: "ringOrbit", types: ["ringOrbit"] }
+];
+var SUBJECT_RULES = [
+  { cue: "rain", re: /\b(rain|rainy|rainfall|drizzle|monsoon|rainstorm)\b|বৃষ্টি|বর্ষা/i, acceptedTypes: ["rain", "wetRoad", "lightning"] },
+  { cue: "snow", re: /\b(snow|snowy|snowfall|blizzard|snowflakes?)\b|তুষার/i, acceptedTypes: ["snow"] },
+  { cue: "aurora", re: /\b(aurora|northern lights?|polar lights?)\b/i, acceptedTypes: ["aurora", "waveRibbon"] },
+  { cue: "sun", re: /\b(sun|sunrise|sunset|golden sun|solar disc|sunbeam)\b|সূর্য|সূর্যোদয়|সূর্যাস্ত/i, acceptedTypes: ["sun", "rays"] },
+  { cue: "moon", re: /\b(moon|crescent|full moon|moonlight)\b|চাঁদ|জ্যোৎস্না/i, acceptedTypes: ["moon"] },
+  { cue: "stars", re: /\b(stars?|starry|starfield|milky way|constellation)\b|তারা|নক্ষত্র/i, acceptedTypes: ["stars", "particles"] },
+  { cue: "clouds", re: /\b(clouds?|cloudy|overcast sky)\b|মেঘ/i, acceptedTypes: ["cloud"] },
+  { cue: "lightning", re: /\b(lightning|thunder|bolt)\b|বজ্রপাত|বিদ্যুৎ/i, acceptedTypes: ["lightning"] },
+  { cue: "ocean/water", re: /\b(ocean|sea|water|lake|river|pond|waves?|waterfront|underwater)\b|সমুদ্র|সাগর|নদী|পানি|জল/i, acceptedTypes: ["water", "waveRibbon"] },
+  { cue: "boat", re: /\b(boat|boats|ship|yacht|sailboat|canoe)\b|নৌকা|জাহাজ/i, acceptedTypes: ["boat"] },
+  { cue: "mountain", re: /\b(mountain|mountains|mountain range|peaks?|alps|himalaya|valley)\b|পাহাড়|পাহাড়|পর্বত/i, acceptedTypes: ["mountain", "mountainRange"] },
+  { cue: "forest/trees", re: /\b(forest|woods|trees?|pine|pines|palm tree|jungle)\b|বন|জঙ্গল|গাছ/i, acceptedTypes: ["tree", "pineRow"] },
+  { cue: "city/buildings", re: /\b(city|cityscape|skyline|buildings?|skyscraper|towers?|urban|metropolis)\b|শহর|ভবন|বিল্ডিং/i, acceptedTypes: ["cityRow", "building"] },
+  { cue: "wet road/street", re: /\b(wet road|rainy street|street|road|highway|alley|pavement|asphalt)\b|রাস্তা|সড়ক|সড়ক/i, acceptedTypes: ["wetRoad", "cityRow"] },
+  { cue: "neon sign", re: /\b(neon signs?|neon board|glowing sign|shop sign)\b/i, acceptedTypes: ["neonSign"] },
+  { cue: "person/umbrella", re: /\b(umbrella|person|people|walker|pedestrian|man|woman|silhouette walking)\b|ছাতা|মানুষ|লোক/i, acceptedTypes: ["umbrellaPerson"] },
+  { cue: "car/vehicle", re: /\b(car|cars|vehicle|traffic|sedan|taxi|bus|truck|headlights?)\b|গাড়ি|গাড়ি|যানবাহন/i, acceptedTypes: ["vehicle"] },
+  { cue: "bird", re: /\b(bird|birds|seagull|flock|flying birds?)\b|পাখি/i, acceptedTypes: ["bird"] },
+  { cue: "lantern", re: /\b(lantern|lanterns|fanous|sky lantern|glowing lanterns?)\b|ফানুস|লণ্ঠন/i, acceptedTypes: ["lanterns"] },
+  { cue: "dna/helix", re: /\b(dna|helix|double helix|genome|strand)\b/i, acceptedTypes: ["helix"] },
+  { cue: "ring/orbit", re: /\b(orbit|orbital rings?|rings?|halo|saturn ring|portal ring)\b/i, acceptedTypes: ["ringOrbit"] },
+  { cue: "fog/mist/smoke", re: /\b(fog|foggy|mist|misty|haze|smoke|steam)\b|কুয়াশা|কুয়াশা|ধোঁয়া|ধোঁয়া/i, acceptedTypes: ["fogBand", "smoke", "steam"] },
+  { cue: "grid/ui", re: /\b(grid|wireframe|cyber grid|perspective grid|dashboard|cards?|glass card|ui)\b/i, acceptedTypes: ["grid", "card"] },
+  { cue: "silk/wave ribbon", re: /\b(silk|ribbon|ribbons|satin|liquid wave|abstract wave|flow wave)\b/i, acceptedTypes: ["waveRibbon"] },
+  { cue: "bokeh", re: /\b(bokeh|lens orbs?|blurred lights?)\b/i, acceptedTypes: ["bokeh"] },
+  { cue: "jetty/pier", re: /\b(jetty|pier|dock|boardwalk|bridge)\b|জেটি|ঘাট/i, acceptedTypes: ["jetty"] }
+];
+var COLOR_CUE_RE = /\b(black|white|dark|obsidian|charcoal|red|crimson|ruby|scarlet|maroon|burgundy|blue|navy|sapphire|cobalt|sky blue|ice blue|green|emerald|jade|mint|olive|lime|forest green|pink|rose|magenta|blush|fuchsia|purple|violet|lavender|indigo|plum|orange|tangerine|peach|coral|rust|yellow|amber|gold|golden|lemon|saffron|cyan|teal|turquoise|aqua|silver|platinum|grey|gray|slate|brown|bronze|copper|beige|cream|ivory|champagne|neon|pastel|monochrome|noir|sepia|warm tones?|cool tones?)\b|(কালো|সাদা|লাল|নীল|সবুজ|হলুদ|গোলাপি|গোলাপী|বেগুনি|কমলা|সোনালী|সোনালি|রূপালী|রুপালি|বাদামী|তামাটে|সোনালি|আকাশি)/gi;
+var CLOTHING_RE = /\b(?:wearing\s+)?(?:a\s+|an\s+|red|blue|black|white|green|yellow|pink|purple|orange|gold|silver|dark|light|long|short|leather|silk|wool|denim|traditional|formal|casual)?\s*(coat|jacket|dress|suit|shirt|t-shirt|hoodie|sweater|scarf|hat|cap|helmet|boots?|shoes?|saree|sari|panjabi|kurta|gown|robe|cloak|cape|umbrella|backpack|glasses|sunglasses|uniform|armor)\b|(কোট|জ্যাকেট|শাড়ি|শাড়ি|পাঞ্জাবি|পোশাক|জামা|টুপি|ছাতা)/gi;
+var ACTION_RE = /\b(walking|running|floating|falling|rising|flying|drifting|sailing|cruising|driving|moving left|moving right|moving up|moving down|spinning|rotating|orbiting|swirling|pulsing|breathing|glowing|shimmering|flickering|flowing|streaming|pouring|crashing|rippling|swaying|bouncing|blooming|exploding|ascending|descending|zooming|sweeping|gliding|hovering)\b|(হাঁটছে|দৌড়াচ্ছে|ভাসছে|পড়ছে|উড়ছে|ঘুরছে|বইছে|জ্বলছে)/gi;
+var SETTING_RE = /\b(outer space|deep space|space|galaxy|cosmos|nebula|underwater|deep sea|ocean floor|coral reef|city street|rainy street|downtown|urban night|alley|forest|rainforest|jungle|meadow|mountain|alpine|valley|desert|dunes|beach|coast|harbor|lake|river|indoor|studio|gallery|atrium|office|room|rooftop|sky|clouds|twilight|midnight|night|dawn|dusk|sunset|sunrise|daylight|sunny|overcast|winter|autumn|spring|summer|rainy|stormy)\b|(মহাকাশ|সমুদ্র|শহর|রাস্তা|বন|পাহাড়|পাহাড়|মরুভূমি|সৈকত|সকাল|সন্ধ্যা|রাত|বৃষ্টি|শীত|বসন্ত|শরৎ)/gi;
+var LIGHTING_RE = /\b(golden hour|sunset light|sunrise light|dawn light|dusk light|moonlight|daylight|sunlit|bright daylight|backlit|backlight|rim light|rim lighting|key light|soft light|soft diffused|hard light|harsh shadow|chiaroscuro|dramatic shadow|spotlight|volumetric light|light shafts?|god rays?|lens flare|anamorphic flare|neon glow|neon light|ambient glow|candlelight|studio lighting|high contrast|low key|high key|overcast light|warm lighting|cool lighting|bioluminescent|duotone lighting)\b|(সোনালি আলো|জ্যোৎস্না|নীল আলো|উজ্জ্বল আলো|মৃদু আলো|নাটকীয় আলো|নিয়ন আলো)/gi;
+function extractMatches(text, re) {
+  const clone2 = new RegExp(re.source, re.flags.includes("g") ? re.flags : `${re.flags}g`);
+  const out = [];
+  let m2;
+  while ((m2 = clone2.exec(text)) !== null) {
+    const token = (m2[0] || "").trim().toLowerCase();
+    if (token && !out.includes(token)) out.push(token);
+  }
+  return out;
+}
+function parseCameraDirective(text) {
+  const p = text.toLowerCase();
+  const staticMatch = /\b(static tripod|locked[- ]?off(?: camera| shot)?|static camera|fixed camera|tripod shot|no camera movement|stationary camera|completely still camera|camera stays still|static shot)\b|স্থির ক্যামেরা|ট্রাইপড/.exec(
+    p
+  );
+  if (staticMatch) {
+    return {
+      mode: "static",
+      isStatic: true,
+      directionX: 0,
+      directionY: 0,
+      rawMatch: staticMatch[0]
+    };
+  }
+  const panLeft = /\b(pan(?:ning)?\s+(?:slowly\s+|fast\s+)?left|track(?:ing)?\s+left|slide\s+left|move\s+left|camera\s+(?:moves?|pans?|drifts?)\s+left)\b|বাম\s*(?:দিকে)?\s*প্যান/.exec(p);
+  if (panLeft) {
+    return { mode: "pan_horizontal", isStatic: false, directionX: -1, directionY: 0, rawMatch: panLeft[0] };
+  }
+  const panRight = /\b(pan(?:ning)?\s+(?:slowly\s+|fast\s+)?right|track(?:ing)?\s+right|slide\s+right|move\s+right|camera\s+(?:moves?|pans?|drifts?)\s+right)\b|ডান\s*(?:দিকে)?\s*প্যান/.exec(p);
+  if (panRight) {
+    return { mode: "pan_horizontal", isStatic: false, directionX: 1, directionY: 0, rawMatch: panRight[0] };
+  }
+  const panHoriz = /\b(horizontal pan|side[- ]?to[- ]?side pan|tracking shot|lateral slide)\b/.exec(p);
+  if (panHoriz) {
+    return { mode: "pan_horizontal", isStatic: false, directionX: 1, directionY: 0, rawMatch: panHoriz[0] };
+  }
+  const zoomIn = /\b(zoom(?:ing)?\s+in|dolly\s+in|push[- ]?in|move\s+closer|slow push|forward push|approach)\b|জুম\s*ইন/.exec(p);
+  if (zoomIn) {
+    return { mode: "dolly_in", isStatic: false, directionX: 0, directionY: 0, rawMatch: zoomIn[0] };
+  }
+  const zoomOut = /\b(zoom(?:ing)?\s+out|dolly\s+out|pull[- ]?back|pull[- ]?out|reveal back|retreat)\b|জুম\s*আউট/.exec(p);
+  if (zoomOut) {
+    return { mode: "dolly_out", isStatic: false, directionX: 0, directionY: 0, rawMatch: zoomOut[0] };
+  }
+  const orbit = /\b(drone orbit|camera orbit|orbit(?:ing|al)?|circle around|360\s*orbit|arc shot|revolve around)\b|অরবিট/.exec(p);
+  if (orbit) {
+    return { mode: "orbit", isStatic: false, directionX: 0, directionY: 0, rawMatch: orbit[0] };
+  }
+  const craneUp = /\b(crane\s+up|tilt\s+up|pedestal\s+up|rise\s+up|aerial lift|boom up)\b/.exec(p);
+  if (craneUp) {
+    return { mode: "crane_vertical", isStatic: false, directionX: 0, directionY: -1, rawMatch: craneUp[0] };
+  }
+  const craneDown = /\b(crane\s+down|tilt\s+down|pedestal\s+down|descend|boom down)\b/.exec(p);
+  if (craneDown) {
+    return { mode: "crane_vertical", isStatic: false, directionX: 0, directionY: 1, rawMatch: craneDown[0] };
+  }
+  const crane = /\b(crane shot|vertical pan|tilt shot)\b/.exec(p);
+  if (crane) {
+    return { mode: "crane_vertical", isStatic: false, directionX: 0, directionY: -1, rawMatch: crane[0] };
+  }
+  const dutch = /\b(dutch angle|dutch tilt|tilted horizon|canted angle|roll drift)\b/.exec(p);
+  if (dutch) {
+    return { mode: "dutch_drift", isStatic: false, directionX: 0, directionY: 0, rawMatch: dutch[0] };
+  }
+  const diag = /\b(diagonal glide|diagonal pan|diagonal camera|sweeping diagonal)\b/.exec(p);
+  if (diag) {
+    return { mode: "diagonal_glide", isStatic: false, directionX: 1, directionY: -1, rawMatch: diag[0] };
+  }
+  const fig8 = /\b(figure[- ]?eight|figure[- ]?8|handheld sway|handheld drift|documentary handheld)\b/.exec(p);
+  if (fig8) {
+    return { mode: "figure_eight", isStatic: false, directionX: 0, directionY: 0, rawMatch: fig8[0] };
+  }
+  return { mode: null, isStatic: false, directionX: 0, directionY: 0, rawMatch: null };
+}
+function parseSpeedDirective(text, isCameraStatic) {
+  const p = text.toLowerCase();
+  if (isCameraStatic) {
+    const m2 = /\b(static|still|frozen|locked[- ]?off)\b/.exec(p);
+    return { kind: "static", rawMatch: m2?.[0] ?? "static" };
+  }
+  const slow = /\b(ultra[- ]?slow|very slow|slowly|slow motion|slow-mo|slow|gentle|calm|serene|subtle|peaceful|leisurely)\b|ধীরে|ধীর/.exec(p);
+  if (slow) return { kind: "slow", rawMatch: slow[0] };
+  const fast = /\b(very fast|high[- ]?speed|fast|rapid|quick|energetic|dynamic|frantic|intense|brisk|speedy|hyper)\b|দ্রুত/.exec(p);
+  if (fast) return { kind: "fast", rawMatch: fast[0] };
+  return { kind: "normal", rawMatch: null };
+}
+function parseStyleDirective(text) {
+  const p = text.toLowerCase();
+  const checks = [
+    { re: /\b(neo[- ]?noir|noir style|noir film)\b/i, artStyle: "line_art", styleModeHint: "neo_noir" },
+    { re: /\b(line[- ]?art|wireframe illustration|ink outline|minimalist line)\b/i, artStyle: "line_art", styleModeHint: "neo_noir" },
+    { re: /\b(architectural visualization|archviz|blueprint style|architectural render)\b/i, artStyle: "ui_mesh", styleModeHint: "architectural_visualization" },
+    { re: /\b(glassmorphism|frosted glass|ui mesh|saas interface|dashboard style)\b/i, artStyle: "ui_mesh", styleModeHint: "editorial_luxury_glass" },
+    { re: /\b(documentary handheld|documentary style|observational film)\b/i, artStyle: "abstract", styleModeHint: "documentary_handheld" },
+    { re: /\b(synthwave|retrowave|vaporwave|retro synth|80s neon)\b/i, artStyle: "abstract", styleModeHint: "kinetic_retro_synth" },
+    { re: /\b(3d stylized|stylized 3d|3d render|3d animation|isometric 3d|cgi 3d|3d clay)\b/i, artStyle: "3d_render", styleModeHint: "3d_stylized" },
+    { re: /\b(cinematic live[- ]?action|live[- ]?action|photorealistic|cinema film|feature film)\b/i, artStyle: "3d_render", styleModeHint: "cinematic_live_action" },
+    { re: /\b(2d vector|vector art|flat editorial|flat vector|motion graphic|motion graphics|vector illustration)\b/i, artStyle: "2d_vector", styleModeHint: "vector_motion_graphic" },
+    { re: /\b(abstract art|pure abstract|abstract motion)\b/i, artStyle: "abstract", styleModeHint: null }
+  ];
+  for (const c of checks) {
+    const m2 = c.re.exec(p);
+    if (m2) {
+      return {
+        artStyle: c.artStyle,
+        styleModeHint: c.styleModeHint,
+        rawMatch: m2[0]
+      };
+    }
+  }
+  return { artStyle: null, styleModeHint: null, rawMatch: null };
+}
+function parseQuantities(text) {
+  const p = text.toLowerCase();
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  const numTokenPattern = `(\\d{1,2}|${Object.keys(WORD_NUMBERS).join("|")})`;
+  for (const entry of QUANTITY_ITEM_MAP) {
+    const re = new RegExp(
+      `(?:^|[\\s,;.])${numTokenPattern}\\s+(?:[^\\s,;.'!]+\\s+){0,2}(?:${entry.pattern})(?:$|[\\s,;.'!])`,
+      "giu"
+    );
+    let m2;
+    while ((m2 = re.exec(p)) !== null) {
+      const rawNum = (m2[1] || "").toLowerCase();
+      if (rawNum === "a" || rawNum === "an") continue;
+      const count = /^\d+$/.test(rawNum) ? parseInt(rawNum, 10) : WORD_NUMBERS[rawNum];
+      if (!Number.isFinite(count) || count <= 0 || count > 99) continue;
+      const key = `${entry.label}:${count}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        count,
+        item: entry.label,
+        mappedTypes: entry.types,
+        raw: m2[0].replace(/^[\s,;.'!]+|[\s,;.'!]+$/g, "")
+      });
+    }
+  }
+  return out;
+}
+function parsePositions(text) {
+  const p = text.toLowerCase();
+  const out = [];
+  if (/\b(on the left|left side|left quadrant|facing left|standing left|at left)\b|বাম\s*পাশে|বামে/.test(p)) out.push("left");
+  if (/\b(on the right|right side|right quadrant|facing right|standing right|at right)\b|ডান\s*পাশে|ডানে/.test(p)) out.push("right");
+  if (/\b(in the center|centered|middle of frame|at center|center frame)\b|মাঝখানে|কেন্দ্রে/.test(p)) out.push("center");
+  if (/\b(top of frame|upper sky|upper third|at the top)\b|উপরে/.test(p)) out.push("top");
+  if (/\b(bottom of frame|lower third|at the bottom)\b|নিচে/.test(p)) out.push("bottom");
+  if (/\b(in the foreground|foreground)\b|সামনে/.test(p)) out.push("foreground");
+  if (/\b(in the background|far background|distant horizon|in the distance)\b|পিছনে|পেছনে/.test(p)) out.push("background");
+  return out;
+}
+function extractPromptIntegritySpec(rawPrompt) {
+  const cleanPrompt = String(rawPrompt ?? "").trim();
+  const pLower = cleanPrompt.toLowerCase();
+  const positiveText = cleanPrompt.replace(/\b(?:no|without|zero|exclude|excluding|avoid)\s+(?:people|humans?|persons?|man|woman|rain|snow|clouds?|trees?|forest|city|buildings?|cars?|vehicles?|boats?|birds?|fog|smoke|steam|text|words?|letters?)\b/gi, " ");
+  const requiredElementGroups = SUBJECT_RULES.filter((r2) => r2.re.test(positiveText)).map((r2) => ({
+    cue: r2.cue,
+    acceptedTypes: r2.acceptedTypes
+  }));
+  const subjects = requiredElementGroups.map((g) => g.cue);
+  const quantities = parseQuantities(positiveText);
+  const colors = extractMatches(cleanPrompt, COLOR_CUE_RE);
+  const clothing = extractMatches(cleanPrompt, CLOTHING_RE);
+  const positions = parsePositions(cleanPrompt);
+  const actions = extractMatches(cleanPrompt, ACTION_RE);
+  const settings = extractMatches(cleanPrompt, SETTING_RE);
+  const lighting = extractMatches(cleanPrompt, LIGHTING_RE);
+  const style = parseStyleDirective(cleanPrompt);
+  const camera = parseCameraDirective(cleanPrompt);
+  const speed = parseSpeedDirective(cleanPrompt, camera.isStatic);
+  const forbiddenSet = /* @__PURE__ */ new Set();
+  const asksSpace = /\b(space|galaxy|cosmos|nebula|milky way|deep space|starfield|astral|planet)\b|মহাকাশ/.test(pLower);
+  if (asksSpace) {
+    ["tree", "pineRow", "umbrellaPerson", "vehicle", "wetRoad", "jetty", "cityRow", "building", "boat", "rain"].forEach(
+      (t2) => forbiddenSet.add(t2)
+    );
+  }
+  const asksUnderwater = /\b(underwater|submerged|deep sea|coral reef|ocean floor|submarine)\b/.test(pLower);
+  if (asksUnderwater) {
+    ["cityRow", "building", "vehicle", "wetRoad", "umbrellaPerson", "rain", "pineRow", "tree"].forEach(
+      (t2) => forbiddenSet.add(t2)
+    );
+  }
+  const asksDesert = /\b(desert|sahara|sand dune|sand dunes)\b|মরুভূমি/.test(pLower);
+  if (asksDesert) {
+    ["cityRow", "building", "pineRow", "snow", "rain", "wetRoad", "boat", "jetty"].forEach(
+      (t2) => forbiddenSet.add(t2)
+    );
+  }
+  const asksNoPeople = /\b(no people|empty|without people|deserted|no humans?|uninhabited|nobody)\b/.test(pLower);
+  const asksNoRain = /\b(no rain|dry|clear sky|sunny|without rain)\b/.test(pLower);
+  const explicitlyNegated = /* @__PURE__ */ new Set();
+  if (asksNoPeople) {
+    forbiddenSet.add("umbrellaPerson");
+    explicitlyNegated.add("umbrellaPerson");
+  }
+  if (asksNoRain) {
+    forbiddenSet.add("rain");
+    forbiddenSet.add("wetRoad");
+    explicitlyNegated.add("rain");
+    explicitlyNegated.add("wetRoad");
+  }
+  for (const req of requiredElementGroups) {
+    for (const t2 of req.acceptedTypes) {
+      if (!explicitlyNegated.has(t2)) forbiddenSet.delete(t2);
+    }
+  }
+  for (const q of quantities) {
+    for (const t2 of q.mappedTypes) {
+      if (!explicitlyNegated.has(t2)) forbiddenSet.delete(t2);
+    }
+  }
+  const forbidRandomText = !/\b(text|words?|letters?|signage|typography|logo|banner text)\b/.test(pLower);
+  const lockedAxes = {
+    camera: camera.mode !== null,
+    style: style.artStyle !== null,
+    lighting: lighting.length > 0,
+    color: colors.length > 0,
+    framing: positions.length > 0,
+    speed: speed.kind !== "normal",
+    motionDirection: camera.directionX !== 0 || camera.directionY !== 0 || /\b(moving left|moving right|going left|going right|toward left|toward right|left to right|right to left|upward|downward)\b/.test(
+      pLower
+    )
+  };
+  return {
+    rawPrompt: cleanPrompt,
+    charCount: cleanPrompt.length,
+    subjects,
+    requiredElementGroups,
+    quantities,
+    colors,
+    clothing,
+    positions,
+    actions,
+    settings,
+    lighting,
+    style,
+    camera,
+    speed,
+    forbiddenElements: Array.from(forbiddenSet),
+    forbidRandomText,
+    lockedAxes
+  };
+}
+function verifyPromptIntegrity(originalPrompt, transmittedPrompt) {
+  const orig = String(originalPrompt ?? "").trim();
+  const tx = String(transmittedPrompt ?? "").trim();
+  if (orig === tx) {
+    return { intact: true, reason: null };
+  }
+  if (tx.length < orig.length) {
+    return {
+      intact: false,
+      reason: `Prompt was truncated (${orig.length} -> ${tx.length} chars)`
+    };
+  }
+  return {
+    intact: false,
+    reason: "Prompt text was modified before transmission"
+  };
+}
+function buildStrictPromptAdherenceLines(spec) {
+  if (!spec.rawPrompt) return [];
+  const lines = [
+    "=== PRIMARY DIRECTIVE \u2014 100% STRICT PROMPT ADHERENCE (HIGHEST WEIGHT, NON-NEGOTIABLE) ===",
+    `VERBATIM USER PROMPT (DO NOT rewrite, omit, soften, or reinterpret a single detail): """${spec.rawPrompt}"""`,
+    "ZERO HALLUCINATION & EXACT SUBJECT FIDELITY RULES:",
+    "- Illustrate EVERY explicit subject, exact quantity, exact color, clothing/appearance, spatial position, environment, and action stated in the prompt.",
+    "- NEVER add unrequested objects, extra people, stray buildings, unrequested trees, random text, or mismatched backgrounds."
+  ];
+  if (spec.subjects.length > 0) {
+    lines.push(`- REQUIRED SUBJECTS (ALL MUST appear clearly): ${spec.subjects.join(", ")}`);
+  }
+  if (spec.quantities.length > 0) {
+    lines.push(
+      `- EXACT QUANTITIES (respect exact counts \u2014 do NOT add extras or omit any): ${spec.quantities.map((q) => `${q.count}\xD7 ${q.item} ("${q.raw}")`).join(" | ")}`
+    );
+  }
+  if (spec.colors.length > 0) {
+    lines.push(
+      `- LOCKED COLORS (use accurate #RRGGBB hex tones matching these EXACT colors): ${spec.colors.join(", ")}`
+    );
+  }
+  if (spec.clothing.length > 0) {
+    lines.push(`- CLOTHING / APPEARANCE DETAILS (preserve verbatim): ${spec.clothing.join(", ")}`);
+  }
+  if (spec.positions.length > 0) {
+    lines.push(
+      `- LOCKED SPATIAL POSITIONING (do NOT mirror/flip horizontally!): ${spec.positions.join(", ")}`
+    );
+  }
+  if (spec.actions.length > 0) {
+    lines.push(`- REQUIRED ACTIONS / SUBJECT MOTION: ${spec.actions.join(", ")}`);
+  }
+  if (spec.settings.length > 0) {
+    lines.push(`- REQUIRED SETTING / ENVIRONMENT: ${spec.settings.join(", ")}`);
+  }
+  if (spec.lighting.length > 0) {
+    lines.push(`- LOCKED LIGHTING (must override random lighting defaults): ${spec.lighting.join(", ")}`);
+  }
+  if (spec.style.rawMatch && spec.style.artStyle) {
+    lines.push(
+      `- LOCKED VISUAL STYLE (explicitly requested by user): "${spec.style.rawMatch}" -> artStyle="${spec.style.artStyle}"`
+    );
+  }
+  if (spec.camera.mode) {
+    if (spec.camera.isStatic) {
+      lines.push(
+        `- LOCKED CAMERA (STATIC TRIPOD): "${spec.camera.rawMatch}" -> MUST set cameraMode="static", cameraDriftX=0, cameraDriftY=0, cameraZoom=0, cameraRollDeg=0.`
+      );
+    } else {
+      const dirHint = spec.camera.directionX < 0 ? ", cameraDriftX MUST be negative (pan left)" : spec.camera.directionX > 0 ? ", cameraDriftX MUST be positive (pan right)" : spec.camera.directionY < 0 ? ", cameraDriftY MUST be negative (tilt/crane up)" : spec.camera.directionY > 0 ? ", cameraDriftY MUST be positive (tilt/crane down)" : "";
+      lines.push(
+        `- LOCKED CAMERA MOVEMENT (explicitly requested by user): "${spec.camera.rawMatch}" -> MUST set cameraMode="${spec.camera.mode}"${dirHint}.`
+      );
+    }
+  }
+  if (spec.speed.kind !== "normal") {
+    lines.push(
+      `- LOCKED MOTION SPEED: "${spec.speed.rawMatch || spec.speed.kind}" -> pacing MUST match "${spec.speed.kind}" (${spec.speed.kind === "slow" ? "low drift/zoom, gentle anim cycles: 1" : spec.speed.kind === "fast" ? "energetic drift/zoom, higher anim cycles: 2..4" : "locked still camera"}).`
+    );
+  }
+  if (spec.forbiddenElements.length > 0) {
+    lines.push(
+      `- STRICTLY FORBIDDEN UNREQUESTED ELEMENTS (must be ZERO instances): ${spec.forbiddenElements.join(", ")}`
+    );
+  }
+  if (spec.forbidRandomText) {
+    lines.push("- ZERO random text, captions, watermarks, or letters inside the artwork.");
+  }
+  lines.push("=== END PRIMARY DIRECTIVE ===");
+  return lines;
+}
+function auditVectorSceneAgainstPromptSpec(vs, spec) {
+  if (!spec.rawPrompt) {
+    return { ok: true, score: 100, issues: [], checkedElements: [] };
+  }
+  if (!vs || !Array.isArray(vs.elements) || vs.elements.length === 0) {
+    return {
+      ok: false,
+      score: 0,
+      issues: ["Generated vectorScene is missing or empty"],
+      checkedElements: []
+    };
+  }
+  const issues = [];
+  const checkedElements = [];
+  let score = 100;
+  const counts = /* @__PURE__ */ new Map();
+  for (const el of vs.elements) {
+    counts.set(el.type, (counts.get(el.type) || 0) + 1);
+  }
+  for (const forbidden of spec.forbiddenElements) {
+    const found = counts.get(forbidden) || 0;
+    if (found > 0) {
+      issues.push(`Forbidden off-prompt element "${forbidden}" appeared (${found}\xD7)`);
+      score -= 24;
+    }
+  }
+  for (const req of spec.requiredElementGroups) {
+    const matched = req.acceptedTypes.some((t2) => (counts.get(t2) || 0) > 0);
+    if (matched) {
+      checkedElements.push(req.cue);
+    } else {
+      issues.push(`Missing requested subject "${req.cue}" (expected one of: ${req.acceptedTypes.join("/")})`);
+      score -= 18;
+    }
+  }
+  for (const q of spec.quantities) {
+    const totalMatching = q.mappedTypes.reduce((sum, t2) => sum + (counts.get(t2) || 0), 0);
+    const containerItemCount = vs.elements.filter((el) => q.mappedTypes.includes(el.type)).reduce((sum, el) => {
+      if (el.type === "lanterns" || el.type === "pineRow" || el.type === "cityRow" || el.type === "mountainRange") {
+        return sum + Math.max(1, el.count ?? 1);
+      }
+      return sum + 1;
+    }, 0);
+    if (totalMatching === 0) {
+      issues.push(`Missing requested quantity "${q.raw}" (0 ${q.item} found)`);
+      score -= 20;
+    } else if (q.count <= 6 && !["lantern", "tree", "building", "mountain"].includes(q.item) && containerItemCount > q.count + 1) {
+      issues.push(
+        `Quantity mismatch for "${q.raw}": prompt asked for ${q.count} ${q.item}, scene has ${containerItemCount}`
+      );
+      score -= 14;
+    } else {
+      checkedElements.push(`${q.count}\xD7 ${q.item}`);
+    }
+  }
+  if (spec.camera.mode) {
+    if (spec.camera.isStatic) {
+      if (vs.cameraMode !== "static" || Math.abs(vs.cameraDriftX) > 0.5 || Math.abs(vs.cameraDriftY) > 0.5 || vs.cameraZoom > 2e-3) {
+        issues.push(
+          `Camera mismatch: prompt requested static tripod ("${spec.camera.rawMatch}"), got mode=${vs.cameraMode}, drift=(${vs.cameraDriftX},${vs.cameraDriftY}), zoom=${vs.cameraZoom}`
+        );
+        score -= 20;
+      } else {
+        checkedElements.push("camera:static");
+      }
+    } else if (vs.cameraMode !== spec.camera.mode) {
+      issues.push(
+        `Camera mismatch: prompt requested "${spec.camera.rawMatch}" (${spec.camera.mode}), got "${vs.cameraMode}"`
+      );
+      score -= 16;
+    } else {
+      checkedElements.push(`camera:${spec.camera.mode}`);
+    }
+  }
+  if (spec.style.artStyle && vs.artStyle !== spec.style.artStyle) {
+    issues.push(
+      `Style mismatch: prompt requested "${spec.style.rawMatch}" (${spec.style.artStyle}), got "${vs.artStyle}"`
+    );
+    score -= 14;
+  } else if (spec.style.artStyle) {
+    checkedElements.push(`style:${spec.style.artStyle}`);
+  }
+  if (spec.lockedAxes.framing && vs.mirrorX) {
+    issues.push("Composition was mirrored (mirrorX=true) despite explicit left/right prompt positioning");
+    score -= 16;
+  }
+  const finalScore = Math.max(0, Math.min(100, score));
+  return {
+    ok: issues.length === 0 && finalScore >= 75,
+    score: finalScore,
+    issues,
+    checkedElements: Array.from(new Set(checkedElements))
+  };
+}
+function enforcePromptLocksOnVectorScene(vs, spec) {
+  let next = { ...vs };
+  if (spec.style.artStyle) {
+    next.artStyle = spec.style.artStyle;
+  }
+  if (spec.lockedAxes.framing) {
+    next.mirrorX = false;
+  }
+  if (spec.camera.mode) {
+    next.cameraMode = spec.camera.mode;
+    if (spec.camera.isStatic) {
+      next.cameraDriftX = 0;
+      next.cameraDriftY = 0;
+      next.cameraZoom = 0;
+      next.cameraRollDeg = 0;
+    } else {
+      if (spec.camera.directionX !== 0) {
+        const mag = Math.max(14, Math.abs(next.cameraDriftX) || 22);
+        next.cameraDriftX = spec.camera.directionX * mag;
+      }
+      if (spec.camera.directionY !== 0) {
+        const mag = Math.max(10, Math.abs(next.cameraDriftY) || 14);
+        next.cameraDriftY = spec.camera.directionY * mag;
+      }
+    }
+  }
+  if (spec.speed.kind === "slow" && !spec.camera.isStatic) {
+    next.cameraDriftX = Math.round(Math.sign(next.cameraDriftX || 1) * Math.min(Math.abs(next.cameraDriftX), 18));
+    next.cameraDriftY = Math.round(Math.sign(next.cameraDriftY || 1) * Math.min(Math.abs(next.cameraDriftY), 10));
+    next.cameraZoom = Number(Math.min(next.cameraZoom || 0.018, 0.024).toFixed(3));
+    next.elements = next.elements.map(
+      (el) => el.anim && el.anim.kind !== "none" ? { ...el, anim: { ...el.anim, cycles: 1 } } : el
+    );
+  } else if (spec.speed.kind === "fast" && !spec.camera.isStatic) {
+    next.cameraDriftX = Math.round(Math.sign(next.cameraDriftX || 1) * Math.max(Math.abs(next.cameraDriftX), 28));
+    next.cameraDriftY = Math.round(Math.sign(next.cameraDriftY || 1) * Math.max(Math.abs(next.cameraDriftY), 16));
+    next.cameraZoom = Number(Math.max(next.cameraZoom || 0.055, 0.052).toFixed(3));
+    next.elements = next.elements.map(
+      (el) => el.anim && el.anim.kind !== "none" ? { ...el, anim: { ...el.anim, cycles: Math.max(2, Math.min(4, el.anim.cycles ?? 2)) } } : el
+    );
+  }
+  return next;
+}
+function buildPromptIntegritySummary(spec, audit, intact) {
+  const lockedList = Object.entries(spec.lockedAxes).filter(([, v]) => v).map(([k]) => k);
+  return {
+    intact,
+    char_count: spec.charCount,
+    locked_axes: lockedList,
+    extracted_subjects: spec.subjects,
+    extracted_quantities: spec.quantities.map((q) => `${q.count}\xD7 ${q.item}`),
+    extracted_camera: spec.camera.mode ? `${spec.camera.mode}${spec.camera.rawMatch ? ` ("${spec.camera.rawMatch}")` : ""}` : null,
+    extracted_speed: spec.speed.kind,
+    extracted_style: spec.style.artStyle ? `${spec.style.artStyle}${spec.style.rawMatch ? ` ("${spec.style.rawMatch}")` : ""}` : null,
+    extracted_lighting: spec.lighting,
+    extracted_colors: spec.colors,
+    extracted_actions: spec.actions,
+    extracted_positions: spec.positions,
+    fidelity_score: audit.score,
+    fidelity_issues: audit.issues
+  };
 }
 
 // src/utils/metadataQuality.ts
@@ -105201,6 +106842,28 @@ var MAX_TRACKED_NICHES = 80;
 var MAX_TITLES_PER_NICHE = 40;
 var recentGlobalMotionSignatures = [];
 var MAX_GLOBAL_MOTION_SIGNATURES = 140;
+var recentGlobalDiversificationRecords = [];
+var recentPerPromptDiversificationMap = /* @__PURE__ */ new Map();
+var MAX_GLOBAL_DIV_RECORDS = 160;
+var MAX_PROMPT_KEYS = 250;
+var MAX_RECORDS_PER_PROMPT = 24;
+function recordDiversificationLedger(sig2) {
+  recentGlobalDiversificationRecords.unshift(sig2);
+  if (recentGlobalDiversificationRecords.length > MAX_GLOBAL_DIV_RECORDS) {
+    recentGlobalDiversificationRecords.length = MAX_GLOBAL_DIV_RECORDS;
+  }
+  const existing = recentPerPromptDiversificationMap.get(sig2.prompt_hash) ?? [];
+  existing.unshift(sig2);
+  if (existing.length > MAX_RECORDS_PER_PROMPT) {
+    existing.length = MAX_RECORDS_PER_PROMPT;
+  }
+  recentPerPromptDiversificationMap.delete(sig2.prompt_hash);
+  recentPerPromptDiversificationMap.set(sig2.prompt_hash, existing);
+  if (recentPerPromptDiversificationMap.size > MAX_PROMPT_KEYS) {
+    const oldestKey = recentPerPromptDiversificationMap.keys().next().value;
+    if (oldestKey) recentPerPromptDiversificationMap.delete(oldestKey);
+  }
+}
 function recordGlobalMotionSignature(sig2) {
   recentGlobalMotionSignatures.unshift(sig2);
   if (recentGlobalMotionSignatures.length > MAX_GLOBAL_MOTION_SIGNATURES) {
@@ -107574,6 +109237,9 @@ app.post("/api/ai/rejection-scan", requireAuth, async (req, res) => {
   }
 });
 app.post("/api/ai/motion-scene", requireAuth, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+  res.setHeader("Pragma", "no-cache");
+  res.setHeader("Expires", "0");
   const userKey = readUserApiKey(req);
   const userKeys = readUserApiKeys(req);
   try {
@@ -107585,6 +109251,20 @@ app.post("/api/ai/motion-scene", requireAuth, async (req, res) => {
     const clientAvoidArtStyles = Array.isArray(body.avoidArtStyles) ? body.avoidArtStyles.filter(
       (s2) => typeof s2 === "string" && ALL_MOTION_ART_STYLES.includes(s2)
     ) : [];
+    const clientAvoidStyleModes = Array.isArray(body.avoidStyleModes) ? body.avoidStyleModes.filter(
+      (s2) => typeof s2 === "string" && ALL_MOTION_STYLE_MODE_IDS.includes(s2)
+    ) : [];
+    const clientAvoidLightings = Array.isArray(body.avoidLightings) ? body.avoidLightings.filter((s2) => typeof s2 === "string").slice(0, 12) : [];
+    const clientAvoidFramings = Array.isArray(body.avoidFramings) ? body.avoidFramings.filter((s2) => typeof s2 === "string").slice(0, 12) : [];
+    const clientAvoidColorGrades = Array.isArray(body.avoidColorGrades) ? body.avoidColorGrades.filter((s2) => typeof s2 === "string").slice(0, 12) : [];
+    const validMotionVectorIds = new Set(MOTION_VECTOR_SPECS.map((m2) => m2.id));
+    const clientAvoidMotionVectors = Array.isArray(body.avoidMotionVectors) ? body.avoidMotionVectors.filter(
+      (v) => typeof v === "string" && validMotionVectorIds.has(v)
+    ) : [];
+    const clientAvoidBgAngles = Array.isArray(body.avoidBgAngles) ? body.avoidBgAngles.filter((n) => typeof n === "number" && Number.isFinite(n)).slice(0, 16) : [];
+    const clientLastBgType = body.lastBgType === "linear" || body.lastBgType === "radial" ? body.lastBgType : void 0;
+    const rawRequestId = typeof body.request_id === "string" ? body.request_id.trim().slice(0, 80) : "";
+    const requestId = rawRequestId && /^[a-zA-Z0-9_-]{8,80}$/.test(rawRequestId) ? rawRequestId : generateMotionRequestId();
     const clientAvoidPaletteKeys = Array.isArray(body.avoidPaletteKeys) ? body.avoidPaletteKeys.filter((k) => typeof k === "string").slice(0, 24) : [];
     const mode = body.mode === "image" ? "image" : "text";
     const visualMatch = body.visualMatch === "exact" ? "exact" : "remix";
@@ -107599,18 +109279,49 @@ app.post("/api/ai/motion-scene", requireAuth, async (req, res) => {
       (m2) => typeof m2 === "string" && ALL_VECTOR_CAMERA_MODES.includes(m2)
     ) : [];
     const reqUid = req.authUser?.uid || "anon";
-    const userSaltRaw = `${reqUid}:${Date.now()}:${crypto2.randomBytes(8).toString("hex")}`;
-    let userHash = 2166136261;
-    for (let i2 = 0; i2 < userSaltRaw.length; i2++) {
-      userHash ^= userSaltRaw.charCodeAt(i2);
-      userHash = Math.imul(userHash, 16777619);
-    }
     const clientNonce = Math.abs(Math.floor(Number(body.nonce) || 0));
-    const creativeSeed = Math.abs(userHash ^ Math.imul(clientNonce || 1337, 2654435761)) % 899e3 + 1e3;
-    const prompt = String(body.prompt || "").trim().slice(0, 600);
-    const notes = String(body.notes || "").trim().slice(0, 300);
-    const variationHint = String(body.variationHint || "").trim().slice(0, 120);
+    const rawBodyPrompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
+    const prompt = rawBodyPrompt.slice(0, 4e3);
+    const originalPrompt = typeof body.original_prompt === "string" && body.original_prompt.trim() ? body.original_prompt.trim() : rawBodyPrompt;
+    const integrityCheck = verifyPromptIntegrity(originalPrompt, prompt);
+    const promptSpec = extractPromptIntegritySpec(prompt);
+    const notes = String(body.notes || "").trim().slice(0, 1e3);
+    const variationHint = String(body.variationHint || "").trim().slice(0, 200);
+    const promptHash = computePromptHash(prompt);
+    const samePromptDivHistory = recentPerPromptDiversificationMap.get(promptHash) ?? [];
+    const globalDivHistory = recentGlobalDiversificationRecords.slice(0, 48);
     const globalRecent = recentGlobalMotionSignatures.slice(0, 48);
+    const combinedRecentVectorSigs = [
+      ...clientVectorSigs,
+      ...globalRecent.map((s2) => s2.vectorSig).filter((s2) => Boolean(s2))
+    ].slice(0, 40);
+    let activeBlueprint = buildDiversificationBlueprint({
+      prompt,
+      requestId,
+      nonce: clientNonce,
+      uid: reqUid,
+      attempt: 1,
+      requestedArtStyle,
+      artStyleLocked,
+      samePromptHistory: samePromptDivHistory,
+      globalHistory: globalDivHistory,
+      clientHistory: {
+        avoidStyleModes: clientAvoidStyleModes,
+        avoidArtStyles: clientAvoidArtStyles,
+        avoidCameraModes: clientAvoidCams,
+        avoidLightings: clientAvoidLightings,
+        avoidFramings: clientAvoidFramings,
+        avoidColorGrades: clientAvoidColorGrades,
+        avoidMotionVectors: clientAvoidMotionVectors,
+        avoidBgAngles: clientAvoidBgAngles,
+        lastBgType: clientLastBgType
+      },
+      avoidCameraModes: clientAvoidCams,
+      avoidArtStyles: clientAvoidArtStyles,
+      recentVectorSigs: combinedRecentVectorSigs,
+      promptSpec
+    });
+    const creativeSeed = activeBlueprint.seed;
     const globalAvoidTitles = Array.from(
       /* @__PURE__ */ new Set([...recentTitles, ...globalRecent.slice(0, 18).map((s2) => s2.title)])
     ).slice(0, 20);
@@ -107642,13 +109353,10 @@ app.post("/api/ai/motion-scene", requireAuth, async (req, res) => {
     );
     const freeVariants = [0, 1, 2, 3, 4, 5, 6, 7].filter((v) => !usedVariantsForArch.has(v));
     const assignedVariant = freeVariants.length > 0 ? freeVariants[creativeSeed % freeVariants.length] : creativeSeed % 8;
-    const combinedRecentVectorSigs = [
-      ...clientVectorSigs,
-      ...globalRecent.map((s2) => s2.vectorSig).filter((s2) => Boolean(s2))
-    ].slice(0, 40);
     const combinedAvoidPaletteKeys = Array.from(
       /* @__PURE__ */ new Set([
         ...clientAvoidPaletteKeys,
+        ...samePromptDivHistory.map((h2) => h2.palette_key || "").filter(Boolean),
         ...combinedRecentVectorSigs.slice(0, 12).map((s2) => paletteFamilyKey(s2.bgColors.length >= 4 ? s2.bgColors : [...s2.bgColors, s2.bgColors[0] || "#0b1220", s2.bgColors[1] || "#1e293b"])),
         ...globalAvoidPaletteKeys
       ])
@@ -107657,84 +109365,38 @@ app.post("/api/ai/motion-scene", requireAuth, async (req, res) => {
     const assignedPaletteName = LUXURY_COMMERCIAL_PALETTES.find((p) => paletteFamilyKey(p.colors) === paletteFamilyKey(assignedPalette))?.label || "Bespoke Studio Harmony";
     const recentArtStyles = Array.from(
       /* @__PURE__ */ new Set([
+        ...samePromptDivHistory.map((h2) => h2.art_style),
         ...clientAvoidArtStyles.slice(0, 4),
         ...combinedRecentVectorSigs.slice(0, 4).map((s2) => s2.artStyle)
       ])
     );
-    let artStyle = requestedArtStyle;
-    if (!artStyleLocked) {
-      const freeStyles = ALL_MOTION_ART_STYLES.filter((s2) => !recentArtStyles.includes(s2));
-      const pool = freeStyles.length > 0 ? freeStyles : ALL_MOTION_ART_STYLES.filter((s2) => s2 !== recentArtStyles[0]);
-      artStyle = pool[creativeSeed % pool.length] ?? requestedArtStyle;
-    }
+    const artStyle = activeBlueprint.art_style;
     const artStyleMeta = MOTION_ART_STYLES.find((s2) => s2.id === artStyle) || MOTION_ART_STYLES[0];
     const usedAngles = globalRecent.slice(0, 12).map((s2) => s2.backgroundAngleDeg);
-    let assignedAngleDeg = creativeSeed % 360;
-    for (let step = 0; step < 12; step++) {
-      const candidateAngle = (creativeSeed + step * 37) % 360;
-      const tooClose = usedAngles.some((ua) => {
-        const d = Math.abs(candidateAngle - ua) % 360;
-        return Math.min(d, 360 - d) < 28;
-      });
-      if (!tooClose) {
-        assignedAngleDeg = candidateAngle;
-        break;
-      }
-    }
+    const assignedAngleDeg = activeBlueprint.bg_angle_deg;
     const assignedCopyOptions = ["left", "right", "none", "center"];
     const assignedCopySpace = requestedCopySpace || assignedCopyOptions[(creativeSeed >> 3) % assignedCopyOptions.length];
-    const assignedRollDeg = creativeSeed % 21 - 10 || 4;
+    const assignedRollDeg = activeBlueprint.camera_roll_deg;
     const assignedPolygonSides = 3 + creativeSeed % 8;
     const assignedDepthLayers = 3 + creativeSeed % 2;
-    const lightingMoods = [
-      "soft architectural key light with brushed metallic rim sheen",
-      "anamorphic horizontal lens gleam with deep executive contrast",
-      "volumetric diagonal studio light shafts with velvety shadows",
-      "frosted glass refraction with crisp platinum catchlights",
-      "warm editorial backlit glow with subtle bokeh depth haze",
-      "minimal gallery lighting with ultra-smooth tonal gradation",
-      "sunlit bright editorial daylight with clean airy highlights",
-      "vivid duotone split-lighting with crisp chromatic contrast"
-    ];
-    const assignedLighting = lightingMoods[creativeSeed % lightingMoods.length];
+    const assignedLighting = activeBlueprint.lighting_profile;
     const blockedCamModes = /* @__PURE__ */ new Set([
+      ...samePromptDivHistory.slice(0, 7).map((h2) => h2.camera_mode),
       ...clientAvoidCams.slice(0, 7),
       ...combinedRecentVectorSigs.slice(0, 7).map((s2) => s2.cameraMode)
     ]);
-    const freeCamModes = ALL_VECTOR_CAMERA_MODES.filter((m2) => !blockedCamModes.has(m2));
-    const assignedCameraMode = (freeCamModes.length > 0 ? freeCamModes : ALL_VECTOR_CAMERA_MODES)[creativeSeed % (freeCamModes.length > 0 ? freeCamModes.length : ALL_VECTOR_CAMERA_MODES.length)];
+    const assignedCameraMode = activeBlueprint.camera_mode;
     const recentVectorAngles = [
+      ...samePromptDivHistory.slice(0, 12).map((h2) => h2.bg_angle_deg),
       ...usedAngles,
       ...combinedRecentVectorSigs.slice(0, 12).map((s2) => s2.bgAngleDeg)
     ];
-    let assignedVecAngle = assignedAngleDeg;
-    for (let step = 0; step < 12; step++) {
-      const candidate = (creativeSeed * 3 + step * 43) % 360;
-      const tooClose = recentVectorAngles.some((ua) => {
-        const d = Math.abs(candidate - ua) % 360;
-        return Math.min(d, 360 - d) < 34;
-      });
-      if (!tooClose) {
-        assignedVecAngle = candidate;
-        break;
-      }
-    }
-    const lastBgType = combinedRecentVectorSigs[0]?.bgType;
-    const assignedBgType = lastBgType === "linear" ? "radial" : lastBgType === "radial" ? "linear" : creativeSeed % 2 === 0 ? "radial" : "linear";
-    const framingDirectives = [
-      "left-weighted focal composition with open breathing room on the right",
-      "right-weighted focal composition with cinematic negative space on the left",
-      "low heroic horizon angle emphasizing tall vertical depth & sky expanse",
-      "high panoramic elevated vantage revealing broad layered perspective",
-      "diagonal sweeping composition guiding the eye corner-to-corner",
-      "centered symmetrical showcase with radial depth layers receding outward",
-      "intimate macro off-center close-up with exaggerated foreground/background parallax",
-      "wide theatrical split-plane framing balancing upper and lower motion rhythms"
-    ];
-    const assignedFraming = framingDirectives[creativeSeed % framingDirectives.length];
-    const assignedDriftX = (creativeSeed % 2 === 0 ? 1 : -1) * (18 + creativeSeed % 24);
-    const assignedDriftY = ((creativeSeed >> 2) % 2 === 0 ? 1 : -1) * (9 + (creativeSeed >> 3) % 15);
-    const assignedZoom = Number((0.028 + creativeSeed % 38 / 1e3).toFixed(3));
+    const assignedVecAngle = activeBlueprint.bg_angle_deg;
+    const assignedBgType = activeBlueprint.bg_type;
+    const assignedFraming = activeBlueprint.framing_profile;
+    const assignedDriftX = activeBlueprint.camera_drift_x;
+    const assignedDriftY = activeBlueprint.camera_drift_y;
+    const assignedZoom = activeBlueprint.camera_zoom;
     const recentElementCombos = Array.from(
       new Set(combinedRecentVectorSigs.slice(0, 6).map((s2) => s2.elementKey).filter(Boolean))
     );
@@ -107801,107 +109463,242 @@ app.post("/api/ai/motion-scene", requireAuth, async (req, res) => {
         ...recentBlueprintSummaries.map((line) => `    - ${line}`)
       ] : [],
       ...recentElementCombos.length > 0 ? [`  * NEVER repeat these recent element/layer combinations verbatim: ${recentElementCombos.slice(0, 5).join(" || ")}`] : [],
+      ...buildDiversificationDirectiveLines(activeBlueprint, samePromptDivHistory, globalDivHistory, 1),
       "  * Vary horizon height, focal quadrant, element scale, layer count, and motion rhythm so each prompt feels like an original studio commission."
     ] : [
       "EXACT MATCH mode: output dominant hex palette and concise title/description/matchedElements. Leave vectorScene empty."
     ];
+    const strictAdherenceLines = mode === "text" ? buildStrictPromptAdherenceLines(promptSpec) : [];
     const instructionLines = [
       "You are an award-winning 4K procedural motion-graphics director for Adobe Stock & Shutterstock.",
+      ...strictAdherenceLines,
       ...vectorGuideLines,
-      mode === "image" ? visualMatch === "exact" ? "Analyze the reference image palette and mood." : "Analyze the reference image mood, subjects, layout, lighting, and exact colors, then design a faithful bespoke layered vectorScene closely matching it." : `EXACT USER PROMPT (comprehend deeply and illustrate 100% faithfully \u2014 every subject, setting, lighting, mood, color, and motion): "${prompt}".`,
+      mode === "image" ? visualMatch === "exact" ? "Analyze the reference image palette and mood." : "Analyze the reference image mood, subjects, layout, lighting, and exact colors, then design a faithful bespoke layered vectorScene closely matching it." : `EXACT USER PROMPT (HIGHEST PRIORITY \u2014 illustrate 100% faithfully with ZERO hallucinations or unrequested extras): "${prompt}".`,
       notes ? `Extra direction: ${notes}.` : "",
-      variationHint ? `Variation direction: ${variationHint}.` : "",
+      variationHint ? `Variation direction (only for unspecified details; NEVER alter prompt facts): ${variationHint}.` : "",
       globalAvoidTitles.length > 0 ? `Avoid repeating previous titles verbatim: ${globalAvoidTitles.slice(0, 6).join(" | ")}.` : "",
-      "Return ONLY valid JSON with: title (<=50 chars), description (1 concise sentence), archetype (best tag), palette (3-5 #RRGGBB hex strictly from the scene), promptMatchScore (92..99), matchedElements (4-6 exact drawn elements from the prompt), and vectorScene."
+      "Return ONLY valid JSON with: title (<=50 chars), description (1 concise sentence), archetype (best tag), palette (3-5 #RRGGBB hex strictly matching prompt colors), promptMatchScore (accurate honest score), matchedElements (4-8 exact drawn elements from the prompt), and vectorScene."
     ].filter(Boolean);
     const primaryModel = GEMINI_SEARCH_MODEL;
     const contractPalette = hasSemanticColorOrMood ? ["#HEX_DEEP_TONE", "#HEX_MID_TONE", "#HEX_KEY_COLOR", "#HEX_ACCENT_GLOW"] : assignedPalette.slice(0, 4);
     const contractBgColors = hasSemanticColorOrMood ? ["#HEX_BG_STOP_1", "#HEX_BG_STOP_2", "#HEX_BG_STOP_3"] : assignedPalette.slice(0, 3);
     const jsonContractHint = wantsVectorScene ? `JSON FORMAT (no markdown fences, compact valid JSON only; replace #HEX_* tokens with real #RRGGBB hex codes): {"title":"<=45 chars","description":"1 sentence","archetype":"${assignedArchetype}","palette":${JSON.stringify(contractPalette)},"promptMatchScore":96,"matchedElements":["obj1","obj2","obj3","obj4"],"vectorScene":{"artStyle":"${artStyleMeta.id}","bgType":"${assignedBgType}","bgAngleDeg":${assignedVecAngle},"bgColors":${JSON.stringify(contractBgColors)},"cameraMode":"${assignedCameraMode}","cameraRollDeg":${assignedRollDeg},"cameraDriftX":${assignedDriftX},"cameraDriftY":${assignedDriftY},"cameraZoom":${assignedZoom},"layers":["Layer 1","Layer 2","Layer 3","Layer 4"],"elements":[{"type":"...","layer":"Layer 1",...}]}}` : 'JSON FORMAT (no markdown fences, compact valid JSON only): {"title":"<=45 chars","description":"1 sentence","archetype":"tag","palette":["#hex","#hex","#hex"],"promptMatchScore":95,"matchedElements":["obj1","obj2"]}';
-    const compactInputContent = hasImage ? [
-      {
-        type: "image",
-        mime_type: cleanMimeType,
-        data: cleanImageBase64
-      },
-      { type: "text", text: `${instructionLines.join("\n")}
-${jsonContractHint}` }
-    ] : `${instructionLines.join("\n")}
-${jsonContractHint}`;
+    const buildInputPayload = (extraDirective) => {
+      const dynamicHint = wantsVectorScene ? `JSON FORMAT (no markdown fences, compact valid JSON only; replace #HEX_* tokens with real #RRGGBB hex codes): {"title":"<=45 chars","description":"1 sentence","archetype":"${assignedArchetype}","palette":${JSON.stringify(contractPalette)},"promptMatchScore":96,"matchedElements":["obj1","obj2","obj3","obj4"],"vectorScene":{"artStyle":"${activeBlueprint.art_style}","bgType":"${activeBlueprint.bg_type}","bgAngleDeg":${activeBlueprint.bg_angle_deg},"bgColors":${JSON.stringify(contractBgColors)},"cameraMode":"${activeBlueprint.camera_mode}","cameraRollDeg":${activeBlueprint.camera_roll_deg},"cameraDriftX":${activeBlueprint.camera_drift_x},"cameraDriftY":${activeBlueprint.camera_drift_y},"cameraZoom":${activeBlueprint.camera_zoom},"layers":["Layer 1","Layer 2","Layer 3","Layer 4"],"elements":[{"type":"...","layer":"Layer 1",...}]}}` : jsonContractHint;
+      return hasImage ? [
+        {
+          type: "image",
+          mime_type: cleanMimeType,
+          data: cleanImageBase64
+        },
+        {
+          type: "text",
+          text: `${instructionLines.join("\n")}${extraDirective ? `
+${extraDirective}` : ""}
+${dynamicHint}`
+        }
+      ] : `${instructionLines.join("\n")}${extraDirective ? `
+${extraDirective}` : ""}
+${dynamicHint}`;
+    };
     const systemInstruction = "Output ONLY a single raw valid JSON object (no markdown fences, no commentary). You are a meticulous, cinema-grade 4K Adobe Stock motion-graphics director. Think deeply about the user prompt so every single object, setting, lighting, color story, and motion fits 100% faithfully with rich commercial polish and zero repetitive templates.";
     let rawText = "{}";
     let parsed = {};
-    let auditIssuesText = "";
-    try {
-      const interaction = await callGeminiWithFailover(
-        userKeys,
-        (ai) => ai.interactions.create({
-          model: primaryModel,
-          input: compactInputContent,
-          store: false,
-          generation_config: {
-            seed: creativeSeed % 2147483647,
-            thinking_level: "high",
-            max_output_tokens: 6144
-          },
-          system_instruction: systemInstruction
-        }),
-        { timeoutMs: 45e3, maxAttempts: 1 }
-      );
-      rawText = interaction.output_text?.trim() || "{}";
-      parsed = parseJsonSafe(extractJsonBlockFromText(rawText) || rawText);
-      if (wantsVectorScene) {
-        const candidateVs = sanitizeVectorScene(parsed.vectorScene);
-        const audit = validateVectorSceneQualityAndFidelity(candidateVs, prompt, mode, visualMatch);
-        if (!audit.ok) {
-          auditIssuesText = audit.issues.join(" | ");
-          throw new Error(`QUALITY_AUDIT_FAILED: ${auditIssuesText}`);
-        }
+    let generationSource = "ai_director";
+    let attemptCount = 0;
+    let lastSimScore = 0;
+    let lastFidelityIssues = [];
+    let bestCandidateParsed = null;
+    let bestCandidateFidelity = -1;
+    let bestCandidateBlueprint = activeBlueprint;
+    let lastPromptAudit = auditVectorSceneAgainstPromptSpec(null, promptSpec);
+    const MAX_GEN_ATTEMPTS = 3;
+    for (let attempt = 1; attempt <= MAX_GEN_ATTEMPTS; attempt++) {
+      attemptCount = attempt;
+      if (attempt >= 2) {
+        activeBlueprint = buildDiversificationBlueprint({
+          prompt,
+          requestId,
+          nonce: clientNonce + attempt * 7919,
+          uid: reqUid,
+          attempt,
+          requestedArtStyle,
+          artStyleLocked,
+          samePromptHistory: [
+            ...samePromptDivHistory,
+            {
+              request_id: `${requestId}-a${attempt - 1}`,
+              seed: activeBlueprint.seed,
+              prompt_hash: promptHash,
+              applied_style_mode: activeBlueprint.applied_style_mode,
+              art_style: activeBlueprint.art_style,
+              camera_mode: activeBlueprint.camera_mode,
+              lighting_profile: activeBlueprint.lighting_profile,
+              framing_profile: activeBlueprint.framing_profile,
+              color_grade: activeBlueprint.color_grade,
+              motion_vector: activeBlueprint.motion_vector,
+              bg_type: activeBlueprint.bg_type,
+              bg_angle_deg: activeBlueprint.bg_angle_deg,
+              created_at: Date.now()
+            }
+          ],
+          globalHistory: globalDivHistory,
+          avoidCameraModes: clientAvoidCams,
+          avoidArtStyles: clientAvoidArtStyles,
+          recentVectorSigs: combinedRecentVectorSigs,
+          promptSpec
+        });
       }
-    } catch (firstErr) {
-      const errMsg = firstErr instanceof Error ? firstErr.message : "unknown";
-      console.warn(`Motion scene generation attempt failed (${errMsg}), activating resilient procedural fallback...`);
+      const fidelityFixDirective = lastFidelityIssues.length > 0 ? `CRITICAL FIDELITY CORRECTIONS REQUIRED FOR ATTEMPT #${attempt} (FIX EVERY ITEM):
+${lastFidelityIssues.map((iss) => `- ${iss}`).join("\n")}` : "";
+      const retryEscalation = attempt >= 2 ? [
+        fidelityFixDirective,
+        ...buildDiversificationDirectiveLines(
+          activeBlueprint,
+          samePromptDivHistory,
+          globalDivHistory,
+          attempt
+        )
+      ].filter(Boolean).join("\n") : "";
+      try {
+        const interaction = await callGeminiWithFailover(
+          userKeys,
+          (ai) => ai.interactions.create({
+            model: primaryModel,
+            input: buildInputPayload(retryEscalation),
+            store: false,
+            generation_config: {
+              seed: activeBlueprint.seed % 2147483647,
+              thinking_level: "high",
+              max_output_tokens: 6144
+            },
+            system_instruction: "Output ONLY a single raw valid JSON object (no markdown fences, no commentary). You are a meticulous, zero-hallucination 4K motion-graphics director. Exact adherence to every detail of the user prompt (subjects, quantities, colors, clothing, positions, actions, setting, lighting, camera, speed) has ABSOLUTE PRIORITY over creative flourishes or templates."
+          }),
+          { timeoutMs: 55e3, maxAttempts: 1 }
+        );
+        rawText = interaction.output_text?.trim() || "{}";
+        const candidateParsed = parseJsonSafe(
+          extractJsonBlockFromText(rawText) || rawText
+        );
+        if (wantsVectorScene) {
+          const rawCandidateVs = sanitizeVectorScene(candidateParsed.vectorScene);
+          const lockedCandidateVs = rawCandidateVs ? enforcePromptLocksOnVectorScene(rawCandidateVs, promptSpec) : null;
+          const qualityAudit = validateVectorSceneQualityAndFidelity(
+            lockedCandidateVs,
+            prompt,
+            mode,
+            visualMatch
+          );
+          const specAudit = auditVectorSceneAgainstPromptSpec(lockedCandidateVs, promptSpec);
+          const combinedIssues = Array.from(
+            /* @__PURE__ */ new Set([...specAudit.issues, ...qualityAudit.issues])
+          );
+          const combinedScore = Math.round(specAudit.score * 0.65 + qualityAudit.score * 0.35);
+          if (lockedCandidateVs && isValidVectorScene(lockedCandidateVs)) {
+            if (combinedScore > bestCandidateFidelity) {
+              bestCandidateFidelity = combinedScore;
+              bestCandidateParsed = { ...candidateParsed, vectorScene: lockedCandidateVs };
+              bestCandidateBlueprint = activeBlueprint;
+              lastPromptAudit = specAudit;
+            }
+          }
+          if (!specAudit.ok || !qualityAudit.ok) {
+            lastFidelityIssues = combinedIssues;
+            throw new Error(`STRICT_FIDELITY_FAILED: ${combinedIssues.join(" | ")}`);
+          }
+          const candElemKey = lockedCandidateVs ? getVectorSceneSignature(lockedCandidateVs).elementKey : "";
+          const gateCheck = evaluateAntiSimilarityGate(
+            {
+              request_id: requestId,
+              seed: activeBlueprint.seed,
+              prompt_hash: promptHash,
+              applied_style_mode: activeBlueprint.applied_style_mode,
+              art_style: lockedCandidateVs?.artStyle ?? activeBlueprint.art_style,
+              camera_mode: lockedCandidateVs?.cameraMode ?? activeBlueprint.camera_mode,
+              lighting_profile: activeBlueprint.lighting_profile,
+              framing_profile: activeBlueprint.framing_profile,
+              color_grade: activeBlueprint.color_grade,
+              motion_vector: activeBlueprint.motion_vector,
+              bg_type: lockedCandidateVs?.bgType ?? activeBlueprint.bg_type,
+              bg_angle_deg: lockedCandidateVs?.bgAngleDeg ?? activeBlueprint.bg_angle_deg,
+              element_key: candElemKey,
+              created_at: Date.now()
+            },
+            samePromptDivHistory,
+            globalDivHistory,
+            { styleLocked: artStyleLocked || promptSpec.lockedAxes.style, lockedAxes: promptSpec.lockedAxes }
+          );
+          lastSimScore = gateCheck.worstScore;
+          if (gateCheck.rejected && attempt < MAX_GEN_ATTEMPTS) {
+            console.warn(
+              `[motion-scene] Anti-similarity gate rejected attempt ${attempt} (${gateCheck.reasons.join("; ")}), retrying unlocked axes...`
+            );
+            continue;
+          }
+          parsed = { ...candidateParsed, vectorScene: lockedCandidateVs };
+          lastPromptAudit = specAudit;
+          lastFidelityIssues = [];
+        } else {
+          parsed = candidateParsed;
+        }
+        generationSource = "ai_director";
+        break;
+      } catch (genErr) {
+        const errMsg = genErr instanceof Error ? genErr.message : "unknown";
+        console.warn(
+          `[motion-scene] Attempt ${attempt}/${MAX_GEN_ATTEMPTS} failed (request_id=${requestId}): ${errMsg}`
+        );
+      }
     }
-    if (!parsed || typeof parsed !== "object" || !isValidVectorScene(sanitizeVectorScene(parsed.vectorScene))) {
-      const fallbackVs = sanitizeVectorScene({
-        artStyle: artStyleMeta.id,
-        bgType: assignedBgType,
-        bgAngleDeg: assignedVecAngle,
-        bgColors: assignedPalette.slice(0, 3),
-        cameraMode: assignedCameraMode,
-        cameraRollDeg: assignedRollDeg,
-        cameraDriftX: assignedDriftX,
-        cameraDriftY: assignedDriftY,
-        cameraZoom: assignedZoom,
-        layers: ["Sky & Background", "Midground Landscape", "Hero Subjects", "Foreground FX"],
-        elements: [
-          { type: "sun", cx: 1420, cy: 260, r: 110, fill: assignedPalette[3] || "#fef08a", gradTo: assignedPalette[2], glow: 0.85, glowColor: assignedPalette[3] },
-          { type: "rays", cx: 1420, cy: 260, r: 760, count: 6, fill: assignedPalette[3] || "#fef3c7", blendMode: "screen" },
-          { type: "cloud", cx: 500, cy: 260, rx: 140, ry: 45, fill: assignedPalette[1], opacity: 0.75, anim: { kind: "drift", ampX: 28, cycles: 1 } },
-          { type: "mountainRange", layer: "Midground Landscape", x: 0, y: 520, w: 1920, h: 320, count: 5, fill: assignedPalette[1], sideColor: assignedPalette[0] },
-          { type: "fogBand", layer: "Midground Landscape", x: 0, y: 700, w: 1920, h: 100, fill: assignedPalette[2], opacity: 0.28, anim: { kind: "drift", ampX: 20, cycles: 1 } },
-          { type: "pineRow", layer: "Hero Subjects", x: 0, y: 740, w: 1920, h: 240, count: 14, fill: assignedPalette[0], sideColor: "#07150e" },
-          { type: "water", layer: "Hero Subjects", x: 0, y: 820, w: 1920, h: 260, fill: assignedPalette[0], gradTo: assignedPalette[1], accentColor: assignedPalette[3] },
-          { type: "bokeh", layer: "Foreground FX", count: 16, colors: [assignedPalette[2], assignedPalette[3]], blendMode: "screen" },
-          { type: "particles", layer: "Foreground FX", count: 28, shape: "dust", colors: [assignedPalette[3]], anim: { kind: "float", ampY: 14, cycles: 1 } }
-        ]
-      });
-      parsed = {
-        title: prompt.length > 3 ? prompt.slice(0, 42) : "Bespoke 4K Motion Artwork",
-        description: `Stunning 4K motion illustration capturing ${prompt || assignedArchetype} with Adobe Stock commercial polish.`,
-        archetype: assignedArchetype,
-        palette: assignedPalette.slice(0, 4),
-        promptMatchScore: 96,
-        matchedElements: ["sky atmosphere", "lighting rays", "landscape depth", "ambient particles"],
-        vectorScene: fallbackVs
-      };
+    if (!parsed || typeof parsed !== "object" || wantsVectorScene && !isValidVectorScene(sanitizeVectorScene(parsed.vectorScene))) {
+      if (bestCandidateParsed && bestCandidateFidelity >= 68) {
+        parsed = bestCandidateParsed;
+        activeBlueprint = bestCandidateBlueprint;
+        generationSource = "ai_director";
+      } else if (wantsVectorScene && mode === "text" && prompt.length > 0) {
+        res.status(502).json({
+          code: "STRICT_FIDELITY_FAILED",
+          request_id: requestId,
+          seed: activeBlueprint.seed,
+          applied_style_mode: activeBlueprint.applied_style_mode,
+          message: "\u09AA\u09CD\u09B0\u09AE\u09CD\u09AA\u099F\u09C7\u09B0 \u09B8\u09BE\u09A5\u09C7 \u09E7\u09E6\u09E6% \u09A8\u09BF\u09B0\u09CD\u09AD\u09C1\u09B2 \u09AE\u09BF\u09B2 \u09A8\u09BF\u09B6\u09CD\u099A\u09BF\u09A4 \u0995\u09B0\u09BE \u09AF\u09BE\u09DF\u09A8\u09BF\u0964 \u0995\u09CB\u09A8\u09CB \u099C\u09C7\u09A8\u09C7\u09B0\u09BF\u0995 \u09AD\u09BF\u09A1\u09BF\u0993 \u09A6\u09C7\u0993\u09DF\u09BE \u09B9\u09DF\u09A8\u09BF\u2014\u0985\u09A8\u09C1\u0997\u09CD\u09B0\u09B9 \u0995\u09B0\u09C7 \u0986\u09AC\u09BE\u09B0 Generate \u0995\u09B0\u09C1\u09A8\u0964",
+          fidelity_issues: lastFidelityIssues
+        });
+        return;
+      } else {
+        generationSource = "procedural_synthesizer";
+        const proceduralPalette = pickLuxuryCommercialPalette(
+          prompt,
+          activeBlueprint.seed,
+          combinedAvoidPaletteKeys
+        );
+        const uniqueVs = enforcePromptLocksOnVectorScene(
+          buildUniqueProceduralVectorScene({
+            prompt,
+            blueprint: activeBlueprint,
+            palette: proceduralPalette
+          }),
+          promptSpec
+        );
+        parsed = {
+          title: prompt.length > 3 ? `${prompt.slice(0, 32)} \xB7 ${activeBlueprint.applied_style_label.split(" ")[0]}` : `Unique ${activeBlueprint.applied_style_label}`,
+          description: `Unique 4K ${activeBlueprint.applied_style_label} motion scene for "${prompt || assignedArchetype}" (seed ${activeBlueprint.seed}).`,
+          archetype: assignedArchetype,
+          palette: proceduralPalette.slice(0, 4),
+          promptMatchScore: 90,
+          matchedElements: [activeBlueprint.applied_style_label, activeBlueprint.motionVector.label, activeBlueprint.camera_mode, "Unique Seed"],
+          vectorScene: uniqueVs
+        };
+      }
     }
     const normalizedInput = {
       ...parsed,
-      seed: creativeSeed,
+      seed: activeBlueprint.seed,
+      request_id: requestId,
+      applied_style_mode: activeBlueprint.applied_style_mode,
       layoutVariant: assignedVariant,
-      backgroundAngleDeg: assignedAngleDeg,
-      cameraRollDeg: assignedRollDeg,
+      backgroundAngleDeg: activeBlueprint.bg_angle_deg,
+      cameraRollDeg: activeBlueprint.camera_roll_deg,
       polygonSides: assignedPolygonSides,
       depthLayers: assignedDepthLayers,
       ...lockedArchetype ? { archetype: lockedArchetype } : { archetype: parsed.archetype || assignedArchetype },
@@ -107915,12 +109712,20 @@ ${jsonContractHint}`;
       mode === "image" && visualMatch === "exact"
     );
     let recordedVectorSig;
+    let finalPromptIntegrity = buildPromptIntegritySummary(
+      promptSpec,
+      lastPromptAudit,
+      integrityCheck.intact
+    );
     if (isValidVectorScene(scene.vectorScene)) {
-      let bestVs = {
-        ...scene.vectorScene,
-        artStyle: artStyleLocked ? requestedArtStyle : scene.vectorScene.artStyle || artStyleMeta.id,
-        cameraMode: scene.vectorScene.cameraMode ?? assignedCameraMode
-      };
+      let bestVs = enforcePromptLocksOnVectorScene(
+        {
+          ...scene.vectorScene,
+          artStyle: promptSpec.lockedAxes.style ? promptSpec.style.artStyle || activeBlueprint.art_style : artStyleLocked ? requestedArtStyle : scene.vectorScene.artStyle || artStyleMeta.id,
+          cameraMode: promptSpec.lockedAxes.camera ? promptSpec.camera.mode || activeBlueprint.camera_mode : scene.vectorScene.cameraMode ?? assignedCameraMode
+        },
+        promptSpec
+      );
       const evalVsSim = (cand) => {
         if (combinedRecentVectorSigs.length === 0) return 0;
         const candSig = getVectorSceneSignature(cand);
@@ -107931,11 +109736,12 @@ ${jsonContractHint}`;
         }
         return worst;
       };
+      const hasStrictSpatialOrMotionLock = promptSpec.lockedAxes.camera || promptSpec.lockedAxes.framing || promptSpec.lockedAxes.speed || promptSpec.lockedAxes.motionDirection;
       let bestSim = evalVsSim(bestVs);
-      const mustDiversifyCam = blockedCamModes.has(bestVs.cameraMode ?? "orbit");
-      const mustDiversifyStyle = !artStyleLocked && recentArtStyles.slice(0, 2).includes(bestVs.artStyle);
-      const preservePromptColors = mode === "image" || promptHasSemanticColorOrMood(prompt);
-      if (bestSim >= 42 || mustDiversifyCam || mustDiversifyStyle) {
+      const mustDiversifyCam = !promptSpec.lockedAxes.camera && blockedCamModes.has(bestVs.cameraMode ?? "orbit");
+      const mustDiversifyStyle = !artStyleLocked && !promptSpec.lockedAxes.style && recentArtStyles.slice(0, 2).includes(bestVs.artStyle);
+      const preservePromptColors = mode === "image" || promptSpec.lockedAxes.color || promptHasSemanticColorOrMood(prompt);
+      if (!hasStrictSpatialOrMotionLock && (bestSim >= 42 || mustDiversifyCam || mustDiversifyStyle)) {
         const usedTrialPalettes = [...combinedAvoidPaletteKeys, paletteFamilyKey(bestVs.bgColors)];
         for (let attempt = 0; attempt < 6 && (bestSim >= 40 || attempt === 0); attempt++) {
           const freshPal = !preservePromptColors ? pickLuxuryCommercialPalette(
@@ -107943,15 +109749,18 @@ ${jsonContractHint}`;
             creativeSeed + (attempt + 1) * 5381,
             usedTrialPalettes
           ) : void 0;
-          const trial = diversifyVectorScene(bestVs, creativeSeed + (attempt + 1) * 7919, {
-            cameraModes: Array.from(blockedCamModes),
-            bgAngles: recentVectorAngles,
-            avoidArtStyles: artStyleLocked ? void 0 : recentArtStyles,
-            artStyle: artStyleLocked ? requestedArtStyle : void 0,
-            paletteOverride: freshPal,
-            preserveColors: preservePromptColors,
-            flipMirror: attempt >= 1
-          });
+          const trial = enforcePromptLocksOnVectorScene(
+            diversifyVectorScene(bestVs, creativeSeed + (attempt + 1) * 7919, {
+              cameraModes: Array.from(blockedCamModes),
+              bgAngles: recentVectorAngles,
+              avoidArtStyles: artStyleLocked || promptSpec.lockedAxes.style ? void 0 : recentArtStyles,
+              artStyle: promptSpec.lockedAxes.style ? promptSpec.style.artStyle || void 0 : artStyleLocked ? requestedArtStyle : void 0,
+              paletteOverride: freshPal,
+              preserveColors: preservePromptColors,
+              flipMirror: !promptSpec.lockedAxes.framing && attempt >= 1
+            }),
+            promptSpec
+          );
           if (freshPal) usedTrialPalettes.unshift(paletteFamilyKey(freshPal));
           const trialSim = evalVsSim(trial);
           if (attempt === 0 || trialSim < bestSim) {
@@ -107960,13 +109769,21 @@ ${jsonContractHint}`;
           }
         }
       }
+      bestVs = enforcePromptLocksOnVectorScene(bestVs, promptSpec);
+      const finalSpecAudit = auditVectorSceneAgainstPromptSpec(bestVs, promptSpec);
+      finalPromptIntegrity = buildPromptIntegritySummary(
+        promptSpec,
+        finalSpecAudit,
+        integrityCheck.intact
+      );
       recordedVectorSig = getVectorSceneSignature(bestVs);
       scene = {
         ...scene,
         palette: bestVs.bgColors.length >= 3 ? bestVs.bgColors.slice(0, 4) : scene.palette,
         vectorScene: bestVs,
         backgroundAngleDeg: bestVs.bgAngleDeg,
-        promptMatchScore: Math.max(scene.promptMatchScore ?? 95, 93)
+        promptMatchScore: finalSpecAudit.score,
+        promptIntegrity: finalPromptIntegrity
       };
     } else if (wantsVectorScene) {
       res.status(502).json({
@@ -107993,6 +109810,67 @@ ${jsonContractHint}`;
       }
       scene = bestScene;
     }
+    const finalArtStyle = isValidVectorScene(scene.vectorScene) ? scene.vectorScene.artStyle : activeBlueprint.art_style;
+    const finalCameraMode = isValidVectorScene(scene.vectorScene) ? scene.vectorScene.cameraMode ?? activeBlueprint.camera_mode : activeBlueprint.camera_mode;
+    const finalBgType = isValidVectorScene(scene.vectorScene) ? scene.vectorScene.bgType : activeBlueprint.bg_type;
+    const finalBgAngleDeg = isValidVectorScene(scene.vectorScene) ? Math.round(scene.vectorScene.bgAngleDeg) % 360 : activeBlueprint.bg_angle_deg;
+    const finalDivRecord = {
+      request_id: requestId,
+      seed: activeBlueprint.seed,
+      prompt_hash: promptHash,
+      applied_style_mode: activeBlueprint.applied_style_mode,
+      art_style: finalArtStyle,
+      camera_mode: finalCameraMode,
+      lighting_profile: activeBlueprint.lighting_profile,
+      framing_profile: activeBlueprint.framing_profile,
+      color_grade: activeBlueprint.color_grade,
+      motion_vector: activeBlueprint.motion_vector,
+      bg_type: finalBgType,
+      bg_angle_deg: finalBgAngleDeg,
+      palette_key: paletteFamilyKey(scene.palette),
+      element_key: recordedVectorSig?.elementKey,
+      title: scene.title,
+      created_at: Date.now()
+    };
+    const finalGate = evaluateAntiSimilarityGate(
+      finalDivRecord,
+      samePromptDivHistory,
+      globalDivHistory,
+      { styleLocked: artStyleLocked }
+    );
+    const diversificationMeta = {
+      request_id: requestId,
+      seed: activeBlueprint.seed,
+      applied_style_mode: activeBlueprint.applied_style_mode,
+      applied_style_label: activeBlueprint.applied_style_label,
+      art_style: finalArtStyle,
+      camera_mode: finalCameraMode,
+      lighting_profile: activeBlueprint.lighting_profile,
+      framing_profile: activeBlueprint.framing_profile,
+      color_grade: activeBlueprint.color_grade,
+      motion_vector: activeBlueprint.motion_vector,
+      bg_type: finalBgType,
+      bg_angle_deg: finalBgAngleDeg,
+      prompt_hash: promptHash,
+      style_locked: artStyleLocked || promptSpec.lockedAxes.style,
+      attempt_count: attemptCount,
+      similarity_score: Math.max(lastSimScore, finalGate.worstScore),
+      generated_at: (/* @__PURE__ */ new Date()).toISOString(),
+      source: generationSource,
+      prompt_integrity: finalPromptIntegrity
+    };
+    scene = {
+      ...scene,
+      seed: activeBlueprint.seed,
+      request_id: requestId,
+      applied_style_mode: activeBlueprint.applied_style_mode,
+      diversificationMeta,
+      promptIntegrity: finalPromptIntegrity
+    };
+    recordDiversificationLedger(finalDivRecord);
+    console.info(
+      `[motion-scene] request_id=${requestId} seed=${activeBlueprint.seed} applied_style_mode=${activeBlueprint.applied_style_mode} fidelity=${finalPromptIntegrity.fidelity_score} locked=[${finalPromptIntegrity.locked_axes.join(",")}] prompt_hash=${promptHash} camera=${finalCameraMode} motion=${activeBlueprint.motion_vector} bg=${finalBgType}@${finalBgAngleDeg}deg sim=${diversificationMeta.similarity_score} attempts=${attemptCount} source=${generationSource}`
+    );
     recordGlobalMotionSignature({
       uid: reqUid,
       archetype: scene.archetype,
@@ -108046,6 +109924,11 @@ ${jsonContractHint}`;
     }
     res.json({
       ok: true,
+      request_id: requestId,
+      seed: activeBlueprint.seed,
+      applied_style_mode: activeBlueprint.applied_style_mode,
+      diversificationMeta,
+      promptIntegrity: finalPromptIntegrity,
       scene,
       vectorSceneUsed: isValidVectorScene(scene.vectorScene),
       quota: updatedUsage ? {

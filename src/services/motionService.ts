@@ -29,13 +29,117 @@ import type {
   VectorSceneSignature,
 } from '../utils/vectorSceneRenderer';
 import type { MotionFingerprintRecord } from '../utils/stockUniqueness';
+import {
+  computePromptHash,
+  generateMotionRequestId,
+  type DiversificationHistorySnapshot,
+  type MotionDiversificationMeta,
+  type MotionStyleModeId,
+  type MotionVectorId,
+} from '../utils/motionDiversifier';
+import {
+  extractPromptIntegritySpec,
+  verifyPromptIntegrity,
+  type PromptIntegritySummary,
+} from '../utils/promptIntegrity';
 
 const MOTION_DRAFTS_STORAGE_KEY = 'roy-metadata-pro:motion-drafts:v1';
 const MOTION_FINGERPRINTS_KEY = 'roy-metadata-pro:motion-export-fingerprints:v1';
 const MOTION_GENERATED_SIGS_KEY = 'roy-metadata-pro:motion-generated-sigs:v1';
+const MOTION_PROMPT_DIV_HISTORY_KEY = 'metaloom:motion-prompt-div-history:v1';
 const MAX_DRAFTS = 16;
 const MAX_FINGERPRINTS = 60;
 const MAX_GENERATED_SIGS = 60;
+const MAX_PROMPT_DIV_KEYS = 60;
+const MAX_DIV_ITEMS_PER_PROMPT = 12;
+
+interface StoredPromptDivEntry {
+  request_id: string;
+  seed: number;
+  applied_style_mode: MotionStyleModeId;
+  art_style: MotionArtStyle;
+  camera_mode: VectorCameraMode;
+  lighting_profile: string;
+  framing_profile: string;
+  color_grade: string;
+  motion_vector: MotionVectorId;
+  bg_type: 'linear' | 'radial';
+  bg_angle_deg: number;
+  created_at: number;
+}
+
+function readPromptDivHistoryMap(): Record<string, StoredPromptDivEntry[]> {
+  try {
+    const raw = window.localStorage.getItem(MOTION_PROMPT_DIV_HISTORY_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, StoredPromptDivEntry[]>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+export function loadPromptDiversificationHistory(prompt: string): DiversificationHistorySnapshot {
+  const hash = computePromptHash(prompt);
+  const map = readPromptDivHistoryMap();
+  const entries = Array.isArray(map[hash]) ? map[hash] : [];
+  if (entries.length === 0) return {};
+  return {
+    avoidStyleModes: Array.from(new Set(entries.map((e) => e.applied_style_mode))).slice(0, 8),
+    avoidArtStyles: Array.from(new Set(entries.map((e) => e.art_style))).slice(0, 5),
+    avoidCameraModes: Array.from(new Set(entries.map((e) => e.camera_mode))).slice(0, 7),
+    avoidLightings: Array.from(new Set(entries.map((e) => e.lighting_profile))).slice(0, 8),
+    avoidFramings: Array.from(new Set(entries.map((e) => e.framing_profile))).slice(0, 8),
+    avoidColorGrades: Array.from(new Set(entries.map((e) => e.color_grade))).slice(0, 8),
+    avoidMotionVectors: Array.from(new Set(entries.map((e) => e.motion_vector))).slice(0, 7),
+    avoidBgAngles: entries.map((e) => e.bg_angle_deg).filter((n) => typeof n === 'number').slice(0, 12),
+    lastBgType: entries[0]?.bg_type,
+  };
+}
+
+export function savePromptDiversificationRecord(
+  prompt: string,
+  meta: MotionDiversificationMeta
+): void {
+  try {
+    const hash = meta.prompt_hash || computePromptHash(prompt);
+    const map = readPromptDivHistoryMap();
+    const current = Array.isArray(map[hash]) ? map[hash] : [];
+    const next: StoredPromptDivEntry[] = [
+      {
+        request_id: meta.request_id,
+        seed: meta.seed,
+        applied_style_mode: meta.applied_style_mode,
+        art_style: meta.art_style,
+        camera_mode: meta.camera_mode,
+        lighting_profile: meta.lighting_profile,
+        framing_profile: meta.framing_profile,
+        color_grade: meta.color_grade,
+        motion_vector: meta.motion_vector,
+        bg_type: meta.bg_type,
+        bg_angle_deg: meta.bg_angle_deg,
+        created_at: Date.now(),
+      },
+      ...current.filter((e) => e.request_id !== meta.request_id),
+    ].slice(0, MAX_DIV_ITEMS_PER_PROMPT);
+    map[hash] = next;
+
+    const keys = Object.keys(map);
+    if (keys.length > MAX_PROMPT_DIV_KEYS) {
+      keys
+        .sort((a, b) => (map[a]?.[0]?.created_at ?? 0) - (map[b]?.[0]?.created_at ?? 0))
+        .slice(0, keys.length - MAX_PROMPT_DIV_KEYS)
+        .forEach((k) => {
+          delete map[k];
+        });
+    }
+    window.localStorage.setItem(MOTION_PROMPT_DIV_HISTORY_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 export interface GenerateMotionSceneParams {
   mode: MotionMode;
@@ -47,11 +151,19 @@ export interface GenerateMotionSceneParams {
   avoidArchetypes?: MotionArchetype[];
   avoidCameraModes?: VectorCameraMode[];
   avoidArtStyles?: MotionArtStyle[];
+  avoidStyleModes?: MotionStyleModeId[];
+  avoidLightings?: string[];
+  avoidFramings?: string[];
+  avoidColorGrades?: string[];
+  avoidMotionVectors?: MotionVectorId[];
+  avoidBgAngles?: number[];
+  lastBgType?: 'linear' | 'radial';
   avoidPaletteKeys?: string[];
   artStyleLocked?: boolean;
   recentVectorSigs?: VectorSceneSignature[];
   recentTitles?: string[];
   nonce?: number;
+  request_id?: string;
   prompt?: string;
   notes?: string;
   imageBase64?: string;
@@ -59,6 +171,16 @@ export interface GenerateMotionSceneParams {
   variationHint?: string;
   artStyle?: MotionArtStyle;
   userApiKey?: string;
+}
+
+export interface GenerateMotionSceneResult {
+  scene: MotionScene;
+  quota: QuotaUpdate | null;
+  request_id: string;
+  seed: number;
+  applied_style_mode?: MotionStyleModeId;
+  diversificationMeta?: MotionDiversificationMeta;
+  promptIntegrity?: PromptIntegritySummary;
 }
 
 export class MotionApiError extends Error {
@@ -74,10 +196,12 @@ export class MotionApiError extends Error {
 
 export async function generateMotionScene(
   params: GenerateMotionSceneParams
-): Promise<{ scene: MotionScene; quota: QuotaUpdate | null }> {
+): Promise<GenerateMotionSceneResult> {
   const token = await getAuthBearerToken();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
+    'Cache-Control': 'no-cache',
+    Pragma: 'no-cache',
     Authorization: `Bearer ${token}`,
   };
   const stored = getUserGeminiApiKeys();
@@ -107,10 +231,80 @@ export async function generateMotionScene(
   const explicitCopySpace =
     params.copySpaceSide && params.copySpaceSide !== 'auto' ? params.copySpaceSide : undefined;
 
+  const requestId = params.request_id || generateMotionRequestId();
+  const promptHistory = loadPromptDiversificationHistory(params.prompt || '');
+  const mergedStyleModes = Array.from(
+    new Set<MotionStyleModeId>([
+      ...(params.avoidStyleModes ?? []),
+      ...(promptHistory.avoidStyleModes ?? []),
+    ])
+  ).slice(0, 8);
+  const mergedArtStyles = Array.from(
+    new Set<MotionArtStyle>([
+      ...(params.avoidArtStyles ?? []),
+      ...(promptHistory.avoidArtStyles ?? []),
+    ])
+  ).slice(0, 5);
+  const mergedCameraModes = Array.from(
+    new Set<VectorCameraMode>([
+      ...(params.avoidCameraModes ?? []),
+      ...(promptHistory.avoidCameraModes ?? []),
+    ])
+  ).slice(0, 7);
+  const mergedLightings = Array.from(
+    new Set<string>([...(params.avoidLightings ?? []), ...(promptHistory.avoidLightings ?? [])])
+  ).slice(0, 10);
+  const mergedFramings = Array.from(
+    new Set<string>([...(params.avoidFramings ?? []), ...(promptHistory.avoidFramings ?? [])])
+  ).slice(0, 10);
+  const mergedColorGrades = Array.from(
+    new Set<string>([
+      ...(params.avoidColorGrades ?? []),
+      ...(promptHistory.avoidColorGrades ?? []),
+    ])
+  ).slice(0, 10);
+  const mergedMotionVectors = Array.from(
+    new Set<MotionVectorId>([
+      ...(params.avoidMotionVectors ?? []),
+      ...(promptHistory.avoidMotionVectors ?? []),
+    ])
+  ).slice(0, 7);
+  const mergedBgAngles = Array.from(
+    new Set<number>([...(params.avoidBgAngles ?? []), ...(promptHistory.avoidBgAngles ?? [])])
+  ).slice(0, 16);
+
+  const highEntropyNonce =
+    params.nonce ??
+    ((Math.floor(Date.now() % 1_000_000) * 997 +
+      (globalThis.crypto?.getRandomValues
+        ? globalThis.crypto.getRandomValues(new Uint32Array(1))[0]
+        : Math.floor(Math.random() * 1_000_000_000))) %
+      2_000_000_000);
+
+  const verbatimPrompt = (params.prompt ?? '').trim();
+  const clientSpec = extractPromptIntegritySpec(verbatimPrompt);
+  const clientIntegrity = verifyPromptIntegrity(verbatimPrompt, verbatimPrompt);
+  console.info('[prompt-integrity:request]', {
+    request_id: requestId,
+    intact: clientIntegrity.intact,
+    char_count: clientSpec.charCount,
+    locked_axes: Object.entries(clientSpec.lockedAxes)
+      .filter(([, v]) => v)
+      .map(([k]) => k),
+    subjects: clientSpec.subjects,
+    quantities: clientSpec.quantities.map((q) => `${q.count}× ${q.item}`),
+    camera: clientSpec.camera.mode,
+    speed: clientSpec.speed.kind,
+    style: clientSpec.style.artStyle,
+    lighting: clientSpec.lighting,
+  });
+
   const res = await fetch('/api/ai/motion-scene', {
     method: 'POST',
+    cache: 'no-store',
     headers,
     body: JSON.stringify({
+      request_id: requestId,
       mode: params.mode,
       visualMatch: params.visualMatch,
       motionStyle: params.motionStyle,
@@ -118,14 +312,22 @@ export async function generateMotionScene(
       heroSubjectPreference: explicitHero,
       copySpaceSide: explicitCopySpace,
       avoidArchetypes: params.avoidArchetypes,
-      avoidCameraModes: params.avoidCameraModes,
-      avoidArtStyles: params.avoidArtStyles,
+      avoidCameraModes: mergedCameraModes,
+      avoidArtStyles: mergedArtStyles,
+      avoidStyleModes: mergedStyleModes,
+      avoidLightings: mergedLightings,
+      avoidFramings: mergedFramings,
+      avoidColorGrades: mergedColorGrades,
+      avoidMotionVectors: mergedMotionVectors,
+      avoidBgAngles: mergedBgAngles,
+      lastBgType: params.lastBgType ?? promptHistory.lastBgType,
       avoidPaletteKeys: params.avoidPaletteKeys?.slice(0, 24),
       artStyleLocked: Boolean(params.artStyleLocked),
       recentVectorSigs: params.recentVectorSigs?.slice(0, 32),
       recentTitles: params.recentTitles,
-      nonce: params.nonce ?? Math.floor(Math.random() * 89999) + 1000,
-      prompt: params.prompt,
+      nonce: highEntropyNonce,
+      prompt: verbatimPrompt,
+      original_prompt: verbatimPrompt,
       notes: params.notes,
       imageBase64: params.imageBase64,
       mimeType: params.mimeType,
@@ -137,6 +339,11 @@ export async function generateMotionScene(
   const data = (await res.json().catch(() => ({}))) as {
     scene?: MotionScene;
     quota?: QuotaUpdate | null;
+    request_id?: string;
+    seed?: number;
+    applied_style_mode?: MotionStyleModeId;
+    diversificationMeta?: MotionDiversificationMeta;
+    promptIntegrity?: PromptIntegritySummary;
     code?: string;
     message?: string;
   };
@@ -161,9 +368,45 @@ export async function generateMotionScene(
     params.mode === 'image' && params.visualMatch === 'exact'
   );
 
+  const finalRequestId = data.request_id || enriched.request_id || requestId;
+  const finalSeed = typeof data.seed === 'number' ? data.seed : enriched.seed;
+  const finalStyleMode = data.applied_style_mode || enriched.applied_style_mode;
+  const finalMeta = data.diversificationMeta || enriched.diversificationMeta;
+  const finalPromptIntegrity = data.promptIntegrity || enriched.promptIntegrity;
+
+  if (finalMeta) {
+    savePromptDiversificationRecord(params.prompt || '', finalMeta);
+  }
+
+  const trackedScene: MotionScene = {
+    ...enriched,
+    seed: finalSeed,
+    request_id: finalRequestId,
+    ...(finalStyleMode ? { applied_style_mode: finalStyleMode } : {}),
+    ...(finalMeta ? { diversificationMeta: finalMeta } : {}),
+    ...(finalPromptIntegrity ? { promptIntegrity: finalPromptIntegrity } : {}),
+  };
+
+  console.info('[motion-scene]', {
+    request_id: finalRequestId,
+    seed: finalSeed,
+    applied_style_mode: finalStyleMode,
+    fidelity_score: finalPromptIntegrity?.fidelity_score,
+    locked_axes: finalPromptIntegrity?.locked_axes,
+    camera_mode: finalMeta?.camera_mode ?? trackedScene.vectorScene?.cameraMode,
+    motion_vector: finalMeta?.motion_vector,
+    similarity_score: finalMeta?.similarity_score,
+    source: finalMeta?.source ?? 'ai_director',
+  });
+
   return {
-    scene: enriched,
+    scene: trackedScene,
     quota: data.quota ?? null,
+    request_id: finalRequestId,
+    seed: finalSeed,
+    applied_style_mode: finalStyleMode,
+    diversificationMeta: finalMeta,
+    promptIntegrity: finalPromptIntegrity,
   };
 }
 

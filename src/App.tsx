@@ -2201,42 +2201,20 @@ export default function App() {
   // Require real Google/email login before accessing workspace
   if (!authUser) {
     return (
-      <>
-        <LoginScreen
-          onSignIn={handleSignIn}
-          onSignInRedirect={handleRedirectSignIn}
-          signingIn={signingIn}
-          error={authError}
-          errorHint={authHint}
-          inAppBrowserName={inAppBrowserName}
-          theme={theme}
-          onToggleTheme={toggleTheme}
-          paymentSettings={paymentSettings}
-          siteNotice={siteNotice}
-          reviews={reviews}
-          quotaSettings={quotaSettings}
-        />
-        {import.meta.env.DEV && new URLSearchParams(window.location.search).get('preview_admin') === '1' && (
-          <OwnerAdminModal
-            open={true}
-            onClose={() => {
-              const url = new URL(window.location.href);
-              url.searchParams.delete('preview_admin');
-              window.history.replaceState({}, '', url.toString());
-              window.location.reload();
-            }}
-            adminUid="preview-admin-uid"
-            paymentSettings={paymentSettings}
-            onPaymentSettingsUpdated={(next) => setPaymentSettings(next)}
-            quotaSettings={quotaSettings}
-            onQuotaSettingsUpdated={(next) => setQuotaSettings(next)}
-            prefetchedUsers={adminUsers}
-            prefetchedLoaded={true}
-            prefetchedLiveSynced={true}
-            onToast={(msg, type) => showToast(msg, type ?? 'success')}
-          />
-        )}
-      </>
+      <LoginScreen
+        onSignIn={handleSignIn}
+        onSignInRedirect={handleRedirectSignIn}
+        signingIn={signingIn}
+        error={authError}
+        errorHint={authHint}
+        inAppBrowserName={inAppBrowserName}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        paymentSettings={paymentSettings}
+        siteNotice={siteNotice}
+        reviews={reviews}
+        quotaSettings={quotaSettings}
+      />
     );
   }
 
@@ -2937,17 +2915,14 @@ export default function App() {
       />
 
       {/* Owner Admin Panel (royutpol3@gmail.com only) */}
-      {(isAdmin || (import.meta.env.DEV && new URLSearchParams(window.location.search).get('preview_admin') === '1')) && (
+      {isAdmin && (
         <OwnerAdminModal
-          open={adminModalOpen || (import.meta.env.DEV && new URLSearchParams(window.location.search).get('preview_admin') === '1')}
+          open={adminModalOpen}
           onClose={() => {
             setAdminModalOpen(false);
-            const url = new URL(window.location.href);
-            url.searchParams.delete('preview_admin');
-            window.history.replaceState({}, '', url.toString());
             void refreshProfile();
           }}
-          adminUid={authUser?.uid || 'preview-admin-uid'}
+          adminUid={authUser.uid}
           paymentSettings={paymentSettings}
           onPaymentSettingsUpdated={(next) => setPaymentSettings(next)}
           quotaSettings={quotaSettings}

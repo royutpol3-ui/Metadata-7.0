@@ -55,6 +55,30 @@ import {
   validateVectorSceneQualityAndFidelity,
 } from './src/utils/motionQualityGate.ts';
 import {
+  ALL_MOTION_STYLE_MODE_IDS,
+  buildDiversificationBlueprint,
+  buildDiversificationDirectiveLines,
+  buildUniqueProceduralVectorScene,
+  computePromptHash,
+  evaluateAntiSimilarityGate,
+  generateMotionRequestId,
+  MOTION_VECTOR_SPECS,
+  type DiversificationBlueprint,
+  type DiversificationSignatureRecord,
+  type MotionDiversificationMeta,
+  type MotionStyleModeId,
+  type MotionVectorId,
+} from './src/utils/motionDiversifier.ts';
+import {
+  auditVectorSceneAgainstPromptSpec,
+  buildPromptIntegritySummary,
+  buildStrictPromptAdherenceLines,
+  enforcePromptLocksOnVectorScene,
+  extractPromptIntegritySpec,
+  verifyPromptIntegrity,
+  type PromptIntegritySummary,
+} from './src/utils/promptIntegrity.ts';
+import {
   isMeaninglessFilename,
   sanitizeAndRankKeywords,
   sanitizeStockDescription,
@@ -169,6 +193,31 @@ interface GlobalMotionSignature {
 
 const recentGlobalMotionSignatures: GlobalMotionSignature[] = [];
 const MAX_GLOBAL_MOTION_SIGNATURES = 140;
+
+const recentGlobalDiversificationRecords: DiversificationSignatureRecord[] = [];
+const recentPerPromptDiversificationMap = new Map<string, DiversificationSignatureRecord[]>();
+const MAX_GLOBAL_DIV_RECORDS = 160;
+const MAX_PROMPT_KEYS = 250;
+const MAX_RECORDS_PER_PROMPT = 24;
+
+function recordDiversificationLedger(sig: DiversificationSignatureRecord): void {
+  recentGlobalDiversificationRecords.unshift(sig);
+  if (recentGlobalDiversificationRecords.length > MAX_GLOBAL_DIV_RECORDS) {
+    recentGlobalDiversificationRecords.length = MAX_GLOBAL_DIV_RECORDS;
+  }
+  const existing = recentPerPromptDiversificationMap.get(sig.prompt_hash) ?? [];
+  existing.unshift(sig);
+  if (existing.length > MAX_RECORDS_PER_PROMPT) {
+    existing.length = MAX_RECORDS_PER_PROMPT;
+  }
+  // Re-insert so Map maintains LRU insertion order
+  recentPerPromptDiversificationMap.delete(sig.prompt_hash);
+  recentPerPromptDiversificationMap.set(sig.prompt_hash, existing);
+  if (recentPerPromptDiversificationMap.size > MAX_PROMPT_KEYS) {
+    const oldestKey = recentPerPromptDiversificationMap.keys().next().value;
+    if (oldestKey) recentPerPromptDiversificationMap.delete(oldestKey);
+  }
+}
 
 function recordGlobalMotionSignature(sig: GlobalMotionSignature): void {
   recentGlobalMotionSignatures.unshift(sig);
@@ -3238,6 +3287,9 @@ app.post('/api/ai/rejection-scan', requireAuth, async (req: AuthedRequest, res: 
 
 // Server-side 4K Seamless Motion Scene Generator (supports Image-to-Motion & Text-to-Motion)
 app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
   const userKey = readUserApiKey(req);
   const userKeys = readUserApiKeys(req);
   try {
@@ -3254,7 +3306,9 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
       avoidArchetypes?: unknown;
       recentTitles?: unknown;
       nonce?: unknown;
+      request_id?: unknown;
       prompt?: unknown;
+      original_prompt?: unknown;
       notes?: unknown;
       imageBase64?: unknown;
       mimeType?: unknown;
@@ -3262,6 +3316,13 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
       artStyle?: unknown;
       artStyleLocked?: unknown;
       avoidArtStyles?: unknown;
+      avoidStyleModes?: unknown;
+      avoidLightings?: unknown;
+      avoidFramings?: unknown;
+      avoidColorGrades?: unknown;
+      avoidMotionVectors?: unknown;
+      avoidBgAngles?: unknown;
+      lastBgType?: unknown;
       avoidPaletteKeys?: unknown;
       recentVectorSigs?: unknown;
       avoidCameraModes?: unknown;
@@ -3274,6 +3335,38 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
           (s): s is MotionArtStyle => typeof s === 'string' && ALL_MOTION_ART_STYLES.includes(s as MotionArtStyle)
         )
       : [];
+    const clientAvoidStyleModes: MotionStyleModeId[] = Array.isArray(body.avoidStyleModes)
+      ? body.avoidStyleModes.filter(
+          (s): s is MotionStyleModeId =>
+            typeof s === 'string' && ALL_MOTION_STYLE_MODE_IDS.includes(s as MotionStyleModeId)
+        )
+      : [];
+    const clientAvoidLightings: string[] = Array.isArray(body.avoidLightings)
+      ? body.avoidLightings.filter((s): s is string => typeof s === 'string').slice(0, 12)
+      : [];
+    const clientAvoidFramings: string[] = Array.isArray(body.avoidFramings)
+      ? body.avoidFramings.filter((s): s is string => typeof s === 'string').slice(0, 12)
+      : [];
+    const clientAvoidColorGrades: string[] = Array.isArray(body.avoidColorGrades)
+      ? body.avoidColorGrades.filter((s): s is string => typeof s === 'string').slice(0, 12)
+      : [];
+    const validMotionVectorIds = new Set<string>(MOTION_VECTOR_SPECS.map((m) => m.id));
+    const clientAvoidMotionVectors: MotionVectorId[] = Array.isArray(body.avoidMotionVectors)
+      ? body.avoidMotionVectors.filter(
+          (v): v is MotionVectorId => typeof v === 'string' && validMotionVectorIds.has(v)
+        )
+      : [];
+    const clientAvoidBgAngles: number[] = Array.isArray(body.avoidBgAngles)
+      ? body.avoidBgAngles.filter((n): n is number => typeof n === 'number' && Number.isFinite(n)).slice(0, 16)
+      : [];
+    const clientLastBgType: 'linear' | 'radial' | undefined =
+      body.lastBgType === 'linear' || body.lastBgType === 'radial' ? body.lastBgType : undefined;
+    const rawRequestId =
+      typeof body.request_id === 'string' ? body.request_id.trim().slice(0, 80) : '';
+    const requestId =
+      rawRequestId && /^[a-zA-Z0-9_-]{8,80}$/.test(rawRequestId)
+        ? rawRequestId
+        : generateMotionRequestId();
     const clientAvoidPaletteKeys: string[] = Array.isArray(body.avoidPaletteKeys)
       ? body.avoidPaletteKeys.filter((k): k is string => typeof k === 'string').slice(0, 24)
       : [];
@@ -3322,21 +3415,59 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
         )
       : [];
     const reqUid = req.authUser?.uid || 'anon';
-    const userSaltRaw = `${reqUid}:${Date.now()}:${crypto.randomBytes(8).toString('hex')}`;
-    let userHash = 2166136261;
-    for (let i = 0; i < userSaltRaw.length; i++) {
-      userHash ^= userSaltRaw.charCodeAt(i);
-      userHash = Math.imul(userHash, 16777619);
-    }
     const clientNonce = Math.abs(Math.floor(Number(body.nonce) || 0));
-    const creativeSeed =
-      (Math.abs(userHash ^ Math.imul(clientNonce || 1337, 2654435761)) % 899_000) + 1000;
-    const prompt = String(body.prompt || '').trim().slice(0, 600);
-    const notes = String(body.notes || '').trim().slice(0, 300);
-    const variationHint = String(body.variationHint || '').trim().slice(0, 120);
+    const rawBodyPrompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+    const prompt = rawBodyPrompt.slice(0, 4000);
+    const originalPrompt =
+      typeof body.original_prompt === 'string' && body.original_prompt.trim()
+        ? body.original_prompt.trim()
+        : rawBodyPrompt;
+    const integrityCheck = verifyPromptIntegrity(originalPrompt, prompt);
+    const promptSpec = extractPromptIntegritySpec(prompt);
+    const notes = String(body.notes || '').trim().slice(0, 1000);
+    const variationHint = String(body.variationHint || '').trim().slice(0, 200);
+
+    const promptHash = computePromptHash(prompt);
+    const samePromptDivHistory = recentPerPromptDiversificationMap.get(promptHash) ?? [];
+    const globalDivHistory = recentGlobalDiversificationRecords.slice(0, 48);
 
     // Cross-user global anti-similar ledger snapshot (ALL users, most recent first)
     const globalRecent = recentGlobalMotionSignatures.slice(0, 48);
+    const combinedRecentVectorSigs: VectorSceneSignature[] = [
+      ...clientVectorSigs,
+      ...globalRecent.map((s) => s.vectorSig).filter((s): s is VectorSceneSignature => Boolean(s)),
+    ].slice(0, 40);
+
+    // Build strictly isolated, multi-style rotated diversification blueprint
+    // (respecting ALL explicit user prompt locks!)
+    let activeBlueprint: DiversificationBlueprint = buildDiversificationBlueprint({
+      prompt,
+      requestId,
+      nonce: clientNonce,
+      uid: reqUid,
+      attempt: 1,
+      requestedArtStyle,
+      artStyleLocked,
+      samePromptHistory: samePromptDivHistory,
+      globalHistory: globalDivHistory,
+      clientHistory: {
+        avoidStyleModes: clientAvoidStyleModes,
+        avoidArtStyles: clientAvoidArtStyles,
+        avoidCameraModes: clientAvoidCams,
+        avoidLightings: clientAvoidLightings,
+        avoidFramings: clientAvoidFramings,
+        avoidColorGrades: clientAvoidColorGrades,
+        avoidMotionVectors: clientAvoidMotionVectors,
+        avoidBgAngles: clientAvoidBgAngles,
+        lastBgType: clientLastBgType,
+      },
+      avoidCameraModes: clientAvoidCams,
+      avoidArtStyles: clientAvoidArtStyles,
+      recentVectorSigs: combinedRecentVectorSigs,
+      promptSpec,
+    });
+
+    const creativeSeed = activeBlueprint.seed;
     const globalAvoidTitles = Array.from(
       new Set([...recentTitles, ...globalRecent.slice(0, 18).map((s) => s.title)])
     ).slice(0, 20);
@@ -3378,14 +3509,10 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
         ? freeVariants[creativeSeed % freeVariants.length]
         : creativeSeed % 8;
 
-    // Strict non-repeating vectorScene creative blueprint (style, color story, camera trajectory, bgType, angle, framing)
-    const combinedRecentVectorSigs: VectorSceneSignature[] = [
-      ...clientVectorSigs,
-      ...globalRecent.map((s) => s.vectorSig).filter((s): s is VectorSceneSignature => Boolean(s)),
-    ].slice(0, 40);
     const combinedAvoidPaletteKeys = Array.from(
       new Set<string>([
         ...clientAvoidPaletteKeys,
+        ...samePromptDivHistory.map((h) => h.palette_key || '').filter(Boolean),
         ...combinedRecentVectorSigs
           .slice(0, 12)
           .map((s) => paletteFamilyKey(s.bgColors.length >= 4 ? s.bgColors : [...s.bgColors, s.bgColors[0] || '#0b1220', s.bgColors[1] || '#1e293b'])),
@@ -3398,98 +3525,44 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
       LUXURY_COMMERCIAL_PALETTES.find((p) => paletteFamilyKey(p.colors) === paletteFamilyKey(assignedPalette))?.label ||
       'Bespoke Studio Harmony';
 
-    // Rotate artStyle automatically unless the user explicitly locked a style pill
+    // Sync blueprint style/camera/gradient axes cleanly with existing vector pipeline variables
     const recentArtStyles = Array.from(
       new Set<MotionArtStyle>([
+        ...samePromptDivHistory.map((h) => h.art_style),
         ...clientAvoidArtStyles.slice(0, 4),
         ...combinedRecentVectorSigs.slice(0, 4).map((s) => s.artStyle),
       ])
     );
-    let artStyle: MotionArtStyle = requestedArtStyle;
-    if (!artStyleLocked) {
-      const freeStyles = ALL_MOTION_ART_STYLES.filter((s) => !recentArtStyles.includes(s));
-      const pool =
-        freeStyles.length > 0
-          ? freeStyles
-          : ALL_MOTION_ART_STYLES.filter((s) => s !== recentArtStyles[0]);
-      artStyle = pool[creativeSeed % pool.length] ?? requestedArtStyle;
-    }
+    const artStyle: MotionArtStyle = activeBlueprint.art_style;
     const artStyleMeta =
       MOTION_ART_STYLES.find((s) => s.id === artStyle) || MOTION_ART_STYLES[0];
 
     const usedAngles = globalRecent.slice(0, 12).map((s) => s.backgroundAngleDeg);
-    let assignedAngleDeg = creativeSeed % 360;
-    for (let step = 0; step < 12; step++) {
-      const candidateAngle = (creativeSeed + step * 37) % 360;
-      const tooClose = usedAngles.some((ua) => {
-        const d = Math.abs(candidateAngle - ua) % 360;
-        return Math.min(d, 360 - d) < 28;
-      });
-      if (!tooClose) {
-        assignedAngleDeg = candidateAngle;
-        break;
-      }
-    }
-
+    const assignedAngleDeg = activeBlueprint.bg_angle_deg;
     const assignedCopyOptions: CopySpaceSide[] = ['left', 'right', 'none', 'center'];
     const assignedCopySpace: CopySpaceSide =
       requestedCopySpace || assignedCopyOptions[(creativeSeed >> 3) % assignedCopyOptions.length];
-    const assignedRollDeg = (((creativeSeed % 21) - 10) || 4);
+    const assignedRollDeg = activeBlueprint.camera_roll_deg;
     const assignedPolygonSides = 3 + (creativeSeed % 8);
     const assignedDepthLayers = 3 + (creativeSeed % 2);
-    const lightingMoods = [
-      'soft architectural key light with brushed metallic rim sheen',
-      'anamorphic horizontal lens gleam with deep executive contrast',
-      'volumetric diagonal studio light shafts with velvety shadows',
-      'frosted glass refraction with crisp platinum catchlights',
-      'warm editorial backlit glow with subtle bokeh depth haze',
-      'minimal gallery lighting with ultra-smooth tonal gradation',
-      'sunlit bright editorial daylight with clean airy highlights',
-      'vivid duotone split-lighting with crisp chromatic contrast',
-    ];
-    const assignedLighting = lightingMoods[creativeSeed % lightingMoods.length];
-
+    const assignedLighting = activeBlueprint.lighting_profile;
     const blockedCamModes = new Set<VectorCameraMode>([
+      ...samePromptDivHistory.slice(0, 7).map((h) => h.camera_mode),
       ...clientAvoidCams.slice(0, 7),
       ...combinedRecentVectorSigs.slice(0, 7).map((s) => s.cameraMode),
     ]);
-    const freeCamModes = ALL_VECTOR_CAMERA_MODES.filter((m) => !blockedCamModes.has(m));
-    const assignedCameraMode: VectorCameraMode = (freeCamModes.length > 0 ? freeCamModes : ALL_VECTOR_CAMERA_MODES)[
-      creativeSeed % (freeCamModes.length > 0 ? freeCamModes.length : ALL_VECTOR_CAMERA_MODES.length)
-    ];
+    const assignedCameraMode: VectorCameraMode = activeBlueprint.camera_mode;
     const recentVectorAngles = [
+      ...samePromptDivHistory.slice(0, 12).map((h) => h.bg_angle_deg),
       ...usedAngles,
       ...combinedRecentVectorSigs.slice(0, 12).map((s) => s.bgAngleDeg),
     ];
-    let assignedVecAngle = assignedAngleDeg;
-    for (let step = 0; step < 12; step++) {
-      const candidate = (creativeSeed * 3 + step * 43) % 360;
-      const tooClose = recentVectorAngles.some((ua) => {
-        const d = Math.abs(candidate - ua) % 360;
-        return Math.min(d, 360 - d) < 34;
-      });
-      if (!tooClose) {
-        assignedVecAngle = candidate;
-        break;
-      }
-    }
-    const lastBgType = combinedRecentVectorSigs[0]?.bgType;
-    const assignedBgType: 'linear' | 'radial' =
-      lastBgType === 'linear' ? 'radial' : lastBgType === 'radial' ? 'linear' : creativeSeed % 2 === 0 ? 'radial' : 'linear';
-    const framingDirectives = [
-      'left-weighted focal composition with open breathing room on the right',
-      'right-weighted focal composition with cinematic negative space on the left',
-      'low heroic horizon angle emphasizing tall vertical depth & sky expanse',
-      'high panoramic elevated vantage revealing broad layered perspective',
-      'diagonal sweeping composition guiding the eye corner-to-corner',
-      'centered symmetrical showcase with radial depth layers receding outward',
-      'intimate macro off-center close-up with exaggerated foreground/background parallax',
-      'wide theatrical split-plane framing balancing upper and lower motion rhythms',
-    ];
-    const assignedFraming = framingDirectives[creativeSeed % framingDirectives.length];
-    const assignedDriftX = (creativeSeed % 2 === 0 ? 1 : -1) * (18 + (creativeSeed % 24));
-    const assignedDriftY = ((creativeSeed >> 2) % 2 === 0 ? 1 : -1) * (9 + ((creativeSeed >> 3) % 15));
-    const assignedZoom = Number((0.028 + (creativeSeed % 38) / 1000).toFixed(3));
+    const assignedVecAngle = activeBlueprint.bg_angle_deg;
+    const assignedBgType: 'linear' | 'radial' = activeBlueprint.bg_type;
+    const assignedFraming = activeBlueprint.framing_profile;
+    const assignedDriftX = activeBlueprint.camera_drift_x;
+    const assignedDriftY = activeBlueprint.camera_drift_y;
+    const assignedZoom = activeBlueprint.camera_zoom;
     const recentElementCombos = Array.from(
       new Set(combinedRecentVectorSigs.slice(0, 6).map((s) => s.elementKey).filter(Boolean))
     );
@@ -3571,26 +3644,31 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
             ...(recentElementCombos.length > 0
               ? [`  * NEVER repeat these recent element/layer combinations verbatim: ${recentElementCombos.slice(0, 5).join(' || ')}`]
               : []),
+            ...buildDiversificationDirectiveLines(activeBlueprint, samePromptDivHistory, globalDivHistory, 1),
             '  * Vary horizon height, focal quadrant, element scale, layer count, and motion rhythm so each prompt feels like an original studio commission.',
           ]
         : [
             'EXACT MATCH mode: output dominant hex palette and concise title/description/matchedElements. Leave vectorScene empty.',
           ];
 
+    const strictAdherenceLines =
+      mode === 'text' ? buildStrictPromptAdherenceLines(promptSpec) : [];
+
     const instructionLines = [
       'You are an award-winning 4K procedural motion-graphics director for Adobe Stock & Shutterstock.',
+      ...strictAdherenceLines,
       ...vectorGuideLines,
       mode === 'image'
         ? visualMatch === 'exact'
           ? 'Analyze the reference image palette and mood.'
           : 'Analyze the reference image mood, subjects, layout, lighting, and exact colors, then design a faithful bespoke layered vectorScene closely matching it.'
-        : `EXACT USER PROMPT (comprehend deeply and illustrate 100% faithfully — every subject, setting, lighting, mood, color, and motion): "${prompt}".`,
+        : `EXACT USER PROMPT (HIGHEST PRIORITY — illustrate 100% faithfully with ZERO hallucinations or unrequested extras): "${prompt}".`,
       notes ? `Extra direction: ${notes}.` : '',
-      variationHint ? `Variation direction: ${variationHint}.` : '',
+      variationHint ? `Variation direction (only for unspecified details; NEVER alter prompt facts): ${variationHint}.` : '',
       globalAvoidTitles.length > 0
         ? `Avoid repeating previous titles verbatim: ${globalAvoidTitles.slice(0, 6).join(' | ')}.`
         : '',
-      'Return ONLY valid JSON with: title (<=50 chars), description (1 concise sentence), archetype (best tag), palette (3-5 #RRGGBB hex strictly from the scene), promptMatchScore (92..99), matchedElements (4-6 exact drawn elements from the prompt), and vectorScene.',
+      'Return ONLY valid JSON with: title (<=50 chars), description (1 concise sentence), archetype (best tag), palette (3-5 #RRGGBB hex strictly matching prompt colors), promptMatchScore (accurate honest score), matchedElements (4-8 exact drawn elements from the prompt), and vectorScene.',
     ].filter(Boolean);
 
     const primaryModel = GEMINI_SEARCH_MODEL;
@@ -3604,99 +3682,253 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
       ? `JSON FORMAT (no markdown fences, compact valid JSON only; replace #HEX_* tokens with real #RRGGBB hex codes): {"title":"<=45 chars","description":"1 sentence","archetype":"${assignedArchetype}","palette":${JSON.stringify(contractPalette)},"promptMatchScore":96,"matchedElements":["obj1","obj2","obj3","obj4"],"vectorScene":{"artStyle":"${artStyleMeta.id}","bgType":"${assignedBgType}","bgAngleDeg":${assignedVecAngle},"bgColors":${JSON.stringify(contractBgColors)},"cameraMode":"${assignedCameraMode}","cameraRollDeg":${assignedRollDeg},"cameraDriftX":${assignedDriftX},"cameraDriftY":${assignedDriftY},"cameraZoom":${assignedZoom},"layers":["Layer 1","Layer 2","Layer 3","Layer 4"],"elements":[{"type":"...","layer":"Layer 1",...}]}}`
       : 'JSON FORMAT (no markdown fences, compact valid JSON only): {"title":"<=45 chars","description":"1 sentence","archetype":"tag","palette":["#hex","#hex","#hex"],"promptMatchScore":95,"matchedElements":["obj1","obj2"]}';
 
-    const compactInputContent = hasImage
-      ? [
-          {
-            type: 'image' as const,
-            mime_type: cleanMimeType,
-            data: cleanImageBase64,
-          },
-          { type: 'text' as const, text: `${instructionLines.join('\n')}\n${jsonContractHint}` },
-        ]
-      : `${instructionLines.join('\n')}\n${jsonContractHint}`;
+    const buildInputPayload = (extraDirective: string) => {
+      const dynamicHint = wantsVectorScene
+        ? `JSON FORMAT (no markdown fences, compact valid JSON only; replace #HEX_* tokens with real #RRGGBB hex codes): {"title":"<=45 chars","description":"1 sentence","archetype":"${assignedArchetype}","palette":${JSON.stringify(contractPalette)},"promptMatchScore":96,"matchedElements":["obj1","obj2","obj3","obj4"],"vectorScene":{"artStyle":"${activeBlueprint.art_style}","bgType":"${activeBlueprint.bg_type}","bgAngleDeg":${activeBlueprint.bg_angle_deg},"bgColors":${JSON.stringify(contractBgColors)},"cameraMode":"${activeBlueprint.camera_mode}","cameraRollDeg":${activeBlueprint.camera_roll_deg},"cameraDriftX":${activeBlueprint.camera_drift_x},"cameraDriftY":${activeBlueprint.camera_drift_y},"cameraZoom":${activeBlueprint.camera_zoom},"layers":["Layer 1","Layer 2","Layer 3","Layer 4"],"elements":[{"type":"...","layer":"Layer 1",...}]}}`
+        : jsonContractHint;
+      return hasImage
+        ? [
+            {
+              type: 'image' as const,
+              mime_type: cleanMimeType,
+              data: cleanImageBase64,
+            },
+            {
+              type: 'text' as const,
+              text: `${instructionLines.join('\n')}${extraDirective ? `\n${extraDirective}` : ''}\n${dynamicHint}`,
+            },
+          ]
+        : `${instructionLines.join('\n')}${extraDirective ? `\n${extraDirective}` : ''}\n${dynamicHint}`;
+    };
 
     const systemInstruction =
       'Output ONLY a single raw valid JSON object (no markdown fences, no commentary). You are a meticulous, cinema-grade 4K Adobe Stock motion-graphics director. Think deeply about the user prompt so every single object, setting, lighting, color story, and motion fits 100% faithfully with rich commercial polish and zero repetitive templates.';
 
     let rawText = '{}';
     let parsed: Record<string, unknown> = {};
-    let auditIssuesText = '';
+    let generationSource: 'ai_director' | 'procedural_synthesizer' = 'ai_director';
+    let attemptCount = 0;
+    let lastSimScore = 0;
+    let lastFidelityIssues: string[] = [];
+    let bestCandidateParsed: Record<string, unknown> | null = null;
+    let bestCandidateFidelity = -1;
+    let bestCandidateBlueprint = activeBlueprint;
+    let lastPromptAudit = auditVectorSceneAgainstPromptSpec(null, promptSpec);
+    const MAX_GEN_ATTEMPTS = 3;
 
-    try {
-      const interaction = await callGeminiWithFailover(
-        userKeys,
-        (ai) =>
-          ai.interactions.create({
-            model: primaryModel,
-            input: compactInputContent,
-            store: false,
-            generation_config: {
-              seed: creativeSeed % 2147483647,
-              thinking_level: 'high',
-              max_output_tokens: 6144,
+    for (let attempt = 1; attempt <= MAX_GEN_ATTEMPTS; attempt++) {
+      attemptCount = attempt;
+      if (attempt >= 2) {
+        // Keep ALL explicit prompt locks intact while rotating only unlocked axes on retry
+        activeBlueprint = buildDiversificationBlueprint({
+          prompt,
+          requestId,
+          nonce: clientNonce + attempt * 7919,
+          uid: reqUid,
+          attempt,
+          requestedArtStyle,
+          artStyleLocked,
+          samePromptHistory: [
+            ...samePromptDivHistory,
+            {
+              request_id: `${requestId}-a${attempt - 1}`,
+              seed: activeBlueprint.seed,
+              prompt_hash: promptHash,
+              applied_style_mode: activeBlueprint.applied_style_mode,
+              art_style: activeBlueprint.art_style,
+              camera_mode: activeBlueprint.camera_mode,
+              lighting_profile: activeBlueprint.lighting_profile,
+              framing_profile: activeBlueprint.framing_profile,
+              color_grade: activeBlueprint.color_grade,
+              motion_vector: activeBlueprint.motion_vector,
+              bg_type: activeBlueprint.bg_type,
+              bg_angle_deg: activeBlueprint.bg_angle_deg,
+              created_at: Date.now(),
             },
-            system_instruction: systemInstruction,
-          }),
-        { timeoutMs: 45_000, maxAttempts: 1 }
-      );
-      rawText = interaction.output_text?.trim() || '{}';
-      parsed = parseJsonSafe<Record<string, unknown>>(extractJsonBlockFromText(rawText) || rawText);
-
-      if (wantsVectorScene) {
-        const candidateVs = sanitizeVectorScene(parsed.vectorScene);
-        const audit = validateVectorSceneQualityAndFidelity(candidateVs, prompt, mode, visualMatch);
-        if (!audit.ok) {
-          auditIssuesText = audit.issues.join(' | ');
-          throw new Error(`QUALITY_AUDIT_FAILED: ${auditIssuesText}`);
-        }
+          ],
+          globalHistory: globalDivHistory,
+          avoidCameraModes: clientAvoidCams,
+          avoidArtStyles: clientAvoidArtStyles,
+          recentVectorSigs: combinedRecentVectorSigs,
+          promptSpec,
+        });
       }
-    } catch (firstErr) {
-      const errMsg = firstErr instanceof Error ? firstErr.message : 'unknown';
-      console.warn(`Motion scene generation attempt failed (${errMsg}), activating resilient procedural fallback...`);
+
+      const fidelityFixDirective =
+        lastFidelityIssues.length > 0
+          ? `CRITICAL FIDELITY CORRECTIONS REQUIRED FOR ATTEMPT #${attempt} (FIX EVERY ITEM):\n${lastFidelityIssues
+              .map((iss) => `- ${iss}`)
+              .join('\n')}`
+          : '';
+      const retryEscalation =
+        attempt >= 2
+          ? [
+              fidelityFixDirective,
+              ...buildDiversificationDirectiveLines(
+                activeBlueprint,
+                samePromptDivHistory,
+                globalDivHistory,
+                attempt
+              ),
+            ]
+              .filter(Boolean)
+              .join('\n')
+          : '';
+
+      try {
+        const interaction = await callGeminiWithFailover(
+          userKeys,
+          (ai) =>
+            ai.interactions.create({
+              model: primaryModel,
+              input: buildInputPayload(retryEscalation),
+              store: false,
+              generation_config: {
+                seed: activeBlueprint.seed % 2147483647,
+                thinking_level: 'high',
+                max_output_tokens: 6144,
+              },
+              system_instruction:
+                'Output ONLY a single raw valid JSON object (no markdown fences, no commentary). You are a meticulous, zero-hallucination 4K motion-graphics director. Exact adherence to every detail of the user prompt (subjects, quantities, colors, clothing, positions, actions, setting, lighting, camera, speed) has ABSOLUTE PRIORITY over creative flourishes or templates.',
+            }),
+          { timeoutMs: 55_000, maxAttempts: 1 }
+        );
+        rawText = interaction.output_text?.trim() || '{}';
+        const candidateParsed = parseJsonSafe<Record<string, unknown>>(
+          extractJsonBlockFromText(rawText) || rawText
+        );
+
+        if (wantsVectorScene) {
+          const rawCandidateVs = sanitizeVectorScene(candidateParsed.vectorScene);
+          const lockedCandidateVs = rawCandidateVs
+            ? enforcePromptLocksOnVectorScene(rawCandidateVs, promptSpec)
+            : null;
+          const qualityAudit = validateVectorSceneQualityAndFidelity(
+            lockedCandidateVs,
+            prompt,
+            mode,
+            visualMatch
+          );
+          const specAudit = auditVectorSceneAgainstPromptSpec(lockedCandidateVs, promptSpec);
+          const combinedIssues = Array.from(
+            new Set([...specAudit.issues, ...qualityAudit.issues])
+          );
+          const combinedScore = Math.round(specAudit.score * 0.65 + qualityAudit.score * 0.35);
+
+          if (lockedCandidateVs && isValidVectorScene(lockedCandidateVs)) {
+            if (combinedScore > bestCandidateFidelity) {
+              bestCandidateFidelity = combinedScore;
+              bestCandidateParsed = { ...candidateParsed, vectorScene: lockedCandidateVs };
+              bestCandidateBlueprint = activeBlueprint;
+              lastPromptAudit = specAudit;
+            }
+          }
+
+          if (!specAudit.ok || !qualityAudit.ok) {
+            lastFidelityIssues = combinedIssues;
+            throw new Error(`STRICT_FIDELITY_FAILED: ${combinedIssues.join(' | ')}`);
+          }
+
+          const candElemKey = lockedCandidateVs
+            ? getVectorSceneSignature(lockedCandidateVs).elementKey
+            : '';
+          const gateCheck = evaluateAntiSimilarityGate(
+            {
+              request_id: requestId,
+              seed: activeBlueprint.seed,
+              prompt_hash: promptHash,
+              applied_style_mode: activeBlueprint.applied_style_mode,
+              art_style: lockedCandidateVs?.artStyle ?? activeBlueprint.art_style,
+              camera_mode: lockedCandidateVs?.cameraMode ?? activeBlueprint.camera_mode,
+              lighting_profile: activeBlueprint.lighting_profile,
+              framing_profile: activeBlueprint.framing_profile,
+              color_grade: activeBlueprint.color_grade,
+              motion_vector: activeBlueprint.motion_vector,
+              bg_type: lockedCandidateVs?.bgType ?? activeBlueprint.bg_type,
+              bg_angle_deg: lockedCandidateVs?.bgAngleDeg ?? activeBlueprint.bg_angle_deg,
+              element_key: candElemKey,
+              created_at: Date.now(),
+            },
+            samePromptDivHistory,
+            globalDivHistory,
+            { styleLocked: artStyleLocked || promptSpec.lockedAxes.style, lockedAxes: promptSpec.lockedAxes }
+          );
+          lastSimScore = gateCheck.worstScore;
+          if (gateCheck.rejected && attempt < MAX_GEN_ATTEMPTS) {
+            console.warn(
+              `[motion-scene] Anti-similarity gate rejected attempt ${attempt} (${gateCheck.reasons.join('; ')}), retrying unlocked axes...`
+            );
+            continue;
+          }
+          parsed = { ...candidateParsed, vectorScene: lockedCandidateVs };
+          lastPromptAudit = specAudit;
+          lastFidelityIssues = [];
+        } else {
+          parsed = candidateParsed;
+        }
+        generationSource = 'ai_director';
+        break;
+      } catch (genErr) {
+        const errMsg = genErr instanceof Error ? genErr.message : 'unknown';
+        console.warn(
+          `[motion-scene] Attempt ${attempt}/${MAX_GEN_ATTEMPTS} failed (request_id=${requestId}): ${errMsg}`
+        );
+      }
     }
 
-    if (!parsed || typeof parsed !== 'object' || !isValidVectorScene(sanitizeVectorScene(parsed.vectorScene))) {
-      // Build a robust guaranteed high-quality vector scene matching the prompt
-      const fallbackVs = sanitizeVectorScene({
-        artStyle: artStyleMeta.id,
-        bgType: assignedBgType,
-        bgAngleDeg: assignedVecAngle,
-        bgColors: assignedPalette.slice(0, 3),
-        cameraMode: assignedCameraMode,
-        cameraRollDeg: assignedRollDeg,
-        cameraDriftX: assignedDriftX,
-        cameraDriftY: assignedDriftY,
-        cameraZoom: assignedZoom,
-        layers: ['Sky & Background', 'Midground Landscape', 'Hero Subjects', 'Foreground FX'],
-        elements: [
-          { type: 'sun', cx: 1420, cy: 260, r: 110, fill: assignedPalette[3] || '#fef08a', gradTo: assignedPalette[2], glow: 0.85, glowColor: assignedPalette[3] },
-          { type: 'rays', cx: 1420, cy: 260, r: 760, count: 6, fill: assignedPalette[3] || '#fef3c7', blendMode: 'screen' },
-          { type: 'cloud', cx: 500, cy: 260, rx: 140, ry: 45, fill: assignedPalette[1], opacity: 0.75, anim: { kind: 'drift', ampX: 28, cycles: 1 } },
-          { type: 'mountainRange', layer: 'Midground Landscape', x: 0, y: 520, w: 1920, h: 320, count: 5, fill: assignedPalette[1], sideColor: assignedPalette[0] },
-          { type: 'fogBand', layer: 'Midground Landscape', x: 0, y: 700, w: 1920, h: 100, fill: assignedPalette[2], opacity: 0.28, anim: { kind: 'drift', ampX: 20, cycles: 1 } },
-          { type: 'pineRow', layer: 'Hero Subjects', x: 0, y: 740, w: 1920, h: 240, count: 14, fill: assignedPalette[0], sideColor: '#07150e' },
-          { type: 'water', layer: 'Hero Subjects', x: 0, y: 820, w: 1920, h: 260, fill: assignedPalette[0], gradTo: assignedPalette[1], accentColor: assignedPalette[3] },
-          { type: 'bokeh', layer: 'Foreground FX', count: 16, colors: [assignedPalette[2], assignedPalette[3]], blendMode: 'screen' },
-          { type: 'particles', layer: 'Foreground FX', count: 28, shape: 'dust', colors: [assignedPalette[3]], anim: { kind: 'float', ampY: 14, cycles: 1 } },
-        ],
-      });
-      parsed = {
-        title: prompt.length > 3 ? prompt.slice(0, 42) : 'Bespoke 4K Motion Artwork',
-        description: `Stunning 4K motion illustration capturing ${prompt || assignedArchetype} with Adobe Stock commercial polish.`,
-        archetype: assignedArchetype,
-        palette: assignedPalette.slice(0, 4),
-        promptMatchScore: 96,
-        matchedElements: ['sky atmosphere', 'lighting rays', 'landscape depth', 'ambient particles'],
-        vectorScene: fallbackVs,
-      };
+    if (!parsed || typeof parsed !== 'object' || (wantsVectorScene && !isValidVectorScene(sanitizeVectorScene(parsed.vectorScene)))) {
+      if (bestCandidateParsed && bestCandidateFidelity >= 68) {
+        // Use highest-fidelity verified AI attempt rather than any generic fallback
+        parsed = bestCandidateParsed;
+        activeBlueprint = bestCandidateBlueprint;
+        generationSource = 'ai_director';
+      } else if (wantsVectorScene && mode === 'text' && prompt.length > 0) {
+        // Strict Prompt Adherence Rule #4: NEVER silently return a generic shortcut video when all AI attempts failed!
+        res.status(502).json({
+          code: 'STRICT_FIDELITY_FAILED',
+          request_id: requestId,
+          seed: activeBlueprint.seed,
+          applied_style_mode: activeBlueprint.applied_style_mode,
+          message:
+            'প্রম্পটের সাথে ১০০% নির্ভুল মিল নিশ্চিত করা যায়নি। কোনো জেনেরিক ভিডিও দেওয়া হয়নি—অনুগ্রহ করে আবার Generate করুন।',
+          fidelity_issues: lastFidelityIssues,
+        });
+        return;
+      } else {
+        generationSource = 'procedural_synthesizer';
+        const proceduralPalette = pickLuxuryCommercialPalette(
+          prompt,
+          activeBlueprint.seed,
+          combinedAvoidPaletteKeys
+        );
+        const uniqueVs = enforcePromptLocksOnVectorScene(
+          buildUniqueProceduralVectorScene({
+            prompt,
+            blueprint: activeBlueprint,
+            palette: proceduralPalette,
+          }),
+          promptSpec
+        );
+        parsed = {
+          title: prompt.length > 3 ? `${prompt.slice(0, 32)} · ${activeBlueprint.applied_style_label.split(' ')[0]}` : `Unique ${activeBlueprint.applied_style_label}`,
+          description: `Unique 4K ${activeBlueprint.applied_style_label} motion scene for "${prompt || assignedArchetype}" (seed ${activeBlueprint.seed}).`,
+          archetype: assignedArchetype,
+          palette: proceduralPalette.slice(0, 4),
+          promptMatchScore: 90,
+          matchedElements: [activeBlueprint.applied_style_label, activeBlueprint.motionVector.label, activeBlueprint.camera_mode, 'Unique Seed'],
+          vectorScene: uniqueVs,
+        };
+      }
     }
 
     const normalizedInput = {
       ...parsed,
-      seed: creativeSeed,
+      seed: activeBlueprint.seed,
+      request_id: requestId,
+      applied_style_mode: activeBlueprint.applied_style_mode,
       layoutVariant: assignedVariant,
-      backgroundAngleDeg: assignedAngleDeg,
-      cameraRollDeg: assignedRollDeg,
+      backgroundAngleDeg: activeBlueprint.bg_angle_deg,
+      cameraRollDeg: activeBlueprint.camera_roll_deg,
       polygonSides: assignedPolygonSides,
       depthLayers: assignedDepthLayers,
       ...(lockedArchetype ? { archetype: lockedArchetype } : { archetype: parsed.archetype || assignedArchetype }),
@@ -3710,14 +3942,28 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
       mode === 'image' && visualMatch === 'exact'
     );
 
-    // Hard server-side anti-echo guard for BOTH vectorScenes AND preset scenes!
+    // Hard server-side anti-echo guard (STRICTLY preserves all prompt-locked axes!)
     let recordedVectorSig: VectorSceneSignature | undefined;
+    let finalPromptIntegrity: PromptIntegritySummary = buildPromptIntegritySummary(
+      promptSpec,
+      lastPromptAudit,
+      integrityCheck.intact
+    );
     if (isValidVectorScene(scene.vectorScene)) {
-      let bestVs: typeof scene.vectorScene = {
-        ...scene.vectorScene,
-        artStyle: artStyleLocked ? requestedArtStyle : scene.vectorScene.artStyle || artStyleMeta.id,
-        cameraMode: scene.vectorScene.cameraMode ?? assignedCameraMode,
-      };
+      let bestVs: typeof scene.vectorScene = enforcePromptLocksOnVectorScene(
+        {
+          ...scene.vectorScene,
+          artStyle: promptSpec.lockedAxes.style
+            ? promptSpec.style.artStyle || activeBlueprint.art_style
+            : artStyleLocked
+              ? requestedArtStyle
+              : scene.vectorScene.artStyle || artStyleMeta.id,
+          cameraMode: promptSpec.lockedAxes.camera
+            ? promptSpec.camera.mode || activeBlueprint.camera_mode
+            : scene.vectorScene.cameraMode ?? assignedCameraMode,
+        },
+        promptSpec
+      );
       const evalVsSim = (cand: typeof bestVs): number => {
         if (combinedRecentVectorSigs.length === 0) return 0;
         const candSig = getVectorSceneSignature(cand);
@@ -3729,30 +3975,47 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
         return worst;
       };
 
+      const hasStrictSpatialOrMotionLock =
+        promptSpec.lockedAxes.camera ||
+        promptSpec.lockedAxes.framing ||
+        promptSpec.lockedAxes.speed ||
+        promptSpec.lockedAxes.motionDirection;
       let bestSim = evalVsSim(bestVs);
-      const mustDiversifyCam = blockedCamModes.has(bestVs.cameraMode ?? 'orbit');
-      const mustDiversifyStyle = !artStyleLocked && recentArtStyles.slice(0, 2).includes(bestVs.artStyle);
-      const preservePromptColors = mode === 'image' || promptHasSemanticColorOrMood(prompt);
-      if (bestSim >= 42 || mustDiversifyCam || mustDiversifyStyle) {
+      const mustDiversifyCam =
+        !promptSpec.lockedAxes.camera && blockedCamModes.has(bestVs.cameraMode ?? 'orbit');
+      const mustDiversifyStyle =
+        !artStyleLocked &&
+        !promptSpec.lockedAxes.style &&
+        recentArtStyles.slice(0, 2).includes(bestVs.artStyle);
+      const preservePromptColors =
+        mode === 'image' || promptSpec.lockedAxes.color || promptHasSemanticColorOrMood(prompt);
+
+      if (!hasStrictSpatialOrMotionLock && (bestSim >= 42 || mustDiversifyCam || mustDiversifyStyle)) {
         const usedTrialPalettes = [...combinedAvoidPaletteKeys, paletteFamilyKey(bestVs.bgColors)];
         for (let attempt = 0; attempt < 6 && (bestSim >= 40 || attempt === 0); attempt++) {
-          const freshPal =
-            !preservePromptColors
-              ? pickLuxuryCommercialPalette(
-                  attempt >= 2 ? '' : prompt,
-                  creativeSeed + (attempt + 1) * 5381,
-                  usedTrialPalettes
-                )
-              : undefined;
-          const trial = diversifyVectorScene(bestVs, creativeSeed + (attempt + 1) * 7919, {
-            cameraModes: Array.from(blockedCamModes),
-            bgAngles: recentVectorAngles,
-            avoidArtStyles: artStyleLocked ? undefined : recentArtStyles,
-            artStyle: artStyleLocked ? requestedArtStyle : undefined,
-            paletteOverride: freshPal,
-            preserveColors: preservePromptColors,
-            flipMirror: attempt >= 1,
-          });
+          const freshPal = !preservePromptColors
+            ? pickLuxuryCommercialPalette(
+                attempt >= 2 ? '' : prompt,
+                creativeSeed + (attempt + 1) * 5381,
+                usedTrialPalettes
+              )
+            : undefined;
+          const trial = enforcePromptLocksOnVectorScene(
+            diversifyVectorScene(bestVs, creativeSeed + (attempt + 1) * 7919, {
+              cameraModes: Array.from(blockedCamModes),
+              bgAngles: recentVectorAngles,
+              avoidArtStyles: artStyleLocked || promptSpec.lockedAxes.style ? undefined : recentArtStyles,
+              artStyle: promptSpec.lockedAxes.style
+                ? promptSpec.style.artStyle || undefined
+                : artStyleLocked
+                  ? requestedArtStyle
+                  : undefined,
+              paletteOverride: freshPal,
+              preserveColors: preservePromptColors,
+              flipMirror: !promptSpec.lockedAxes.framing && attempt >= 1,
+            }),
+            promptSpec
+          );
           if (freshPal) usedTrialPalettes.unshift(paletteFamilyKey(freshPal));
           const trialSim = evalVsSim(trial);
           if (attempt === 0 || trialSim < bestSim) {
@@ -3761,13 +4024,21 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
           }
         }
       }
+      bestVs = enforcePromptLocksOnVectorScene(bestVs, promptSpec);
+      const finalSpecAudit = auditVectorSceneAgainstPromptSpec(bestVs, promptSpec);
+      finalPromptIntegrity = buildPromptIntegritySummary(
+        promptSpec,
+        finalSpecAudit,
+        integrityCheck.intact
+      );
       recordedVectorSig = getVectorSceneSignature(bestVs);
       scene = {
         ...scene,
         palette: bestVs.bgColors.length >= 3 ? bestVs.bgColors.slice(0, 4) : scene.palette,
         vectorScene: bestVs,
         backgroundAngleDeg: bestVs.bgAngleDeg,
-        promptMatchScore: Math.max(scene.promptMatchScore ?? 95, 93),
+        promptMatchScore: finalSpecAudit.score,
+        promptIntegrity: finalPromptIntegrity,
       };
     } else if (wantsVectorScene) {
       res.status(502).json({
@@ -3794,6 +4065,79 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
       }
       scene = bestScene;
     }
+
+    const finalArtStyle: MotionArtStyle = isValidVectorScene(scene.vectorScene)
+      ? scene.vectorScene.artStyle
+      : activeBlueprint.art_style;
+    const finalCameraMode: VectorCameraMode = isValidVectorScene(scene.vectorScene)
+      ? scene.vectorScene.cameraMode ?? activeBlueprint.camera_mode
+      : activeBlueprint.camera_mode;
+    const finalBgType: 'linear' | 'radial' = isValidVectorScene(scene.vectorScene)
+      ? scene.vectorScene.bgType
+      : activeBlueprint.bg_type;
+    const finalBgAngleDeg = isValidVectorScene(scene.vectorScene)
+      ? Math.round(scene.vectorScene.bgAngleDeg) % 360
+      : activeBlueprint.bg_angle_deg;
+
+    // Enforce diversification tracking metadata on scene & record in both per-prompt and global ledgers
+    const finalDivRecord: DiversificationSignatureRecord = {
+      request_id: requestId,
+      seed: activeBlueprint.seed,
+      prompt_hash: promptHash,
+      applied_style_mode: activeBlueprint.applied_style_mode,
+      art_style: finalArtStyle,
+      camera_mode: finalCameraMode,
+      lighting_profile: activeBlueprint.lighting_profile,
+      framing_profile: activeBlueprint.framing_profile,
+      color_grade: activeBlueprint.color_grade,
+      motion_vector: activeBlueprint.motion_vector,
+      bg_type: finalBgType,
+      bg_angle_deg: finalBgAngleDeg,
+      palette_key: paletteFamilyKey(scene.palette),
+      element_key: recordedVectorSig?.elementKey,
+      title: scene.title,
+      created_at: Date.now(),
+    };
+    const finalGate = evaluateAntiSimilarityGate(
+      finalDivRecord,
+      samePromptDivHistory,
+      globalDivHistory,
+      { styleLocked: artStyleLocked }
+    );
+    const diversificationMeta: MotionDiversificationMeta = {
+      request_id: requestId,
+      seed: activeBlueprint.seed,
+      applied_style_mode: activeBlueprint.applied_style_mode,
+      applied_style_label: activeBlueprint.applied_style_label,
+      art_style: finalArtStyle,
+      camera_mode: finalCameraMode,
+      lighting_profile: activeBlueprint.lighting_profile,
+      framing_profile: activeBlueprint.framing_profile,
+      color_grade: activeBlueprint.color_grade,
+      motion_vector: activeBlueprint.motion_vector,
+      bg_type: finalBgType,
+      bg_angle_deg: finalBgAngleDeg,
+      prompt_hash: promptHash,
+      style_locked: artStyleLocked || promptSpec.lockedAxes.style,
+      attempt_count: attemptCount,
+      similarity_score: Math.max(lastSimScore, finalGate.worstScore),
+      generated_at: new Date().toISOString(),
+      source: generationSource,
+      prompt_integrity: finalPromptIntegrity,
+    };
+    scene = {
+      ...scene,
+      seed: activeBlueprint.seed,
+      request_id: requestId,
+      applied_style_mode: activeBlueprint.applied_style_mode,
+      diversificationMeta,
+      promptIntegrity: finalPromptIntegrity,
+    };
+
+    recordDiversificationLedger(finalDivRecord);
+    console.info(
+      `[motion-scene] request_id=${requestId} seed=${activeBlueprint.seed} applied_style_mode=${activeBlueprint.applied_style_mode} fidelity=${finalPromptIntegrity.fidelity_score} locked=[${finalPromptIntegrity.locked_axes.join(',')}] prompt_hash=${promptHash} camera=${finalCameraMode} motion=${activeBlueprint.motion_vector} bg=${finalBgType}@${finalBgAngleDeg}deg sim=${diversificationMeta.similarity_score} attempts=${attemptCount} source=${generationSource}`
+    );
 
     // Record into global cross-user ring buffer so the NEXT user never receives a similar video
     recordGlobalMotionSignature({
@@ -3859,6 +4203,11 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
 
     res.json({
       ok: true,
+      request_id: requestId,
+      seed: activeBlueprint.seed,
+      applied_style_mode: activeBlueprint.applied_style_mode,
+      diversificationMeta,
+      promptIntegrity: finalPromptIntegrity,
       scene,
       vectorSceneUsed: isValidVectorScene(scene.vectorScene),
       quota: updatedUsage

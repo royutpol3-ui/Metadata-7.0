@@ -64,6 +64,16 @@ import {
 } from '../utils/vectorSceneRenderer';
 import { promptHasSemanticColorOrMood } from '../utils/motionQualityGate';
 import {
+  buildDiversificationBlueprint,
+  generateMotionRequestId,
+  type MotionStyleModeId,
+  type MotionVectorId,
+} from '../utils/motionDiversifier';
+import {
+  enforcePromptLocksOnVectorScene,
+  extractPromptIntegritySpec,
+} from '../utils/promptIntegrity';
+import {
   ALL_HERO_SUBJECTS,
   ALL_MOTION_ARCHETYPES,
   ARCHETYPE_LABELS,
@@ -742,10 +752,21 @@ export function MotionStudioTab({
         promptText: string,
         nonceVal: number,
         avoidList: MotionArchetype[],
-        extraPaletteKeys: string[] = []
+        extraPaletteKeys: string[] = [],
+        requestIdVal?: string
       ): Promise<MotionScene> => {
         const refVisual = await getRefImageVisual();
-        return buildLocalMotionSceneFromPrompt({
+        const bp = buildDiversificationBlueprint({
+          prompt: promptText,
+          requestId: requestIdVal || generateMotionRequestId(),
+          nonce: nonceVal,
+          requestedArtStyle: artStyle,
+          artStyleLocked,
+          avoidCameraModes: baseAvoidCameraModes,
+          avoidArtStyles: baseAvoidArtStyles,
+          recentVectorSigs: baseVectorSigs,
+        });
+        const built = buildLocalMotionSceneFromPrompt({
           prompt:
             promptText ||
             refFileInfo?.name?.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ') ||
@@ -759,11 +780,38 @@ export function MotionStudioTab({
           avoidPaletteKeys: [...avoidPaletteKeys, ...extraPaletteKeys],
           avoidLayoutVariants,
           nonce: nonceVal,
-          entropySalt,
+          entropySalt: `${entropySalt}:${bp.request_id}`,
           customPalette: refVisual?.palette,
           imageCue: refVisual?.cue,
           isExactImageMatch: mode === 'image' && visualMatch === 'exact',
         });
+        return {
+          ...built,
+          seed: bp.seed,
+          backgroundAngleDeg: bp.bg_angle_deg,
+          request_id: bp.request_id,
+          applied_style_mode: bp.applied_style_mode,
+          diversificationMeta: {
+            request_id: bp.request_id,
+            seed: bp.seed,
+            applied_style_mode: bp.applied_style_mode,
+            applied_style_label: bp.applied_style_label,
+            art_style: bp.art_style,
+            camera_mode: bp.camera_mode,
+            lighting_profile: bp.lighting_profile,
+            framing_profile: bp.framing_profile,
+            color_grade: bp.color_grade,
+            motion_vector: bp.motion_vector,
+            bg_type: bp.bg_type,
+            bg_angle_deg: bp.bg_angle_deg,
+            prompt_hash: bp.prompt_hash,
+            style_locked: artStyleLocked,
+            attempt_count: 1,
+            similarity_score: 0,
+            generated_at: new Date().toISOString(),
+            source: 'procedural_synthesizer',
+          },
+        };
       };
 
       const pickMostUniqueScene = (
@@ -780,6 +828,25 @@ export function MotionStudioTab({
       ): MotionScene => {
         if (vm === 'exact') return candidate;
         if (isValidVectorScene(candidate.vectorScene)) {
+          const promptSpec = extractPromptIntegritySpec(sourcePrompt);
+          // Never mutate or mirror a verified prompt-faithful server scene!
+          if (
+            fromFreshServerVector &&
+            (promptSpec.lockedAxes.camera ||
+              promptSpec.lockedAxes.framing ||
+              promptSpec.lockedAxes.style ||
+              promptSpec.lockedAxes.color ||
+              promptSpec.lockedAxes.speed ||
+              promptSpec.lockedAxes.motionDirection ||
+              (candidate.promptIntegrity && candidate.promptIntegrity.fidelity_score >= 80))
+          ) {
+            const lockedVs = enforcePromptLocksOnVectorScene(candidate.vectorScene, promptSpec);
+            return {
+              ...candidate,
+              vectorScene: lockedVs,
+              backgroundAngleDeg: lockedVs.bgAngleDeg,
+            };
+          }
           const sigPool = [...extraVectorSigs, ...baseVectorSigs].slice(0, 48);
           if (sigPool.length === 0) return candidate;
           const blockedCams = Array.from(
@@ -804,12 +871,19 @@ export function MotionStudioTab({
             }
             return worst;
           };
-          let bestVs = candidate.vectorScene;
+          let bestVs = enforcePromptLocksOnVectorScene(candidate.vectorScene, promptSpec);
           let bestSim = evalVs(bestVs);
-          const camCollision = blockedCams.includes(bestVs.cameraMode ?? 'orbit');
-          const styleCollision = !artStyleLocked && blockedStyles.slice(0, 2).includes(bestVs.artStyle);
+          const camCollision =
+            !promptSpec.lockedAxes.camera && blockedCams.includes(bestVs.cameraMode ?? 'orbit');
+          const styleCollision =
+            !artStyleLocked &&
+            !promptSpec.lockedAxes.style &&
+            blockedStyles.slice(0, 2).includes(bestVs.artStyle);
           const preservePromptColors =
-            mode === 'image' || fromFreshServerVector || promptHasSemanticColorOrMood(sourcePrompt);
+            mode === 'image' ||
+            fromFreshServerVector ||
+            promptSpec.lockedAxes.color ||
+            promptHasSemanticColorOrMood(sourcePrompt);
           const triggerThreshold = fromFreshServerVector ? 56 : 40;
           if (bestSim >= triggerThreshold || camCollision || styleCollision) {
             const usedPalKeys = [
@@ -830,15 +904,23 @@ export function MotionStudioTab({
               const freshPalette = !preservePromptColors
                 ? pickLuxuryCommercialPalette(attempt >= 2 ? '' : sourcePrompt, trialSeed, usedPalKeys)
                 : undefined;
-              const trial = diversifyVectorScene(bestVs, trialSeed, {
-                cameraModes: blockedCams,
-                bgAngles: recentAngles,
-                avoidArtStyles: artStyleLocked ? undefined : blockedStyles,
-                artStyle: artStyleLocked ? artStyle : undefined,
-                paletteOverride: freshPalette,
-                preserveColors: preservePromptColors,
-                flipMirror: attempt >= 1,
-              });
+              const trial = enforcePromptLocksOnVectorScene(
+                diversifyVectorScene(bestVs, trialSeed, {
+                  cameraModes: promptSpec.lockedAxes.camera ? undefined : blockedCams,
+                  bgAngles: recentAngles,
+                  avoidArtStyles:
+                    artStyleLocked || promptSpec.lockedAxes.style ? undefined : blockedStyles,
+                  artStyle: promptSpec.lockedAxes.style
+                    ? promptSpec.style.artStyle || undefined
+                    : artStyleLocked
+                      ? artStyle
+                      : undefined,
+                  paletteOverride: freshPalette,
+                  preserveColors: preservePromptColors,
+                  flipMirror: !promptSpec.lockedAxes.framing && attempt >= 1,
+                }),
+                promptSpec
+              );
               if (freshPalette) usedPalKeys.unshift(paletteFamilyKey(freshPalette));
               const trialSim = evalVs(trial);
               if (attempt === 0 || trialSim < bestSim) {
@@ -847,6 +929,7 @@ export function MotionStudioTab({
               }
             }
           }
+          bestVs = enforcePromptLocksOnVectorScene(bestVs, promptSpec);
           return {
             ...candidate,
             palette: bestVs.bgColors.length >= 3 ? bestVs.bgColors.slice(0, 4) : candidate.palette,
@@ -901,6 +984,7 @@ export function MotionStudioTab({
 
       if (batchMode === 'single') {
         const nonce = createCryptoNonce();
+        const requestId = generateMotionRequestId();
         setGeneratingLabel(
           mode === 'image'
             ? 'ইমেজ বিশ্লেষণ করে ইউনিক 4K স্টক সিন তৈরি হচ্ছে...'
@@ -910,6 +994,7 @@ export function MotionStudioTab({
         let usedLocalFallback = false;
         try {
           const result = await generateMotionScene({
+            request_id: requestId,
             mode,
             visualMatch,
             motionStyle,
@@ -951,7 +1036,8 @@ export function MotionStudioTab({
             (aiErr.code === 'EMPTY_PROMPT' ||
               aiErr.code === 'FEATURE_DISABLED' ||
               aiErr.code === 'QUOTA_RECORD_FAILED' ||
-              aiErr.code === 'QUOTA_EXCEEDED')
+              aiErr.code === 'QUOTA_EXCEEDED' ||
+              aiErr.code === 'STRICT_FIDELITY_FAILED')
           ) {
             throw aiErr;
           }
@@ -966,7 +1052,7 @@ export function MotionStudioTab({
               );
             }
           }
-          scene = await buildFallbackScene(prompt.trim(), nonce, avoidArchetypes);
+          scene = await buildFallbackScene(prompt.trim(), nonce, avoidArchetypes, [], requestId);
           usedLocalFallback = true;
         }
         const useRefImg = mode === 'image' && visualMatch === 'exact' ? refHtmlImage : null;
@@ -1047,9 +1133,17 @@ export function MotionStudioTab({
         const batchVectorSigs: VectorSceneSignature[] = [];
         const batchCameraModes: VectorCameraMode[] = [...baseAvoidCameraModes];
         const batchArtStyles: MotionArtStyle[] = [...baseAvoidArtStyles];
+        const batchStyleModes: MotionStyleModeId[] = [];
+        const batchLightings: string[] = [];
+        const batchFramings: string[] = [];
+        const batchColorGrades: string[] = [];
+        const batchMotionVectors: MotionVectorId[] = [];
+        const batchBgAngles: number[] = [];
+        let batchLastBgType: 'linear' | 'radial' | undefined;
 
         for (let i = 0; i < tasks.length; i++) {
           const nonce = createCryptoNonce() + i * 7919;
+          const requestId = generateMotionRequestId();
           setGeneratingLabel(`বাল্ক স্টক-রেডি সিন তৈরি হচ্ছে (${i + 1}/${tasks.length})...`);
           let scene: MotionScene;
           if (usedLocalFallback) {
@@ -1060,10 +1154,11 @@ export function MotionStudioTab({
                 );
               }
             }
-            scene = await buildFallbackScene(tasks[i].prompt, nonce, batchAvoid.slice(-8), batchPaletteKeys);
+            scene = await buildFallbackScene(tasks[i].prompt, nonce, batchAvoid.slice(-8), batchPaletteKeys, requestId);
           } else {
             try {
               const result = await generateMotionScene({
+                request_id: requestId,
                 mode,
                 visualMatch,
                 motionStyle,
@@ -1073,6 +1168,13 @@ export function MotionStudioTab({
                 avoidArchetypes: batchAvoid.slice(-8),
                 avoidCameraModes: batchCameraModes.slice(0, 7),
                 avoidArtStyles: batchArtStyles.slice(0, 4),
+                avoidStyleModes: batchStyleModes.slice(0, 8),
+                avoidLightings: batchLightings.slice(0, 8),
+                avoidFramings: batchFramings.slice(0, 8),
+                avoidColorGrades: batchColorGrades.slice(0, 8),
+                avoidMotionVectors: batchMotionVectors.slice(0, 7),
+                avoidBgAngles: batchBgAngles.slice(0, 12),
+                lastBgType: batchLastBgType,
                 avoidPaletteKeys: [...batchPaletteKeys, ...avoidPaletteKeys].slice(0, 24),
                 artStyleLocked,
                 recentVectorSigs: [...batchVectorSigs, ...baseVectorSigs].slice(0, 32),
@@ -1087,6 +1189,15 @@ export function MotionStudioTab({
                 userApiKey,
               });
               scene = result.scene;
+              if (result.diversificationMeta) {
+                batchStyleModes.unshift(result.diversificationMeta.applied_style_mode);
+                batchLightings.unshift(result.diversificationMeta.lighting_profile);
+                batchFramings.unshift(result.diversificationMeta.framing_profile);
+                batchColorGrades.unshift(result.diversificationMeta.color_grade);
+                batchMotionVectors.unshift(result.diversificationMeta.motion_vector);
+                batchBgAngles.unshift(result.diversificationMeta.bg_angle_deg);
+                batchLastBgType = result.diversificationMeta.bg_type;
+              }
               if (result.quota) {
                 onQuotaUpdate(result.quota);
               } else if (!isUnlimited) {
@@ -1124,7 +1235,7 @@ export function MotionStudioTab({
                 onRecordActivity?.(1);
               }
               usedLocalFallback = true;
-              scene = await buildFallbackScene(tasks[i].prompt, nonce, batchAvoid.slice(-8), batchPaletteKeys);
+              scene = await buildFallbackScene(tasks[i].prompt, nonce, batchAvoid.slice(-8), batchPaletteKeys, requestId);
             }
           }
           const effectiveVm: MotionVisualMatch = mode === 'image' ? visualMatch : 'remix';
