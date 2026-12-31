@@ -2930,6 +2930,8 @@ export default function App() {
           prefetchedUsers={adminUsers}
           prefetchedLoaded={adminUsersLoaded}
           prefetchedLiveSynced={adminUsersLiveSynced}
+          theme={theme}
+          onToggleTheme={toggleTheme}
           onToast={(msg, type) => showToast(msg, type ?? 'success')}
         />
       )}

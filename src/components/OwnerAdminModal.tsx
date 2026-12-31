@@ -1,25 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Timestamp } from 'firebase/firestore';
 import {
-  Activity,
+  Bell,
   Check,
   Crown,
   Filter,
   Film,
-  LayoutDashboard,
   Lock,
   MessageCircle,
   Minus,
+  Moon,
   Plus,
   RefreshCw,
   RotateCcw,
   Save,
-  ScrollText,
   Search,
   Settings2,
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
+  Sun,
   Users,
   Wallet,
   X,
@@ -84,11 +84,12 @@ interface OwnerAdminModalProps {
   prefetchedUsers?: UserProfile[];
   prefetchedLoaded?: boolean;
   prefetchedLiveSynced?: boolean;
+  theme?: 'light' | 'dark';
+  onToggleTheme?: () => void;
   onToast: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
 type AdminTab = 'control' | 'users' | 'payment';
-type AdminNavId = 'dashboard' | 'users' | 'payment' | 'resources' | 'audit' | 'status';
 
 export function OwnerAdminModal({
   open,
@@ -101,24 +102,39 @@ export function OwnerAdminModal({
   prefetchedUsers,
   prefetchedLoaded,
   prefetchedLiveSynced,
+  theme,
+  onToggleTheme,
   onToast,
 }: OwnerAdminModalProps) {
+  const isDarkActive =
+    theme !== undefined
+      ? theme === 'dark'
+      : typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
+  const handleToggleTheme = () => {
+    if (onToggleTheme) {
+      onToggleTheme();
+    } else if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('dark');
+    }
+  };
   const [tab, setTab] = useState<AdminTab>('users');
-  const [activeNav, setActiveNav] = useState<AdminNavId>('users');
   const [users, setUsers] = useState<UserProfile[]>(() => prefetchedUsers ?? []);
   const [liveSynced, setLiveSynced] = useState<boolean>(() => Boolean(prefetchedLiveSynced));
   const [syncLatencySec, setSyncLatencySec] = useState<number | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [loading, setLoading] = useState(false);
-  const bodyScrollRef = useRef<HTMLDivElement>(null);
 
   // Users tab controls
   const [userSearch, setUserSearch] = useState('');
   const [userFilter, setUserFilter] = useState<AdminUserFilter>('all');
   const [userSort, setUserSort] = useState<AdminUserSort>('recent');
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
   const filterMenuRef = useRef<HTMLDivElement>(null);
+  const notifRef = useRef<HTMLDivElement>(null);
+  const profileRef = useRef<HTMLDivElement>(null);
   const [busyUid, setBusyUid] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
   const [confirmAction, setConfirmAction] = useState<
@@ -297,15 +313,22 @@ export function OwnerAdminModal({
   }, [open, onClose, loadData, prefetchedUsers, prefetchedLoaded, prefetchedLiveSynced, filterMenuOpen]);
 
   useEffect(() => {
-    if (!filterMenuOpen) return;
+    if (!filterMenuOpen && !notifOpen && !profileOpen) return;
     const onPointerDown = (e: MouseEvent) => {
-      if (filterMenuRef.current && !filterMenuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (filterMenuOpen && filterMenuRef.current && !filterMenuRef.current.contains(target)) {
         setFilterMenuOpen(false);
+      }
+      if (notifOpen && notifRef.current && !notifRef.current.contains(target)) {
+        setNotifOpen(false);
+      }
+      if (profileOpen && profileRef.current && !profileRef.current.contains(target)) {
+        setProfileOpen(false);
       }
     };
     document.addEventListener('mousedown', onPointerDown);
     return () => document.removeEventListener('mousedown', onPointerDown);
-  }, [filterMenuOpen]);
+  }, [filterMenuOpen, notifOpen, profileOpen]);
 
   if (!open) return null;
 
@@ -701,63 +724,9 @@ export function OwnerAdminModal({
     }
   };
 
-  const handleNavClick = (navId: AdminNavId) => {
-    setActiveNav(navId);
-    if (navId === 'dashboard') {
-      setTab('control');
-      bodyScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
-    }
-    if (navId === 'users') {
-      setTab('users');
-      setUserFilter('all');
-      bodyScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
-    }
-    if (navId === 'payment') {
-      setTab('payment');
-      bodyScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
-    }
-    if (navId === 'resources') {
-      setTab('control');
-      window.setTimeout(() => {
-        document
-          .getElementById('admin-resource-limits')
-          ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }, 60);
-      return;
-    }
-    if (navId === 'audit') {
-      setTab('users');
-      setUserFilter('active');
-      setUserSort('recent');
-      bodyScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
-    }
-    if (navId === 'status') {
-      setTab('users');
-      void loadData();
-    }
-  };
-
-  const navItems: Array<{
-    id: AdminNavId;
-    label: string;
-    count?: number;
-    icon: typeof Users;
-  }> = [
-    { id: 'dashboard', label: 'ড্যাশবোর্ড', icon: LayoutDashboard },
-    { id: 'users', label: 'ইউজার তালিকা', count: users.length, icon: Users },
-    { id: 'payment', label: 'পেমেন্ট সেটিংস', icon: Wallet },
-    { id: 'resources', label: 'রিসোর্স কন্ট্রোল', icon: SlidersHorizontal },
-    { id: 'audit', label: 'অডিট লগ', icon: ScrollText },
-    { id: 'status', label: 'সিস্টেম স্ট্যাটাস', icon: Activity },
-  ];
-
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 backdrop-blur-sm p-2 sm:p-3.5 animate-fade-in"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 dark:bg-black/75 backdrop-blur-sm p-2 sm:p-3.5 animate-fade-in"
       role="dialog"
       aria-modal="true"
       aria-labelledby="owner-admin-title"
@@ -765,129 +734,46 @@ export function OwnerAdminModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="relative w-full max-w-[1440px] h-[94vh] flex flex-col lg:flex-row gap-3 p-2.5 sm:p-3.5 rounded-2xl border border-[#E2E8F0] dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100 shadow-2xl overflow-hidden animate-scale-in">
-        {/* Left Floating Side-Rail Menu */}
-        <aside
-          aria-label="অ্যাডমিন নেভিগেশন"
-          className="lg:w-[232px] shrink-0 rounded-2xl border border-[#E2E8F0] dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col justify-between overflow-hidden"
-        >
-          <div className="flex flex-col min-h-0">
-            {/* Brand Lockup */}
-            <div className="hidden lg:flex items-center gap-2.5 px-4 py-4 border-b border-[#E2E8F0] dark:border-slate-800">
-              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-950 via-indigo-700 to-indigo-600 text-white flex items-center justify-center shrink-0 p-1.5">
-                <img
-                  src="/brand-icon.png"
-                  alt="MetaLOOM"
-                  className="w-full h-full object-contain brightness-0 invert"
-                />
-              </div>
-              <div className="min-w-0">
-                <p className="text-[15px] font-black tracking-tight text-slate-900 dark:text-white leading-none">
+      <div className="relative w-full max-w-[1440px] h-[94vh] flex flex-col rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#090D14] text-slate-900 dark:text-slate-100 shadow-[0_24px_80px_-16px_rgba(15,23,42,0.28)] dark:shadow-[0_24px_80px_-16px_rgba(0,0,0,0.8)] overflow-hidden animate-scale-in transition-colors">
+        {/* Top Pro-Console Header */}
+        <header className="px-4 sm:px-5 py-3 border-b border-slate-200 dark:border-slate-800/90 bg-white dark:bg-[#0D131F] flex flex-wrap xl:flex-nowrap items-center justify-between gap-3 shrink-0 transition-colors">
+          {/* Left: MetaLOOM Logo + Owner Hub + Live Sync Badge */}
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-cyan-500 text-slate-950 flex items-center justify-center shrink-0 p-1.5 shadow-[0_0_16px_-2px_rgba(16,185,129,0.45)]">
+              <img
+                src="/brand-icon.png"
+                alt="MetaLOOM"
+                className="w-full h-full object-contain brightness-0 invert"
+              />
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[15px] font-black tracking-tight text-slate-900 dark:text-white whitespace-nowrap">
                   MetaLOOM
-                </p>
-                <p className="text-[10.5px] font-semibold text-indigo-600 dark:text-indigo-400 mt-1 truncate">
-                  ওনার কন্ট্রোল
-                </p>
-              </div>
-            </div>
-
-            {/* Menu Items */}
-            <nav className="flex lg:flex-col items-center lg:items-stretch gap-1 p-2 lg:p-2.5 overflow-x-auto lg:overflow-x-visible">
-              {navItems.map((item) => {
-                const Icon = item.icon;
-                const isActive =
-                  activeNav === item.id ||
-                  (item.id === 'users' && tab === 'users' && activeNav !== 'audit' && activeNav !== 'status') ||
-                  (item.id === 'dashboard' && tab === 'control' && activeNav !== 'resources') ||
-                  (item.id === 'payment' && tab === 'payment');
-
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => handleNavClick(item.id)}
-                    className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs sm:text-[13px] whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                      isActive
-                        ? 'bg-indigo-950 text-white dark:bg-indigo-600 font-bold'
-                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white font-medium'
-                    }`}
-                  >
-                    <span className="inline-flex items-center gap-2.5 min-w-0">
-                      <Icon
-                        className={`w-4 h-4 shrink-0 ${
-                          isActive ? 'text-indigo-200' : 'text-slate-400 dark:text-slate-500'
-                        }`}
-                        aria-hidden="true"
-                      />
-                      <span className="truncate">{item.label}</span>
-                    </span>
-                    {typeof item.count === 'number' && (
-                      <span
-                        className={`font-mono text-[10.5px] font-bold tabular-nums px-1.5 py-0.5 rounded-md ${
-                          isActive
-                            ? 'bg-white/20 text-white'
-                            : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
-                        }`}
-                      >
-                        {item.count}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </nav>
-          </div>
-
-          {/* Bottom MetaLOOM Admin Profile Card */}
-          <div className="hidden lg:block p-2.5 border-t border-[#E2E8F0] dark:border-slate-800">
-            <div className="rounded-xl border border-[#E2E8F0] dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-800/50 p-2.5 flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-full bg-gradient-to-br from-indigo-950 to-indigo-600 text-white flex items-center justify-center text-xs font-black shrink-0">
-                M
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                  MetaLOOM Admin
-                </p>
-                <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                  {ADMIN_EMAIL}
-                </p>
-              </div>
-            </div>
-          </div>
-        </aside>
-
-        {/* Right Main Canvas */}
-        <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-3">
-          {/* Top Header Bar */}
-          <header className="rounded-2xl border border-[#E2E8F0] dark:border-slate-800 bg-white dark:bg-slate-900 px-4 sm:px-5 py-3 flex flex-wrap lg:flex-nowrap items-center justify-between gap-3 shrink-0">
-            {/* Left: Title + Live Sync Badge */}
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="lg:hidden w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-950 to-indigo-600 text-white flex items-center justify-center shrink-0 p-1.5">
-                <img
-                  src="/brand-icon.png"
-                  alt="MetaLOOM"
-                  className="w-full h-full object-contain brightness-0 invert"
-                />
-              </div>
-              <div className="min-w-0 flex flex-wrap items-center gap-x-3 gap-y-1">
+                </span>
+                <span className="text-slate-300 dark:text-slate-700 hidden sm:inline" aria-hidden="true">
+                  |
+                </span>
                 <h2
                   id="owner-admin-title"
-                  className="text-sm sm:text-base font-extrabold tracking-tight text-slate-900 dark:text-white whitespace-nowrap truncate"
+                  className="text-xs sm:text-[13px] font-semibold text-slate-600 dark:text-slate-300 truncate"
                 >
-                  MetaLOOM ওনার অ্যাডমিন প্যানেল
+                  ওনার ড্যাশবোর্ড • অ্যাডমিন হাব
                 </h2>
+              </div>
+              <div className="mt-0.5 flex items-center gap-2">
                 {liveSynced ? (
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800 text-[11px] font-bold whitespace-nowrap shrink-0">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
                     <span
-                      className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"
+                      className="w-1.5 h-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400 animate-pulse shadow-[0_0_6px_rgba(16,185,129,0.75)]"
                       aria-hidden="true"
                     />
                     লাইভ সিঙ্ক সক্রিয় (১ সে.)
                   </span>
                 ) : (
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800 text-[11px] font-bold whitespace-nowrap shrink-0">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-600 dark:text-amber-400">
                     <span
-                      className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"
+                      className="w-1.5 h-1.5 rounded-full bg-amber-500 dark:bg-amber-400 animate-pulse"
                       aria-hidden="true"
                     />
                     লাইভ সিঙ্ক সংযুক্ত হচ্ছে...
@@ -895,159 +781,267 @@ export function OwnerAdminModal({
                 )}
               </div>
             </div>
+          </div>
 
-            {/* Right: Search, Filter, Refresh, Close */}
-            <div className="flex items-center gap-2 shrink-0 w-full lg:w-auto justify-end">
-              <div className="relative flex-1 lg:flex-none lg:w-64 min-w-[150px]">
-                <Search
-                  className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                  aria-hidden="true"
-                />
-                <input
-                  type="text"
-                  aria-label="ইউজার খুঁজুন (নাম বা ইমেইল)"
-                  value={userSearch}
-                  onChange={(e) => {
-                    setUserSearch(e.target.value);
-                    if (tab !== 'users') {
-                      setTab('users');
-                      setActiveNav('users');
-                    }
-                  }}
-                  placeholder="ইউজার খুঁজুন (নাম বা ইমেইল...)"
-                  className="w-full h-9 rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800/80 pl-9 pr-8 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-900 focus:outline-none transition-colors"
-                />
-                {userSearch && (
-                  <button
-                    type="button"
-                    onClick={() => setUserSearch('')}
-                    aria-label="Clear search"
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-
-              {/* Filter Dropdown */}
-              <div className="relative" ref={filterMenuRef}>
+          {/* Center: 01 / 02 / 03 Tab Bar */}
+          <nav
+            aria-label="অ্যাডমিন ট্যাবসমূহ"
+            className="order-3 xl:order-2 w-full xl:w-auto flex items-center gap-1.5 p-1 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-[#090D14] overflow-x-auto shrink-0 transition-colors"
+          >
+            {[
+              { id: 'control' as const, num: '01', label: 'কন্ট্রোল সেন্টার', count: null },
+              { id: 'users' as const, num: '02', label: 'ইউজার তালিকা', count: users.length },
+              { id: 'payment' as const, num: '03', label: 'পেমেন্ট ও রেট সেটিংস', count: null },
+            ].map((item) => {
+              const active = tab === item.id;
+              return (
                 <button
+                  key={item.id}
                   type="button"
-                  aria-expanded={filterMenuOpen}
-                  onClick={() => setFilterMenuOpen((prev) => !prev)}
-                  className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                    userFilter !== 'all' || userSort !== 'recent'
-                      ? 'border-indigo-300 bg-indigo-50 text-indigo-700 dark:border-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
-                      : 'border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
+                  onClick={() => setTab(item.id)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs whitespace-nowrap shrink-0 transition-all cursor-pointer border ${
+                    active
+                      ? 'bg-cyan-50 text-cyan-900 border-cyan-300 shadow-xs dark:bg-cyan-500/15 dark:text-cyan-200 dark:border-cyan-400/45 font-bold dark:shadow-[0_0_12px_-4px_rgba(6,182,212,0.55)]'
+                      : 'bg-transparent text-slate-600 dark:text-slate-400 border-transparent hover:bg-white/80 hover:text-slate-900 dark:hover:bg-slate-800/80 dark:hover:text-slate-100 font-medium'
                   }`}
                 >
-                  <Filter className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span className="hidden sm:inline">ফিল্টার</span>
+                  <span
+                    className={`font-mono text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                      active
+                        ? 'bg-cyan-600 text-white dark:bg-cyan-500 dark:text-slate-950'
+                        : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
+                    }`}
+                  >
+                    {item.num}
+                  </span>
+                  <span>
+                    {item.label}
+                    {item.count !== null ? ` (${item.count})` : ''}
+                  </span>
                 </button>
+              );
+            })}
+          </nav>
 
-                {filterMenuOpen && (
-                  <div className="absolute right-0 mt-2 w-56 rounded-2xl border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl z-40 p-2 space-y-2">
-                    <div>
-                      <p className="px-2 py-1 text-[10.5px] font-bold text-slate-400">
-                        ফিল্টার
-                      </p>
-                      {(
-                        [
-                          { id: 'all', label: 'সব ইউজার' },
-                          { id: 'active', label: `আজ সক্রিয় (${activeTodayUserCount})` },
-                          { id: 'pro', label: 'PRO মেম্বার' },
-                          { id: 'video', label: 'ভিডিও PRO' },
-                          { id: 'free', label: 'ফ্রি ইউজার' },
-                        ] as const
-                      ).map((item) => (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => {
-                            setUserFilter(item.id);
-                            setTab('users');
-                            setActiveNav(item.id === 'active' ? 'audit' : 'users');
-                            setFilterMenuOpen(false);
-                          }}
-                          className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
-                            userFilter === item.id
-                              ? 'bg-indigo-50 text-indigo-700 font-bold dark:bg-indigo-950/60 dark:text-indigo-300'
-                              : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                          }`}
-                        >
-                          <span>{item.label}</span>
-                          {userFilter === item.id && (
-                            <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                          )}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="border-t border-slate-100 dark:border-slate-800 pt-1.5">
-                      <p className="px-2 py-1 text-[10.5px] font-bold text-slate-400">
-                        ক্রম (Sort)
-                      </p>
-                      {(
-                        [
-                          { id: 'recent', label: 'সর্বশেষ সক্রিয় (লাইভ)' },
-                          { id: 'jobs', label: 'মোট কাজ বেশি' },
-                          { id: 'name', label: 'নাম (A–Z)' },
-                        ] as const
-                      ).map((item) => (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => {
-                            setUserSort(item.id);
-                            setTab('users');
-                            setActiveNav('users');
-                            setFilterMenuOpen(false);
-                          }}
-                          className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
-                            userSort === item.id
-                              ? 'bg-slate-100 text-slate-900 font-bold dark:bg-slate-800 dark:text-white'
-                              : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                          }`}
-                        >
-                          <span>{item.label}</span>
-                          {userSort === item.id && (
-                            <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                          )}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <button
-                type="button"
-                onClick={() => void loadData()}
-                disabled={loading}
-                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
-              >
-                <RefreshCw
-                  className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`}
-                  aria-hidden="true"
-                />
-                <span className="hidden sm:inline">রিফ্রেশ</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Close"
-                className="inline-flex items-center justify-center w-9 h-9 rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer shrink-0"
-              >
-                <X className="w-4 h-4" aria-hidden="true" />
-              </button>
+          {/* Right: Search, Filter, Live Refresh, Theme Toggle, Notifications, Profile, Close */}
+          <div className="order-2 xl:order-3 flex items-center gap-2 shrink-0">
+            <div className="relative w-32 sm:w-44">
+              <Search
+                className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                aria-hidden="true"
+              />
+              <input
+                type="text"
+                aria-label="ইউজার খুঁজুন"
+                value={userSearch}
+                onChange={(e) => {
+                  setUserSearch(e.target.value);
+                  if (tab !== 'users') setTab('users');
+                }}
+                placeholder="ইউজার খুঁজুন..."
+                className="w-full h-9 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#090D14] pl-8 pr-7 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-cyan-500 dark:focus:border-cyan-400/70 focus:outline-none transition-colors"
+              />
+              {userSearch && (
+                <button
+                  type="button"
+                  onClick={() => setUserSearch('')}
+                  aria-label="Clear search"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:text-slate-500 dark:hover:text-slate-200 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              )}
             </div>
-          </header>
 
-          {/* Scrollable Body */}
-          <div
-            ref={bodyScrollRef}
-            className="flex-1 min-h-0 overflow-y-auto pr-0.5 space-y-4"
-          >
+            {/* Filter Popover */}
+            <div className="relative" ref={filterMenuRef}>
+              <button
+                type="button"
+                aria-expanded={filterMenuOpen}
+                aria-label="ফিল্টার"
+                onClick={() => {
+                  setFilterMenuOpen((prev) => !prev);
+                  setNotifOpen(false);
+                  setProfileOpen(false);
+                }}
+                className={`inline-flex items-center justify-center gap-1.5 h-9 px-2.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  userFilter !== 'all' || userSort !== 'recent'
+                    ? 'border-cyan-300 bg-cyan-50 text-cyan-700 dark:border-cyan-400/50 dark:bg-cyan-500/15 dark:text-cyan-200'
+                    : 'border-slate-200 bg-white hover:bg-slate-100 text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:hover:bg-slate-800 dark:text-slate-300'
+                }`}
+              >
+                <Filter className="w-3.5 h-3.5" aria-hidden="true" />
+                <span className="hidden 2xl:inline">ফিল্টার</span>
+              </button>
+
+              {filterMenuOpen && (
+                <div className="absolute right-0 mt-2 w-56 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0F1622] shadow-xl dark:shadow-2xl z-40 p-2 space-y-2">
+                  <div>
+                    <p className="px-2 py-1 text-[10.5px] font-bold text-slate-400 dark:text-slate-500">ফিল্টার</p>
+                    {(
+                      [
+                        { id: 'all', label: 'সব ইউজার' },
+                        { id: 'active', label: `আজ সক্রিয় (${activeTodayUserCount})` },
+                        { id: 'pro', label: 'PRO মেম্বার' },
+                        { id: 'video', label: 'ভিডিও PRO' },
+                        { id: 'free', label: 'ফ্রি ইউজার' },
+                      ] as const
+                    ).map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setUserFilter(item.id);
+                          setTab('users');
+                          setFilterMenuOpen(false);
+                        }}
+                        className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
+                          userFilter === item.id
+                            ? 'bg-cyan-50 text-cyan-800 dark:bg-cyan-500/15 dark:text-cyan-200 font-bold'
+                            : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <span>{item.label}</span>
+                        {userFilter === item.id && <Check className="w-3.5 h-3.5" aria-hidden="true" />}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="border-t border-slate-200 dark:border-slate-800 pt-1.5">
+                    <p className="px-2 py-1 text-[10.5px] font-bold text-slate-400 dark:text-slate-500">ক্রম (Sort)</p>
+                    {(
+                      [
+                        { id: 'recent', label: 'সর্বশেষ সক্রিয় (লাইভ)' },
+                        { id: 'jobs', label: 'মোট কাজ বেশি' },
+                        { id: 'name', label: 'নাম (A–Z)' },
+                      ] as const
+                    ).map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setUserSort(item.id);
+                          setTab('users');
+                          setFilterMenuOpen(false);
+                        }}
+                        className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
+                          userSort === item.id
+                            ? 'bg-slate-100 text-slate-900 dark:bg-slate-800 dark:text-white font-bold'
+                            : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <span>{item.label}</span>
+                        {userSort === item.id && <Check className="w-3.5 h-3.5" aria-hidden="true" />}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void loadData()}
+              disabled={loading}
+              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 dark:border-emerald-500/35 dark:bg-emerald-500/10 dark:hover:bg-emerald-500/20 text-xs font-bold dark:text-emerald-300 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              <span className="hidden sm:inline">লাইভ রিফ্রেশ</span>
+            </button>
+
+            {/* Light / Dark Mode Toggle */}
+            <button
+              type="button"
+              onClick={handleToggleTheme}
+              aria-label={isDarkActive ? 'লাইট মোড চালু করুন' : 'ডার্ক মোড চালু করুন'}
+              title={isDarkActive ? 'লাইট মোড' : 'ডার্ক মোড'}
+              className="inline-flex items-center justify-center w-9 h-9 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:hover:bg-slate-800 dark:text-amber-300 transition-colors cursor-pointer shrink-0"
+            >
+              {isDarkActive ? (
+                <Sun className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <Moon className="w-4 h-4" aria-hidden="true" />
+              )}
+            </button>
+
+            {/* Notifications Popover */}
+            <div className="relative" ref={notifRef}>
+              <button
+                type="button"
+                aria-label="লাইভ অ্যাক্টিভিটি নোটিফিকেশন"
+                aria-expanded={notifOpen}
+                onClick={() => {
+                  setNotifOpen((v) => !v);
+                  setFilterMenuOpen(false);
+                  setProfileOpen(false);
+                }}
+                className="relative inline-flex items-center justify-center w-9 h-9 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 hover:text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:hover:bg-slate-800 dark:text-slate-300 dark:hover:text-white transition-colors cursor-pointer shrink-0"
+              >
+                <Bell className="w-4 h-4" aria-hidden="true" />
+                {activeTodayUserCount > 0 && (
+                  <span
+                    className="w-2 h-2 rounded-full bg-emerald-500 dark:bg-emerald-400 absolute top-1.5 right-1.5"
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
+              {notifOpen && (
+                <div className="absolute right-0 mt-2 w-64 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0F1622] shadow-xl dark:shadow-2xl z-40 p-3 space-y-2">
+                  <p className="text-xs font-bold text-slate-900 dark:text-white">লাইভ সিস্টেম স্ট্যাটাস</p>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                    আজ সক্রিয় ইউজার: <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">{activeTodayUserCount} জন</span>
+                  </p>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                    মোট নিবন্ধিত: <span className="font-mono font-bold text-cyan-600 dark:text-cyan-400">{users.length} জন</span>
+                  </p>
+                  <p className="text-[10.5px] text-slate-500">
+                    {liveSynced ? 'Firestore রিয়েল-টাইম সিঙ্ক সচল আছে।' : 'সংযোগ পুনঃস্থাপন করা হচ্ছে...'}
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {/* Admin Profile Popover */}
+            <div className="relative" ref={profileRef}>
+              <button
+                type="button"
+                aria-label="অ্যাডমিন প্রোফাইল"
+                aria-expanded={profileOpen}
+                onClick={() => {
+                  setProfileOpen((v) => !v);
+                  setFilterMenuOpen(false);
+                  setNotifOpen(false);
+                }}
+                className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-cyan-500 text-slate-950 font-black text-xs flex items-center justify-center cursor-pointer shrink-0 hover:brightness-110 transition-all"
+              >
+                M
+              </button>
+              {profileOpen && (
+                <div className="absolute right-0 mt-2 w-56 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0F1622] shadow-xl dark:shadow-2xl z-40 p-3 space-y-1">
+                  <p className="text-xs font-bold text-slate-900 dark:text-white">MetaLOOM Admin</p>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400 truncate">{ADMIN_EMAIL}</p>
+                  <p className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 pt-1">
+                    ওনার অ্যাক্সেস সক্রিয়
+                  </p>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close"
+              className="inline-flex items-center justify-center w-9 h-9 rounded-xl border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400 dark:hover:text-white dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+        </header>
+
+        {/* Scrollable Body */}
+        <div className="flex-1 min-h-0 overflow-y-auto p-3.5 sm:p-4 space-y-4">
           {/* Inline Confirmation Banner */}
           {confirmAction && (
             <div
@@ -1807,7 +1801,6 @@ export function OwnerAdminModal({
               </div>
             </form>
           )}
-          </div>
         </div>
       </div>
     </div>

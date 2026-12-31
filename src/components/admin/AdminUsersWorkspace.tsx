@@ -4,22 +4,26 @@ import {
   AlertTriangle,
   BadgeCheck,
   CalendarCheck2,
+  Check,
   CheckSquare,
-  ChevronLeft,
-  ChevronRight,
   Clock,
+  Copy,
   Crown,
   Eraser,
   Film,
+  MapPin,
   MessageSquare,
   Plus,
   RotateCcw,
+  ShieldAlert,
   ShieldCheck,
   Tag,
   Target,
+  UserPlus,
   Users,
   Video,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   ACTIVITY_TOOL_LABELS,
@@ -69,16 +73,6 @@ interface AdminUsersWorkspaceProps {
   onResetQuota: (user: UserProfile) => void;
   onRequestClearHistory: (user: UserProfile) => void;
   onRequestDeleteUser: (user: UserProfile) => void;
-}
-
-const PAGE_SIZE = 5;
-
-const BN_DIGITS = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
-function toBnNum(value: number): string {
-  return String(Math.max(0, Math.floor(value)))
-    .split('')
-    .map((ch) => (ch >= '0' && ch <= '9' ? BN_DIGITS[Number(ch)] : ch))
-    .join('');
 }
 
 function formatLiveAgo(
@@ -153,69 +147,130 @@ const FILTER_LABELS: Record<AdminUserFilter, string> = {
   free: 'ফ্রি ইউজার',
 };
 
-interface CircularQuotaRingProps {
+interface ArcCountdownRingProps {
   percent: number;
   active: boolean;
   strokeColor: string;
-  trackColor: string;
-  centerTop: string;
-  centerSub: string;
+  glowId: string;
+  centerMain: string;
+  centerLabel: string;
 }
 
-function CircularQuotaRing({
+function ArcCountdownRing({
   percent,
   active,
   strokeColor,
-  trackColor,
-  centerTop,
-  centerSub,
-}: CircularQuotaRingProps) {
-  const size = 62;
-  const strokeWidth = 6;
-  const radius = (size - strokeWidth) / 2;
+  glowId,
+  centerMain,
+  centerLabel,
+}: ArcCountdownRingProps) {
+  const size = 104;
+  const strokeWidth = 8;
+  const radius = (size - strokeWidth - 6) / 2;
   const circumference = 2 * Math.PI * radius;
-  const clamped = active ? Math.max(4, Math.min(100, percent)) : 0;
+  const clamped = active ? Math.max(5, Math.min(100, percent)) : 0;
   const dashOffset = circumference * (1 - clamped / 100);
 
   return (
-    <div className="relative w-[62px] h-[62px] shrink-0 flex items-center justify-center">
+    <div className="relative w-[104px] h-[104px] mx-auto flex items-center justify-center shrink-0">
       <svg
         width={size}
         height={size}
         viewBox={`0 0 ${size} ${size}`}
-        className="-rotate-90"
+        className="-rotate-90 overflow-visible"
         aria-hidden="true"
       >
+        <defs>
+          <filter id={glowId} x="-30%" y="-30%" width="160%" height="160%">
+            <feGaussianBlur stdDeviation="2.4" result="blur" />
+            <feMerge>
+              <feMergeNode in="blur" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
+        </defs>
         <circle
           cx={size / 2}
           cy={size / 2}
           r={radius}
           fill="none"
-          stroke={trackColor}
+          className="stroke-slate-200 dark:stroke-slate-700/60"
           strokeWidth={strokeWidth}
         />
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
-          fill="none"
-          stroke={active ? strokeColor : 'transparent'}
-          strokeWidth={strokeWidth}
-          strokeLinecap="round"
-          strokeDasharray={circumference}
-          strokeDashoffset={dashOffset}
-          className="transition-[stroke-dashoffset] duration-300 ease-out"
-        />
+        {active && (
+          <circle
+            cx={size / 2}
+            cy={size / 2}
+            r={radius}
+            fill="none"
+            stroke={strokeColor}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeDasharray={circumference}
+            strokeDashoffset={dashOffset}
+            filter={`url(#${glowId})`}
+            className="transition-[stroke-dashoffset] duration-300 ease-out"
+          />
+        )}
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center text-center leading-none pointer-events-none">
-        <span className="text-[11px] font-extrabold font-mono tabular-nums text-slate-900 dark:text-white">
-          {centerTop}
+        <span className="text-xl font-black font-mono tabular-nums text-slate-900 dark:text-white tracking-tight">
+          {centerMain}
         </span>
-        <span className="text-[8.5px] font-semibold text-slate-500 dark:text-slate-400 mt-0.5">
-          {centerSub}
+        <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 mt-1">
+          {centerLabel}
         </span>
       </div>
     </div>
+  );
+}
+
+interface DualMiniRingProps {
+  proRatio: number;
+  videoRatio: number;
+}
+
+function DualMiniRing({ proRatio, videoRatio }: DualMiniRingProps) {
+  const outerR = 20;
+  const innerR = 13.5;
+  const outerC = 2 * Math.PI * outerR;
+  const innerC = 2 * Math.PI * innerR;
+  const proOffset = outerC * (1 - Math.max(0.06, Math.min(1, proRatio)));
+  const videoOffset = innerC * (1 - Math.max(0.06, Math.min(1, videoRatio)));
+
+  return (
+    <svg
+      width="50"
+      height="50"
+      viewBox="0 0 50 50"
+      className="-rotate-90 shrink-0"
+      aria-hidden="true"
+    >
+      <circle cx="25" cy="25" r={outerR} fill="none" stroke="rgba(16,185,129,0.16)" strokeWidth="4.5" />
+      <circle
+        cx="25"
+        cy="25"
+        r={outerR}
+        fill="none"
+        stroke="#10B981"
+        strokeWidth="4.5"
+        strokeLinecap="round"
+        strokeDasharray={outerC}
+        strokeDashoffset={proOffset}
+      />
+      <circle cx="25" cy="25" r={innerR} fill="none" stroke="rgba(6,182,212,0.18)" strokeWidth="4" />
+      <circle
+        cx="25"
+        cy="25"
+        r={innerR}
+        fill="none"
+        stroke="#06B6D4"
+        strokeWidth="4"
+        strokeLinecap="round"
+        strokeDasharray={innerC}
+        strokeDashoffset={videoOffset}
+      />
+    </svg>
   );
 }
 
@@ -252,20 +307,8 @@ export function AdminUsersWorkspace({
   const [selectedUid, setSelectedUid] = useState<string | null>(
     () => filteredUsers[0]?.uid ?? users[0]?.uid ?? null
   );
-  const [page, setPage] = useState(0);
-  const [checkedUids, setCheckedUids] = useState<Set<string>>(() => new Set());
-
-  const totalPages = Math.max(1, Math.ceil(filteredUsers.length / PAGE_SIZE));
-
-  // Clamp page when filter/search shrinks results
-  useEffect(() => {
-    setPage((prev) => Math.min(prev, totalPages - 1));
-  }, [totalPages]);
-
-  // Reset to page 1 when search/filter/sort changes
-  useEffect(() => {
-    setPage(0);
-  }, [userSearch, userFilter, userSort]);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [copiedInvite, setCopiedInvite] = useState(false);
 
   useEffect(() => {
     if (filteredUsers.length === 0) {
@@ -276,15 +319,6 @@ export function AdminUsersWorkspace({
       setSelectedUid(filteredUsers[0].uid);
     }
   }, [filteredUsers, selectedUid]);
-
-  const pageStart = page * PAGE_SIZE;
-  const pageUsers = useMemo(
-    () => filteredUsers.slice(pageStart, pageStart + PAGE_SIZE),
-    [filteredUsers, pageStart]
-  );
-
-  const rangeStart = filteredUsers.length === 0 ? 0 : pageStart + 1;
-  const rangeEnd = Math.min(pageStart + PAGE_SIZE, filteredUsers.length);
 
   const kpis = useMemo(() => {
     let activeTodayUsers = 0;
@@ -322,6 +356,7 @@ export function AdminUsersWorkspace({
 
     const barValues = [toolMeta, toolPrompt, toolTracker, toolMotion, toolTrends, toolChecker];
     const barMax = Math.max(1, ...barValues);
+    const denom = Math.max(1, users.length);
 
     return {
       totalUsers: users.length,
@@ -331,8 +366,10 @@ export function AdminUsersWorkspace({
       activeProCount,
       activeVideoProCount,
       joinedTodayCount,
+      proRatio: activeProCount / denom,
+      videoRatio: activeVideoProCount / denom,
       barHeights: barValues.map((v) =>
-        v > 0 ? Math.max(22, Math.round((v / barMax) * 100)) : 14
+        v > 0 ? Math.max(24, Math.round((v / barMax) * 100)) : 16
       ),
     };
   }, [users, todayDhaka, nowTick]);
@@ -345,31 +382,20 @@ export function AdminUsersWorkspace({
   const isOwnerRow = (u: UserProfile) =>
     u.uid === adminUid || u.email.toLowerCase() === ADMIN_EMAIL;
 
-  const allPageChecked =
-    pageUsers.length > 0 && pageUsers.every((u) => checkedUids.has(u.uid));
-
-  const toggleAllPageChecked = () => {
-    setCheckedUids((prev) => {
-      const next = new Set(prev);
-      if (allPageChecked) {
-        pageUsers.forEach((u) => next.delete(u.uid));
-      } else {
-        pageUsers.forEach((u) => next.add(u.uid));
+  const handleCopyInvite = async () => {
+    try {
+      const url = typeof window !== 'undefined' ? window.location.origin : '';
+      if (url && navigator?.clipboard) {
+        await navigator.clipboard.writeText(url);
       }
-      return next;
-    });
+      setCopiedInvite(true);
+      window.setTimeout(() => setCopiedInvite(false), 2000);
+    } catch {
+      setCopiedInvite(false);
+    }
   };
 
-  const toggleSingleChecked = (uid: string) => {
-    setCheckedUids((prev) => {
-      const next = new Set(prev);
-      if (next.has(uid)) next.delete(uid);
-      else next.add(uid);
-      return next;
-    });
-  };
-
-  // Right inspector computed metrics
+  // Computed metrics for selected user
   const detail = useMemo(() => {
     if (!selectedUser) return null;
     const u = selectedUser;
@@ -404,7 +430,7 @@ export function AdminUsersWorkspace({
     const isRowBusy = busyUid === u.uid || actionBusy;
     const avatarInitial = (u.displayName?.trim()[0] || u.email?.trim()[0] || 'U').toUpperCase();
 
-    const resourceChips = [
+    const counterChips = [
       {
         id: 'meta',
         label: 'মেটা',
@@ -416,6 +442,7 @@ export function AdminUsersWorkspace({
           quotaSettings.freeDailyMetadataLimit > 0 &&
           metaQuota >= quotaSettings.freeDailyMetadataLimit,
         icon: Tag,
+        tint: 'text-emerald-600 dark:text-emerald-400',
       },
       {
         id: 'prompt',
@@ -428,6 +455,7 @@ export function AdminUsersWorkspace({
           quotaSettings.freeDailyPromptLimit > 0 &&
           promptQuota >= quotaSettings.freeDailyPromptLimit,
         icon: MessageSquare,
+        tint: 'text-cyan-600 dark:text-cyan-400',
       },
       {
         id: 'tracker',
@@ -440,6 +468,7 @@ export function AdminUsersWorkspace({
           quotaSettings.freeDailyTrackerLimit > 0 &&
           trackerQuota >= quotaSettings.freeDailyTrackerLimit,
         icon: Target,
+        tint: 'text-sky-600 dark:text-sky-400',
       },
       {
         id: 'video',
@@ -452,6 +481,7 @@ export function AdminUsersWorkspace({
           (quotaSettings.freeMonthlyVideoLimit === 0 ||
             videoUsed >= quotaSettings.freeMonthlyVideoLimit),
         icon: Video,
+        tint: 'text-teal-600 dark:text-teal-400',
       },
       {
         id: 'trends',
@@ -464,6 +494,7 @@ export function AdminUsersWorkspace({
           quotaSettings.freeDailyTrendsLimit > 0 &&
           trendsQuota >= quotaSettings.freeDailyTrendsLimit,
         icon: Clock,
+        tint: 'text-emerald-600 dark:text-emerald-300',
       },
       {
         id: 'checker',
@@ -476,6 +507,7 @@ export function AdminUsersWorkspace({
           quotaSettings.freeDailyCheckerLimit > 0 &&
           checkerQuota >= quotaSettings.freeDailyCheckerLimit,
         icon: CheckSquare,
+        tint: 'text-cyan-600 dark:text-cyan-300',
       },
     ];
 
@@ -499,37 +531,35 @@ export function AdminUsersWorkspace({
       isSelf,
       isRowBusy,
       avatarInitial,
-      resourceChips,
+      counterChips,
       extraActivity,
     };
   }, [selectedUser, nowTick, todayDhaka, quotaSettings, busyUid, actionBusy, adminUid]);
 
-  const latencyDisplay =
+  const latencyMsDisplay =
     syncLatencySec !== null && Number.isFinite(syncLatencySec)
-      ? `${syncLatencySec.toFixed(2)}s`
+      ? `${Math.max(1, Math.round(syncLatencySec * 1000))}ms Latency`
       : liveSynced
-        ? '0.04s'
-        : '—';
+        ? 'রিয়েল-টাইম সিঙ্ক'
+        : 'Syncing...';
 
   return (
     <div className="space-y-4">
-      {/* Top KPI Strip (4 crisp white cards with inline SVG visualizations) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 2xl:grid-cols-4 gap-3.5">
-        {/* KPI 1: Total Users + Mini Line Graph */}
-        <div className="rounded-2xl border border-[#E2E8F0] dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-3.5 flex items-center justify-between gap-3">
+      {/* Top KPI Strip (4 Pro-Console Cards) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
+        {/* Card 1: Total Users + Green Sparkline */}
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1622] shadow-xs dark:shadow-none px-4 py-3.5 flex items-center justify-between gap-3 transition-colors">
           <div className="flex items-start gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+            <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-600 dark:bg-emerald-500/12 dark:border-emerald-500/25 dark:text-emerald-400 flex items-center justify-center shrink-0">
               <Users className="w-[18px] h-[18px]" aria-hidden="true" />
             </div>
             <div className="min-w-0">
-              <p className="text-[11.5px] font-medium text-slate-500 dark:text-slate-400 truncate">
+              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
                 মোট ইউজার
               </p>
-              <p className="text-xl font-extrabold tracking-tight text-slate-900 dark:text-white font-mono tabular-nums leading-tight mt-0.5">
+              <p className="text-xl font-extrabold text-slate-900 dark:text-white font-mono tabular-nums leading-tight mt-0.5">
                 {kpis.totalUsers}{' '}
-                <span className="font-sans text-sm font-bold text-slate-600 dark:text-slate-300">
-                  জন
-                </span>
+                <span className="font-sans text-xs font-semibold text-slate-500 dark:text-slate-400">জন</span>
               </p>
               <p className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums mt-0.5">
                 {kpis.joinedTodayCount > 0
@@ -539,92 +569,68 @@ export function AdminUsersWorkspace({
             </div>
           </div>
           <svg
-            viewBox="0 0 80 36"
+            viewBox="0 0 78 36"
             className="w-[74px] h-9 shrink-0 overflow-visible"
             aria-hidden="true"
           >
             <defs>
-              <linearGradient id="ml-kpi-users-grad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#4F46E5" stopOpacity="0.2" />
-                <stop offset="100%" stopColor="#4F46E5" stopOpacity="0" />
+              <linearGradient id="ml-dark-users-spark" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#10B981" stopOpacity="0.32" />
+                <stop offset="100%" stopColor="#10B981" stopOpacity="0" />
               </linearGradient>
             </defs>
             <path
-              d="M2,28 C12,26 18,17 28,21 C38,25 46,12 58,15 C67,17 72,8 78,4 L78,36 L2,36 Z"
-              fill="url(#ml-kpi-users-grad)"
+              d="M2,29 C12,26 19,17 28,21 C38,24 46,11 56,14 C65,16 70,8 76,4 L76,36 L2,36 Z"
+              fill="url(#ml-dark-users-spark)"
             />
             <path
-              d="M2,28 C12,26 18,17 28,21 C38,25 46,12 58,15 C67,17 72,8 78,4"
+              d="M2,29 C12,26 19,17 28,21 C38,24 46,11 56,14 C65,16 70,8 76,4"
               fill="none"
-              stroke="#4F46E5"
+              stroke="#10B981"
               strokeWidth="2.2"
               strokeLinecap="round"
-              strokeLinejoin="round"
             />
           </svg>
         </div>
 
-        {/* KPI 2: PRO & Video PRO + Dual Line Sparkline */}
-        <div className="rounded-2xl border border-[#E2E8F0] dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-3.5 flex items-center justify-between gap-3">
+        {/* Card 2: PRO Status + Dual Ring Indicator */}
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1622] shadow-xs dark:shadow-none px-4 py-3.5 flex items-center justify-between gap-3 transition-colors">
           <div className="flex items-start gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+            <div className="w-9 h-9 rounded-xl bg-cyan-50 border border-cyan-200 text-cyan-600 dark:bg-cyan-500/12 dark:border-cyan-500/25 dark:text-cyan-400 flex items-center justify-center shrink-0">
               <ShieldCheck className="w-[18px] h-[18px]" aria-hidden="true" />
             </div>
             <div className="min-w-0">
-              <p className="text-[11.5px] font-medium text-slate-500 dark:text-slate-400 truncate">
-                PRO মেম্বার
+              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
+                PRO স্ট্যাটাস
               </p>
-              <p className="text-xl font-extrabold tracking-tight text-slate-900 dark:text-white font-mono tabular-nums leading-tight mt-0.5">
-                {kpis.activeProCount}{' '}
-                <span className="font-sans text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                  জন অ্যাক্টিভ
-                </span>
+              <p className="text-base sm:text-[17px] font-extrabold text-slate-900 dark:text-white font-mono tabular-nums leading-tight mt-0.5 truncate">
+                <span className="text-emerald-600 dark:text-emerald-400">{kpis.activeProCount}</span> PRO
+                <span className="text-slate-300 dark:text-slate-600 mx-1.5">•</span>
+                <span className="text-cyan-600 dark:text-cyan-400">{kpis.activeVideoProCount}</span>
               </p>
-              <p className="text-[11px] font-semibold text-cyan-700 dark:text-cyan-400 tabular-nums mt-0.5">
+              <p className="text-[11px] font-medium text-cyan-700 dark:text-cyan-400/90 tabular-nums mt-0.5">
                 {kpis.activeVideoProCount} Video PRO
               </p>
             </div>
           </div>
-          <svg
-            viewBox="0 0 80 36"
-            className="w-[74px] h-9 shrink-0 overflow-visible"
-            aria-hidden="true"
-          >
-            <path
-              d="M2,27 C14,24 22,19 34,20 C46,21 54,11 66,12 C72,12 75,8 78,6"
-              fill="none"
-              stroke="#10B981"
-              strokeWidth="2.1"
-              strokeLinecap="round"
-            />
-            <path
-              d="M2,31 C14,30 22,26 34,25 C46,24 54,18 66,19 C72,19 75,14 78,13"
-              fill="none"
-              stroke="#06B6D4"
-              strokeWidth="2.1"
-              strokeLinecap="round"
-              strokeDasharray="1 0"
-            />
-          </svg>
+          <DualMiniRing proRatio={kpis.proRatio} videoRatio={kpis.videoRatio} />
         </div>
 
-        {/* KPI 3: Today's Jobs + Mini Bar Chart */}
-        <div className="rounded-2xl border border-[#E2E8F0] dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-3.5 flex items-center justify-between gap-3">
+        {/* Card 3: Today's Live Jobs + Wave/Bar Visualizer */}
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1622] shadow-xs dark:shadow-none px-4 py-3.5 flex items-center justify-between gap-3 transition-colors">
           <div className="flex items-start gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center justify-center shrink-0">
+            <div className="w-9 h-9 rounded-xl bg-teal-50 border border-teal-200 text-teal-600 dark:bg-teal-500/12 dark:border-teal-500/25 dark:text-teal-400 flex items-center justify-center shrink-0">
               <CalendarCheck2 className="w-[18px] h-[18px]" aria-hidden="true" />
             </div>
             <div className="min-w-0">
-              <p className="text-[11.5px] font-medium text-slate-500 dark:text-slate-400 truncate">
-                আজকের কাজ
+              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
+                আজকের লাইভ কাজ
               </p>
-              <p className="text-xl font-extrabold tracking-tight text-slate-900 dark:text-white font-mono tabular-nums leading-tight mt-0.5">
+              <p className="text-xl font-extrabold text-slate-900 dark:text-white font-mono tabular-nums leading-tight mt-0.5">
                 {kpis.totalTodayJobs}{' '}
-                <span className="font-sans text-sm font-bold text-slate-600 dark:text-slate-300">
-                  টি
-                </span>
+                <span className="font-sans text-xs font-semibold text-slate-500 dark:text-slate-400">টি</span>
               </p>
-              <p className="text-[11px] font-medium text-indigo-600 dark:text-indigo-400 truncate mt-0.5">
+              <p className="text-[11px] font-semibold text-teal-600 dark:text-teal-400 truncate mt-0.5">
                 লাইভ প্রসেসিং
               </p>
             </div>
@@ -639,8 +645,8 @@ export function AdminUsersWorkspace({
                 key={idx}
                 className={`flex-1 rounded-t-sm transition-all duration-300 ${
                   idx % 2 === 0
-                    ? 'bg-indigo-600/85 dark:bg-indigo-500/85'
-                    : 'bg-indigo-300 dark:bg-indigo-700'
+                    ? 'bg-emerald-500 dark:bg-emerald-400/90'
+                    : 'bg-cyan-500 dark:bg-cyan-400/80'
                 }`}
                 style={{ height: `${pct}%` }}
               />
@@ -648,75 +654,61 @@ export function AdminUsersWorkspace({
           </div>
         </div>
 
-        {/* KPI 4: System Status + Green Wave Graph */}
-        <div className="rounded-2xl border border-[#E2E8F0] dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-3.5 flex items-center justify-between gap-3">
+        {/* Card 4: System Speed & Latency */}
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1622] shadow-xs dark:shadow-none px-4 py-3.5 flex items-center justify-between gap-3 transition-colors">
           <div className="flex items-start gap-3 min-w-0">
             <div
-              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+              className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${
                 liveSynced
-                  ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400'
-                  : 'bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-600 dark:bg-emerald-500/12 dark:border-emerald-500/25 dark:text-emerald-400'
+                  : 'bg-amber-50 border-amber-200 text-amber-600 dark:bg-amber-500/12 dark:border-amber-500/25 dark:text-amber-400'
               }`}
             >
-              <Activity className="w-[18px] h-[18px]" aria-hidden="true" />
+              <Zap className="w-[18px] h-[18px]" aria-hidden="true" />
             </div>
             <div className="min-w-0">
-              <p className="text-[11.5px] font-medium text-slate-500 dark:text-slate-400 truncate">
-                সিস্টেম স্ট্যাটাস
+              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
+                সিস্টেম স্পিড ও লেটেন্সি
               </p>
-              <p className="text-[17px] font-extrabold tracking-tight text-slate-900 dark:text-white tabular-nums leading-tight mt-0.5 truncate">
-                {liveSynced ? '99.9% আপটাইম' : syncError ? 'সিঙ্ক বিচ্ছিন্ন' : 'সংযুক্ত হচ্ছে...'}
+              <p className="text-[17px] font-extrabold text-slate-900 dark:text-white font-mono tabular-nums leading-tight mt-0.5 truncate">
+                {liveSynced ? '99.98%' : syncError ? 'OFFLINE' : '...'}{' '}
+                <span className="font-sans text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                  {liveSynced ? 'আপটাইম' : ''}
+                </span>
               </p>
-              <p className="text-[11px] font-mono font-medium text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
-                Latency: {latencyDisplay}
+              <p className="text-[11px] font-mono font-semibold text-cyan-700 dark:text-cyan-400 tabular-nums mt-0.5">
+                {latencyMsDisplay}
               </p>
             </div>
           </div>
           <svg
-            viewBox="0 0 80 36"
-            className="w-[74px] h-9 shrink-0 overflow-visible"
+            viewBox="0 0 70 36"
+            className="w-[62px] h-9 shrink-0 overflow-visible"
             aria-hidden="true"
           >
-            <defs>
-              <linearGradient id="ml-kpi-wave-grad" x1="0" y1="0" x2="0" y2="1">
-                <stop
-                  offset="0%"
-                  stopColor={liveSynced ? '#10B981' : '#F59E0B'}
-                  stopOpacity="0.22"
-                />
-                <stop
-                  offset="100%"
-                  stopColor={liveSynced ? '#10B981' : '#F59E0B'}
-                  stopOpacity="0"
-                />
-              </linearGradient>
-            </defs>
             <path
-              d="M2,22 C10,12 16,30 26,18 C36,6 42,26 52,16 C62,6 70,22 78,12 L78,36 L2,36 Z"
-              fill="url(#ml-kpi-wave-grad)"
-            />
-            <path
-              d="M2,22 C10,12 16,30 26,18 C36,6 42,26 52,16 C62,6 70,22 78,12"
+              d="M2,22 L12,22 L18,9 L26,29 L34,14 L42,24 L50,18 L68,18"
               fill="none"
               stroke={liveSynced ? '#10B981' : '#F59E0B'}
               strokeWidth="2.2"
               strokeLinecap="round"
+              strokeLinejoin="round"
             />
           </svg>
         </div>
       </div>
 
-      {/* Sync Retry Banner (only if disconnected) */}
+      {/* Sync Retry Banner */}
       {!liveSynced && (
-        <div className="rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/30 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs font-medium text-amber-800 dark:text-amber-300">
+        <div className="rounded-xl border border-amber-300 dark:border-amber-500/35 bg-amber-50 dark:bg-amber-950/30 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs font-medium text-amber-800 dark:text-amber-200">
             {syncError || 'লাইভ সিঙ্ক সংযোগ স্থাপন করা হচ্ছে...'}
           </p>
           <button
             type="button"
             onClick={onRetrySync}
             disabled={loading}
-            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 text-[11px] font-bold text-amber-800 dark:text-amber-300 cursor-pointer hover:bg-amber-100 dark:hover:bg-amber-950 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-amber-100 border border-amber-300 text-amber-800 hover:bg-amber-200 dark:bg-amber-500/20 dark:border-amber-400/40 text-[11px] font-bold dark:text-amber-200 cursor-pointer dark:hover:bg-amber-500/30 disabled:opacity-50"
           >
             <RotateCcw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
             পুনরায় সিঙ্ক করুন
@@ -724,82 +716,26 @@ export function AdminUsersWorkspace({
         </div>
       )}
 
-      {/* Main 2-Column Workspace */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
-        {/* Left Large Column: User List & Live Activity Table */}
-        <section className="xl:col-span-7 rounded-2xl border border-[#E2E8F0] dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden flex flex-col">
-          {/* Table Header Bar */}
-          <div className="px-4 sm:px-5 py-3.5 border-b border-[#E2E8F0] dark:border-slate-800 flex flex-wrap items-center justify-between gap-2.5">
-            <div className="min-w-0">
-              <h3 className="text-sm sm:text-[15px] font-bold text-slate-900 dark:text-white tracking-tight">
-                ইউজার তালিকা ও লাইভ অ্যাক্টিভিটি
-              </h3>
-              <p className="text-[11.5px] text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
-                দেখানো হচ্ছে {toBnNum(rangeStart)}–{toBnNum(rangeEnd)} / {toBnNum(filteredUsers.length)}
-                {checkedUids.size > 0 && ` · নির্বাচিত ${toBnNum(checkedUids.size)} জন`}
-              </p>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              {(userFilter !== 'all' || userSort !== 'recent') && (
-                <div className="hidden sm:flex items-center gap-1.5">
-                  {userFilter !== 'all' && (
-                    <button
-                      type="button"
-                      onClick={() => onUserFilterChange('all')}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800 text-[11px] font-semibold cursor-pointer whitespace-nowrap"
-                    >
-                      {FILTER_LABELS[userFilter]}
-                      <X className="w-3 h-3" aria-hidden="true" />
-                    </button>
-                  )}
-                  {userSort !== 'recent' && (
-                    <button
-                      type="button"
-                      onClick={() => onUserSortChange('recent')}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 text-slate-700 border border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700 text-[11px] font-semibold cursor-pointer whitespace-nowrap"
-                    >
-                      {userSort === 'jobs' ? 'ক্রম: কাজ বেশি' : 'ক্রম: নাম (A–Z)'}
-                      <X className="w-3 h-3" aria-hidden="true" />
-                    </button>
-                  )}
-                </div>
-              )}
-
-              <div className="inline-flex items-center gap-1 rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800/70 p-0.5">
-                <button
-                  type="button"
-                  aria-label="আগের পেজ"
-                  disabled={page === 0}
-                  onClick={() => setPage((p) => Math.max(0, p - 1))}
-                  className="w-7 h-7 inline-flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
-                >
-                  <ChevronLeft className="w-4 h-4" aria-hidden="true" />
-                </button>
-                <span className="px-2 text-[11px] font-mono font-bold text-slate-700 dark:text-slate-200 tabular-nums whitespace-nowrap">
-                  {toBnNum(page + 1)} / {toBnNum(totalPages)}
-                </span>
-                <button
-                  type="button"
-                  aria-label="পরের পেজ"
-                  disabled={page >= totalPages - 1}
-                  onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
-                  className="w-7 h-7 inline-flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
-                >
-                  <ChevronRight className="w-4 h-4" aria-hidden="true" />
-                </button>
-              </div>
-            </div>
+      {/* Main 3-Column Pro-Console Workspace */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        {/* LEFT COLUMN: ইউজার রোস্টার */}
+        <aside className="lg:col-span-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1622] shadow-xs dark:shadow-none overflow-hidden flex flex-col transition-colors">
+          <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800/90 flex items-center justify-between gap-2 bg-slate-50 dark:bg-slate-900/60">
+            <h3 className="text-xs sm:text-[13px] font-bold text-slate-900 dark:text-white tracking-tight truncate">
+              ইউজার রোস্টার
+            </h3>
+            <span className="font-mono text-[10.5px] font-bold text-cyan-700 bg-cyan-50 border border-cyan-200 dark:text-cyan-300 dark:bg-cyan-500/10 dark:border-cyan-500/25 px-2 py-0.5 rounded-md tabular-nums shrink-0">
+              {filteredUsers.length} / {users.length}
+            </span>
           </div>
 
-          {/* Mobile active filter chips */}
           {(userFilter !== 'all' || userSort !== 'recent') && (
-            <div className="sm:hidden px-4 py-2 border-b border-[#E2E8F0] dark:border-slate-800 flex flex-wrap items-center gap-1.5 bg-[#F8FAFC] dark:bg-slate-800/40">
+            <div className="px-3 py-2 border-b border-slate-200 dark:border-slate-800/70 flex flex-wrap items-center gap-1.5 bg-slate-50/70 dark:bg-slate-950/40">
               {userFilter !== 'all' && (
                 <button
                   type="button"
                   onClick={() => onUserFilterChange('all')}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800 text-[10.5px] font-semibold cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-cyan-50 text-cyan-800 border border-cyan-200 dark:bg-cyan-500/15 dark:text-cyan-300 dark:border-cyan-500/30 text-[10px] font-semibold cursor-pointer"
                 >
                   {FILTER_LABELS[userFilter]}
                   <X className="w-3 h-3" aria-hidden="true" />
@@ -809,335 +745,284 @@ export function AdminUsersWorkspace({
                 <button
                   type="button"
                   onClick={() => onUserSortChange('recent')}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 text-slate-600 border border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700 text-[10.5px] font-semibold cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700 text-[10px] font-semibold cursor-pointer"
                 >
-                  {userSort === 'jobs' ? 'ক্রম: কাজ বেশি' : 'ক্রম: নাম (A–Z)'}
+                  {userSort === 'jobs' ? 'কাজ বেশি' : 'A–Z'}
                   <X className="w-3 h-3" aria-hidden="true" />
                 </button>
               )}
             </div>
           )}
 
-          {/* Responsive Data Table */}
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse min-w-[600px]">
-              <thead>
-                <tr className="bg-[#F8FAFC] dark:bg-slate-800/60 border-b border-[#E2E8F0] dark:border-slate-800 text-[11px] font-bold text-slate-500 dark:text-slate-400">
-                  <th className="w-10 px-4 py-2.5">
-                    <input
-                      type="checkbox"
-                      aria-label="এই পেজের সব ইউজার নির্বাচন করুন"
-                      checked={allPageChecked}
-                      onChange={toggleAllPageChecked}
-                      className="w-3.5 h-3.5 rounded border-slate-300 accent-indigo-600 cursor-pointer"
-                    />
-                  </th>
-                  <th className="px-3 py-2.5">ইউজার ও ইমেইল</th>
-                  <th className="px-3 py-2.5">সাবস্ক্রিপশন</th>
-                  <th className="px-3 py-2.5 text-right whitespace-nowrap">আজ / মোট কাজ</th>
-                  <th className="px-4 py-2.5 text-right whitespace-nowrap">স্ট্যাটাস</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#E2E8F0] dark:divide-slate-800/80">
-                {loading && users.length === 0 ? (
-                  Array.from({ length: PAGE_SIZE }).map((_, idx) => (
-                    <tr key={idx} className="animate-pulse">
-                      <td className="px-4 py-3.5">
-                        <div className="w-3.5 h-3.5 rounded bg-slate-200 dark:bg-slate-700" />
-                      </td>
-                      <td className="px-3 py-3.5">
-                        <div className="flex items-center gap-2.5">
-                          <div className="w-9 h-9 rounded-full bg-slate-200 dark:bg-slate-700 shrink-0" />
-                          <div className="space-y-1.5 w-40">
-                            <div className="h-3 rounded bg-slate-200 dark:bg-slate-700 w-3/4" />
-                            <div className="h-2.5 rounded bg-slate-100 dark:bg-slate-800 w-full" />
-                          </div>
-                        </div>
-                      </td>
-                      <td className="px-3 py-3.5">
-                        <div className="h-5 rounded bg-slate-200 dark:bg-slate-700 w-32" />
-                      </td>
-                      <td className="px-3 py-3.5">
-                        <div className="h-4 rounded bg-slate-200 dark:bg-slate-700 w-14 ml-auto" />
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <div className="h-4 rounded bg-slate-200 dark:bg-slate-700 w-16 ml-auto" />
-                      </td>
-                    </tr>
-                  ))
-                ) : pageUsers.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="py-14 px-4 text-center">
-                      <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                        {users.length === 0
-                          ? 'এখনো কোনো ইউজার লগইন করেনি।'
-                          : 'ফিল্টারের সাথে মিলে এমন কোনো ইউজার পাওয়া যায়নি।'}
-                      </p>
-                      {users.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onUserSearchChange('');
-                            onUserFilterChange('all');
-                          }}
-                          className="mt-2 text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
-                        >
-                          সব ফিল্টার মুছুন
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ) : (
-                  pageUsers.map((u) => {
-                    const days = getRemainingProDays(u, nowTick);
-                    const videoDays = getRemainingVideoProDays(u, nowTick);
-                    const isPro = u.plan === 'pro' && days > 0;
-                    const isVideoPro = u.videoPlan === 'pro' && videoDays > 0;
-                    const proCd = isPro
-                      ? getProCountdownInfo(u.proStartedAt, u.proExpiresAt, nowTick)
-                      : null;
-                    const videoCd = isVideoPro
-                      ? getProCountdownInfo(u.videoStartedAt, u.videoExpiresAt, nowTick)
-                      : null;
-                    const summary = computeEffectiveUserActivitySummary(u, todayDhaka);
-                    const lastToolMs =
-                      summary.lastToolUsedMs ??
-                      (summary.todayTotal > 0 && summary.latestActivityMs > 0
-                        ? summary.latestActivityMs
-                        : null);
-                    const ago = formatLiveAgo(lastToolMs, nowTick);
-                    const isSelected = selectedUser?.uid === u.uid;
-                    const isOwner = isOwnerRow(u);
-                    const initial = (u.displayName?.trim()[0] || u.email?.trim()[0] || 'U').toUpperCase();
-                    const proLabel = proCd
-                      ? proCd.hasStartDate
-                        ? `PRO সক্রিয় (দিন ${proCd.elapsedDays}/${proCd.totalDays})`
-                        : `PRO সক্রিয় (${proCd.remainingDays} দিন)`
-                      : null;
-                    const videoLabel = videoCd
-                      ? videoCd.hasStartDate
-                        ? `ভিডিও PRO সক্রিয় (দিন ${videoCd.elapsedDays}/${videoCd.totalDays})`
-                        : `ভিডিও PRO সক্রিয় (${videoCd.remainingDays} দিন)`
-                      : null;
+          {/* User Roster List */}
+          <div className="p-2.5 space-y-2 max-h-[500px] overflow-y-auto">
+            {loading && users.length === 0 ? (
+              Array.from({ length: 5 }).map((_, i) => (
+                <div
+                  key={i}
+                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-3 animate-pulse space-y-2"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-full bg-slate-200 dark:bg-slate-800 shrink-0" />
+                    <div className="flex-1 space-y-1.5">
+                      <div className="h-3 rounded bg-slate-200 dark:bg-slate-800 w-3/4" />
+                      <div className="h-2.5 rounded bg-slate-200/70 dark:bg-slate-800/70 w-1/2" />
+                    </div>
+                  </div>
+                </div>
+              ))
+            ) : filteredUsers.length === 0 ? (
+              <div className="py-10 px-3 text-center space-y-1.5">
+                <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  {users.length === 0
+                    ? 'এখনো কোনো ইউজার নেই।'
+                    : 'কোনো ইউজার পাওয়া যায়নি।'}
+                </p>
+                {users.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUserSearchChange('');
+                      onUserFilterChange('all');
+                    }}
+                    className="text-[11px] font-semibold text-cyan-600 dark:text-cyan-400 hover:underline cursor-pointer"
+                  >
+                    ফিল্টার মুছুন
+                  </button>
+                )}
+              </div>
+            ) : (
+              filteredUsers.map((u) => {
+                const days = getRemainingProDays(u, nowTick);
+                const videoDays = getRemainingVideoProDays(u, nowTick);
+                const isPro = u.plan === 'pro' && days > 0;
+                const isVideoPro = u.videoPlan === 'pro' && videoDays > 0;
+                const summary = computeEffectiveUserActivitySummary(u, todayDhaka);
+                const lastToolMs =
+                  summary.lastToolUsedMs ??
+                  (summary.todayTotal > 0 && summary.latestActivityMs > 0
+                    ? summary.latestActivityMs
+                    : null);
+                const ago = formatLiveAgo(lastToolMs, nowTick);
+                const isSelected = selectedUser?.uid === u.uid;
+                const isOwner = isOwnerRow(u);
+                const initial = (u.displayName?.trim()[0] || u.email?.trim()[0] || 'U').toUpperCase();
 
-                    return (
-                      <tr
-                        key={u.uid}
-                        onClick={() => setSelectedUid(u.uid)}
-                        tabIndex={0}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            setSelectedUid(u.uid);
-                          }
-                        }}
-                        className={`cursor-pointer transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${
+                return (
+                  <button
+                    key={u.uid}
+                    type="button"
+                    onClick={() => setSelectedUid(u.uid)}
+                    className={`w-full text-left rounded-xl p-2.5 transition-all cursor-pointer border ${
+                      isSelected
+                        ? 'border-cyan-500 bg-cyan-50/80 shadow-[0_0_0_1px_rgba(6,182,212,0.22)] dark:border-cyan-400/80 dark:bg-cyan-950/30 dark:shadow-[0_0_0_1px_rgba(34,211,238,0.28),0_0_18px_-4px_rgba(6,182,212,0.42)]'
+                        : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50 dark:border-slate-800/90 dark:bg-slate-900/55 dark:hover:border-slate-700 dark:hover:bg-slate-800/60'
+                    }`}
+                  >
+                    <div className="flex items-start gap-2.5">
+                      <div
+                        className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-extrabold shrink-0 ${
                           isSelected
-                            ? 'bg-indigo-50/70 dark:bg-indigo-950/35 ring-1 ring-inset ring-indigo-300 dark:ring-indigo-700'
-                            : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/45'
+                            ? 'bg-gradient-to-br from-cyan-500 to-emerald-500 text-white dark:text-slate-950'
+                            : 'bg-slate-100 text-slate-700 border border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700'
                         }`}
                       >
-                        <td
-                          className="px-4 py-3 align-middle"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <input
-                            type="checkbox"
-                            aria-label={`${u.displayName || u.email} নির্বাচন করুন`}
-                            checked={checkedUids.has(u.uid)}
-                            onChange={() => toggleSingleChecked(u.uid)}
-                            className="w-3.5 h-3.5 rounded border-slate-300 accent-indigo-600 cursor-pointer"
-                          />
-                        </td>
-
-                        <td className="px-3 py-3 align-middle">
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <div
-                              className={`w-9 h-9 rounded-full flex items-center justify-center text-xs font-extrabold shrink-0 ${
-                                isSelected
-                                  ? 'bg-indigo-600 text-white'
-                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-[#E2E8F0] dark:border-slate-700'
-                              }`}
-                            >
-                              {initial}
-                            </div>
-                            <div className="min-w-0 max-w-[200px]">
-                              <div className="flex items-center gap-1 min-w-0">
-                                <span className="text-[13px] font-bold text-slate-900 dark:text-white truncate">
-                                  {u.displayName || 'Unnamed User'}
-                                </span>
-                                {(isPro || isVideoPro || isOwner) && (
-                                  <BadgeCheck
-                                    className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0"
-                                    aria-hidden="true"
-                                  />
-                                )}
-                              </div>
-                              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                                {u.email}
-                              </p>
-                            </div>
-                          </div>
-                        </td>
-
-                        <td className="px-3 py-3 align-middle">
-                          <div className="flex flex-col items-start gap-1">
-                            {proLabel ? (
-                              <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200/80 dark:bg-emerald-950/45 dark:text-emerald-300 dark:border-emerald-800 text-[10.5px] font-bold whitespace-nowrap tabular-nums">
-                                {proLabel}
-                              </span>
-                            ) : null}
-                            {videoLabel ? (
-                              <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-cyan-50 text-cyan-700 border border-cyan-200/80 dark:bg-cyan-950/45 dark:text-cyan-300 dark:border-cyan-800 text-[10.5px] font-bold whitespace-nowrap tabular-nums">
-                                {videoLabel}
-                              </span>
-                            ) : null}
-                            {!proLabel && !videoLabel && (
-                              <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                                ফ্রি ইউজার
-                              </span>
+                        {initial}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-1">
+                          <div className="flex items-center gap-1 min-w-0">
+                            <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                              {u.displayName || 'Unnamed User'}
+                            </span>
+                            {(isPro || isVideoPro || isOwner) && (
+                              <BadgeCheck
+                                className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400 shrink-0"
+                                aria-hidden="true"
+                              />
                             )}
                           </div>
-                        </td>
-
-                        <td className="px-3 py-3 align-middle text-right whitespace-nowrap">
-                          <div className="font-mono text-[12.5px] font-bold text-slate-900 dark:text-white tabular-nums">
-                            {summary.todayTotal}
-                            <span className="text-slate-400 dark:text-slate-500 font-medium">
-                              {' '}
-                              / {summary.lifetimeTotal}
-                            </span>
-                          </div>
-                          <p className="text-[10.5px] text-slate-400 dark:text-slate-500">
-                            আজ / মোট
-                          </p>
-                        </td>
-
-                        <td className="px-4 py-3 align-middle text-right whitespace-nowrap">
                           <span
-                            className={`inline-flex items-center gap-1.5 text-[11.5px] font-semibold ${
+                            className={`w-2 h-2 rounded-full shrink-0 ${
                               ago.isJustNow
-                                ? 'text-emerald-700 dark:text-emerald-400'
+                                ? 'bg-emerald-500 dark:bg-emerald-400 shadow-[0_0_6px_rgba(16,185,129,0.75)]'
                                 : summary.todayTotal > 0
-                                  ? 'text-indigo-700 dark:text-indigo-300'
-                                  : 'text-slate-500 dark:text-slate-400'
+                                  ? 'bg-cyan-500 dark:bg-cyan-400'
+                                  : 'bg-slate-300 dark:bg-slate-600'
                             }`}
-                          >
-                            <span
-                              className={`w-2 h-2 rounded-full shrink-0 ${
-                                ago.isJustNow
-                                  ? 'bg-emerald-500'
-                                  : summary.todayTotal > 0
-                                    ? 'bg-indigo-500'
-                                    : 'bg-slate-300 dark:bg-slate-600'
-                              }`}
-                              aria-hidden="true"
-                            />
-                            {ago.shortLabel}
-                          </span>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
+                            aria-hidden="true"
+                          />
+                        </div>
+
+                        <p className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                          {u.email}
+                        </p>
+
+                        <div className="flex flex-wrap items-center gap-1 mt-1.5">
+                          {isPro && (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 dark:bg-emerald-500/15 dark:border-emerald-500/35 dark:text-emerald-300 text-[9.5px] font-bold tabular-nums">
+                              PRO ({days} দিন)
+                            </span>
+                          )}
+                          {isVideoPro && (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-cyan-50 border border-cyan-200 text-cyan-700 dark:bg-cyan-500/15 dark:border-cyan-500/35 dark:text-cyan-300 text-[9.5px] font-bold tabular-nums">
+                              ভিডিও PRO ({videoDays} দিন)
+                            </span>
+                          )}
+                          {!isPro && !isVideoPro && (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-600 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-400 text-[9.5px] font-semibold">
+                              ফ্রি ইউজার
+                            </span>
+                          )}
+                        </div>
+
+                        <p className="text-[10px] font-mono text-slate-500 mt-1.5 tabular-nums">
+                          আজ: <span className="text-slate-800 dark:text-slate-300 font-semibold">{summary.todayTotal}</span>
+                          <span className="mx-1.5">•</span>
+                          মোট: <span className="text-slate-800 dark:text-slate-300 font-semibold">{summary.lifetimeTotal}</span>
+                        </p>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })
+            )}
           </div>
 
-          {/* Table Footer Pagination */}
-          <div className="px-4 sm:px-5 py-3 border-t border-[#E2E8F0] dark:border-slate-800 bg-[#F8FAFC]/70 dark:bg-slate-800/40 flex flex-wrap items-center justify-between gap-2">
-            <p className="text-[11.5px] font-medium text-slate-600 dark:text-slate-400 tabular-nums">
-              দেখানো হচ্ছে {toBnNum(rangeStart)}–{toBnNum(rangeEnd)} / {toBnNum(filteredUsers.length)} জন ইউজার
-            </p>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                disabled={page === 0}
-                onClick={() => setPage((p) => Math.max(0, p - 1))}
-                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-[11.5px] font-semibold text-slate-700 dark:text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
-              >
-                <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                আগে
-              </button>
-              <button
-                type="button"
-                disabled={page >= totalPages - 1}
-                onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
-                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-[11.5px] font-semibold text-slate-700 dark:text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
-              >
-                পরে
-                <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
-            </div>
-          </div>
-        </section>
+          {/* Bottom Add New User Action */}
+          <div className="p-2.5 border-t border-slate-200 dark:border-slate-800/90 bg-slate-50 dark:bg-slate-900/50 space-y-2">
+            {inviteOpen && (
+              <div className="rounded-xl border border-cyan-200 bg-cyan-50 dark:border-cyan-500/30 dark:bg-cyan-950/30 p-2.5 space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <p className="text-[10.5px] text-cyan-900 dark:text-cyan-100 leading-relaxed">
+                    ইউজারের Google লগইন করলেই এই রোস্টারে সাথে সাথে লাইভ যুক্ত হবে।
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setInviteOpen(false)}
+                    aria-label="বন্ধ করুন"
+                    className="text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white cursor-pointer shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyInvite()}
+                  className="w-full inline-flex items-center justify-center gap-1.5 h-7 px-2.5 rounded-lg bg-cyan-600 hover:bg-cyan-700 text-white dark:bg-cyan-500/20 dark:hover:bg-cyan-500/30 border border-cyan-600 dark:border-cyan-400/40 text-[10.5px] font-bold dark:text-cyan-200 cursor-pointer transition-colors"
+                >
+                  {copiedInvite ? (
+                    <>
+                      <Check className="w-3 h-3" aria-hidden="true" />
+                      লিংক কপি হয়েছে
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3 h-3" aria-hidden="true" />
+                      ইনভাইট লিংক কপি করুন
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
 
-        {/* Right Fixed/Sticky Live Inspector Panel */}
-        <aside className="xl:col-span-5 xl:sticky xl:top-0 rounded-2xl border border-[#E2E8F0] dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setInviteOpen((v) => !v)}
+              className="w-full inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl border border-dashed border-cyan-400/70 bg-cyan-50 hover:bg-cyan-100 text-cyan-700 dark:border-cyan-500/40 dark:bg-cyan-500/8 dark:hover:bg-cyan-500/15 dark:text-cyan-300 text-xs font-bold cursor-pointer transition-colors whitespace-nowrap"
+            >
+              <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
+              + নতুন ইউজার যুক্ত করুন
+            </button>
+          </div>
+        </aside>
+
+        {/* MIDDLE COLUMN: সার্ভিস মনিটর ও লাইভ কাউন্টডাউন */}
+        <section className="lg:col-span-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1622] shadow-xs dark:shadow-none overflow-hidden transition-colors">
+          <div className="px-4 sm:px-5 py-3 border-b border-slate-200 dark:border-slate-800/90 flex flex-wrap items-center justify-between gap-2 bg-slate-50 dark:bg-slate-900/60">
+            <h3 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white tracking-tight truncate">
+              সার্ভিস মনিটর ও লাইভ কাউন্টডাউন
+            </h3>
+            {detail && (
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-slate-600 dark:text-slate-300 tabular-nums">
+                <Activity className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                মোট কাজ: {detail.summary.lifetimeTotal} টি
+              </span>
+            )}
+          </div>
+
           {!detail ? (
-            <div className="py-20 px-6 text-center space-y-2">
+            <div className="py-24 px-6 text-center space-y-2">
               <Users className="w-8 h-8 text-slate-300 dark:text-slate-700 mx-auto" aria-hidden="true" />
-              <p className="text-sm font-bold text-slate-700 dark:text-slate-300">
-                কোনো ইউজার নির্বাচিত নেই
-              </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                বাম পাশের তালিকা থেকে একজন ইউজার নির্বাচন করুন।
+              <p className="text-sm font-bold text-slate-700 dark:text-slate-300">কোনো ইউজার নির্বাচিত নেই</p>
+              <p className="text-xs text-slate-500">
+                বাম পাশের রোস্টার থেকে একজন ইউজার নির্বাচন করুন।
               </p>
             </div>
           ) : (
-            <div>
-              {/* Inspector Header */}
-              <div className="px-4 sm:px-5 py-3.5 border-b border-[#E2E8F0] dark:border-slate-800 flex items-center justify-between gap-2 bg-[#F8FAFC]/80 dark:bg-slate-800/45">
-                <h3 className="text-[13.5px] sm:text-sm font-bold text-slate-900 dark:text-white tracking-tight truncate">
-                  ইউজার লাইভ ইন্সপেক্টর: {detail.u.displayName || detail.u.email}
-                </h3>
-                {detail.isSelf && (
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800 shrink-0">
-                    OWNER
-                  </span>
-                )}
-              </div>
-
-              <div className="p-4 sm:p-5 space-y-4">
-                {/* Identity Row */}
-                <div className="flex items-start gap-3">
-                  <div className="w-11 h-11 rounded-full bg-indigo-950 dark:bg-indigo-600 text-white flex items-center justify-center text-sm font-extrabold shrink-0">
+            <div className="p-4 sm:p-5 space-y-5">
+              {/* Selected User Header */}
+              <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-slate-200 dark:border-slate-800/80">
+                <div className="flex items-start gap-3.5 min-w-0">
+                  <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-cyan-100 via-emerald-100 to-slate-100 border border-cyan-300 text-cyan-800 dark:from-cyan-500/25 dark:via-emerald-500/20 dark:to-slate-800 dark:border-cyan-400/35 dark:text-cyan-200 flex items-center justify-center text-base font-black shrink-0">
                     {detail.avatarInitial}
                   </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                      <h4 className="text-[15px] font-extrabold text-slate-900 dark:text-white truncate">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h4 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white tracking-tight truncate">
                         {detail.u.displayName || 'Unnamed User'}
                       </h4>
+                      {detail.isSelf && (
+                        <span className="px-2 py-0.5 rounded bg-cyan-50 border border-cyan-200 text-cyan-700 dark:bg-cyan-500/15 dark:border-cyan-500/35 dark:text-cyan-300 text-[10px] font-bold">
+                          OWNER
+                        </span>
+                      )}
                       <span
-                        className={`inline-flex items-center gap-1 text-[11px] font-bold ${
+                        className={`inline-flex items-center gap-1.5 text-[11px] font-bold ${
                           detail.ago.isJustNow
-                            ? 'text-emerald-700 dark:text-emerald-400'
+                            ? 'text-emerald-600 dark:text-emerald-400'
                             : 'text-slate-500 dark:text-slate-400'
                         }`}
                       >
                         <span
                           className={`w-1.5 h-1.5 rounded-full ${
-                            detail.ago.isJustNow ? 'bg-emerald-500' : 'bg-slate-400'
+                            detail.ago.isJustNow
+                              ? 'bg-emerald-500 dark:bg-emerald-400 animate-pulse'
+                              : detail.summary.todayTotal > 0
+                                ? 'bg-cyan-500 dark:bg-cyan-400'
+                                : 'bg-slate-400 dark:bg-slate-600'
                           }`}
                           aria-hidden="true"
                         />
                         {detail.ago.isJustNow
-                          ? 'সক্রিয়'
+                          ? 'লাইভ সক্রিয়'
                           : detail.summary.todayTotal > 0
                             ? 'আজ সক্রিয়'
                             : 'নিষ্ক্রিয়'}
                       </span>
                     </div>
-                    <p className="text-[11.5px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                      {detail.u.email}
-                    </p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                      {detail.ago.label}
-                      {detail.lastToolLabel && ` · টুল: ${detail.lastToolLabel}`}
-                    </p>
+
+                    <p className="text-xs text-slate-600 dark:text-slate-400 truncate">{detail.u.email}</p>
+
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+                      <span className="inline-flex items-center gap-1">
+                        <MapPin className="w-3 h-3 text-slate-400 dark:text-slate-500" aria-hidden="true" />
+                        বাংলাদেশ (Asia/Dhaka)
+                      </span>
+                      <span aria-hidden="true">•</span>
+                      <span>শেষ কাজ: {detail.ago.label}</span>
+                      {detail.lastToolLabel && (
+                        <>
+                          <span aria-hidden="true">•</span>
+                          <span className="text-cyan-700 dark:text-cyan-300 font-semibold">
+                            টুল: {detail.lastToolLabel}
+                          </span>
+                        </>
+                      )}
+                    </div>
+
                     {(detail.u.lastPassKeyCode || detail.u.lastVideoPassKeyCode) && (
-                      <p className="text-[10.5px] font-mono text-slate-400 dark:text-slate-500 mt-0.5">
+                      <p className="text-[10.5px] font-mono text-slate-500">
                         {detail.u.lastPassKeyCode ? `প্রো কি: ${detail.u.lastPassKeyCode}` : ''}
                         {detail.u.lastPassKeyCode && detail.u.lastVideoPassKeyCode ? ' · ' : ''}
                         {detail.u.lastVideoPassKeyCode
@@ -1147,265 +1032,326 @@ export function AdminUsersWorkspace({
                     )}
                   </div>
                 </div>
+              </div>
 
-                {/* 2 Circular Ring Quota Cards */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {/* Card 1: Metadata Pro Quota */}
-                  <div className="rounded-xl border border-[#E2E8F0] dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-800/45 p-3 flex flex-col justify-between gap-2.5">
-                    <div className="flex items-center gap-3">
-                      <CircularQuotaRing
-                        active={Boolean(detail.proCountdown)}
-                        percent={detail.proCountdown?.progressPercent ?? 100}
-                        strokeColor="#10B981"
-                        trackColor="#E2E8F0"
-                        centerTop={
-                          detail.proCountdown
-                            ? detail.proCountdown.hasStartDate
-                              ? `${detail.proCountdown.elapsedDays}/${detail.proCountdown.totalDays}`
-                              : `${detail.proCountdown.remainingDays}দিন`
-                            : '০/৩০'
-                        }
-                        centerSub={detail.proCountdown ? 'দিন' : 'ফ্রি'}
-                      />
-                      <div className="min-w-0">
-                        <p className="text-[11.5px] font-bold text-slate-900 dark:text-white leading-tight">
-                          মেটাডেটা প্রো কোটা
-                        </p>
-                        <p
-                          className={`text-[11px] font-bold tabular-nums mt-0.5 ${
-                            detail.proCountdown
-                              ? 'text-emerald-700 dark:text-emerald-400'
-                              : 'text-slate-500 dark:text-slate-400'
-                          }`}
-                        >
-                          {detail.proCountdown
-                            ? `${detail.proCountdown.remainingDays} দিন বাকি`
-                            : 'নিষ্ক্রিয় (ফ্রি)'}
-                        </p>
-                        <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-snug mt-0.5">
-                          {detail.proCountdown
-                            ? `${detail.proCountdown.startDateLabel ?? 'শুরু'} – ${detail.proCountdown.expiryDateLabel}`
-                            : 'চালু করলে ৩০ দিন সক্রিয়'}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        disabled={detail.isRowBusy}
-                        onClick={() => onGrantOneMonthPro(detail.u)}
-                        className="flex-1 inline-flex items-center justify-center gap-1 h-8 px-2.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 hover:bg-indigo-600 hover:text-white hover:border-indigo-600 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                      >
-                        <Plus className="w-3 h-3" aria-hidden="true" />
-                        +১ মাস PRO
-                      </button>
-                      <button
-                        type="button"
-                        disabled={detail.isRowBusy}
-                        onClick={() => onGrantTwoMonthsPro(detail.u)}
-                        title="২ মাসের (৬০ দিন) মেটাডেটা প্রো দিন"
-                        className="inline-flex items-center justify-center h-8 px-2 rounded-lg border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-[10.5px] font-semibold text-slate-600 dark:text-slate-300 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                      >
-                        +২ম
-                      </button>
-                    </div>
-                  </div>
+              {/* 2 Large Arc/Ring Countdown Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                {/* Metadata Pro Arc Card */}
+                <div className="rounded-2xl border border-emerald-200 bg-gradient-to-b from-emerald-50/70 to-white dark:border-emerald-500/25 dark:from-emerald-950/25 dark:to-slate-900/70 p-4 flex flex-col items-center text-center gap-2.5">
+                  <p className="text-xs font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
+                    <Crown className="w-3.5 h-3.5" aria-hidden="true" />
+                    মেটাডেটা প্রো কাউন্টডাউন
+                  </p>
 
-                  {/* Card 2: Video Pro Quota */}
-                  <div className="rounded-xl border border-[#E2E8F0] dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-800/45 p-3 flex flex-col justify-between gap-2.5">
-                    <div className="flex items-center gap-3">
-                      <CircularQuotaRing
-                        active={Boolean(detail.videoCountdown)}
-                        percent={detail.videoCountdown?.progressPercent ?? 100}
-                        strokeColor="#4F46E5"
-                        trackColor="#E2E8F0"
-                        centerTop={
-                          detail.videoCountdown
-                            ? detail.videoCountdown.hasStartDate
-                              ? `${detail.videoCountdown.elapsedDays}/${detail.videoCountdown.totalDays}`
-                              : `${detail.videoCountdown.remainingDays}দিন`
-                            : '০/৩০'
-                        }
-                        centerSub={detail.videoCountdown ? 'দিন' : 'ফ্রি'}
-                      />
-                      <div className="min-w-0">
-                        <p className="text-[11.5px] font-bold text-slate-900 dark:text-white leading-tight">
-                          ভিডিও প্রো কোটা
-                        </p>
-                        <p
-                          className={`text-[11px] font-bold tabular-nums mt-0.5 ${
-                            detail.videoCountdown
-                              ? 'text-indigo-700 dark:text-indigo-400'
-                              : 'text-slate-500 dark:text-slate-400'
-                          }`}
-                        >
-                          {detail.videoCountdown
-                            ? `${detail.videoCountdown.remainingDays} দিন বাকি`
-                            : 'নিষ্ক্রিয় (ফ্রি)'}
-                        </p>
-                        <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-snug mt-0.5">
-                          {detail.videoCountdown
-                            ? `${detail.videoCountdown.startDateLabel ?? 'শুরু'} – ${detail.videoCountdown.expiryDateLabel}`
-                            : 'চালু করলে ৩০ দিন সক্রিয়'}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        disabled={detail.isRowBusy}
-                        onClick={() => onGrantOneMonthVideoPro(detail.u)}
-                        className="flex-1 inline-flex items-center justify-center gap-1 h-8 px-2.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 hover:bg-indigo-600 hover:text-white hover:border-indigo-600 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                      >
-                        <Plus className="w-3 h-3" aria-hidden="true" />
-                        +১ মাস ভিডিও
-                      </button>
-                      <button
-                        type="button"
-                        disabled={detail.isRowBusy}
-                        onClick={() => onGrantTwoMonthsVideoPro(detail.u)}
-                        title="২ মাসের (৬০ দিন) ভিডিও প্রো দিন"
-                        className="inline-flex items-center justify-center h-8 px-2 rounded-lg border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-[10.5px] font-semibold text-slate-600 dark:text-slate-300 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                      >
-                        +২ম
-                      </button>
-                    </div>
-                  </div>
-                </div>
+                  <ArcCountdownRing
+                    active={Boolean(detail.proCountdown)}
+                    percent={detail.proCountdown?.progressPercent ?? 100}
+                    strokeColor="#10B981"
+                    glowId="ml-pro-arc-glow"
+                    centerMain={detail.proCountdown ? String(detail.proCountdown.remainingDays) : '0'}
+                    centerLabel="দিন বাকি"
+                  />
 
-                {/* Compact Resource Chips */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="font-bold text-slate-700 dark:text-slate-300">
-                      রিসোর্স ব্যবহার (লাইভ)
-                    </span>
-                    <span className="font-mono font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
-                      মোট কাজ: {detail.summary.lifetimeTotal} টি
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                    {detail.resourceChips.map((chip) => {
-                      const Icon = chip.icon;
-                      return (
-                        <div
-                          key={chip.id}
-                          className={`rounded-lg border px-2.5 py-2 flex items-center justify-between gap-1.5 ${
-                            chip.hit
-                              ? 'border-rose-300 bg-rose-50/70 dark:border-rose-800 dark:bg-rose-950/30'
-                              : 'border-[#E2E8F0] bg-[#F8FAFC] dark:border-slate-800 dark:bg-slate-800/50'
-                          }`}
-                        >
-                          <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-300 truncate">
-                            <Icon className="w-3 h-3 text-slate-400 shrink-0" aria-hidden="true" />
-                            {chip.label}
-                          </span>
-                          <span
-                            className={`font-mono text-[11px] font-extrabold tabular-nums shrink-0 ${
-                              chip.hit
-                                ? 'text-rose-700 dark:text-rose-300'
-                                : 'text-slate-900 dark:text-white'
-                            }`}
-                          >
-                            {chip.value}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                  {detail.extraActivity.length > 0 && (
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                      অন্যান্য আজ:{' '}
-                      {detail.extraActivity.map((item) => `${item.label} (${item.count})`).join(' · ')}
+                  <div className="space-y-0.5">
+                    <p className="text-xs font-bold font-mono text-slate-900 dark:text-white tabular-nums">
+                      {detail.proCountdown
+                        ? detail.proCountdown.hasStartDate
+                          ? `দিন ${detail.proCountdown.elapsedDays}/${detail.proCountdown.totalDays}`
+                          : `${detail.proCountdown.remainingDays} দিন বাকি`
+                        : 'ফ্রি প্ল্যান (নিষ্ক্রিয়)'}
                     </p>
-                  )}
-                </div>
+                    <p className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                      {detail.proCountdown
+                        ? `${detail.proCountdown.startDateLabel ?? 'শুরু'} — ${detail.proCountdown.expiryDateLabel}`
+                        : 'চালু করলে ৩০ দিন মেটাডেটা PRO'}
+                    </p>
+                  </div>
 
-                {/* Action Buttons */}
-                <div className="space-y-2 pt-3 border-t border-[#E2E8F0] dark:border-slate-800">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-1 gap-2">
+                  <div className="flex items-center gap-1.5 w-full pt-1">
                     <button
                       type="button"
                       disabled={detail.isRowBusy}
-                      onClick={() => onTogglePro(detail.u)}
-                      className={`inline-flex items-center justify-center gap-2 h-9 px-3.5 rounded-xl text-xs font-bold text-white transition-all active:scale-[0.98] cursor-pointer disabled:opacity-50 whitespace-nowrap ${
+                      onClick={() => onGrantOneMonthPro(detail.u)}
+                      className="flex-1 inline-flex items-center justify-center gap-1 h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                    >
+                      <Plus className="w-3 h-3" aria-hidden="true" />
+                      +১ মাস PRO
+                    </button>
+                    <button
+                      type="button"
+                      disabled={detail.isRowBusy}
+                      onClick={() => onGrantTwoMonthsPro(detail.u)}
+                      title="২ মাসের (৬০ দিন) মেটাডেটা প্রো দিন"
+                      className="h-8 px-2.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 dark:border-emerald-500/35 dark:bg-emerald-500/10 dark:hover:bg-emerald-500/20 dark:text-emerald-300 text-[10.5px] font-bold transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                    >
+                      +২ মাস
+                    </button>
+                  </div>
+                </div>
+
+                {/* Video Pro Arc Card */}
+                <div className="rounded-2xl border border-cyan-200 bg-gradient-to-b from-cyan-50/70 to-white dark:border-cyan-500/25 dark:from-cyan-950/25 dark:to-slate-900/70 p-4 flex flex-col items-center text-center gap-2.5">
+                  <p className="text-xs font-bold text-cyan-700 dark:text-cyan-300 flex items-center gap-1.5">
+                    <Film className="w-3.5 h-3.5" aria-hidden="true" />
+                    ভিডিও প্রো কাউন্টডাউন
+                  </p>
+
+                  <ArcCountdownRing
+                    active={Boolean(detail.videoCountdown)}
+                    percent={detail.videoCountdown?.progressPercent ?? 100}
+                    strokeColor="#06B6D4"
+                    glowId="ml-video-arc-glow"
+                    centerMain={detail.videoCountdown ? String(detail.videoCountdown.remainingDays) : '0'}
+                    centerLabel="দিন বাকি"
+                  />
+
+                  <div className="space-y-0.5">
+                    <p className="text-xs font-bold font-mono text-slate-900 dark:text-white tabular-nums">
+                      {detail.videoCountdown
+                        ? detail.videoCountdown.hasStartDate
+                          ? `দিন ${detail.videoCountdown.elapsedDays}/${detail.videoCountdown.totalDays}`
+                          : `${detail.videoCountdown.remainingDays} দিন বাকি`
+                        : 'ফ্রি প্ল্যান (নিষ্ক্রিয়)'}
+                    </p>
+                    <p className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                      {detail.videoCountdown
+                        ? `${detail.videoCountdown.startDateLabel ?? 'শুরু'} — ${detail.videoCountdown.expiryDateLabel}`
+                        : 'চালু করলে ৩০ দিন ভিডিও PRO'}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 w-full pt-1">
+                    <button
+                      type="button"
+                      disabled={detail.isRowBusy}
+                      onClick={() => onGrantOneMonthVideoPro(detail.u)}
+                      className="flex-1 inline-flex items-center justify-center gap-1 h-8 px-3 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                    >
+                      <Plus className="w-3 h-3" aria-hidden="true" />
+                      +১ মাস ভিডিও
+                    </button>
+                    <button
+                      type="button"
+                      disabled={detail.isRowBusy}
+                      onClick={() => onGrantTwoMonthsVideoPro(detail.u)}
+                      title="২ মাসের (৬০ দিন) ভিডিও প্রো দিন"
+                      className="h-8 px-2.5 rounded-lg border border-cyan-300 bg-cyan-50 hover:bg-cyan-100 text-cyan-700 dark:border-cyan-500/35 dark:bg-cyan-500/10 dark:hover:bg-cyan-500/20 dark:text-cyan-300 text-[10.5px] font-bold transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                    >
+                      +২ মাস
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Compact Counter Chips */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-bold text-slate-700 dark:text-slate-300">
+                    রিসোর্স কাউন্টার (লাইভ ব্যবহার)
+                  </span>
+                  <span className="font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                    আজ: {detail.summary.todayTotal} টি
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                  {detail.counterChips.map((chip) => {
+                    const Icon = chip.icon;
+                    return (
+                      <div
+                        key={chip.id}
+                        className={`rounded-xl border px-3 py-2.5 flex items-center justify-between gap-2 ${
+                          chip.hit
+                            ? 'border-rose-300 bg-rose-50 dark:border-rose-500/50 dark:bg-rose-950/35'
+                            : 'border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-900/70'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 truncate">
+                          <Icon
+                            className={`w-3.5 h-3.5 shrink-0 ${
+                              chip.hit ? 'text-rose-600 dark:text-rose-400' : chip.tint
+                            }`}
+                            aria-hidden="true"
+                          />
+                          {chip.label}
+                        </span>
+                        <span
+                          className={`font-mono text-xs font-extrabold tabular-nums shrink-0 ${
+                            chip.hit
+                              ? 'text-rose-700 dark:text-rose-300'
+                              : 'text-slate-900 dark:text-white'
+                          }`}
+                        >
+                          {chip.value}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+                {detail.extraActivity.length > 0 && (
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                    অন্যান্য আজ:{' '}
+                    {detail.extraActivity.map((item) => `${item.label} (${item.count})`).join(' · ')}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* RIGHT COLUMN: অ্যাডমিন কমান্ড ও ডেঞ্জার জোন */}
+        <aside className="lg:col-span-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1622] shadow-xs dark:shadow-none overflow-hidden flex flex-col transition-colors">
+          <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800/90 flex items-center gap-2 bg-slate-50 dark:bg-slate-900/60">
+            <ShieldAlert className="w-4 h-4 text-cyan-600 dark:text-cyan-400 shrink-0" aria-hidden="true" />
+            <h3 className="text-xs sm:text-[13px] font-bold text-slate-900 dark:text-white tracking-tight truncate">
+              অ্যাডমিন কমান্ড ও ডেঞ্জার জোন
+            </h3>
+          </div>
+
+          {!detail ? (
+            <div className="py-16 px-4 text-center text-xs text-slate-500">
+              একজন ইউজার নির্বাচন করে কমান্ড ব্যবহার করুন।
+            </div>
+          ) : (
+            <div className="p-4 space-y-4">
+              {/* Toggle Switches */}
+              <div className="space-y-2.5">
+                {/* PRO Subscription Switch */}
+                <div
+                  className={`rounded-xl border p-3 flex items-center justify-between gap-2 transition-colors ${
+                    detail.isPro
+                      ? 'border-emerald-300 bg-emerald-50/70 dark:border-emerald-500/40 dark:bg-emerald-950/25'
+                      : 'border-rose-200 bg-rose-50/60 dark:border-rose-500/35 dark:bg-rose-950/20'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900 dark:text-white truncate">PRO সাবস্ক্রিপশন</p>
+                    <p
+                      className={`text-[10.5px] font-bold mt-0.5 ${
                         detail.isPro
-                          ? 'bg-emerald-600 hover:bg-emerald-700'
-                          : 'bg-rose-600 hover:bg-rose-700'
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-rose-600 dark:text-rose-400'
                       }`}
                     >
-                      <Crown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      {detail.isPro ? 'PRO সাবস্ক্রিপশন (চালু)' : 'PRO সাবস্ক্রিপশন (বন্ধ)'}
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={detail.isRowBusy}
-                      onClick={() => onToggleVideoPro(detail.u)}
-                      className={`inline-flex items-center justify-center gap-2 h-9 px-3.5 rounded-xl text-xs font-bold text-white transition-all active:scale-[0.98] cursor-pointer disabled:opacity-50 whitespace-nowrap ${
-                        detail.isVideoPro
-                          ? 'bg-emerald-600 hover:bg-emerald-700'
-                          : 'bg-rose-600 hover:bg-rose-700'
-                      }`}
-                    >
-                      <Film className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      {detail.isVideoPro
-                        ? 'ভিডিও PRO সাবস্ক্রিপশন (চালু)'
-                        : 'ভিডিও PRO সাবস্ক্রিপশন (বন্ধ)'}
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      disabled={detail.isRowBusy}
-                      onClick={() => onResetQuota(detail.u)}
-                      className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl border border-amber-200 dark:border-amber-800/80 bg-amber-50/70 dark:bg-amber-950/30 hover:bg-amber-100 dark:hover:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                      লিমিট রিসেট
-                    </button>
-                    <button
-                      type="button"
-                      disabled={detail.isRowBusy}
-                      onClick={() => onRequestClearHistory(detail.u)}
-                      className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                    >
-                      <Eraser className="w-3.5 h-3.5" aria-hidden="true" />
-                      হিস্ট্রি মুছুন
-                    </button>
-                  </div>
-                </div>
-
-                {/* Danger Zone */}
-                <div className="rounded-xl border border-rose-200 dark:border-rose-900/70 bg-rose-50/85 dark:bg-rose-950/35 p-3.5 flex flex-wrap items-center justify-between gap-2.5">
-                  <div className="flex items-start gap-2 min-w-0">
-                    <AlertTriangle
-                      className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5"
-                      aria-hidden="true"
-                    />
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-rose-700 dark:text-rose-300 leading-tight">
-                        Danger Zone
-                      </p>
-                      <p className="text-[10.5px] text-rose-600/90 dark:text-rose-400 mt-0.5">
-                        ইউজারের সমস্ত ডেটা স্থায়ীভাবে মুছে যাবে
-                      </p>
-                    </div>
+                      {detail.isPro ? `চালু (${detail.days} দিন বাকি)` : 'বন্ধ'}
+                    </p>
                   </div>
                   <button
                     type="button"
-                    disabled={detail.isRowBusy || detail.isSelf}
-                    title={
-                      detail.isSelf
-                        ? 'ওনার অ্যাকাউন্ট ডিলিট করা যাবে না'
-                        : 'এই ইউজারের অ্যাকাউন্ট স্থায়ীভাবে ডিলিট করুন'
-                    }
-                    onClick={() => onRequestDeleteUser(detail.u)}
-                    className="inline-flex items-center justify-center h-8 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                    role="switch"
+                    aria-checked={detail.isPro}
+                    aria-label="PRO সাবস্ক্রিপশন চালু বা বন্ধ করুন"
+                    disabled={detail.isRowBusy}
+                    onClick={() => onTogglePro(detail.u)}
+                    className={`relative w-12 h-6 rounded-full transition-colors cursor-pointer disabled:opacity-50 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
+                      detail.isPro
+                        ? 'bg-emerald-500 shadow-[0_0_12px_rgba(16,185,129,0.5)]'
+                        : 'bg-rose-500 dark:bg-rose-600/80'
+                    }`}
                   >
-                    ইউজার ডিলিট করুন
+                    <span
+                      className={`block w-5 h-5 rounded-full bg-white shadow transform transition-transform ${
+                        detail.isPro ? 'translate-x-[26px]' : 'translate-x-[2px]'
+                      }`}
+                    />
                   </button>
                 </div>
+
+                {/* Video PRO Subscription Switch */}
+                <div
+                  className={`rounded-xl border p-3 flex items-center justify-between gap-2 transition-colors ${
+                    detail.isVideoPro
+                      ? 'border-cyan-300 bg-cyan-50/70 dark:border-cyan-500/40 dark:bg-cyan-950/25'
+                      : 'border-rose-200 bg-rose-50/60 dark:border-rose-500/35 dark:bg-rose-950/20'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900 dark:text-white truncate">ভিডিও সাবস্ক্রিপশন</p>
+                    <p
+                      className={`text-[10.5px] font-bold mt-0.5 ${
+                        detail.isVideoPro
+                          ? 'text-cyan-700 dark:text-cyan-400'
+                          : 'text-rose-600 dark:text-rose-400'
+                      }`}
+                    >
+                      {detail.isVideoPro ? `চালু (${detail.videoDays} দিন বাকি)` : 'বন্ধ'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={detail.isVideoPro}
+                    aria-label="ভিডিও সাবস্ক্রিপশন চালু বা বন্ধ করুন"
+                    disabled={detail.isRowBusy}
+                    onClick={() => onToggleVideoPro(detail.u)}
+                    className={`relative w-12 h-6 rounded-full transition-colors cursor-pointer disabled:opacity-50 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
+                      detail.isVideoPro
+                        ? 'bg-cyan-500 shadow-[0_0_12px_rgba(6,182,212,0.5)]'
+                        : 'bg-rose-500 dark:bg-rose-600/80'
+                    }`}
+                  >
+                    <span
+                      className={`block w-5 h-5 rounded-full bg-white shadow transform transition-transform ${
+                        detail.isVideoPro ? 'translate-x-[26px]' : 'translate-x-[2px]'
+                      }`}
+                    />
+                  </button>
+                </div>
+              </div>
+
+              {/* Utility Commands */}
+              <div className="space-y-2 pt-3 border-t border-slate-200 dark:border-slate-800/80">
+                <button
+                  type="button"
+                  disabled={detail.isRowBusy}
+                  onClick={() => onResetQuota(detail.u)}
+                  className="w-full inline-flex items-center justify-center gap-2 h-9 px-3 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 dark:border-amber-500/35 dark:bg-amber-500/10 dark:hover:bg-amber-500/20 dark:text-amber-300 text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  রিসোর্স লিমিট রিসেট
+                </button>
+                <button
+                  type="button"
+                  disabled={detail.isRowBusy}
+                  onClick={() => onRequestClearHistory(detail.u)}
+                  className="w-full inline-flex items-center justify-center gap-2 h-9 px-3 rounded-xl border border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-800 dark:border-slate-700 dark:bg-slate-800/80 dark:hover:bg-slate-700 dark:text-slate-200 text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <Eraser className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  অ্যাক্টিভিটি হিস্ট্রি মুছুন
+                </button>
+              </div>
+
+              {/* Danger Zone */}
+              <div className="rounded-xl border border-rose-300 bg-rose-50 dark:border-rose-500/50 dark:bg-rose-950/30 p-3.5 space-y-2.5">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle
+                    className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5"
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0">
+                    <p className="text-[10.5px] font-mono font-bold text-rose-600 dark:text-rose-400">
+                      Danger Zone
+                    </p>
+                    <p className="text-xs font-bold text-rose-900 dark:text-rose-200 leading-snug mt-0.5">
+                      ইউজার অ্যাকাউন্ট ডিলিট করুন
+                    </p>
+                    <p className="text-[10.5px] text-rose-700/85 dark:text-rose-300/80 leading-relaxed mt-0.5">
+                      সব সাবস্ক্রিপশন ও হিস্টরি স্থায়ীভাবে মুছে যাবে।
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={detail.isRowBusy || detail.isSelf}
+                  title={
+                    detail.isSelf
+                      ? 'ওনার অ্যাকাউন্ট ডিলিট করা যাবে না'
+                      : 'এই ইউজারের অ্যাকাউন্ট স্থায়ীভাবে ডিলিট করুন'
+                  }
+                  onClick={() => onRequestDeleteUser(detail.u)}
+                  className="w-full inline-flex items-center justify-center h-9 px-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  ইউজার ডিলিট করুন
+                </button>
               </div>
             </div>
           )}
