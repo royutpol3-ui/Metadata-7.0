@@ -238,9 +238,9 @@ export function validateVectorSceneQualityAndFidelity(
 
   const clampedScore = Math.max(0, Math.min(100, score));
   return {
-    ok: true,
+    ok: issues.length === 0 && clampedScore >= 70,
     score: clampedScore,
-    issues: [],
+    issues,
   };
 }
 
