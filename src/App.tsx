@@ -613,7 +613,7 @@ export default function App() {
   const remainingFreeVideos = getRemainingFreeVideosThisMonth(profile, quotaSettings);
   const whatsappUrl = buildWhatsAppHelpUrl(
     paymentSettings,
-    `হ্যালো! Roy Metadata Pro নিয়ে আমার একটু সাহায্য দরকার। ইমেইল: ${authUser?.email || ''}`
+    `হ্যালো! MetaLOOM নিয়ে আমার একটু সাহায্য দরকার। ইমেইল: ${authUser?.email || ''}`
   );
 
   const handleRedirectSignIn = useCallback(async () => {
@@ -2192,7 +2192,7 @@ export default function App() {
       <div className="min-h-screen bg-canvas text-ink flex items-center justify-center">
         <div className="text-center space-y-3">
           <div className="w-7 h-7 rounded-full border-2 border-line-strong border-t-[#1c1c1e] dark:border-t-[#f4f4f5] animate-spin mx-auto" />
-          <p className="text-xs text-ink-muted">Roy Metadata Pro লোড হচ্ছে...</p>
+          <p className="text-xs text-ink-muted">MetaLOOM লোড হচ্ছে...</p>
         </div>
       </div>
     );

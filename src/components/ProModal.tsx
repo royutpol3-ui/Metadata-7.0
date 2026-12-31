@@ -351,7 +351,7 @@ export function ProModal({
 
   const whatsappHelpUrl = buildWhatsAppHelpUrl(
     paymentSettings,
-    `হ্যালো! Roy Metadata Pro (${activePlanShort} — ${activePlanPrice} টাকা) নিয়ে সাহায্য দরকার।\nইমেইল: ${profile?.email || ''}`
+    `হ্যালো! MetaLOOM (${activePlanShort} — ${activePlanPrice} টাকা) নিয়ে সাহায্য দরকার।\nইমেইল: ${profile?.email || ''}`
   );
 
   const handleCopy = async (label: string, value: string) => {

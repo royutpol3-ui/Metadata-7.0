@@ -212,10 +212,10 @@ export function PricingLandingPage({
           >
             <img
               src="/brand-icon.png"
-              alt="Roy Metadata Pro"
+              alt="MetaLOOM"
               className="w-8 h-8 rounded-lg object-cover shrink-0 border border-line"
             />
-            <span>Roy Metadata Pro</span>
+            <span>MetaLOOM</span>
           </a>
 
           {/* Zone 2: Concise single-line nav links */}
@@ -507,7 +507,7 @@ export function PricingLandingPage({
         <section id="features" className="border-t border-line bg-surface/60">
           <div className="max-w-5xl mx-auto px-4 sm:px-6 py-12 sm:py-14">
             <h2 className="text-lg font-bold tracking-tight text-ink">
-              What is inside Roy Metadata Pro
+              What is inside MetaLOOM
             </h2>
             <div className="mt-6 divide-y divide-line border-t border-b border-line">
               {FEATURES_LIST.map((feat) => (
@@ -532,7 +532,7 @@ export function PricingLandingPage({
       {/* Quiet Footer */}
       <footer className="border-t border-line py-6 px-4 sm:px-6">
         <div className="max-w-5xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-ink-muted">
-          <span>© {new Date().getFullYear()} Roy Metadata Pro</span>
+          <span>© {new Date().getFullYear()} MetaLOOM</span>
           <span>Adobe Stock · Shutterstock · Freepik · Magnific · Vecteezy · Dreamstime</span>
         </div>
       </footer>

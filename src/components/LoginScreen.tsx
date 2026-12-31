@@ -65,7 +65,7 @@ function BrandKnotMark({ size = 36 }: { size?: number }) {
   return (
     <img
       src="/brand-icon.png"
-      alt="Roy Metadata Pro"
+      alt="MetaLOOM"
       width={size}
       height={size}
       className="rounded-xl object-cover shrink-0 border border-line"
@@ -190,7 +190,7 @@ export function LoginScreen({
           <div className="flex items-center gap-3 min-w-0">
             <BrandKnotMark size={34} />
             <span className="text-[15.5px] sm:text-[17px] font-bold tracking-tight whitespace-nowrap truncate text-ink">
-              Roy Metadata Pro
+              MetaLOOM
             </span>
           </div>
 
@@ -227,7 +227,7 @@ export function LoginScreen({
               </div>
 
               <h1 className="text-[clamp(2rem,3.6vw,3.15rem)] font-bold tracking-[-0.03em] leading-[1.12] text-ink [text-wrap:balance]">
-                Roy Metadata Pro
+                MetaLOOM
               </h1>
 
               <p className="text-[15px] sm:text-[17px] text-ink-secondary leading-[1.7] max-w-[54ch]">

@@ -195,7 +195,7 @@ export function extractWhatsAppFromNote(note: string | null | undefined): string
 
 export function buildWhatsAppHelpUrl(
   settings: { whatsappNumber?: string; contactNote?: string } | null | undefined,
-  message = 'হ্যালো! Roy Metadata Pro নিয়ে আমার একটু সাহায্য দরকার।'
+  message = 'হ্যালো! MetaLOOM নিয়ে আমার একটু সাহায্য দরকার।'
 ): string | null {
   const digits =
     normalizeWhatsAppDigits(settings?.whatsappNumber) ||

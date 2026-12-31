@@ -531,7 +531,7 @@ export function ActionSidebar({
               <button
                 type="button"
                 onClick={onDownloadStandalone}
-                title="Save a single self-contained offline HTML file to run Roy Metadata Pro anywhere"
+                title="Save a single self-contained offline HTML file to run MetaLOOM anywhere"
                 className="inline-flex items-center gap-1 hover:text-accent-text transition-colors whitespace-nowrap cursor-pointer"
               >
                 <FileCode2 className="w-3 h-3 shrink-0" aria-hidden="true" />

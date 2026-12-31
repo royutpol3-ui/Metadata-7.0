@@ -117,14 +117,14 @@ export function Header({
         <div className="flex items-center gap-3 min-w-0">
           <img
             src="/brand-icon.png"
-            alt="Roy Metadata Pro"
+            alt="MetaLOOM"
             className="w-9 h-9 rounded-lg object-cover shrink-0 border border-line"
           />
 
           <div className="min-w-0">
             <div className="flex items-center gap-2 min-w-0">
               <h1 className="text-[15px] sm:text-[17px] font-bold tracking-tight whitespace-nowrap truncate leading-none text-ink">
-                Roy Metadata Pro 7.0
+                MetaLOOM
               </h1>
               <span className="hidden xl:inline-flex items-center px-2 py-0.5 rounded-md border border-line bg-surface-subtle text-[11px] font-medium text-ink-secondary whitespace-nowrap shrink-0">
                 {planLabel}
