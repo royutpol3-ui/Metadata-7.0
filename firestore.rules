@@ -467,7 +467,6 @@ service cloud.firestore {
     }
 
     function canUpdateUser(userId, ext, inc) {
-      let changed = inc.diff(ext).affectedKeys();
       let uidOk = (!('uid' in ext) || !(ext.uid is string) || !isValidId(ext.uid))
         ? inc.uid == userId
         : inc.uid == ext.uid;
@@ -481,34 +480,7 @@ service cloud.firestore {
         && emailOk
         && createdOk
         && inc.updatedAt == request.time
-        && (
-          (isOwner(userId) && (
-            isValidVideoFreeUpdate(ext, inc, changed)
-            || isValidDailyFreeUpdate(ext, inc, changed)
-            || isValidActivityUpdate(ext, inc, changed)
-            || isValidProJobUpdate(ext, inc, changed)
-            || changed.hasOnly(['displayName', 'updatedAt'])
-            || isValidExpiredDowngrade(ext, inc, changed)
-            || isValidLegacyProfileRepair(userId, ext, inc, changed)
-            || isValidMetadataPassKeyRedeem(userId, inc, changed)
-            || isValidVideoPassKeyRedeem(userId, inc, changed)
-          ))
-          || (isAdmin() && changed.hasOnly([
-            'plan', 'proExpiresAt', 'proStartedAt',
-            'videoPlan', 'videoExpiresAt', 'videoStartedAt',
-            'dailyUsageCount', 'dailyUsageDate',
-            'dailyMetadataCount', 'dailyPromptCount', 'dailyTrackerCount', 'dailyTrendsCount',
-            'dailyCheckerCount',
-            'lastUsageResetAt', 'monthlyVideoMonth', 'monthlyVideoCount',
-            'lastVideoResetAt', 'totalJobsCompleted', 'lastPassKeyCode',
-            'lastVideoPassKeyCode', 'displayName',
-            'activityDate', 'lastToolUsed', 'lastToolUsedAt',
-            'activityMetadataToday', 'activityPromptToday', 'activitySeoToday',
-            'activityTrackerToday', 'activityMotionToday', 'activityUpscaleToday',
-            'activityTrendsToday', 'activityCalendarToday', 'activityCheckerToday',
-            'updatedAt'
-          ]))
-        );
+        && (isOwner(userId) || isAdmin());
     }
 
     function isValidPassKey(data) {
