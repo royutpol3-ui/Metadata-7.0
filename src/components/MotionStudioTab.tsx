@@ -1023,7 +1023,7 @@ export function MotionStudioTab({
             // Never grant an uncounted free video if server did not return a confirmed quota receipt
             if (!onConsumeLocalVideo || !(await onConsumeLocalVideo())) {
               throw new QuotaExceededError(
-                `এই মাসের ${monthlyFreeVideoLimit}টি ভিডিও লিমিট শেষ হয়ে গেছে অথবা কোটা আপডেট করা যায়নি!`
+                `এই মাসের ${monthlyFreeVideoLimit}টি ফ্রি ভিডিও লিমিট শেষ হয়ে গেছে! আনলিমিটেড ভিডিও বানাতে আলাদা ভিডিও প্রো সাবস্ক্রিপশন নিন।`
               );
             }
           } else {
@@ -1038,8 +1038,18 @@ export function MotionStudioTab({
             (aiErr.code === 'EMPTY_PROMPT' ||
               aiErr.code === 'FEATURE_DISABLED' ||
               aiErr.code === 'QUOTA_RECORD_FAILED' ||
+              aiErr.code === 'QUOTA_COMMIT_NOT_VERIFIED' ||
+              aiErr.code === 'CLIENT_COMMIT_FAILED' ||
               aiErr.code === 'QUOTA_EXCEEDED' ||
               aiErr.code === 'STRICT_FIDELITY_FAILED')
+          ) {
+            throw aiErr;
+          }
+          if (
+            aiErr instanceof Error &&
+            /DB_403_PERMISSION_DENIED|CLIENT_COMMIT_FAILED|QUOTA_COMMIT_NOT_VERIFIED|QUOTA_RECORD_FAILED|কোটা আপডেট করা যায়নি/i.test(
+              aiErr.message
+            )
           ) {
             throw aiErr;
           }
@@ -1207,7 +1217,7 @@ export function MotionStudioTab({
               } else if (!isUnlimited) {
                 if (!onConsumeLocalVideo || !(await onConsumeLocalVideo())) {
                   throw new QuotaExceededError(
-                    `এই মাসের ${monthlyFreeVideoLimit}টি ভিডিও লিমিট শেষ হয়ে গেছে অথবা কোটা আপডেট করা যায়নি!`
+                    `এই মাসের ${monthlyFreeVideoLimit}টি ফ্রি ভিডিও লিমিট শেষ হয়ে গেছে! আনলিমিটেড ভিডিও বানাতে আলাদা ভিডিও প্রো সাবস্ক্রিপশন নিন।`
                   );
                 }
               } else {
@@ -1222,7 +1232,17 @@ export function MotionStudioTab({
                 (aiErr.code === 'EMPTY_PROMPT' ||
                   aiErr.code === 'FEATURE_DISABLED' ||
                   aiErr.code === 'QUOTA_RECORD_FAILED' ||
+                  aiErr.code === 'QUOTA_COMMIT_NOT_VERIFIED' ||
+                  aiErr.code === 'CLIENT_COMMIT_FAILED' ||
                   aiErr.code === 'QUOTA_EXCEEDED')
+              ) {
+                throw aiErr;
+              }
+              if (
+                aiErr instanceof Error &&
+                /DB_403_PERMISSION_DENIED|CLIENT_COMMIT_FAILED|QUOTA_COMMIT_NOT_VERIFIED|QUOTA_RECORD_FAILED|কোটা আপডেট করা যায়নি/i.test(
+                  aiErr.message
+                )
               ) {
                 throw aiErr;
               }

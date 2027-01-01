@@ -84,7 +84,9 @@ export async function resolveClientCommittedQuotaIfRequired<T extends object>(
       uid,
       scope,
       code: commitRes.code,
+      detail: commitRes.detail,
     });
+    await new Promise((r) => window.setTimeout(r, 250));
     try {
       await currentUser.getIdToken(true);
     } catch {
@@ -104,9 +106,14 @@ export async function resolveClientCommittedQuotaIfRequired<T extends object>(
       uid,
       scope,
       code: commitRes.code,
+      detail: commitRes.detail,
       message: commitRes.message,
     });
-    throw new SealedQuotaClaimError(commitRes.code, commitRes.message);
+    const detailSuffix =
+      commitRes.detail && commitRes.detail !== 'unknown'
+        ? ` [${commitRes.detail.toUpperCase()}]`
+        : '';
+    throw new SealedQuotaClaimError(commitRes.code, `${commitRes.message}${detailSuffix}`);
   }
 
   let activeToken = idToken;
@@ -121,9 +128,17 @@ export async function resolveClientCommittedQuotaIfRequired<T extends object>(
     });
 
   let claimRes = await callClaim(activeToken);
-  if (claimRes.status === 401 || claimRes.status === 403) {
-    // Allow brief Firestore replica propagation + force-refresh auth token before failing
-    await new Promise((r) => window.setTimeout(r, 250));
+  const retryDelays = [300, 650];
+  for (let i = 0; i < retryDelays.length; i += 1) {
+    if (
+      claimRes.status !== 401 &&
+      claimRes.status !== 403 &&
+      claimRes.status !== 502 &&
+      claimRes.status !== 503
+    ) {
+      break;
+    }
+    await new Promise((r) => window.setTimeout(r, retryDelays[i]));
     try {
       activeToken = await currentUser.getIdToken(true);
     } catch {

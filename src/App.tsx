@@ -85,7 +85,6 @@ import {
   isProCurrentlyActive,
   isVideoProCurrentlyActive,
   PaymentSettings,
-  recordLocalVideoUsage,
   recordToolActivity,
   redeemPassKeyForUser,
   SiteNotice,
@@ -96,6 +95,7 @@ import {
   subscribeAdminUsers,
   subscribeUserProfile,
   syncExpiredUserPlans,
+  commitClientQuotaUsage,
   UserProfile,
 } from './services/accountService';
 import {
@@ -106,7 +106,13 @@ import {
   detectExpiredPlansToDowngrade,
   getNextProExpiryTimestampMs,
 } from './utils/proExpiry';
-import { checkClientDailyQuotaPreflight, type DailyQuotaScope } from './utils/quotaTracking';
+import {
+  checkClientDailyQuotaPreflight,
+  computeTodayActivityTotal,
+  evaluatePostJobProModalTrigger,
+  type DailyQuotaScope,
+  type QuotaKind,
+} from './utils/quotaTracking';
 import { buildWhatsAppHelpUrl } from './utils/paymentPricing';
 import {
   checkAiServerStatus,
@@ -169,6 +175,23 @@ import { downloadStandaloneHtml } from './utils/standaloneBuilder';
 
 const DRAFTS_STORAGE_KEY = 'roy-metadata-pro:drafts:v1';
 const PLATFORM_STORAGE_KEY = 'roy-metadata-pro:platform:v1';
+const PRO_MILESTONE_10_STORAGE_PREFIX = 'roy-metadata-pro:pro-milestone-10:v1';
+
+function hasShownProMilestoneToday(uid: string, todayDhaka: string): boolean {
+  try {
+    return window.localStorage.getItem(`${PRO_MILESTONE_10_STORAGE_PREFIX}:${uid}:${todayDhaka}`) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function markProMilestoneShownToday(uid: string, todayDhaka: string): void {
+  try {
+    window.localStorage.setItem(`${PRO_MILESTONE_10_STORAGE_PREFIX}:${uid}:${todayDhaka}`, '1');
+  } catch {
+    // Ignore storage unavailability
+  }
+}
 
 type WorkstationTab = 'metadata' | 'prompt' | 'seo' | 'tracker' | 'motion' | 'upscale' | 'trends' | 'calendar' | 'checker';
 type AssetMode = 'photo' | 'vector' | 'video';
@@ -282,6 +305,15 @@ export default function App() {
     return (p.length >= 20 ? 1 : 0) + (b.length >= 20 && b !== p ? 1 : 0);
   }, [userPrimaryApiKey, userBackupApiKey]);
   const [isAiRunning, setIsAiRunning] = useState(false);
+  const isAiRunningRef = useRef(false);
+  isAiRunningRef.current = isAiRunning;
+  const pendingPostBatchProRef = useRef<{
+    scope: QuotaKind | ActivityToolKey;
+    prevTotal: number;
+    nextProfile: UserProfile;
+    scopeUsedAfter?: number;
+    monthlyVideoCountAfter?: number;
+  } | null>(null);
   const aiAbortRef = useRef(false);
   const aiAbortControllerRef = useRef<AbortController | null>(null);
 
@@ -811,27 +843,175 @@ export default function App() {
     setShowPricing(false);
   }, []);
 
-  const handleQuotaUpdate = useCallback((q: QuotaUpdate) => {
-    setProfile((prev) =>
-      prev
-        ? {
-            ...prev,
-            dailyUsageDate: q.dailyUsageDate,
-            dailyUsageCount: q.dailyUsageCount,
-            ...(q.dailyMetadataCount !== undefined ? { dailyMetadataCount: q.dailyMetadataCount } : {}),
-            ...(q.dailyPromptCount !== undefined ? { dailyPromptCount: q.dailyPromptCount } : {}),
-            ...(q.dailyTrackerCount !== undefined ? { dailyTrackerCount: q.dailyTrackerCount } : {}),
-            ...(q.dailyTrendsCount !== undefined ? { dailyTrendsCount: q.dailyTrendsCount } : {}),
-            ...(q.dailyCheckerCount !== undefined ? { dailyCheckerCount: q.dailyCheckerCount } : {}),
-            ...(q.monthlyVideoMonth !== undefined ? { monthlyVideoMonth: q.monthlyVideoMonth } : {}),
-            ...(q.monthlyVideoCount !== undefined ? { monthlyVideoCount: q.monthlyVideoCount } : {}),
-            ...(q.activityDate !== undefined ? { activityDate: q.activityDate } : {}),
-            ...(q.lastToolUsed !== undefined ? { lastToolUsed: q.lastToolUsed as ActivityToolKey } : {}),
-            totalJobsCompleted: q.totalJobsCompleted,
-          }
-        : prev
-    );
-  }, []);
+  const maybeOpenProModalAfterJob = useCallback(
+    (params: {
+      scope: QuotaKind | ActivityToolKey;
+      prevTotal: number;
+      nextProfile: UserProfile;
+      scopeUsedAfter?: number;
+      monthlyVideoCountAfter?: number;
+    }) => {
+      const uid = authUser?.uid;
+      if (!uid) return;
+      if (isAiRunningRef.current) {
+        const existingPending = pendingPostBatchProRef.current;
+        pendingPostBatchProRef.current = {
+          scope: params.scope,
+          prevTotal: existingPending ? existingPending.prevTotal : params.prevTotal,
+          nextProfile: params.nextProfile,
+          scopeUsedAfter: params.scopeUsedAfter,
+          monthlyVideoCountAfter: params.monthlyVideoCountAfter,
+        };
+        return;
+      }
+
+      const todayDhaka = getTodayDhaka();
+      const hasOwnKey =
+        userApiKey.trim().length >= 20 || getUserGeminiApiKeys().activeKeys.length > 0;
+      const nextTodayActivityTotal = computeTodayActivityTotal({
+        activityDate: params.nextProfile.activityDate,
+        todayDhaka,
+        dailyUsageDate: params.nextProfile.dailyUsageDate,
+        dailyUsageCount: params.nextProfile.dailyUsageCount,
+        activities: {
+          metadata: params.nextProfile.activityMetadataToday,
+          prompt: params.nextProfile.activityPromptToday,
+          seo: params.nextProfile.activitySeoToday,
+          tracker: params.nextProfile.activityTrackerToday,
+          motion: params.nextProfile.activityMotionToday,
+          upscale: params.nextProfile.activityUpscaleToday,
+          trends: params.nextProfile.activityTrendsToday,
+          calendar: params.nextProfile.activityCalendarToday,
+          checker: params.nextProfile.activityCheckerToday,
+        },
+      });
+
+      const trigger = evaluatePostJobProModalTrigger({
+        scope: params.scope,
+        isAdmin,
+        metadataProActive: isProActive,
+        videoProActive: isVideoProActive,
+        usingUserKey: hasOwnKey,
+        limits: quotaSettings,
+        prevTotalJobs: params.prevTotal,
+        nextTotalJobs: params.nextProfile.totalJobsCompleted ?? params.prevTotal + 1,
+        nextTodayActivityTotal,
+        scopeUsedAfter: params.scopeUsedAfter,
+        monthlyVideoCountAfter: params.monthlyVideoCountAfter,
+        alreadyShownMilestoneToday: hasShownProMilestoneToday(uid, todayDhaka),
+      });
+
+      if (!trigger.shouldOpen) return;
+      if (trigger.markMilestoneShownToday) {
+        markProMilestoneShownToday(uid, todayDhaka);
+      }
+      if (trigger.notice) {
+        setProQuotaNotice(trigger.notice);
+      }
+      setProInitialPlan(trigger.targetPlan);
+      setProInitialDuration('1m');
+      setProModalOpen(true);
+    },
+    [authUser?.uid, isAdmin, isProActive, isVideoProActive, userApiKey, quotaSettings]
+  );
+
+  const handleQuotaUpdate = useCallback(
+    (q: QuotaUpdate) => {
+      const current = profileRef.current;
+      if (!current) return;
+      const today = getTodayDhaka();
+      const currentMonth = today.slice(0, 7);
+      const prevTotal = current.totalJobsCompleted ?? 0;
+      const actTool: ActivityToolKey =
+        q.lastToolUsed &&
+        (q.lastToolUsed === 'metadata' ||
+          q.lastToolUsed === 'prompt' ||
+          q.lastToolUsed === 'seo' ||
+          q.lastToolUsed === 'tracker' ||
+          q.lastToolUsed === 'motion' ||
+          q.lastToolUsed === 'upscale' ||
+          q.lastToolUsed === 'trends' ||
+          q.lastToolUsed === 'calendar' ||
+          q.lastToolUsed === 'checker')
+          ? q.lastToolUsed
+          : q.scope === 'video'
+            ? 'motion'
+            : (q.scope ?? 'metadata');
+      const actFieldMap: Record<ActivityToolKey, keyof UserProfile> = {
+        metadata: 'activityMetadataToday',
+        prompt: 'activityPromptToday',
+        seo: 'activitySeoToday',
+        tracker: 'activityTrackerToday',
+        motion: 'activityMotionToday',
+        upscale: 'activityUpscaleToday',
+        trends: 'activityTrendsToday',
+        calendar: 'activityCalendarToday',
+        checker: 'activityCheckerToday',
+      };
+      const actField = actFieldMap[actTool];
+      const deltaJobs = Math.max(1, (q.totalJobsCompleted ?? prevTotal + 1) - prevTotal);
+      const isSameActDay = current.activityDate === today;
+      const prevToolAct = isSameActDay ? Number(current[actField] ?? 0) : 0;
+
+      const nextProfile: UserProfile = {
+        ...current,
+        dailyUsageDate: q.dailyUsageDate,
+        dailyUsageCount: q.dailyUsageCount,
+        ...(q.dailyMetadataCount !== undefined ? { dailyMetadataCount: q.dailyMetadataCount } : {}),
+        ...(q.dailyPromptCount !== undefined ? { dailyPromptCount: q.dailyPromptCount } : {}),
+        ...(q.dailyTrackerCount !== undefined ? { dailyTrackerCount: q.dailyTrackerCount } : {}),
+        ...(q.dailyTrendsCount !== undefined ? { dailyTrendsCount: q.dailyTrendsCount } : {}),
+        ...(q.dailyCheckerCount !== undefined ? { dailyCheckerCount: q.dailyCheckerCount } : {}),
+        ...(q.monthlyVideoMonth !== undefined ? { monthlyVideoMonth: q.monthlyVideoMonth } : {}),
+        ...(q.monthlyVideoCount !== undefined ? { monthlyVideoCount: q.monthlyVideoCount } : {}),
+        activityDate: q.activityDate ?? today,
+        lastToolUsed: actTool,
+        ...(isSameActDay
+          ? { [actField]: prevToolAct + deltaJobs }
+          : {
+              activityMetadataToday: actTool === 'metadata' ? deltaJobs : 0,
+              activityPromptToday: actTool === 'prompt' ? deltaJobs : 0,
+              activitySeoToday: actTool === 'seo' ? deltaJobs : 0,
+              activityTrackerToday: actTool === 'tracker' ? deltaJobs : 0,
+              activityMotionToday: actTool === 'motion' ? deltaJobs : 0,
+              activityUpscaleToday: actTool === 'upscale' ? deltaJobs : 0,
+              activityTrendsToday: actTool === 'trends' ? deltaJobs : 0,
+              activityCalendarToday: actTool === 'calendar' ? deltaJobs : 0,
+              activityCheckerToday: actTool === 'checker' ? deltaJobs : 0,
+            }),
+        totalJobsCompleted: q.totalJobsCompleted,
+      };
+      profileRef.current = nextProfile;
+      setProfile(nextProfile);
+
+      const resolvedScope: QuotaKind = q.scope ?? (actTool === 'motion' ? 'video' : (actTool as QuotaKind));
+      let scopeUsedAfter: number | undefined;
+      if (resolvedScope === 'metadata' && nextProfile.dailyUsageDate === today) {
+        scopeUsedAfter = nextProfile.dailyMetadataCount ?? nextProfile.dailyUsageCount;
+      } else if (resolvedScope === 'prompt' && nextProfile.dailyUsageDate === today) {
+        scopeUsedAfter = nextProfile.dailyPromptCount;
+      } else if (resolvedScope === 'tracker' && nextProfile.dailyUsageDate === today) {
+        scopeUsedAfter = nextProfile.dailyTrackerCount;
+      } else if (resolvedScope === 'trends' && nextProfile.dailyUsageDate === today) {
+        scopeUsedAfter = nextProfile.dailyTrendsCount;
+      } else if (resolvedScope === 'checker' && nextProfile.dailyUsageDate === today) {
+        scopeUsedAfter = nextProfile.dailyCheckerCount;
+      }
+      const monthlyVideoCountAfter =
+        resolvedScope === 'video' && nextProfile.monthlyVideoMonth === currentMonth
+          ? nextProfile.monthlyVideoCount
+          : undefined;
+
+      maybeOpenProModalAfterJob({
+        scope: resolvedScope,
+        prevTotal,
+        nextProfile,
+        scopeUsedAfter,
+        monthlyVideoCountAfter,
+      });
+    },
+    [maybeOpenProModalAfterJob]
+  );
 
   const trackToolActivity = useCallback(
     (tool: ActivityToolKey, delta = 1) => {
@@ -851,15 +1031,15 @@ export default function App() {
       };
       const targetField = fieldMap[tool];
       const latestProfile = profileRef.current;
-      setProfile((prev) => {
-        if (!prev) return prev;
-        const isSameDay = prev.activityDate === today;
-        const prevCount = isSameDay ? Number(prev[targetField] ?? 0) : 0;
-        return {
-          ...prev,
+      if (latestProfile) {
+        const prevTotal = latestProfile.totalJobsCompleted ?? 0;
+        const isSameDay = latestProfile.activityDate === today;
+        const prevCount = isSameDay ? Number(latestProfile[targetField] ?? 0) : 0;
+        const nextProfile: UserProfile = {
+          ...latestProfile,
           activityDate: today,
           lastToolUsed: tool,
-          totalJobsCompleted: (prev.totalJobsCompleted ?? 0) + safeDelta,
+          totalJobsCompleted: prevTotal + safeDelta,
           ...(isSameDay
             ? { [targetField]: prevCount + safeDelta }
             : {
@@ -874,10 +1054,17 @@ export default function App() {
                 activityCheckerToday: tool === 'checker' ? safeDelta : 0,
               }),
         };
-      });
+        profileRef.current = nextProfile;
+        setProfile(nextProfile);
+        maybeOpenProModalAfterJob({
+          scope: tool,
+          prevTotal,
+          nextProfile,
+        });
+      }
       void recordToolActivity(authUser.uid, latestProfile, tool, safeDelta);
     },
-    [authUser?.uid]
+    [authUser?.uid, maybeOpenProModalAfterJob]
   );
 
   const handleConsumeLocalVideo = useCallback(async (): Promise<boolean> => {
@@ -888,20 +1075,53 @@ export default function App() {
     }
     const remaining = getRemainingFreeVideosThisMonth(profile, quotaSettings);
     if (remaining <= 0) return false;
-    const updated = await recordLocalVideoUsage(authUser.uid, profile, quotaSettings);
-    if (!updated) return false;
-    setProfile((prev) =>
-      prev
-        ? {
-            ...prev,
-            monthlyVideoMonth: updated.monthlyVideoMonth,
-            monthlyVideoCount: updated.monthlyVideoCount,
-            totalJobsCompleted: updated.totalJobsCompleted,
-          }
-        : prev
-    );
+    const prevTotal = profile.totalJobsCompleted ?? 0;
+    const today = getTodayDhaka();
+    const res = await commitClientQuotaUsage(authUser.uid, 'video', {
+      todayDhaka: today,
+      currentMonthDhaka: today.slice(0, 7),
+      quotaLimits: quotaSettings,
+    });
+    if (!res.ok) {
+      if (res.code === 'QUOTA_EXCEEDED') {
+        return false;
+      }
+      const detailSuffix = res.detail && res.detail !== 'unknown' ? ` [${res.detail.toUpperCase()}]` : '';
+      throw new Error(`${res.message}${detailSuffix}`);
+    }
+    const isSameActDay = profile.activityDate === today;
+    const prevMotionAct = isSameActDay ? Number(profile.activityMotionToday ?? 0) : 0;
+    const nextProfile: UserProfile = {
+      ...profile,
+      monthlyVideoMonth: res.monthlyVideoMonth,
+      monthlyVideoCount: res.monthlyVideoCount,
+      activityDate: today,
+      lastToolUsed: 'motion',
+      ...(isSameActDay
+        ? { activityMotionToday: prevMotionAct + 1 }
+        : {
+            activityMetadataToday: 0,
+            activityPromptToday: 0,
+            activitySeoToday: 0,
+            activityTrackerToday: 0,
+            activityMotionToday: 1,
+            activityUpscaleToday: 0,
+            activityTrendsToday: 0,
+            activityCalendarToday: 0,
+            activityCheckerToday: 0,
+          }),
+      totalJobsCompleted: res.totalJobsCompleted,
+    };
+    profileRef.current = nextProfile;
+    setProfile(nextProfile);
+    maybeOpenProModalAfterJob({
+      scope: 'video',
+      prevTotal,
+      nextProfile,
+      monthlyVideoCountAfter: res.monthlyVideoCount,
+    });
     return true;
-  }, [authUser, profile, isAdmin, isVideoProActive, quotaSettings, trackToolActivity]);
+  }, [authUser, profile, isAdmin, isVideoProActive, quotaSettings, trackToolActivity, maybeOpenProModalAfterJob]);
 
   const handleQuotaExceeded = useCallback(
     (msg: string, targetPlan: '1m' | 'video' = '1m') => {
@@ -1183,6 +1403,7 @@ export default function App() {
       handleQuotaExceeded,
       persistDraftForItem,
       trackToolActivity,
+      maybeOpenProModalAfterJob,
     ]
   );
 
@@ -1213,6 +1434,8 @@ export default function App() {
       const controller = new AbortController();
       aiAbortControllerRef.current = controller;
       aiAbortRef.current = false;
+      pendingPostBatchProRef.current = null;
+      isAiRunningRef.current = true;
       setIsAiRunning(true);
 
       let totalSucceeded = 0;
@@ -1486,8 +1709,12 @@ export default function App() {
         aiAbortControllerRef.current = null;
       }
       flushDraftsNow();
+      isAiRunningRef.current = false;
       setIsAiRunning(false);
       window.setTimeout(() => setBatchProgress(null), 400);
+
+      const pendingPostBatch = pendingPostBatchProRef.current;
+      pendingPostBatchProRef.current = null;
 
       if (quotaStopped) {
         return;
@@ -1506,6 +1733,10 @@ export default function App() {
           `${totalFailed}টি ফাইলে সমস্যা হয়েছে। নিজের Google API Key ব্যবহার করে দেখুন।`,
           'error'
         );
+      }
+
+      if (pendingPostBatch) {
+        maybeOpenProModalAfterJob(pendingPostBatch);
       }
     },
     [

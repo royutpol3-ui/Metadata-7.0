@@ -45,14 +45,22 @@ service cloud.firestore {
       return n < 10 ? '0' + string(n) : string(n);
     }
 
-    function todayDhakaStr() {
-      let ts = request.time + duration.value(6, 'h');
+    function dateStrAtOffset(offsetHours) {
+      let ts = request.time + duration.value(offsetHours, 'h');
       return string(ts.year()) + '-' + pad2(ts.month()) + '-' + pad2(ts.day());
     }
 
-    function currentMonthDhakaStr() {
-      let ts = request.time + duration.value(6, 'h');
+    function monthStrAtOffset(offsetHours) {
+      let ts = request.time + duration.value(offsetHours, 'h');
       return string(ts.year()) + '-' + pad2(ts.month());
+    }
+
+    function isValidDhakaToday(d) {
+      return d == dateStrAtOffset(6) || d == dateStrAtOffset(5) || d == dateStrAtOffset(7);
+    }
+
+    function isValidDhakaMonth(m) {
+      return m == monthStrAtOffset(6) || m == monthStrAtOffset(5) || m == monthStrAtOffset(7);
     }
 
     function isValidToolKey(tool) {
@@ -246,7 +254,7 @@ service cloud.firestore {
             && inc.monthlyVideoCount == prevVideo + 1
             && prevVideo < limitVal)
           || ((!validExtMonth || inc.monthlyVideoMonth > ext.monthlyVideoMonth)
-            && inc.monthlyVideoMonth == currentMonthDhakaStr()
+            && isValidDhakaMonth(inc.monthlyVideoMonth)
             && inc.lastVideoResetAt == request.time
             && inc.monthlyVideoCount == 1
             && limitVal >= 1)
@@ -282,10 +290,10 @@ service cloud.firestore {
             && inc.dailyUsageDate == ext.dailyUsageDate
             && inc.lastUsageResetAt == ext.lastUsageResetAt
             && inc.dailyUsageCount == prevDaily + 1
-            && prevDaily < 9000
+            && prevDaily < 10000
             && isValidDailySameDayIncrement(ext, inc, cfg))
           || ((!validExtDate || !validResetTs || inc.dailyUsageDate > ext.dailyUsageDate)
-            && inc.dailyUsageDate == todayDhakaStr()
+            && isValidDhakaToday(inc.dailyUsageDate)
             && inc.lastUsageResetAt == request.time
             && inc.dailyUsageCount == 1
             && isValidDailyNewDayReset(inc, cfg))
@@ -325,7 +333,7 @@ service cloud.firestore {
         && (!('activityDate' in ext)
           || !(ext.activityDate is string)
           || inc.activityDate >= ext.activityDate
-          || inc.activityDate == todayDhakaStr())
+          || isValidDhakaToday(inc.activityDate))
         && (!('totalJobsCompleted' in changed)
           || (inc.totalJobsCompleted > countOrZero(ext, 'totalJobsCompleted')
             && inc.totalJobsCompleted <= countOrZero(ext, 'totalJobsCompleted') + 50));
@@ -379,7 +387,7 @@ service cloud.firestore {
         && isRepairOptTsOk(ext, inc, changed, 'videoStartedAt')
         && (!('dailyUsageDate' in changed)
           || ((!('dailyUsageDate' in ext) || !(ext.dailyUsageDate is string) || !ext.dailyUsageDate.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'))
-            && inc.dailyUsageDate == todayDhakaStr()))
+            && isValidDhakaToday(inc.dailyUsageDate)))
         && (!('dailyUsageCount' in changed) || isValidRepairQuotaCount(ext, inc, 'dailyUsageCount', 10000))
         && isRepairOptCountOk(ext, inc, changed, 'dailyMetadataCount', 10000)
         && isRepairOptCountOk(ext, inc, changed, 'dailyPromptCount', 10000)
@@ -394,10 +402,10 @@ service cloud.firestore {
         && (!('lastVideoPassKeyCode' in changed) || (('lastVideoPassKeyCode' in ext) && ext.lastVideoPassKeyCode != null && (!(ext.lastVideoPassKeyCode is string) || !isValidPassKeyCode(ext.lastVideoPassKeyCode)) && inc.lastVideoPassKeyCode == null))
         && (!('monthlyVideoMonth' in changed)
           || (('monthlyVideoMonth' in ext) && (!(ext.monthlyVideoMonth is string) || !ext.monthlyVideoMonth.matches('^[0-9]{4}-(0[1-9]|1[0-2])$'))
-            && inc.monthlyVideoMonth == currentMonthDhakaStr()))
+            && isValidDhakaMonth(inc.monthlyVideoMonth)))
         && (!('activityDate' in changed)
           || (('activityDate' in ext) && (!(ext.activityDate is string) || !ext.activityDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))
-            && inc.activityDate == todayDhakaStr()))
+            && isValidDhakaToday(inc.activityDate)))
         && (!('lastToolUsed' in changed) || (('lastToolUsed' in ext) && !isValidToolKey(ext.lastToolUsed) && inc.lastToolUsed == 'metadata'))
         && isRepairOptTsOk(ext, inc, changed, 'lastToolUsedAt')
         && isRepairOptCountOk(ext, inc, changed, 'activityMetadataToday', 100000)

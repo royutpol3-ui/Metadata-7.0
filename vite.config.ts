@@ -65,6 +65,14 @@ export default defineConfig(() => {
           navigateFallbackDenylist: [/^\/api\//, /^\/__\//, /^\/roy-metadata-pro\.html$/],
           runtimeCaching: [
             {
+              urlPattern: /^\/api\/.*/i,
+              handler: 'NetworkOnly',
+            },
+            {
+              urlPattern: /^\/__\/.*/i,
+              handler: 'NetworkOnly',
+            },
+            {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',
               options: {

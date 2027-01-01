@@ -55,17 +55,29 @@ export function deriveQuotaSealSecret(envOverrides?: {
   const sealSecret = (envOverrides?.sealSecret ?? process.env.QUOTA_SEAL_SECRET ?? '').trim();
   const geminiKey = (envOverrides?.geminiKey ?? process.env.GEMINI_API_KEY ?? '').trim();
   const apifyToken = (envOverrides?.apifyToken ?? process.env.APIFY_API_TOKEN ?? '').trim();
-  const vercelEntropy = (
+  const vercelEntropy = [
     envOverrides?.vercelDeploymentId ??
-    process.env.VERCEL_DEPLOYMENT_ID ??
-    process.env.VERCEL_GIT_COMMIT_SHA ??
-    process.env.VERCEL_PROJECT_PRODUCTION_URL ??
-    ''
-  ).trim();
-  const projectId = envOverrides?.projectId ?? '';
-  const databaseId = envOverrides?.databaseId ?? '';
+      process.env.VERCEL_DEPLOYMENT_ID ??
+      process.env.VERCEL_GIT_COMMIT_SHA ??
+      '',
+    process.env.VERCEL_PROJECT_ID ?? '',
+    process.env.VERCEL_PROJECT_PRODUCTION_URL ?? process.env.VERCEL_URL ?? '',
+    process.env.VERCEL_ENV ?? '',
+  ]
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .join('|');
+  const projectId = (envOverrides?.projectId ?? '').trim();
+  const databaseId = (envOverrides?.databaseId ?? '').trim();
+  const projectClusterEntropy =
+    projectId && databaseId ? `cluster:${projectId}:${databaseId}` : '';
   const serverEntropy =
-    sealSecret || geminiKey || apifyToken || vercelEntropy || EPHEMERAL_FALLBACK_KEY;
+    sealSecret ||
+    geminiKey ||
+    apifyToken ||
+    vercelEntropy ||
+    projectClusterEntropy ||
+    EPHEMERAL_FALLBACK_KEY;
   return crypto
     .createHash('sha256')
     .update(`roy-quota-seal:v1|${serverEntropy}|${projectId}|${databaseId}`)

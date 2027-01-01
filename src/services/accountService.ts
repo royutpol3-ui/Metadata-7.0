@@ -606,6 +606,7 @@ export type ClientQuotaCommitResult =
       ok: false;
       code: 'AUTH_REQUIRED' | 'PROFILE_MISSING' | 'FEATURE_DISABLED' | 'QUOTA_EXCEEDED' | 'CLIENT_COMMIT_FAILED';
       message: string;
+      detail?: string;
     };
 
 async function repairUserProfileDocIfNeeded(
@@ -988,36 +989,48 @@ export async function commitClientQuotaUsage(
     return await runCommitTx(true);
   } catch (err) {
     const firstErr = formatFirestoreClientErrorDetail(err);
-    console.warn(`[QuotaSync] Client quota commit (${scope}) retrying:`, {
+    console.warn(`[QuotaSync] Client quota commit (${scope}) transient failure, retrying:`, {
       uid,
       scope,
-      ...firstErr,
+      path: `users/${uid}`,
+      firestoreCode: firstErr.code,
+      firestoreMessage: firstErr.message,
     });
     if (
       firstErr.code.includes('permission-denied') ||
       firstErr.code.includes('unauthenticated') ||
+      firstErr.code.includes('failed-precondition') ||
       firstErr.message.includes('PERMISSION_DENIED')
     ) {
       try {
+        await new Promise((r) => window.setTimeout(r, 200));
         await currentUser.getIdToken(true);
         await ensureAndRepairProfile();
       } catch (refreshErr) {
         console.warn('[QuotaSync] Token refresh / repair before retry failed:', refreshErr);
       }
+    } else {
+      await new Promise((r) => window.setTimeout(r, 200));
     }
     try {
       return await runCommitTx(false);
     } catch (retryErr) {
       const finalErr = formatFirestoreClientErrorDetail(retryErr);
-      console.error(`[QuotaSync] Client quota commit (${scope}) failed permanently:`, {
-        uid,
-        scope,
-        emailVerified: currentUser.emailVerified,
-        ...finalErr,
-      });
+      console.error(
+        `[QuotaSync] Client quota commit (${scope}) failed permanently on users/${uid}: [${finalErr.code}] ${finalErr.message}`,
+        {
+          uid,
+          scope,
+          path: `users/${uid}`,
+          emailVerified: currentUser.emailVerified,
+          firestoreCode: finalErr.code,
+          firestoreMessage: finalErr.message,
+        }
+      );
       return {
         ok: false,
         code: 'CLIENT_COMMIT_FAILED',
+        detail: finalErr.code,
         message: 'কোটা আপডেট করা যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।',
       };
     }

@@ -107444,10 +107444,16 @@ function deriveQuotaSealSecret(envOverrides) {
   const sealSecret = (envOverrides?.sealSecret ?? process.env.QUOTA_SEAL_SECRET ?? "").trim();
   const geminiKey = (envOverrides?.geminiKey ?? process.env.GEMINI_API_KEY ?? "").trim();
   const apifyToken = (envOverrides?.apifyToken ?? process.env.APIFY_API_TOKEN ?? "").trim();
-  const vercelEntropy = (envOverrides?.vercelDeploymentId ?? process.env.VERCEL_DEPLOYMENT_ID ?? process.env.VERCEL_GIT_COMMIT_SHA ?? process.env.VERCEL_PROJECT_PRODUCTION_URL ?? "").trim();
-  const projectId = envOverrides?.projectId ?? "";
-  const databaseId = envOverrides?.databaseId ?? "";
-  const serverEntropy = sealSecret || geminiKey || apifyToken || vercelEntropy || EPHEMERAL_FALLBACK_KEY;
+  const vercelEntropy = [
+    envOverrides?.vercelDeploymentId ?? process.env.VERCEL_DEPLOYMENT_ID ?? process.env.VERCEL_GIT_COMMIT_SHA ?? "",
+    process.env.VERCEL_PROJECT_ID ?? "",
+    process.env.VERCEL_PROJECT_PRODUCTION_URL ?? process.env.VERCEL_URL ?? "",
+    process.env.VERCEL_ENV ?? ""
+  ].map((s2) => s2.trim()).filter(Boolean).join("|");
+  const projectId = (envOverrides?.projectId ?? "").trim();
+  const databaseId = (envOverrides?.databaseId ?? "").trim();
+  const projectClusterEntropy = projectId && databaseId ? `cluster:${projectId}:${databaseId}` : "";
+  const serverEntropy = sealSecret || geminiKey || apifyToken || vercelEntropy || projectClusterEntropy || EPHEMERAL_FALLBACK_KEY;
   return crypto2.createHash("sha256").update(`roy-quota-seal:v1|${serverEntropy}|${projectId}|${databaseId}`).digest();
 }
 function toBase64Url(buf) {
@@ -108227,6 +108233,9 @@ function buildQuotaBaselineSnapshot(uid, scope, quota) {
 function sendSealedQuotaFallback(params) {
   const baseline = buildQuotaBaselineSnapshot(params.uid, params.scope, params.quota);
   if (!baseline) {
+    console.warn(
+      `[QuotaSync] Cannot issue sealed fallback (missing baseline doc for scope=${params.scope}, detail=${params.fallbackFailureCodeDetail})`
+    );
     params.res.status(503).json({
       code: "QUOTA_RECORD_FAILED",
       detail: params.fallbackFailureCodeDetail,
@@ -108234,6 +108243,9 @@ function sendSealedQuotaFallback(params) {
     });
     return;
   }
+  console.info(
+    `[QuotaSync] Issuing QUOTA_CLIENT_COMMIT_REQUIRED fallback (scope=${params.scope}, detail=${params.fallbackFailureCodeDetail})`
+  );
   const { token, claims } = createQuotaChallengeToken(
     {
       uid: params.uid,
@@ -108985,10 +108997,15 @@ async function enforceQuotaOrReject(req, res, userKey, quotaKind = "metadata") {
     limits = cachedLimits ?? await fetchFreeQuotaSettingsServer();
     userDoc = cachedPro.state;
   } else {
-    const [fetchedLimits, fetchedUser] = await Promise.all([
+    const [fetchedLimits, initialUser] = await Promise.all([
       cachedLimits ? Promise.resolve(cachedLimits) : fetchFreeQuotaSettingsServer(),
       fetchUserProfileWithToken(decoded.uid, idToken)
     ]);
+    let fetchedUser = initialUser;
+    if (!fetchedUser) {
+      await new Promise((r2) => setTimeout(r2, 300));
+      fetchedUser = await fetchUserProfileWithToken(decoded.uid, idToken);
+    }
     limits = fetchedLimits;
     userDoc = fetchedUser;
   }

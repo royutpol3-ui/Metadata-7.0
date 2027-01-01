@@ -250,3 +250,102 @@ export function checkClientDailyQuotaPreflight(params: {
   };
 }
 
+export const POST_JOB_PRO_MILESTONE_COUNT = 10;
+
+export interface PostJobProTriggerResult {
+  shouldOpen: boolean;
+  reason: 'milestone_10' | 'quota_exhausted' | null;
+  targetPlan: '1m' | 'video';
+  notice: string | null;
+  markMilestoneShownToday: boolean;
+}
+
+export function evaluatePostJobProModalTrigger(params: {
+  scope: QuotaKind | ActivityToolKey;
+  isAdmin: boolean;
+  metadataProActive: boolean;
+  videoProActive: boolean;
+  usingUserKey: boolean;
+  limits: FreeQuotaSettingsShape;
+  prevTotalJobs: number;
+  nextTotalJobs: number;
+  nextTodayActivityTotal: number;
+  scopeUsedAfter?: number;
+  monthlyVideoCountAfter?: number;
+  alreadyShownMilestoneToday: boolean;
+  milestoneCount?: number;
+}): PostJobProTriggerResult {
+  const noOpen: PostJobProTriggerResult = {
+    shouldOpen: false,
+    reason: null,
+    targetPlan: '1m',
+    notice: null,
+    markMilestoneShownToday: false,
+  };
+  if (params.isAdmin) return noOpen;
+
+  const isVideoScope = params.scope === 'video' || params.scope === 'motion';
+  if (isVideoScope && params.videoProActive) return noOpen;
+  if (!isVideoScope && (params.metadataProActive || params.videoProActive)) return noOpen;
+
+  if (!isVideoScope && params.usingUserKey && params.limits.allowOwnKeyBypassLimits) {
+    return noOpen;
+  }
+
+  const milestone = Math.max(1, params.milestoneCount ?? POST_JOB_PRO_MILESTONE_COUNT);
+
+  // 1) Auto-show Pro tab once a free user reaches 10 completed jobs (today or milestone crossing)
+  const hitTodayMilestone = params.nextTodayActivityTotal >= milestone;
+  const crossedCumulativeMilestone =
+    params.prevTotalJobs < milestone && params.nextTotalJobs >= milestone;
+  if (!params.alreadyShownMilestoneToday && (hitTodayMilestone || crossedCumulativeMilestone)) {
+    return {
+      shouldOpen: true,
+      reason: 'milestone_10',
+      targetPlan: isVideoScope ? 'video' : '1m',
+      notice: `অভিনন্দন! আপনার ${milestone}টি কাজ সম্পন্ন হয়েছে — আনলিমিটেড প্রো স্পিড ও সব প্রিমিয়াম সুবিধা পেতে Pro প্ল্যান দেখুন!`,
+      markMilestoneShownToday: true,
+    };
+  }
+
+  // 2) Auto-show Pro tab immediately when the completed job exhausts the active free limit
+  if (isVideoScope && typeof params.monthlyVideoCountAfter === 'number') {
+    const videoLimit = params.limits.freeMonthlyVideoLimit;
+    if (videoLimit > 0 && params.monthlyVideoCountAfter >= videoLimit) {
+      return {
+        shouldOpen: true,
+        reason: 'quota_exhausted',
+        targetPlan: 'video',
+        notice: params.metadataProActive
+          ? `আপনার এই মাসের ${videoLimit}টি ভিডিও লিমিট শেষ! আনলিমিটেড 4K ভিডিও বানাতে আলাদা ভিডিও প্রো পাস-কি নিন।`
+          : `এই মাসের ${videoLimit}টি ফ্রি ভিডিও শেষ হয়ে গেছে! আনলিমিটেড ভিডিও বানাতে ভিডিও প্রো প্ল্যান দেখুন।`,
+        markMilestoneShownToday: false,
+      };
+    }
+  }
+
+  if (
+    !isVideoScope &&
+    (params.scope === 'metadata' ||
+      params.scope === 'prompt' ||
+      params.scope === 'tracker' ||
+      params.scope === 'trends' ||
+      params.scope === 'checker') &&
+    typeof params.scopeUsedAfter === 'number'
+  ) {
+    const scopeLimit = getLiveDailyScopeLimit(params.limits, params.scope);
+    if (scopeLimit > 0 && params.scopeUsedAfter >= scopeLimit) {
+      return {
+        shouldOpen: true,
+        reason: 'quota_exhausted',
+        targetPlan: '1m',
+        notice: buildDailyLimitExhaustedMessage(params.scope, scopeLimit),
+        markMilestoneShownToday: false,
+      };
+    }
+  }
+
+  return noOpen;
+}
+
+

@@ -221,5 +221,23 @@ test('deriveQuotaSealSecret stays deterministic across lambdas in BYOK-only Verc
   });
   assert.ok(keyA.equals(keyB));
   assert.ok(!keyA.equals(keyDifferentDeploy));
+
+  const clusterA = deriveQuotaSealSecret({
+    sealSecret: '',
+    geminiKey: '',
+    apifyToken: '',
+    vercelDeploymentId: '',
+    projectId: 'pelagic-generator-lc43l',
+    databaseId: 'ai-studio-db',
+  });
+  const clusterB = deriveQuotaSealSecret({
+    sealSecret: '',
+    geminiKey: '',
+    apifyToken: '',
+    vercelDeploymentId: '',
+    projectId: 'pelagic-generator-lc43l',
+    databaseId: 'ai-studio-db',
+  });
+  assert.ok(clusterA.equals(clusterB));
 });
 

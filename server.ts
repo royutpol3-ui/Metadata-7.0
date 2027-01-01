@@ -1090,6 +1090,9 @@ function sendSealedQuotaFallback(params: {
 }): void {
   const baseline = buildQuotaBaselineSnapshot(params.uid, params.scope, params.quota);
   if (!baseline) {
+    console.warn(
+      `[QuotaSync] Cannot issue sealed fallback (missing baseline doc for scope=${params.scope}, detail=${params.fallbackFailureCodeDetail})`
+    );
     params.res.status(503).json({
       code: 'QUOTA_RECORD_FAILED',
       detail: params.fallbackFailureCodeDetail,
@@ -1097,6 +1100,9 @@ function sendSealedQuotaFallback(params: {
     });
     return;
   }
+  console.info(
+    `[QuotaSync] Issuing QUOTA_CLIENT_COMMIT_REQUIRED fallback (scope=${params.scope}, detail=${params.fallbackFailureCodeDetail})`
+  );
   const { token, claims } = createQuotaChallengeToken(
     {
       uid: params.uid,
@@ -2000,10 +2006,15 @@ async function enforceQuotaOrReject(
     userDoc = cachedPro.state;
   } else {
     // Run quota settings read + user profile fetch in parallel so cold requests cost only 1 network round-trip.
-    const [fetchedLimits, fetchedUser] = await Promise.all([
+    const [fetchedLimits, initialUser] = await Promise.all([
       cachedLimits ? Promise.resolve(cachedLimits) : fetchFreeQuotaSettingsServer(),
       fetchUserProfileWithToken(decoded.uid, idToken),
     ]);
+    let fetchedUser = initialUser;
+    if (!fetchedUser) {
+      await new Promise((r) => setTimeout(r, 300));
+      fetchedUser = await fetchUserProfileWithToken(decoded.uid, idToken);
+    }
     limits = fetchedLimits;
     userDoc = fetchedUser;
   }

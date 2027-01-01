@@ -8,6 +8,7 @@ import {
   computeTodayActivityTotal,
   evaluateDailyQuotaAllowance,
   evaluateMonthlyVideoAllowance,
+  evaluatePostJobProModalTrigger,
   getLiveDailyScopeLimit,
   isFeatureEnabledForKind,
   resolvePlanEntitlements,
@@ -396,3 +397,110 @@ test('malformed legacy date and month strings trigger safe rollover instead of b
   assert.equal(badMonth.effectiveUsed, 0);
   assert.equal(badMonth.allowed, true);
 });
+
+test('evaluatePostJobProModalTrigger auto-opens Pro modal at 10 completed jobs or quota exhaustion, never for Admin/Pro', () => {
+  const limits = { ...DEFAULT_FREE_QUOTA_SETTINGS, freeDailyMetadataLimit: 15, freeDailyPromptLimit: 5 };
+
+  // Below 10 jobs and below scope limit -> do not open
+  const beforeTen = evaluatePostJobProModalTrigger({
+    scope: 'metadata',
+    isAdmin: false,
+    metadataProActive: false,
+    videoProActive: false,
+    usingUserKey: false,
+    limits,
+    prevTotalJobs: 8,
+    nextTotalJobs: 9,
+    nextTodayActivityTotal: 9,
+    scopeUsedAfter: 9,
+    alreadyShownMilestoneToday: false,
+  });
+  assert.equal(beforeTen.shouldOpen, false);
+
+  // Hitting 10th job -> auto-show Pro modal once today
+  const tenthJob = evaluatePostJobProModalTrigger({
+    scope: 'metadata',
+    isAdmin: false,
+    metadataProActive: false,
+    videoProActive: false,
+    usingUserKey: false,
+    limits,
+    prevTotalJobs: 9,
+    nextTotalJobs: 10,
+    nextTodayActivityTotal: 10,
+    scopeUsedAfter: 10,
+    alreadyShownMilestoneToday: false,
+  });
+  assert.equal(tenthJob.shouldOpen, true);
+  assert.equal(tenthJob.reason, 'milestone_10');
+  assert.equal(tenthJob.targetPlan, '1m');
+  assert.equal(tenthJob.markMilestoneShownToday, true);
+
+  // Job #11 on the same day after milestone already shown and still under 15 -> do not nag repeatedly
+  const eleventhJob = evaluatePostJobProModalTrigger({
+    scope: 'metadata',
+    isAdmin: false,
+    metadataProActive: false,
+    videoProActive: false,
+    usingUserKey: false,
+    limits,
+    prevTotalJobs: 10,
+    nextTotalJobs: 11,
+    nextTodayActivityTotal: 11,
+    scopeUsedAfter: 11,
+    alreadyShownMilestoneToday: true,
+  });
+  assert.equal(eleventhJob.shouldOpen, false);
+
+  // Reaching scope limit (5/5 prompt) -> opens Pro modal cleanly
+  const exhaustedPrompt = evaluatePostJobProModalTrigger({
+    scope: 'prompt',
+    isAdmin: false,
+    metadataProActive: false,
+    videoProActive: false,
+    usingUserKey: false,
+    limits,
+    prevTotalJobs: 4,
+    nextTotalJobs: 5,
+    nextTodayActivityTotal: 5,
+    scopeUsedAfter: 5,
+    alreadyShownMilestoneToday: false,
+  });
+  assert.equal(exhaustedPrompt.shouldOpen, true);
+  assert.equal(exhaustedPrompt.reason, 'quota_exhausted');
+  assert.equal(exhaustedPrompt.targetPlan, '1m');
+
+  // Video exhaustion opens Video Pro tab even if user has Metadata Pro
+  const exhaustedVideo = evaluatePostJobProModalTrigger({
+    scope: 'video',
+    isAdmin: false,
+    metadataProActive: true,
+    videoProActive: false,
+    usingUserKey: false,
+    limits,
+    prevTotalJobs: 10,
+    nextTotalJobs: 11,
+    nextTodayActivityTotal: 11,
+    monthlyVideoCountAfter: 3,
+    alreadyShownMilestoneToday: true,
+  });
+  assert.equal(exhaustedVideo.shouldOpen, true);
+  assert.equal(exhaustedVideo.targetPlan, 'video');
+
+  // Admin or active Pro never triggers auto Pro modal
+  const proUser = evaluatePostJobProModalTrigger({
+    scope: 'metadata',
+    isAdmin: false,
+    metadataProActive: true,
+    videoProActive: false,
+    usingUserKey: false,
+    limits,
+    prevTotalJobs: 9,
+    nextTotalJobs: 10,
+    nextTodayActivityTotal: 10,
+    scopeUsedAfter: 10,
+    alreadyShownMilestoneToday: false,
+  });
+  assert.equal(proUser.shouldOpen, false);
+});
+

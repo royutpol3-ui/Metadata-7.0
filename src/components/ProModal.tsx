@@ -442,7 +442,7 @@ export function ProModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-[2px] p-3 sm:p-5 animate-fade-in"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 backdrop-blur-[2px] p-3 sm:p-5 animate-fade-in"
       role="dialog"
       aria-modal="true"
       aria-labelledby="pro-modal-title"
