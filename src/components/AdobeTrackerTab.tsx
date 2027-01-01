@@ -161,6 +161,7 @@ export function AdobeTrackerTab({
             .map((item) => (item.id === editingId ? { ...item, ...updated } : item))
             .sort((a, b) => b.date.localeCompare(a.date))
         );
+        onRecordActivity?.();
         onToast('Adobe Stock এন্ট্রি আপডেট হয়েছে!', 'success');
       } else {
         const created = await createAdobeTrackerEntry(userId, form);
@@ -211,6 +212,7 @@ export function AdobeTrackerTab({
       };
       const updated = await updateAdobeTrackerEntry(userId, entry.id, nextInput);
       setEntries((prev) => prev.map((it) => (it.id === entry.id ? { ...it, ...updated } : it)));
+      onRecordActivity?.();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'আপডেট ব্যর্থ হয়েছে।', 'error');
     } finally {

@@ -55,6 +55,7 @@ export interface ActivityProfileLike {
   monthlyVideoCount?: unknown;
   totalJobsCompleted?: unknown;
   lastPassKeyCode?: unknown;
+  lastVideoPassKeyCode?: unknown;
   activityDate?: unknown;
   lastToolUsed?: unknown;
   lastToolUsedAt?: unknown;
@@ -204,6 +205,9 @@ export type LegacyRepairField =
   | 'lastUsageResetAt'
   | 'totalJobsCompleted'
   | 'lastPassKeyCode'
+  | 'lastVideoPassKeyCode'
+  | 'monthlyVideoMonth'
+  | 'activityDate'
   | 'createdAt'
   | 'updatedAt';
 
@@ -212,7 +216,9 @@ export function detectLegacyProfileRepairNeeds(
 ): LegacyRepairField[] {
   if (!data) return [];
   const missing: LegacyRepairField[] = [];
-  if (typeof data.displayName !== 'string') missing.push('displayName');
+  if (typeof data.displayName !== 'string' || data.displayName.length > 120) {
+    missing.push('displayName');
+  }
   if (data.plan !== 'free' && data.plan !== 'pro') missing.push('plan');
   if (!('proExpiresAt' in data)) missing.push('proExpiresAt');
   if (
@@ -238,7 +244,44 @@ export function detectLegacyProfileRepairNeeds(
   ) {
     missing.push('totalJobsCompleted');
   }
-  if (!('lastPassKeyCode' in data)) missing.push('lastPassKeyCode');
+  if (
+    !('lastPassKeyCode' in data) ||
+    (data.lastPassKeyCode !== null &&
+      data.lastPassKeyCode !== undefined &&
+      (typeof data.lastPassKeyCode !== 'string' ||
+        data.lastPassKeyCode.length < 6 ||
+        data.lastPassKeyCode.length > 32 ||
+        !/^[A-Z0-9-]+$/.test(data.lastPassKeyCode)))
+  ) {
+    missing.push('lastPassKeyCode');
+  }
+  if (
+    'lastVideoPassKeyCode' in data &&
+    data.lastVideoPassKeyCode !== undefined &&
+    data.lastVideoPassKeyCode !== null &&
+    (typeof data.lastVideoPassKeyCode !== 'string' ||
+      data.lastVideoPassKeyCode.length < 6 ||
+      data.lastVideoPassKeyCode.length > 32 ||
+      !/^[A-Z0-9-]+$/.test(data.lastVideoPassKeyCode))
+  ) {
+    missing.push('lastVideoPassKeyCode');
+  }
+  if (
+    'monthlyVideoMonth' in data &&
+    data.monthlyVideoMonth !== undefined &&
+    (typeof data.monthlyVideoMonth !== 'string' ||
+      !/^[0-9]{4}-(0[1-9]|1[0-2])$/.test(data.monthlyVideoMonth))
+  ) {
+    missing.push('monthlyVideoMonth');
+  }
+  if (
+    'activityDate' in data &&
+    data.activityDate !== undefined &&
+    (typeof data.activityDate !== 'string' ||
+      !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(data.activityDate))
+  ) {
+    missing.push('activityDate');
+  }
   if (toEpochMillisSafe(data.createdAt) === null) missing.push('createdAt');
   if (toEpochMillisSafe(data.updatedAt) === null) missing.push('updatedAt');
   return missing;
@@ -263,4 +306,102 @@ export function sortAdminUsersList<T extends ActivityProfileLike & { displayName
     if (bMs !== aMs) return bMs - aMs;
     return String(a.displayName ?? '').localeCompare(String(b.displayName ?? ''));
   });
+}
+
+function pickFresherAdminUserRecord<T extends ActivityProfileLike>(
+  existing: T,
+  candidate: T,
+  todayDhaka: string
+): T {
+  const existingSum = computeEffectiveUserActivitySummary(existing, todayDhaka);
+  const candidateSum = computeEffectiveUserActivitySummary(candidate, todayDhaka);
+
+  if (candidateSum.latestActivityMs !== existingSum.latestActivityMs) {
+    return candidateSum.latestActivityMs > existingSum.latestActivityMs ? candidate : existing;
+  }
+  if (candidateSum.lifetimeTotal !== existingSum.lifetimeTotal) {
+    return candidateSum.lifetimeTotal > existingSum.lifetimeTotal ? candidate : existing;
+  }
+  if (candidateSum.todayTotal !== existingSum.todayTotal) {
+    return candidateSum.todayTotal > existingSum.todayTotal ? candidate : existing;
+  }
+  const candUpdated = toEpochMillisSafe(candidate.updatedAt) ?? 0;
+  const existUpdated = toEpochMillisSafe(existing.updatedAt) ?? 0;
+  return candUpdated >= existUpdated ? candidate : existing;
+}
+
+export function mergeAdminUserSnapshots<T extends ActivityProfileLike & { uid?: string }>(
+  lists: readonly (readonly T[])[],
+  todayDhaka: string
+): T[] {
+  const byUid = new Map<string, T>();
+  for (const list of lists) {
+    for (const user of list) {
+      const uid = typeof user.uid === 'string' ? user.uid : '';
+      if (!uid) continue;
+      const prev = byUid.get(uid);
+      if (!prev) {
+        byUid.set(uid, user);
+      } else {
+        byUid.set(uid, pickFresherAdminUserRecord(prev, user, todayDhaka));
+      }
+    }
+  }
+  return Array.from(byUid.values());
+}
+
+export interface LiveActivityFeedItem {
+  uid: string;
+  displayName: string;
+  email: string;
+  tool: ActivityToolKey | null;
+  lastActivityMs: number;
+  todayTotal: number;
+  lifetimeTotal: number;
+  isJustNow: boolean;
+}
+
+export function buildLiveActivityFeedItems<
+  T extends ActivityProfileLike & {
+    uid?: string;
+    displayName?: string;
+    email?: string;
+  }
+>(
+  users: readonly T[],
+  todayDhaka: string,
+  nowMs: number,
+  maxItems = 8
+): LiveActivityFeedItem[] {
+  const items: LiveActivityFeedItem[] = [];
+  for (const u of users) {
+    const uid = typeof u.uid === 'string' ? u.uid : '';
+    if (!uid) continue;
+    const summary = computeEffectiveUserActivitySummary(u, todayDhaka);
+    const activityMs = summary.lastToolUsedMs ?? (summary.todayTotal > 0 ? summary.latestActivityMs : null);
+    if (!summary.isActiveToday && !activityMs) continue;
+    const lastMs = activityMs ?? summary.latestActivityMs;
+    if (!lastMs || lastMs <= 0) continue;
+    const toolRaw = typeof u.lastToolUsed === 'string' ? u.lastToolUsed : '';
+    const tool = ACTIVITY_TOOL_KEYS.includes(toolRaw as ActivityToolKey)
+      ? (toolRaw as ActivityToolKey)
+      : null;
+    const isJustNow = nowMs - lastMs <= 120_000;
+    if (!summary.isActiveToday && nowMs - lastMs > 24 * 60 * 60 * 1000) continue;
+
+    items.push({
+      uid,
+      displayName: String(u.displayName || u.email || 'Unnamed User'),
+      email: String(u.email || ''),
+      tool,
+      lastActivityMs: lastMs,
+      todayTotal: summary.todayTotal,
+      lifetimeTotal: summary.lifetimeTotal,
+      isJustNow,
+    });
+  }
+
+  return items
+    .sort((a, b) => b.lastActivityMs - a.lastActivityMs)
+    .slice(0, Math.max(1, maxItems));
 }

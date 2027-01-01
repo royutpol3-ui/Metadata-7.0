@@ -66,6 +66,7 @@ import {
 import { useTheme } from './hooks/useTheme';
 import { mapCategoryBetweenPlatforms, PLATFORM_ORDER, PLATFORM_PRESETS } from './data/presets';
 import {
+  adminListUsers,
   type ActivityToolKey,
   DEFAULT_FREE_QUOTA_SETTINGS,
   DEFAULT_PAYMENT_SETTINGS,
@@ -97,6 +98,10 @@ import {
   syncExpiredUserPlans,
   UserProfile,
 } from './services/accountService';
+import {
+  mergeAdminUserSnapshots,
+  sortAdminUsersList,
+} from './utils/activityTracking';
 import {
   detectExpiredPlansToDowngrade,
   getNextProExpiryTimestampMs,
@@ -588,7 +593,7 @@ export default function App() {
     });
   }, [authUser?.uid, profile, isAdmin, clockMs, showToast]);
 
-  // Pre-warm live user list listener as soon as admin logs in for instant 0ms OwnerAdminModal sync
+  // Pre-warm live user list listener as soon as admin logs in with automatic retry & focus resync
   useEffect(() => {
     if (!isAdmin || !authUser?.uid) {
       setAdminUsers([]);
@@ -596,17 +601,78 @@ export default function App() {
       setAdminUsersLiveSynced(false);
       return;
     }
-    const unsub = subscribeAdminUsers(
-      (liveUsers) => {
-        setAdminUsers(liveUsers);
-        setAdminUsersLoaded(true);
-        setAdminUsersLiveSynced(true);
-      },
-      () => {
-        setAdminUsersLiveSynced(false);
+
+    let cancelled = false;
+    let unsub: (() => void) | null = null;
+    let retryTimer: number | null = null;
+
+    const mergeAndSet = (incoming: UserProfile[], authoritative = false) => {
+      const today = getTodayDhaka();
+      setAdminUsers((prev) =>
+        sortAdminUsersList(
+          authoritative ? incoming : mergeAdminUserSnapshots([prev, incoming], today),
+          'recent',
+          today
+        )
+      );
+      setAdminUsersLoaded(true);
+    };
+
+    const pullFreshSnapshot = async () => {
+      try {
+        const fresh = await adminListUsers();
+        if (!cancelled) {
+          mergeAndSet(fresh, false);
+        }
+      } catch {
+        // Non-fatal: live onSnapshot remains primary
       }
-    );
-    return () => unsub();
+    };
+
+    const attach = () => {
+      if (cancelled) return;
+      if (unsub) {
+        unsub();
+        unsub = null;
+      }
+      unsub = subscribeAdminUsers(
+        (liveUsers) => {
+          if (cancelled) return;
+          mergeAndSet(liveUsers, true);
+          setAdminUsersLiveSynced(true);
+        },
+        () => {
+          if (cancelled) return;
+          setAdminUsersLiveSynced(false);
+          if (retryTimer === null) {
+            retryTimer = window.setTimeout(() => {
+              retryTimer = null;
+              attach();
+              void pullFreshSnapshot();
+            }, 4000);
+          }
+        }
+      );
+    };
+
+    attach();
+    void pullFreshSnapshot();
+
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void pullFreshSnapshot();
+      }
+    };
+    window.addEventListener('focus', onVisibilityOrFocus);
+    document.addEventListener('visibilitychange', onVisibilityOrFocus);
+
+    return () => {
+      cancelled = true;
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+      if (unsub) unsub();
+      window.removeEventListener('focus', onVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+    };
   }, [isAdmin, authUser?.uid]);
   const remainingFreeToday = useMemo(
     () => getRemainingFreeToday(profile, quotaSettings),
@@ -759,6 +825,8 @@ export default function App() {
             ...(q.dailyCheckerCount !== undefined ? { dailyCheckerCount: q.dailyCheckerCount } : {}),
             ...(q.monthlyVideoMonth !== undefined ? { monthlyVideoMonth: q.monthlyVideoMonth } : {}),
             ...(q.monthlyVideoCount !== undefined ? { monthlyVideoCount: q.monthlyVideoCount } : {}),
+            ...(q.activityDate !== undefined ? { activityDate: q.activityDate } : {}),
+            ...(q.lastToolUsed !== undefined ? { lastToolUsed: q.lastToolUsed as ActivityToolKey } : {}),
             totalJobsCompleted: q.totalJobsCompleted,
           }
         : prev

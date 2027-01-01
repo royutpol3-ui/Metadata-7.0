@@ -54,6 +54,7 @@ import {
 } from '../services/accountService';
 import {
   computeEffectiveUserActivitySummary,
+  mergeAdminUserSnapshots,
   sortAdminUsersList,
 } from '../utils/activityTracking';
 import {
@@ -261,30 +262,57 @@ export function OwnerAdminModal({
     setAllowOwnKeyBypassLimits(quotaSettings.allowOwnKeyBypassLimits);
   }, [quotaSettings]);
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    setSyncError(null);
-    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    try {
-      const userList = await adminListUsers();
-      const elapsedSec = Math.max(
-        0.01,
-        ((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0) / 1000
-      );
-      setSyncLatencySec(elapsedSec);
-      setUsers(userList);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'অ্যাডমিন ডাটা লোড করা যায়নি।';
-      setSyncError(msg);
-      onToast(msg, 'error');
-    } finally {
-      setLoading(false);
-    }
-  }, [onToast]);
+  const loadData = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      setSyncError(null);
+      const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      try {
+        const userList = await adminListUsers();
+        const elapsedSec = Math.max(
+          0.01,
+          ((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0) / 1000
+        );
+        setSyncLatencySec(elapsedSec);
+        const today = getTodayDhaka();
+        setUsers((prev) =>
+          sortAdminUsersList(
+            silent && prev.length > 0 ? mergeAdminUserSnapshots([prev, userList], today) : userList,
+            'recent',
+            today
+          )
+        );
+        setLiveSynced(true);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'অ্যাডমিন ডাটা লোড করা যায়নি।';
+        setSyncError(msg);
+        if (!silent) onToast(msg, 'error');
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [onToast]
+  );
+
+  const onCloseRef = useRef(onClose);
+  const filterMenuOpenRef = useRef(filterMenuOpen);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+  useEffect(() => {
+    filterMenuOpenRef.current = filterMenuOpen;
+  }, [filterMenuOpen]);
 
   useEffect(() => {
     if (!open || prefetchedUsers === undefined) return;
-    setUsers(prefetchedUsers);
+    const today = getTodayDhaka();
+    setUsers((prev) =>
+      sortAdminUsersList(
+        prev.length > 0 ? mergeAdminUserSnapshots([prev, prefetchedUsers], today) : prefetchedUsers,
+        'recent',
+        today
+      )
+    );
     if (prefetchedLoaded) {
       setLoading(false);
       setSyncError(null);
@@ -299,11 +327,53 @@ export function OwnerAdminModal({
       return;
     }
     setNowTick(Date.now());
+    const tickTimer = window.setInterval(() => setNowTick(Date.now()), 1_000);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (filterMenuOpenRef.current) {
+          setFilterMenuOpen(false);
+        } else {
+          onCloseRef.current();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.clearInterval(tickTimer);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  const hasPrefetchedUsers = prefetchedUsers !== undefined;
+  useEffect(() => {
+    if (!open) return;
+
+    // Immediate non-blocking refresh + 10s safety refresh so modal never shows stale backgrounded snapshot
+    void loadData(true);
+    const safetyInterval = window.setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        void loadData(true);
+      }
+    }, 10_000);
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void loadData(true);
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+
     let unsubUsers: (() => void) | null = null;
-    if (prefetchedUsers === undefined || !prefetchedLiveSynced) {
+    if (!hasPrefetchedUsers || !prefetchedLiveSynced) {
       if (!prefetchedLoaded) setLoading(true);
+      const tStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
       unsubUsers = subscribeAdminUsers(
         (liveUsers) => {
+          const elapsedSec = Math.max(
+            0.01,
+            ((typeof performance !== 'undefined' ? performance.now() : Date.now()) - tStart) / 1000
+          );
+          setSyncLatencySec((prev) => prev ?? elapsedSec);
           setUsers(liveUsers);
           setLiveSynced(true);
           setSyncError(null);
@@ -316,23 +386,14 @@ export function OwnerAdminModal({
         }
       );
     }
-    const tickTimer = window.setInterval(() => setNowTick(Date.now()), 1_000);
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (filterMenuOpen) {
-          setFilterMenuOpen(false);
-        } else {
-          onClose();
-        }
-      }
-    };
-    window.addEventListener('keydown', onKey);
+
     return () => {
+      window.clearInterval(safetyInterval);
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
       if (unsubUsers) unsubUsers();
-      window.clearInterval(tickTimer);
-      window.removeEventListener('keydown', onKey);
     };
-  }, [open, onClose, loadData, prefetchedUsers, prefetchedLoaded, prefetchedLiveSynced, filterMenuOpen]);
+  }, [open, loadData, prefetchedLoaded, prefetchedLiveSynced, hasPrefetchedUsers]);
 
   useEffect(() => {
     if (!filterMenuOpen && !notifOpen && !profileOpen) return;

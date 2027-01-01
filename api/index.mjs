@@ -107395,6 +107395,8 @@ function buildQuotaResponsePayload(quota, scope, limit, updatedUsage, bypassActi
       dailyTrackerCount: updatedUsage.dailyTrackerCount,
       dailyTrendsCount: updatedUsage.dailyTrendsCount,
       dailyCheckerCount: updatedUsage.dailyCheckerCount,
+      activityDate: quota.todayDhaka,
+      lastToolUsed: scope,
       totalJobsCompleted: updatedUsage.totalJobsCompleted,
       limit,
       scope,
@@ -107410,6 +107412,8 @@ function buildQuotaResponsePayload(quota, scope, limit, updatedUsage, bypassActi
       dailyTrackerCount: quota.userDoc?.dailyTrackerCount ?? 0,
       dailyTrendsCount: quota.userDoc?.dailyTrendsCount ?? 0,
       dailyCheckerCount: quota.userDoc?.dailyCheckerCount ?? 0,
+      activityDate: bypassActivity.activityDate,
+      lastToolUsed: scope,
       totalJobsCompleted: bypassActivity.totalJobsCompleted,
       limit,
       scope,
@@ -107511,9 +107515,14 @@ async function recordToolActivityWithToken(uid, idToken, tool, delta = 1, existi
   const safeDelta = Math.max(1, Math.min(50, Math.round(delta)));
   return withUserCommitLock(uid, async () => {
     try {
-      let currentUser = existingUser ?? await fetchUserProfileWithToken(uid, idToken);
-      if (!currentUser) return null;
       const todayDhaka = getTodayDhaka();
+      const cachedInit = activeProCache.get(uid);
+      let currentUser = cachedInit && cachedInit.state.activityDate === todayDhaka ? cachedInit.state : existingUser && existingUser.activityDate === todayDhaka ? existingUser : await fetchUserProfileWithToken(uid, idToken);
+      if (!currentUser) {
+        await new Promise((r2) => setTimeout(r2, 250));
+        currentUser = await fetchUserProfileWithToken(uid, idToken);
+      }
+      if (!currentUser) return null;
       const docName = `projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/users/${encodeURIComponent(currentUser.uid)}`;
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const cachedHit = activeProCache.get(uid);
@@ -108028,7 +108037,7 @@ async function enforceQuotaOrReject(req, res, userKey, quotaKind = "metadata") {
     };
   }
   const cachedPro = quotaKind === "video" ? void 0 : activeProCache.get(decoded.uid);
-  const proCacheHitValid = cachedPro !== void 0 && cachedPro.expiresAtMs > nowMs && resolvePlanEntitlements({ ...cachedPro.state, nowMs }).hasAnyProActive;
+  const proCacheHitValid = cachedPro !== void 0 && cachedPro.expiresAtMs > nowMs && cachedPro.state.activityDate === todayDhaka && resolvePlanEntitlements({ ...cachedPro.state, nowMs }).hasAnyProActive;
   const cachedLimits = freeQuotaSettingsCache && freeQuotaSettingsCache.expiresAtMs > nowMs ? freeQuotaSettingsCache.value : null;
   if (cachedLimits && !isFeatureEnabledForQuotaKind(cachedLimits, quotaKind)) {
     const label = getFeatureLabelBn(quotaKind);
@@ -109952,6 +109961,8 @@ ${lastFidelityIssues.map((iss) => `- ${iss}`).join("\n")}` : "";
         monthlyVideoMonth: updatedUsage.monthlyVideoMonth,
         monthlyVideoCount: updatedUsage.monthlyVideoCount,
         monthlyVideoLimit: quota.limits.freeMonthlyVideoLimit,
+        activityDate: quota.todayDhaka,
+        lastToolUsed: "motion",
         totalJobsCompleted: updatedUsage.totalJobsCompleted,
         limit: quota.limits.freeDailyMetadataLimit,
         unlimited: quota.bypassLimits
@@ -109961,6 +109972,8 @@ ${lastFidelityIssues.map((iss) => `- ${iss}`).join("\n")}` : "";
         monthlyVideoMonth: quota.userDoc?.monthlyVideoMonth ?? quota.currentMonthDhaka,
         monthlyVideoCount: quota.userDoc?.monthlyVideoCount ?? 0,
         monthlyVideoLimit: quota.limits.freeMonthlyVideoLimit,
+        activityDate: bypassVideoActivity.activityDate,
+        lastToolUsed: "motion",
         totalJobsCompleted: bypassVideoActivity.totalJobsCompleted,
         limit: quota.limits.freeDailyMetadataLimit,
         unlimited: quota.bypassLimits
@@ -109981,10 +109994,11 @@ app.post("/api/ai/trending-niches", requireAuth, async (req, res) => {
     const isAdmin = req.authUser ? isAdminUser(req.authUser) : false;
     let trendUserDoc = null;
     let trendHasProOrBypass = isAdmin;
+    const todayDhakaForTrend = getTodayDhaka();
     if (req.authUser && req.idToken && !isAdmin) {
       const cachedPro = activeProCache.get(req.authUser.uid);
       const nowMs = Date.now();
-      trendUserDoc = cachedPro && cachedPro.expiresAtMs > nowMs && resolvePlanEntitlements({ ...cachedPro.state, nowMs }).hasAnyProActive ? cachedPro.state : await fetchUserProfileWithToken(req.authUser.uid, req.idToken);
+      trendUserDoc = cachedPro && cachedPro.expiresAtMs > nowMs && cachedPro.state.activityDate === todayDhakaForTrend && resolvePlanEntitlements({ ...cachedPro.state, nowMs }).hasAnyProActive ? cachedPro.state : await fetchUserProfileWithToken(req.authUser.uid, req.idToken);
       const hasPro = trendUserDoc ? resolvePlanEntitlements({ ...trendUserDoc, nowMs }).hasAnyProActive : false;
       const canBypassWithOwnKey = Boolean(userKey && limits.allowOwnKeyBypassLimits);
       trendHasProOrBypass = hasPro || canBypassWithOwnKey;

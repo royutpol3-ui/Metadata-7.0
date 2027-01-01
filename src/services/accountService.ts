@@ -59,6 +59,7 @@ import {
 import {
   computeEffectiveUserActivitySummary,
   detectLegacyProfileRepairNeeds,
+  mergeAdminUserSnapshots,
   sortAdminUsersList,
 } from '../utils/activityTracking';
 
@@ -543,11 +544,11 @@ export async function recordToolActivity(
         }
       }
 
-      const snap = await getDoc(userRef);
-      if (!snap.exists()) {
+      const liveSnap = await getDoc(userRef);
+      if (!liveSnap.exists()) {
         return await trackActivityViaServerFallback(tool, safeDelta);
       }
-      const liveDate = (snap.data() as Partial<UserProfile>).activityDate;
+      const liveDate = (liveSnap.data() as Partial<UserProfile>).activityDate;
       if (liveDate === today) {
         await updateDoc(userRef, {
           activityDate: today,
@@ -557,10 +558,19 @@ export async function recordToolActivity(
           totalJobsCompleted: increment(safeDelta),
           updatedAt: serverTimestamp(),
         });
-      } else {
-        await updateDoc(userRef, buildNewDayPayload());
+        return true;
       }
-      return true;
+
+      // Day rolled over or device clock differs from server Dhaka time: delegate to server first
+      const serverOk = await trackActivityViaServerFallback(tool, safeDelta);
+      if (serverOk) {
+        return true;
+      }
+      if (!liveDate || liveDate < today) {
+        await updateDoc(userRef, buildNewDayPayload());
+        return true;
+      }
+      return false;
     } catch (err) {
       const fallbackOk = await trackActivityViaServerFallback(tool, safeDelta);
       if (!fallbackOk) {
@@ -606,16 +616,18 @@ export async function recordLocalVideoUsage(
         }
       }
 
+      const effectiveActivityToday =
+        live.activityDate && live.activityDate > today ? live.activityDate : today;
       const activityUpdate: Record<string, unknown> =
-        live.activityDate === today
+        live.activityDate === effectiveActivityToday
           ? {
-              activityDate: today,
+              activityDate: effectiveActivityToday,
               lastToolUsed: 'motion',
               lastToolUsedAt: serverTimestamp(),
               activityMotionToday: increment(1),
             }
           : {
-              activityDate: today,
+              activityDate: effectiveActivityToday,
               lastToolUsed: 'motion',
               lastToolUsedAt: serverTimestamp(),
               activityMetadataToday: 0,
@@ -714,10 +726,14 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
           repairPatch.displayName = (user.displayName || user.email?.split('@')[0] || 'Contributor').slice(0, 120);
         } else if (f === 'plan') {
           repairPatch.plan = 'free';
-        } else if (f === 'proExpiresAt' || f === 'lastPassKeyCode') {
+        } else if (f === 'proExpiresAt' || f === 'lastPassKeyCode' || f === 'lastVideoPassKeyCode') {
           repairPatch[f] = null;
         } else if (f === 'dailyUsageDate') {
           repairPatch.dailyUsageDate = getTodayDhaka();
+        } else if (f === 'monthlyVideoMonth') {
+          repairPatch.monthlyVideoMonth = getCurrentMonthDhaka();
+        } else if (f === 'activityDate') {
+          repairPatch.activityDate = getTodayDhaka();
         } else if (f === 'dailyUsageCount' || f === 'totalJobsCompleted') {
           repairPatch[f] = 0;
         } else if (f === 'lastUsageResetAt' || f === 'createdAt') {
@@ -1460,13 +1476,22 @@ export async function adminDeletePassKey(code: string): Promise<void> {
 export async function adminListUsers(): Promise<UserProfile[]> {
   const path = 'users';
   try {
-    const q = query(collection(db, path), limit(500));
-    const snap = await getDocs(q);
-    return sortAdminUsersList(
-      snap.docs.map((d) => d.data() as UserProfile),
-      'recent',
-      getTodayDhaka()
-    );
+    const recentQ = query(collection(db, path), orderBy('updatedAt', 'desc'), limit(300));
+    const allQ = query(collection(db, path), limit(1000));
+    const [recentRes, allRes] = await Promise.allSettled([getDocs(recentQ), getDocs(allQ)]);
+    const lists: UserProfile[][] = [];
+    if (recentRes.status === 'fulfilled') {
+      lists.push(recentRes.value.docs.map((d) => d.data() as UserProfile));
+    }
+    if (allRes.status === 'fulfilled') {
+      lists.push(allRes.value.docs.map((d) => d.data() as UserProfile));
+    }
+    if (lists.length === 0) {
+      const reason = recentRes.status === 'rejected' ? recentRes.reason : (allRes as PromiseRejectedResult).reason;
+      throw reason;
+    }
+    const today = getTodayDhaka();
+    return sortAdminUsersList(mergeAdminUserSnapshots(lists, today), 'recent', today);
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
   }
@@ -1476,23 +1501,60 @@ export function subscribeAdminUsers(
   onUpdate: (users: UserProfile[]) => void,
   onError?: (err: unknown) => void
 ): () => void {
-  const q = query(collection(db, 'users'), limit(500));
-  return onSnapshot(
-    q,
+  const recentQ = query(collection(db, 'users'), orderBy('updatedAt', 'desc'), limit(300));
+  const allQ = query(collection(db, 'users'), limit(1000));
+  let recentDocs: UserProfile[] = [];
+  let allDocs: UserProfile[] = [];
+  let hasRecent = false;
+  let hasAll = false;
+  let recentFailed = false;
+  let allFailed = false;
+
+  const emitMerged = () => {
+    if (!hasRecent && !hasAll) return;
+    const today = getTodayDhaka();
+    const merged = mergeAdminUserSnapshots([allDocs, recentDocs], today);
+    onUpdate(sortAdminUsersList(merged, 'recent', today));
+  };
+
+  const unsubRecent = onSnapshot(
+    recentQ,
     (snap) => {
-      onUpdate(
-        sortAdminUsersList(
-          snap.docs.map((d) => d.data() as UserProfile),
-          'recent',
-          getTodayDhaka()
-        )
-      );
+      recentDocs = snap.docs.map((d) => d.data() as UserProfile);
+      hasRecent = true;
+      recentFailed = false;
+      emitMerged();
     },
     (err) => {
-      console.warn('Admin users live sync error:', err);
-      onError?.(err);
+      recentFailed = true;
+      console.warn('Admin recent users live sync warning:', err);
+      if (allFailed || !hasAll) {
+        onError?.(err);
+      }
     }
   );
+
+  const unsubAll = onSnapshot(
+    allQ,
+    (snap) => {
+      allDocs = snap.docs.map((d) => d.data() as UserProfile);
+      hasAll = true;
+      allFailed = false;
+      emitMerged();
+    },
+    (err) => {
+      allFailed = true;
+      console.warn('Admin all users live sync warning:', err);
+      if (recentFailed || !hasRecent) {
+        onError?.(err);
+      }
+    }
+  );
+
+  return () => {
+    unsubRecent();
+    unsubAll();
+  };
 }
 
 export async function adminGrantUserPro(

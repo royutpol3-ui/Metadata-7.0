@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  type ActivityProfileLike,
+  buildLiveActivityFeedItems,
   computeEffectiveUserActivitySummary,
   detectLegacyProfileRepairNeeds,
+  mergeAdminUserSnapshots,
   sortAdminUsersList,
   toEpochMillisSafe,
 } from './activityTracking';
@@ -79,7 +82,7 @@ test('computeEffectiveUserActivitySummary stays accurate on day rollover and leg
   assert.equal(legacyDailyOnly.isActiveToday, true);
 });
 
-test('detectLegacyProfileRepairNeeds identifies missing required user document fields', () => {
+test('detectLegacyProfileRepairNeeds identifies missing required and malformed optional user fields', () => {
   const needs = detectLegacyProfileRepairNeeds({
     uid: 'u1',
     email: 'test@example.com',
@@ -97,6 +100,31 @@ test('detectLegacyProfileRepairNeeds identifies missing required user document f
     'lastPassKeyCode',
     'createdAt',
     'updatedAt',
+  ]);
+
+  const malformedOptional = detectLegacyProfileRepairNeeds({
+    uid: 'u2',
+    email: 'test2@example.com',
+    displayName: 'A'.repeat(130),
+    plan: 'free',
+    proExpiresAt: null,
+    dailyUsageDate: '2026-12-30',
+    dailyUsageCount: 0,
+    lastUsageResetAt: { seconds: 1_700_000_000 },
+    totalJobsCompleted: 0,
+    lastPassKeyCode: '',
+    lastVideoPassKeyCode: '',
+    monthlyVideoMonth: '',
+    activityDate: '',
+    createdAt: { seconds: 1_700_000_000 },
+    updatedAt: { seconds: 1_700_000_000 },
+  });
+  assert.deepEqual(malformedOptional, [
+    'displayName',
+    'lastPassKeyCode',
+    'lastVideoPassKeyCode',
+    'monthlyVideoMonth',
+    'activityDate',
   ]);
 
   const healthy = detectLegacyProfileRepairNeeds({
@@ -139,4 +167,99 @@ test('sortAdminUsersList orders active users with missing updatedAt safely along
 
   const byJobs = sortAdminUsersList(list, 'jobs', today);
   assert.equal(byJobs[0].uid, 'active');
+});
+
+test('mergeAdminUserSnapshots combines primary and recent queries keeping the freshest snapshot per uid', () => {
+  const today = '2026-12-31';
+  type MergeTestUser = ActivityProfileLike & { uid?: string; displayName?: string; totalJobsCompleted?: number };
+  const batchA: MergeTestUser[] = [
+    {
+      uid: 'u1',
+      displayName: 'Older U1',
+      totalJobsCompleted: 3,
+      activityDate: today,
+      activityMetadataToday: 3,
+      updatedAt: 1000,
+    },
+    {
+      uid: 'u2',
+      displayName: 'User 2',
+      totalJobsCompleted: 1,
+      updatedAt: 900,
+    },
+  ];
+  const batchB: MergeTestUser[] = [
+    {
+      uid: 'u1',
+      displayName: 'Live U1',
+      totalJobsCompleted: 4,
+      activityDate: today,
+      activityMetadataToday: 4,
+      lastToolUsedAt: 2500,
+      updatedAt: 2500,
+    },
+    {
+      uid: 'u999',
+      displayName: 'Late UID User',
+      totalJobsCompleted: 5,
+      activityDate: today,
+      activityMotionToday: 2,
+      lastToolUsedAt: 3000,
+      updatedAt: 3000,
+    },
+  ];
+  const merged = mergeAdminUserSnapshots([batchA, batchB], today);
+
+  assert.equal(merged.length, 3);
+  const u1 = merged.find((u) => u.uid === 'u1');
+  assert.equal(u1?.totalJobsCompleted, 4);
+  const u999 = merged.find((u) => u.uid === 'u999');
+  assert.equal(u999?.displayName, 'Late UID User');
+});
+
+test('buildLiveActivityFeedItems builds descending live feed ordered by latest work', () => {
+  const today = '2026-12-31';
+  const nowMs = 2_000_000_000_000;
+  const feed = buildLiveActivityFeedItems(
+    [
+      {
+        uid: 'u-inactive',
+        displayName: 'Inactive',
+        email: 'i@example.com',
+        activityDate: '2026-12-20',
+        totalJobsCompleted: 10,
+        updatedAt: nowMs - 10 * 24 * 60 * 60 * 1000,
+      },
+      {
+        uid: 'u-older',
+        displayName: 'Older Today',
+        email: 'o@example.com',
+        activityDate: today,
+        activityPromptToday: 2,
+        lastToolUsed: 'prompt',
+        lastToolUsedAt: nowMs - 300_000,
+        totalJobsCompleted: 12,
+      },
+      {
+        uid: 'u-now',
+        displayName: 'Just Worked',
+        email: 'n@example.com',
+        activityDate: today,
+        activityMotionToday: 1,
+        lastToolUsed: 'motion',
+        lastToolUsedAt: nowMs - 10_000,
+        totalJobsCompleted: 6,
+      },
+    ],
+    today,
+    nowMs,
+    5
+  );
+
+  assert.equal(feed.length, 2);
+  assert.equal(feed[0].uid, 'u-now');
+  assert.equal(feed[0].tool, 'motion');
+  assert.equal(feed[0].isJustNow, true);
+  assert.equal(feed[1].uid, 'u-older');
+  assert.equal(feed[1].isJustNow, false);
 });

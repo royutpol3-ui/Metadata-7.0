@@ -36,6 +36,7 @@ import {
   UserProfile,
 } from '../../services/accountService';
 import {
+  buildLiveActivityFeedItems,
   computeEffectiveUserActivitySummary,
   toEpochMillisSafe,
 } from '../../utils/activityTracking';
@@ -383,6 +384,11 @@ export function AdminUsersWorkspace({
     return filteredUsers.find((u) => u.uid === selectedUid) ?? filteredUsers[0] ?? null;
   }, [filteredUsers, selectedUid]);
 
+  const liveActivityFeed = useMemo(
+    () => buildLiveActivityFeedItems(users, todayDhaka, nowTick, 8),
+    [users, todayDhaka, nowTick]
+  );
+
   const isOwnerRow = (u: UserProfile) =>
     u.uid === adminUid || u.email.toLowerCase() === ADMIN_EMAIL;
 
@@ -719,6 +725,89 @@ export function AdminUsersWorkspace({
           </button>
         </div>
       )}
+
+      {/* Live Real-Time User Activity Feed */}
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1622] shadow-xs dark:shadow-none px-4 py-3 transition-colors">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <div className="flex items-center gap-2">
+            <span className="relative flex h-2.5 w-2.5 shrink-0" aria-hidden="true">
+              {liveSynced && (
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+              )}
+              <span
+                className={`relative inline-flex rounded-full h-2.5 w-2.5 ${
+                  liveSynced ? 'bg-emerald-500' : 'bg-amber-500'
+                }`}
+              />
+            </span>
+            <h3 className="text-xs font-bold text-slate-900 dark:text-white tracking-tight flex items-center gap-1.5">
+              <Activity className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+              লাইভ ইউজার অ্যাক্টিভিটি ফিড
+            </h3>
+            <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/12 dark:text-emerald-300 dark:border-emerald-500/30">
+              {kpis.activeTodayUsers} জন আজ সক্রিয়
+            </span>
+          </div>
+          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+            যেকোনো ইউজার কাজ করলেই সাথে সাথে লাইভ আপডেট হবে
+          </span>
+        </div>
+
+        {liveActivityFeed.length === 0 ? (
+          <p className="text-xs text-slate-500 dark:text-slate-400 py-1">
+            আজ এখনো কোনো ইউজার কাজ শুরু করেনি — কেউ কাজ করলেই এখানে লাইভ দেখা যাবে।
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+            {liveActivityFeed.map((item) => {
+              const ago = formatLiveAgo(item.lastActivityMs, nowTick);
+              const toolLabel = item.tool ? ACTIVITY_TOOL_LABELS[item.tool] : 'কাজ সম্পন্ন';
+              const isSelected = selectedUser?.uid === item.uid;
+              return (
+                <button
+                  key={item.uid}
+                  type="button"
+                  onClick={() => {
+                    if (userFilter !== 'all') onUserFilterChange('all');
+                    if (userSearch) onUserSearchChange('');
+                    setSelectedUid(item.uid);
+                  }}
+                  className={`text-left rounded-xl border px-3 py-2 transition-all cursor-pointer ${
+                    isSelected
+                      ? 'border-cyan-500 bg-cyan-50/70 dark:border-cyan-400/80 dark:bg-cyan-950/35'
+                      : item.isJustNow
+                        ? 'border-emerald-300 bg-emerald-50/60 hover:border-emerald-400 dark:border-emerald-500/40 dark:bg-emerald-950/25 dark:hover:border-emerald-400/60'
+                        : 'border-slate-200 bg-slate-50/70 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900/50 dark:hover:border-slate-700'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                      {item.displayName}
+                    </span>
+                    <span
+                      className={`shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                        item.isJustNow
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-slate-200/80 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                      }`}
+                    >
+                      {ago.shortLabel}
+                    </span>
+                  </div>
+                  <div className="mt-1 flex items-center justify-between gap-2 text-[10.5px]">
+                    <span className="font-semibold text-cyan-700 dark:text-cyan-300 truncate">
+                      {toolLabel}
+                    </span>
+                    <span className="font-mono font-bold text-slate-600 dark:text-slate-300 shrink-0 tabular-nums">
+                      আজ: {item.todayTotal} • মোট: {item.lifetimeTotal}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
 
       {/* Main 3-Column Pro-Console Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">

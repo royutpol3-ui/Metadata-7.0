@@ -83,6 +83,8 @@ export interface QuotaUpdate {
   monthlyVideoMonth?: string;
   monthlyVideoCount?: number;
   monthlyVideoLimit?: number;
+  activityDate?: string;
+  lastToolUsed?: string;
   totalJobsCompleted: number;
   limit: number;
   scope?: 'metadata' | 'prompt' | 'tracker' | 'trends' | 'checker' | 'video';

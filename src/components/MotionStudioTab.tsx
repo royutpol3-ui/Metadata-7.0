@@ -1026,6 +1026,8 @@ export function MotionStudioTab({
                 `এই মাসের ${monthlyFreeVideoLimit}টি ভিডিও লিমিট শেষ হয়ে গেছে অথবা কোটা আপডেট করা যায়নি!`
               );
             }
+          } else {
+            onRecordActivity?.(1);
           }
         } catch (aiErr) {
           if (aiErr instanceof QuotaExceededError) {
@@ -1051,6 +1053,8 @@ export function MotionStudioTab({
                 `এই মাসের ${monthlyFreeVideoLimit}টি ভিডিও লিমিট শেষ হয়ে গেছে! আনলিমিটেড ভিডিও বানাতে আলাদা ভিডিও প্রো সাবস্ক্রিপশন নিন।`
               );
             }
+          } else {
+            onRecordActivity?.(1);
           }
           scene = await buildFallbackScene(prompt.trim(), nonce, avoidArchetypes, [], requestId);
           usedLocalFallback = true;

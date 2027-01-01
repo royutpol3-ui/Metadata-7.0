@@ -235,6 +235,7 @@ export function TrendingNichesTab({
           setCopiedPromptIds([]);
           setCopiedId(null);
           setLoadingPrompts(false);
+          onRecordActivity?.();
           return;
         }
       }
@@ -327,6 +328,7 @@ export function TrendingNichesTab({
           setSelectedNiche(null);
           setPrompts([]);
           setPromptError('');
+          onRecordActivity?.();
           return;
         }
       }

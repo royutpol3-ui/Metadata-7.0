@@ -1212,6 +1212,7 @@ export function RejectionCheckerTab({
             userApiKey,
           });
           if (quota) onQuotaUpdate?.(quota);
+          else onRecordActivity?.();
           setPromptVariations((prev) => ({ ...prev, [entry.id]: 0 }));
           const updated = reEvaluate({
             ...entry,

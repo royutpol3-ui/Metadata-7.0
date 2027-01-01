@@ -525,19 +525,29 @@ service cloud.firestore {
                   || existing().videoExpiresAt <= request.time)
                 && ('videoPlan' in incoming())
                 && incoming().videoPlan == 'free')))
-          // Action: Owner repairs missing required defaults on legacy user profiles (no privilege escalation or counter lowering)
+          // Action: Owner repairs missing required defaults or malformed legacy fields on user profiles (no privilege escalation or counter lowering)
           || (isOwner(userId)
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'displayName', 'plan', 'proExpiresAt', 'dailyUsageDate', 'dailyUsageCount',
-              'lastUsageResetAt', 'totalJobsCompleted', 'lastPassKeyCode', 'createdAt', 'updatedAt'
+              'lastUsageResetAt', 'totalJobsCompleted', 'lastPassKeyCode', 'lastVideoPassKeyCode',
+              'monthlyVideoMonth', 'activityDate', 'createdAt', 'updatedAt'
             ])
+            && (!('displayName' in incoming().diff(existing()).affectedKeys())
+              || (!('displayName' in existing()) || !(existing().displayName is string) || existing().displayName.size() > 120))
             && (!('plan' in incoming().diff(existing()).affectedKeys()) || (!('plan' in existing()) && incoming().plan == 'free'))
             && (!('proExpiresAt' in incoming().diff(existing()).affectedKeys()) || (!('proExpiresAt' in existing()) && incoming().proExpiresAt == null))
             && (!('dailyUsageDate' in incoming().diff(existing()).affectedKeys()) || ((!('dailyUsageDate' in existing()) || !(existing().dailyUsageDate is string)) && incoming().dailyUsageDate == todayDhakaStr()))
             && (!('dailyUsageCount' in incoming().diff(existing()).affectedKeys()) || ((!('dailyUsageCount' in existing()) || !(existing().dailyUsageCount is int)) && incoming().dailyUsageCount == 0))
             && (!('lastUsageResetAt' in incoming().diff(existing()).affectedKeys()) || ((!('lastUsageResetAt' in existing()) || !(existing().lastUsageResetAt is timestamp)) && incoming().lastUsageResetAt == request.time))
             && (!('totalJobsCompleted' in incoming().diff(existing()).affectedKeys()) || ((!('totalJobsCompleted' in existing()) || !(existing().totalJobsCompleted is int)) && incoming().totalJobsCompleted == 0))
-            && (!('lastPassKeyCode' in incoming().diff(existing()).affectedKeys()) || (!('lastPassKeyCode' in existing()) && incoming().lastPassKeyCode == null))
+            && (!('lastPassKeyCode' in incoming().diff(existing()).affectedKeys())
+              || ((!('lastPassKeyCode' in existing()) || !(existing().lastPassKeyCode is string) || !isValidPassKeyCode(existing().lastPassKeyCode)) && incoming().lastPassKeyCode == null))
+            && (!('lastVideoPassKeyCode' in incoming().diff(existing()).affectedKeys())
+              || ((!('lastVideoPassKeyCode' in existing()) || !(existing().lastVideoPassKeyCode is string) || !isValidPassKeyCode(existing().lastVideoPassKeyCode)) && incoming().lastVideoPassKeyCode == null))
+            && (!('monthlyVideoMonth' in incoming().diff(existing()).affectedKeys())
+              || (('monthlyVideoMonth' in existing()) && (!(existing().monthlyVideoMonth is string) || existing().monthlyVideoMonth == '') && incoming().monthlyVideoMonth == currentMonthDhakaStr()))
+            && (!('activityDate' in incoming().diff(existing()).affectedKeys())
+              || (('activityDate' in existing()) && (!(existing().activityDate is string) || existing().activityDate == '') && incoming().activityDate == todayDhakaStr()))
             && (!('createdAt' in incoming().diff(existing()).affectedKeys()) || ((!('createdAt' in existing()) || !(existing().createdAt is timestamp)) && incoming().createdAt == request.time)))
           // Action: Owner records live per-tool activity + bounded completed job count (cannot modify plan or quota counters)
           || (isOwner(userId)
@@ -553,7 +563,10 @@ service cloud.firestore {
             && ('lastToolUsed' in incoming())
             && ('lastToolUsedAt' in incoming())
             && incoming().lastToolUsedAt == request.time
-            && (!('activityDate' in existing()) || !(existing().activityDate is string) || incoming().activityDate >= existing().activityDate)
+            && (!('activityDate' in existing())
+              || !(existing().activityDate is string)
+              || incoming().activityDate >= existing().activityDate
+              || incoming().activityDate == todayDhakaStr())
             && (!('totalJobsCompleted' in incoming().diff(existing()).affectedKeys())
               || (incoming().totalJobsCompleted > countOrZero(existing(), 'totalJobsCompleted')
                 && incoming().totalJobsCompleted <= countOrZero(existing(), 'totalJobsCompleted') + 50)))
