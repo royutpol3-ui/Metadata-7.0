@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildDailyQuotaCommitWrite,
   buildLegacyProfileRepairWrite,
+  buildUnknownKeyCleanupWrite,
   buildVideoQuotaCommitWrite,
   diagnoseUserDocForRules,
   expandCommitWrites,
@@ -246,7 +247,7 @@ test('diagnoseUserDocForRules and buildLegacyProfileRepairWrite handle missing u
     createdAt: { timestampValue: '2027-01-01T00:00:00Z' },
     unknownOldField: { stringValue: 'secret' },
   };
-  assert.equal(diagnoseUserDocForRules(broken), 'EXTRA_KEY,NO_UID,NO_EMAIL');
+  assert.equal(diagnoseUserDocForRules(broken), 'EXTRA_KEY,MISS_REQ,NO_UID');
   const repair = buildLegacyProfileRepairWrite({
     docName: DOC,
     rawFields: broken,
@@ -257,4 +258,88 @@ test('diagnoseUserDocForRules and buildLegacyProfileRepairWrite handle missing u
   });
   assert.equal(repair?.update?.fields?.uid?.stringValue, 'u1');
   assert.equal(repair?.update?.fields?.email?.stringValue, 'user@example.com');
+  assert.ok(repair?.updateMask?.fieldPaths.includes('unknownOldField'));
+  assert.equal('unknownOldField' in (repair?.update?.fields ?? {}), false);
+});
+
+test('buildUnknownKeyCleanupWrite removes only unknown keys and formats special names', () => {
+  const healthy = {
+    uid: { stringValue: 'u1' },
+    email: { stringValue: 'user@example.com' },
+    displayName: { stringValue: 'User' },
+  };
+  assert.equal(buildUnknownKeyCleanupWrite({ docName: DOC, rawFields: healthy }), null);
+
+  const legacy = {
+    ...healthy,
+    photoURL: { stringValue: 'https://example.com/a.png' },
+    'legacy-key': { stringValue: 'old' },
+  };
+  const cleanup = buildUnknownKeyCleanupWrite({ docName: DOC, rawFields: legacy });
+  assert.ok(cleanup);
+  assert.deepEqual(cleanup?.updateMask?.fieldPaths, ['photoURL', '`legacy-key`']);
+  assert.deepEqual(cleanup?.update?.fields, {});
+  assert.deepEqual(cleanup?.updateTransforms, [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }]);
+});
+
+test('buildLegacyProfileRepairWrite repairs malformed uid/email and diagnoseUserDocForRules catches all rule defects', () => {
+  const malformedIdentity = {
+    uid: { stringValue: 'bad uid!' },
+    email: { stringValue: '' },
+    displayName: { stringValue: 'A'.repeat(130) },
+    plan: { stringValue: 'vip' },
+    proExpiresAt: { stringValue: 'nope' },
+    dailyUsageDate: { stringValue: '2027-01-01' },
+    dailyUsageCount: { integerValue: '0' },
+    dailyMetadataCount: { stringValue: 'oops' },
+    lastUsageResetAt: { timestampValue: '2027-01-01T00:00:00Z' },
+    totalJobsCompleted: { integerValue: '0' },
+    lastPassKeyCode: { stringValue: 'x' },
+    activityDate: { stringValue: 'bad' },
+    lastToolUsed: { stringValue: 'bad_tool' },
+    activityMotionToday: { integerValue: '-5' },
+    createdAt: { timestampValue: '2027-01-01T00:00:00Z' },
+    updatedAt: { timestampValue: '2027-01-01T00:00:00Z' },
+  };
+  const repair = buildLegacyProfileRepairWrite({
+    docName: DOC,
+    rawFields: malformedIdentity,
+    uid: 'valid_uid_123',
+    email: 'Owner@Example.com',
+    todayDhaka: '2027-01-01',
+    currentMonthDhaka: '2027-01',
+  });
+  assert.equal(repair?.update?.fields?.uid?.stringValue, 'valid_uid_123');
+  assert.equal(repair?.update?.fields?.email?.stringValue, 'owner@example.com');
+
+  assert.equal(
+    diagnoseUserDocForRules({ ...malformedIdentity, uid: { stringValue: 'other_uid' } }, 'valid_uid_123'),
+    'UID_MISMATCH,NO_EMAIL,BAD_NAME'
+  );
+  assert.equal(
+    diagnoseUserDocForRules({
+      uid: { stringValue: 'u1' },
+      email: { stringValue: 'u@example.com' },
+      displayName: { stringValue: 'Ok' },
+      plan: { stringValue: 'free' },
+      proExpiresAt: { nullValue: null },
+      dailyUsageDate: { stringValue: '2027-01-01' },
+      dailyUsageCount: { integerValue: '0' },
+      dailyTrackerCount: { doubleValue: 1.5 },
+      lastUsageResetAt: { timestampValue: '2027-01-01T00:00:00Z' },
+      totalJobsCompleted: { integerValue: '0' },
+      lastPassKeyCode: { stringValue: 'bad' },
+      activityDate: { stringValue: '2027-01-01' },
+      lastToolUsed: { stringValue: 'nope' },
+      createdAt: { timestampValue: '2027-01-01T00:00:00Z' },
+      updatedAt: { timestampValue: '2027-01-01T00:00:00Z' },
+    }),
+    'BAD_SCNT,BAD_KEY,BAD_TOOL'
+  );
+  assert.equal(
+    extractSafeFirestoreCommitError(
+      new Error('FIRESTORE_COMMIT_FAILED:403:{"status":"PERMISSION_DENIED"} [MISS_REQ,UID_MISMATCH,BAD_SCNT]')
+    ),
+    'DB_403_PERMISSION_DENIED_MISS_REQ_UID_MISMATCH_BAD_SCNT'
+  );
 });

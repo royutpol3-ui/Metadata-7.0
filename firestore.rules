@@ -362,24 +362,25 @@ service cloud.firestore {
     }
 
     function isValidLegacyProfileRepair(userId, ext, inc, changed) {
-      return changed.hasOnly([
-          'uid', 'email',
-          'displayName', 'plan', 'proExpiresAt', 'proStartedAt',
-          'videoPlan', 'videoExpiresAt', 'videoStartedAt',
-          'dailyUsageDate', 'dailyUsageCount',
-          'dailyMetadataCount', 'dailyPromptCount', 'dailyTrackerCount', 'dailyTrendsCount',
-          'dailyCheckerCount',
-          'monthlyVideoMonth', 'monthlyVideoCount', 'lastVideoResetAt',
-          'lastUsageResetAt', 'totalJobsCompleted',
-          'lastPassKeyCode', 'lastVideoPassKeyCode',
-          'activityDate', 'lastToolUsed', 'lastToolUsedAt',
-          'activityMetadataToday', 'activityPromptToday', 'activitySeoToday',
-          'activityTrackerToday', 'activityMotionToday', 'activityUpscaleToday',
-          'activityTrendsToday', 'activityCalendarToday', 'activityCheckerToday',
-          'createdAt', 'updatedAt'
-        ])
-        && (!('uid' in changed) || (!('uid' in ext) && inc.uid == userId))
-        && (!('email' in changed) || (!('email' in ext) && request.auth.token.email is string && inc.email == request.auth.token.email.lower()))
+      let allowedKeys = [
+        'uid', 'email', 'displayName', 'plan', 'proExpiresAt', 'proStartedAt',
+        'videoPlan', 'videoExpiresAt', 'videoStartedAt', 'lastVideoPassKeyCode',
+        'dailyUsageDate', 'dailyUsageCount',
+        'dailyMetadataCount', 'dailyPromptCount', 'dailyTrackerCount', 'dailyTrendsCount',
+        'dailyCheckerCount',
+        'lastUsageResetAt',
+        'monthlyVideoMonth', 'monthlyVideoCount', 'lastVideoResetAt',
+        'totalJobsCompleted', 'lastPassKeyCode',
+        'activityDate', 'lastToolUsed', 'lastToolUsedAt',
+        'activityMetadataToday', 'activityPromptToday', 'activitySeoToday',
+        'activityTrackerToday', 'activityMotionToday', 'activityUpscaleToday',
+        'activityTrendsToday', 'activityCalendarToday', 'activityCheckerToday',
+        'createdAt', 'updatedAt'
+      ];
+      let extraChanged = changed.removeAll(allowedKeys);
+      return (extraChanged.size() == 0 || !inc.keys().hasAny(extraChanged))
+        && (!('uid' in changed) || ((!('uid' in ext) || !(ext.uid is string) || !isValidId(ext.uid)) && inc.uid == userId))
+        && (!('email' in changed) || ((!('email' in ext) || !(ext.email is string) || ext.email.size() < 3 || ext.email.size() > 200) && request.auth.token.email is string && inc.email == request.auth.token.email.lower()))
         && (!('displayName' in changed) || !('displayName' in ext) || !(ext.displayName is string) || ext.displayName.size() > 120)
         && (!('plan' in changed) || ((!('plan' in ext) || !(ext.plan in ['free', 'pro'])) && inc.plan == 'free'))
         && (!('proExpiresAt' in changed) || ((!('proExpiresAt' in ext) || (ext.proExpiresAt != null && !(ext.proExpiresAt is timestamp))) && inc.proExpiresAt == null))
@@ -470,8 +471,10 @@ service cloud.firestore {
 
     function canUpdateUser(userId, ext, inc) {
       let changed = inc.diff(ext).affectedKeys();
-      let uidOk = !('uid' in ext) ? inc.uid == userId : inc.uid == ext.uid;
-      let emailOk = !('email' in ext)
+      let uidOk = (!('uid' in ext) || !(ext.uid is string) || !isValidId(ext.uid))
+        ? inc.uid == userId
+        : inc.uid == ext.uid;
+      let emailOk = (!('email' in ext) || !(ext.email is string) || ext.email.size() < 3 || ext.email.size() > 200)
         ? (request.auth.token.email is string && inc.email == request.auth.token.email.lower())
         : inc.email == ext.email;
       let createdOk = (!('createdAt' in ext) || !(ext.createdAt is timestamp))

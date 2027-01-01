@@ -85,6 +85,22 @@ const ALLOWED_FIRESTORE_ERROR_CODES = new Set<string>([
   'INTERNAL',
 ]);
 
+const VALID_ID_RE = /^[a-zA-Z0-9_-]+$/;
+const SIMPLE_FIELD_PATH_RE = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
+
+function isValidIdString(val: unknown): boolean {
+  return typeof val === 'string' && val.length >= 1 && val.length <= 128 && VALID_ID_RE.test(val);
+}
+
+function isValidEmailString(val: unknown): boolean {
+  return typeof val === 'string' && val.length >= 3 && val.length <= 200;
+}
+
+function formatMaskFieldPath(key: string): string {
+  if (SIMPLE_FIELD_PATH_RE.test(key)) return key;
+  return `\`${key.replace(/\\/g, '\\\\').replace(/`/g, '\\`')}\``;
+}
+
 function isValidPassKeyString(val: unknown): boolean {
   return typeof val === 'string' && val.length >= 6 && val.length <= 32 && PASS_KEY_RE.test(val);
 }
@@ -138,15 +154,28 @@ export function readFirestoreNonNegInt(v?: FirestoreRawValue): number {
  */
 const ALLOWED_DOC_DIAG_TAGS = new Set<string>([
   'EXTRA_KEY',
+  'MISS_REQ',
   'NO_UID',
+  'UID_MISMATCH',
   'NO_EMAIL',
+  'BAD_NAME',
+  'BAD_PLAN',
+  'BAD_EXP',
+  'BAD_VPLAN',
+  'BAD_KEY',
   'BAD_CREATED',
   'BAD_RESET',
+  'BAD_VRESET',
   'BAD_DAY',
   'BAD_MONTH',
   'BAD_DCNT',
+  'BAD_SCNT',
   'BAD_TOT',
   'BAD_VCNT',
+  'BAD_ACTDT',
+  'BAD_TOOL',
+  'BAD_ACNT',
+  'BAD_TS',
 ]);
 
 export function extractSafeFirestoreCommitError(err: unknown): string {
@@ -229,42 +258,176 @@ const ALLOWED_USER_DOC_KEYS = new Set<string>([
   'updatedAt',
 ]);
 
+const REQUIRED_USER_DOC_KEYS = [
+  'uid',
+  'email',
+  'displayName',
+  'plan',
+  'proExpiresAt',
+  'dailyUsageDate',
+  'dailyUsageCount',
+  'lastUsageResetAt',
+  'totalJobsCompleted',
+  'lastPassKeyCode',
+  'createdAt',
+  'updatedAt',
+] as const;
+
 /**
  * Returns a short, strictly non-PII diagnostic tag identifying schema defects on a user doc
  * (never exposes field values, emails, UIDs, display names, or pass-key codes).
  */
-export function diagnoseUserDocForRules(rawFields: Record<string, FirestoreRawValue>): string {
+export function diagnoseUserDocForRules(
+  rawFields: Record<string, FirestoreRawValue>,
+  expectedUid?: string
+): string {
   const flags: string[] = [];
+  const push = (tag: string) => {
+    if (!flags.includes(tag)) flags.push(tag);
+  };
+
   for (const k of Object.keys(rawFields)) {
     if (!ALLOWED_USER_DOC_KEYS.has(k)) {
-      flags.push('EXTRA_KEY');
+      push('EXTRA_KEY');
       break;
     }
   }
-  if (!('uid' in rawFields) || typeof rawFields.uid?.stringValue !== 'string') flags.push('NO_UID');
-  if (!('email' in rawFields) || typeof rawFields.email?.stringValue !== 'string') flags.push('NO_EMAIL');
-  if (!('createdAt' in rawFields) || !isFirestoreTimestamp(rawFields.createdAt)) flags.push('BAD_CREATED');
-  if (!('lastUsageResetAt' in rawFields) || !isFirestoreTimestamp(rawFields.lastUsageResetAt)) flags.push('BAD_RESET');
+  for (const reqKey of REQUIRED_USER_DOC_KEYS) {
+    if (!(reqKey in rawFields)) {
+      push('MISS_REQ');
+      break;
+    }
+  }
+
+  if (!('uid' in rawFields) || !isValidIdString(rawFields.uid?.stringValue)) {
+    push('NO_UID');
+  } else if (expectedUid && rawFields.uid.stringValue !== expectedUid) {
+    push('UID_MISMATCH');
+  }
+
+  if (!('email' in rawFields) || !isValidEmailString(rawFields.email?.stringValue)) {
+    push('NO_EMAIL');
+  }
+
+  if (
+    'displayName' in rawFields &&
+    (typeof rawFields.displayName?.stringValue !== 'string' ||
+      rawFields.displayName.stringValue.length > 120)
+  ) {
+    push('BAD_NAME');
+  }
+
+  if (
+    'plan' in rawFields &&
+    rawFields.plan?.stringValue !== 'free' &&
+    rawFields.plan?.stringValue !== 'pro'
+  ) {
+    push('BAD_PLAN');
+  }
+
+  if ('proExpiresAt' in rawFields && !isFirestoreNullOrTimestamp(rawFields.proExpiresAt)) {
+    push('BAD_EXP');
+  }
+
+  if (
+    'videoPlan' in rawFields &&
+    rawFields.videoPlan?.stringValue !== 'free' &&
+    rawFields.videoPlan?.stringValue !== 'pro'
+  ) {
+    push('BAD_VPLAN');
+  }
+
+  for (const tsField of OPTIONAL_TIMESTAMP_FIELDS) {
+    if (tsField in rawFields && !isFirestoreNullOrTimestamp(rawFields[tsField])) {
+      push(tsField === 'lastVideoResetAt' ? 'BAD_VRESET' : 'BAD_TS');
+    }
+  }
+
+  if (!('createdAt' in rawFields) || !isFirestoreTimestamp(rawFields.createdAt)) push('BAD_CREATED');
+  if (!('lastUsageResetAt' in rawFields) || !isFirestoreTimestamp(rawFields.lastUsageResetAt)) push('BAD_RESET');
+
   if (
     !('dailyUsageDate' in rawFields) ||
     typeof rawFields.dailyUsageDate?.stringValue !== 'string' ||
     !DATE_YMD_STRICT_RE.test(rawFields.dailyUsageDate.stringValue)
   ) {
-    flags.push('BAD_DAY');
+    push('BAD_DAY');
   }
+
   if (
     'monthlyVideoMonth' in rawFields &&
     (typeof rawFields.monthlyVideoMonth?.stringValue !== 'string' ||
       !MONTH_YM_STRICT_RE.test(rawFields.monthlyVideoMonth.stringValue))
   ) {
-    flags.push('BAD_MONTH');
+    push('BAD_MONTH');
   }
-  if (!isFirestoreValidIntInRange(rawFields.dailyUsageCount, 10000)) flags.push('BAD_DCNT');
-  if (!isFirestoreValidIntInRange(rawFields.totalJobsCompleted, 1000000)) flags.push('BAD_TOT');
+
+  if (!isFirestoreValidIntInRange(rawFields.dailyUsageCount, 10000)) push('BAD_DCNT');
+  for (const scopeField of Object.values(DAILY_SCOPE_FIELD_NAME)) {
+    if (scopeField in rawFields && !isFirestoreValidIntInRange(rawFields[scopeField], 10000)) {
+      push('BAD_SCNT');
+      break;
+    }
+  }
+  if (!isFirestoreValidIntInRange(rawFields.totalJobsCompleted, 1000000)) push('BAD_TOT');
   if ('monthlyVideoCount' in rawFields && !isFirestoreValidIntInRange(rawFields.monthlyVideoCount, 10000)) {
-    flags.push('BAD_VCNT');
+    push('BAD_VCNT');
   }
+
+  if (
+    'lastPassKeyCode' in rawFields &&
+    !('nullValue' in (rawFields.lastPassKeyCode ?? {})) &&
+    !isValidPassKeyString(rawFields.lastPassKeyCode?.stringValue)
+  ) {
+    push('BAD_KEY');
+  }
+  if (
+    'lastVideoPassKeyCode' in rawFields &&
+    !('nullValue' in (rawFields.lastVideoPassKeyCode ?? {})) &&
+    !isValidPassKeyString(rawFields.lastVideoPassKeyCode?.stringValue)
+  ) {
+    push('BAD_KEY');
+  }
+
+  if (
+    'activityDate' in rawFields &&
+    (typeof rawFields.activityDate?.stringValue !== 'string' ||
+      !DATE_YMD_LOOSE_RE.test(rawFields.activityDate.stringValue))
+  ) {
+    push('BAD_ACTDT');
+  }
+  if (
+    'lastToolUsed' in rawFields &&
+    (typeof rawFields.lastToolUsed?.stringValue !== 'string' ||
+      !VALID_TOOL_KEYS.has(rawFields.lastToolUsed.stringValue))
+  ) {
+    push('BAD_TOOL');
+  }
+  for (const actField of Object.values(ACTIVITY_TOOL_FIELD_MAP_SHARED)) {
+    if (actField in rawFields && !isFirestoreValidIntInRange(rawFields[actField], 100000)) {
+      push('BAD_ACNT');
+      break;
+    }
+  }
+
   return flags.slice(0, 3).join(',');
+}
+
+/**
+ * Returns a Firestore write payload that deletes obsolete unknown fields not present
+ * in `ALLOWED_USER_DOC_KEYS`, or null if the document has no extra fields.
+ */
+export function buildUnknownKeyCleanupWrite(params: {
+  docName: string;
+  rawFields: Record<string, FirestoreRawValue>;
+}): FirestoreWritePayload | null {
+  const unknownKeys = Object.keys(params.rawFields).filter((k) => !ALLOWED_USER_DOC_KEYS.has(k));
+  if (unknownKeys.length === 0) return null;
+  return {
+    update: { name: params.docName, fields: {} },
+    updateMask: { fieldPaths: unknownKeys.map(formatMaskFieldPath) },
+    updateTransforms: [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }],
+  };
 }
 
 /**
@@ -291,12 +454,15 @@ export function buildLegacyProfileRepairWrite(params: {
     fieldPaths.push(key);
   };
 
-  if (!('uid' in f) && params.uid) {
+  if ((!('uid' in f) || !isValidIdString(f.uid?.stringValue)) && params.uid && isValidIdString(params.uid)) {
     setField('uid', { stringValue: params.uid });
   }
 
-  if (!('email' in f) && params.email) {
-    setField('email', { stringValue: params.email.toLowerCase() });
+  if ((!('email' in f) || !isValidEmailString(f.email?.stringValue)) && params.email) {
+    const normalizedEmail = params.email.trim().toLowerCase();
+    if (isValidEmailString(normalizedEmail)) {
+      setField('email', { stringValue: normalizedEmail });
+    }
   }
 
   if (!('displayName' in f) || typeof f.displayName?.stringValue !== 'string' || f.displayName.stringValue.length > 120) {
@@ -392,6 +558,11 @@ export function buildLegacyProfileRepairWrite(params: {
 
   if (!('createdAt' in f) || !isFirestoreTimestamp(f.createdAt)) {
     transforms.push({ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' });
+  }
+
+  const unknownKeys = Object.keys(f).filter((k) => !ALLOWED_USER_DOC_KEYS.has(k));
+  for (const uk of unknownKeys) {
+    fieldPaths.push(formatMaskFieldPath(uk));
   }
 
   if (fieldPaths.length === 0 && transforms.length === 0) {

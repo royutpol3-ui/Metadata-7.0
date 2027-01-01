@@ -1070,7 +1070,8 @@ async function commitRouteJobAndActivity(params: {
         quota.todayDhaka,
         quota.shouldResetDay,
         scope,
-        safeDelta
+        safeDelta,
+        req.authUser?.email
       );
     } catch (usageErr) {
       console.error(`Usage update error (${scope}):`, usageErr);
@@ -1089,7 +1090,8 @@ async function commitRouteJobAndActivity(params: {
           req.idToken,
           scope,
           safeDelta,
-          quota.userDoc
+          quota.userDoc,
+          req.authUser.email
         );
       }
     }
@@ -1099,7 +1101,8 @@ async function commitRouteJobAndActivity(params: {
       req.idToken,
       scope,
       safeDelta,
-      quota.userDoc
+      quota.userDoc,
+      req.authUser.email
     );
   }
 
@@ -1161,7 +1164,8 @@ async function recordToolActivityWithToken(
   idToken: string,
   tool: ActivityToolKey,
   delta = 1,
-  existingUser?: FirestoreUserState | null
+  existingUser?: FirestoreUserState | null,
+  fallbackEmail?: string
 ): Promise<ToolActivityCommitResult | null> {
   const safeDelta = Math.max(1, Math.min(50, Math.round(delta)));
   return withUserCommitLock(uid, async () => {
@@ -1247,7 +1251,7 @@ async function recordToolActivityWithToken(
               idToken,
               docName,
               rawFields: freshDoc.rawFields,
-              email: freshDoc.user.email,
+              email: freshDoc.user.email || fallbackEmail,
               todayDhaka,
               currentMonthDhaka,
             });
@@ -1278,7 +1282,8 @@ async function recordJobUsageWithToken(
   todayDhaka: string,
   shouldResetDay: boolean,
   scope: DailyQuotaScope = 'metadata',
-  activityDelta = 1
+  activityDelta = 1,
+  fallbackEmail?: string
 ): Promise<DailyUsageResult> {
   const safeDelta = Math.max(1, Math.min(50, Math.round(activityDelta)));
   const docName = `projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/users/${encodeURIComponent(user.uid)}`;
@@ -1289,7 +1294,9 @@ async function recordJobUsageWithToken(
     let currentUser = user;
     let resetDay = shouldResetDay;
     let lastError = 'FIRESTORE_COMMIT_FAILED:500:Retry exhausted';
+    let lastDiag = '';
     let repairedOnce = false;
+    const formatThrown = () => (lastDiag ? `${lastError} [${lastDiag}]` : lastError);
 
     const commitOnce = async (write: FirestoreWritePayload, separateTransform = false) =>
       fetch(`${FIRESTORE_BASE}:commit`, {
@@ -1344,6 +1351,8 @@ async function recordJobUsageWithToken(
             activeProCache.delete(user.uid);
             const freshDoc = await fetchUserDocWithToken(user.uid, idToken);
             if (freshDoc) {
+              const diag = diagnoseUserDocForRules(freshDoc.rawFields, user.uid);
+              if (diag) lastDiag = diag;
               if (!repairedOnce && (res.status === 400 || res.status === 403)) {
                 repairedOnce = true;
                 const repaired = await tryRepairLegacyProfileWithToken({
@@ -1351,7 +1360,7 @@ async function recordJobUsageWithToken(
                   idToken,
                   docName,
                   rawFields: freshDoc.rawFields,
-                  email: freshDoc.user.email,
+                  email: freshDoc.user.email || fallbackEmail,
                   todayDhaka,
                   currentMonthDhaka,
                 });
@@ -1364,7 +1373,11 @@ async function recordJobUsageWithToken(
               continue;
             }
           }
-          throw new Error(lastError);
+          if (!lastDiag && (res.status === 400 || res.status === 403)) {
+            const diagDoc = await fetchUserDocWithToken(user.uid, idToken).catch(() => null);
+            if (diagDoc) lastDiag = diagnoseUserDocForRules(diagDoc.rawFields, user.uid);
+          }
+          throw new Error(formatThrown());
         }
         touchActiveProCache(user.uid, {
           activityDate: todayDhaka,
@@ -1416,8 +1429,8 @@ async function recordJobUsageWithToken(
         if ((res.status === 400 || res.status === 403 || res.status === 409) && attempt < 3) {
           const freshDoc = await fetchUserDocWithToken(user.uid, idToken);
           if (freshDoc) {
-            const diag = diagnoseUserDocForRules(freshDoc.rawFields);
-            if (diag) lastError = `${lastError} [${diag}]`;
+            const diag = diagnoseUserDocForRules(freshDoc.rawFields, user.uid);
+            if (diag) lastDiag = diag;
             if (!repairedOnce && (res.status === 400 || res.status === 403)) {
               repairedOnce = true;
               const repaired = await tryRepairLegacyProfileWithToken({
@@ -1425,7 +1438,7 @@ async function recordJobUsageWithToken(
                 idToken,
                 docName,
                 rawFields: freshDoc.rawFields,
-                email: freshDoc.user.email,
+                email: freshDoc.user.email || fallbackEmail,
                 todayDhaka,
                 currentMonthDhaka,
               });
@@ -1445,7 +1458,11 @@ async function recordJobUsageWithToken(
             continue;
           }
         }
-        throw new Error(lastError);
+        if (!lastDiag && (res.status === 400 || res.status === 403)) {
+          const diagDoc = await fetchUserDocWithToken(user.uid, idToken).catch(() => null);
+          if (diagDoc) lastDiag = diagnoseUserDocForRules(diagDoc.rawFields, user.uid);
+        }
+        throw new Error(formatThrown());
       }
 
       const nextTotal = Math.max(0, Math.floor(currentUser.totalJobsCompleted)) + 1;
@@ -1479,7 +1496,7 @@ async function recordJobUsageWithToken(
       };
     }
 
-    throw new Error(lastError);
+    throw new Error(formatThrown());
   });
 }
 
@@ -1488,7 +1505,8 @@ async function recordVideoUsageWithToken(
   idToken: string,
   isProActive: boolean,
   currentMonthDhaka: string,
-  shouldResetMonth: boolean
+  shouldResetMonth: boolean,
+  fallbackEmail?: string
 ): Promise<{
   dailyUsageDate: string;
   dailyUsageCount: number;
@@ -1503,7 +1521,9 @@ async function recordVideoUsageWithToken(
     let currentUser = user;
     let resetMonth = shouldResetMonth;
     let lastError = 'FIRESTORE_COMMIT_FAILED:500:Retry exhausted';
+    let lastDiag = '';
     let repairedOnce = false;
+    const formatThrown = () => (lastDiag ? `${lastError} [${lastDiag}]` : lastError);
 
     const commitOnce = async (write: FirestoreWritePayload, separateTransform = false) =>
       fetch(`${FIRESTORE_BASE}:commit`, {
@@ -1555,6 +1575,8 @@ async function recordVideoUsageWithToken(
           if ((res.status === 400 || res.status === 403 || res.status === 409) && attempt < 3) {
             const freshDoc = await fetchUserDocWithToken(user.uid, idToken);
             if (freshDoc) {
+              const diag = diagnoseUserDocForRules(freshDoc.rawFields, user.uid);
+              if (diag) lastDiag = diag;
               if (!repairedOnce && (res.status === 400 || res.status === 403)) {
                 repairedOnce = true;
                 const repaired = await tryRepairLegacyProfileWithToken({
@@ -1562,7 +1584,7 @@ async function recordVideoUsageWithToken(
                   idToken,
                   docName,
                   rawFields: freshDoc.rawFields,
-                  email: freshDoc.user.email,
+                  email: freshDoc.user.email || fallbackEmail,
                   todayDhaka,
                   currentMonthDhaka,
                 });
@@ -1575,7 +1597,11 @@ async function recordVideoUsageWithToken(
               continue;
             }
           }
-          throw new Error(lastError);
+          if (!lastDiag && (res.status === 400 || res.status === 403)) {
+            const diagDoc = await fetchUserDocWithToken(user.uid, idToken).catch(() => null);
+            if (diagDoc) lastDiag = diagnoseUserDocForRules(diagDoc.rawFields, user.uid);
+          }
+          throw new Error(formatThrown());
         }
         touchActiveProCache(user.uid, {
           activityDate: todayDhaka,
@@ -1617,8 +1643,8 @@ async function recordVideoUsageWithToken(
         if ((res.status === 400 || res.status === 403 || res.status === 409) && attempt < 3) {
           const freshDoc = await fetchUserDocWithToken(user.uid, idToken);
           if (freshDoc) {
-            const diag = diagnoseUserDocForRules(freshDoc.rawFields);
-            if (diag) lastError = `${lastError} [${diag}]`;
+            const diag = diagnoseUserDocForRules(freshDoc.rawFields, user.uid);
+            if (diag) lastDiag = diag;
             if (!repairedOnce && (res.status === 400 || res.status === 403)) {
               repairedOnce = true;
               const repaired = await tryRepairLegacyProfileWithToken({
@@ -1626,7 +1652,7 @@ async function recordVideoUsageWithToken(
                 idToken,
                 docName,
                 rawFields: freshDoc.rawFields,
-                email: freshDoc.user.email,
+                email: freshDoc.user.email || fallbackEmail,
                 todayDhaka,
                 currentMonthDhaka,
               });
@@ -1649,7 +1675,11 @@ async function recordVideoUsageWithToken(
             continue;
           }
         }
-        throw new Error(lastError);
+        if (!lastDiag && (res.status === 400 || res.status === 403)) {
+          const diagDoc = await fetchUserDocWithToken(user.uid, idToken).catch(() => null);
+          if (diagDoc) lastDiag = diagnoseUserDocForRules(diagDoc.rawFields, user.uid);
+        }
+        throw new Error(formatThrown());
       }
 
       const nextTotal = Math.max(0, Math.floor(currentUser.totalJobsCompleted)) + 1;
@@ -1673,7 +1703,7 @@ async function recordVideoUsageWithToken(
       };
     }
 
-    throw new Error(lastError);
+    throw new Error(formatThrown());
   });
 }
 
@@ -4280,7 +4310,8 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
           req.idToken,
           quota.isProActive,
           quota.currentMonthDhaka,
-          quota.shouldResetMonth
+          quota.shouldResetMonth,
+          req.authUser?.email
         );
       } catch (usageErr) {
         console.error('Video usage update error:', usageErr);
@@ -4300,7 +4331,8 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
             req.idToken,
             'motion',
             1,
-            quota.userDoc
+            quota.userDoc,
+            req.authUser.email
           );
         }
       }
@@ -4310,7 +4342,8 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
         req.idToken,
         'motion',
         1,
-        quota.userDoc
+        quota.userDoc,
+        req.authUser.email
       );
     }
 
