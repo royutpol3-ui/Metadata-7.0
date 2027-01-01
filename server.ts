@@ -115,6 +115,12 @@ import {
   resolvePlanEntitlements,
 } from './src/utils/quotaTracking.ts';
 import { detectExpiredPlansToDowngrade } from './src/utils/proExpiry.ts';
+import {
+  buildDailyQuotaCommitWrite,
+  buildLegacyProfileRepairWrite,
+  buildVideoQuotaCommitWrite,
+  type FirestoreRawValue,
+} from './src/utils/quotaCommit.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -881,10 +887,10 @@ function parseFirestoreUser(doc: FirestoreDocResponse): FirestoreUserState {
   };
 }
 
-async function fetchUserProfileWithToken(
+async function fetchUserDocWithToken(
   uid: string,
   idToken: string
-): Promise<FirestoreUserState | null> {
+): Promise<{ user: FirestoreUserState; rawFields: Record<string, FirestoreRawValue> } | null> {
   const res = await fetch(`${FIRESTORE_BASE}/users/${encodeURIComponent(uid)}`, {
     headers: { Authorization: `Bearer ${idToken}` },
   });
@@ -894,7 +900,59 @@ async function fetchUserProfileWithToken(
     throw new Error(`FIRESTORE_READ_FAILED:${res.status}:${text.slice(0, 200)}`);
   }
   const json = (await res.json()) as FirestoreDocResponse;
-  return parseFirestoreUser(json);
+  return {
+    user: parseFirestoreUser(json),
+    rawFields: (json.fields ?? {}) as Record<string, FirestoreRawValue>,
+  };
+}
+
+async function fetchUserProfileWithToken(
+  uid: string,
+  idToken: string
+): Promise<FirestoreUserState | null> {
+  const docResult = await fetchUserDocWithToken(uid, idToken);
+  return docResult ? docResult.user : null;
+}
+
+async function tryRepairLegacyProfileWithToken(params: {
+  uid: string;
+  idToken: string;
+  docName: string;
+  rawFields: Record<string, FirestoreRawValue>;
+  email?: string;
+  todayDhaka: string;
+  currentMonthDhaka: string;
+}): Promise<boolean> {
+  const repairWrite = buildLegacyProfileRepairWrite({
+    docName: params.docName,
+    rawFields: params.rawFields,
+    email: params.email,
+    todayDhaka: params.todayDhaka,
+    currentMonthDhaka: params.currentMonthDhaka,
+  });
+  if (!repairWrite) return false;
+  try {
+    const res = await fetch(`${FIRESTORE_BASE}:commit`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${params.idToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ writes: [repairWrite] }),
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      console.warn(
+        `Legacy profile repair skipped (${params.uid}, HTTP ${res.status}):`,
+        errText.slice(0, 240)
+      );
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn(`Legacy profile repair error (${params.uid}):`, err);
+    return false;
+  }
 }
 
 interface DailyUsageResult {
@@ -1170,12 +1228,25 @@ async function recordJobUsageWithToken(
   const safeDelta = Math.max(1, Math.min(50, Math.round(activityDelta)));
   const docName = `projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/users/${encodeURIComponent(user.uid)}`;
   const scopeCfg = DAILY_SCOPE_CONFIG[scope];
+  const currentMonthDhaka = todayDhaka.slice(0, 7);
 
   return withUserCommitLock(user.uid, async () => {
     let currentUser = user;
     let resetDay = shouldResetDay;
+    let lastError = 'FIRESTORE_COMMIT_FAILED:500:Retry exhausted';
+    let repairedOnce = false;
 
-    for (let attempt = 0; attempt < 2; attempt += 1) {
+    const commitOnce = async (write: Record<string, unknown>) =>
+      fetch(`${FIRESTORE_BASE}:commit`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ writes: [write] }),
+      });
+
+    for (let attempt = 0; attempt < 3; attempt += 1) {
       const cachedHit = activeProCache.get(user.uid);
       if (cachedHit && cachedHit.state.activityDate === todayDhaka && attempt === 0) {
         currentUser = {
@@ -1183,45 +1254,53 @@ async function recordJobUsageWithToken(
           activityDate: cachedHit.state.activityDate,
         };
       }
-      const act = buildActivityWriteParts(currentUser.activityDate, todayDhaka, scope, safeDelta);
+      const includeActivity = attempt < 2;
 
       if (isProActive) {
-        const res = await fetch(`${FIRESTORE_BASE}:commit`, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${idToken}`,
-            'Content-Type': 'application/json',
+        const act = buildActivityWriteParts(currentUser.activityDate, todayDhaka, scope, safeDelta);
+        const res = await commitOnce({
+          update: {
+            name: docName,
+            fields: act.fields,
           },
-          body: JSON.stringify({
-            writes: [
-              {
-                update: {
-                  name: docName,
-                  fields: act.fields,
-                },
-                updateMask: {
-                  fieldPaths: act.fieldPaths,
-                },
-                updateTransforms: [
-                  { fieldPath: 'totalJobsCompleted', increment: { integerValue: String(safeDelta) } },
-                  ...act.transforms,
-                  { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
-                ],
-              },
-            ],
-          }),
+          updateMask: {
+            fieldPaths: act.fieldPaths,
+          },
+          updateTransforms: [
+            { fieldPath: 'totalJobsCompleted', increment: { integerValue: String(safeDelta) } },
+            ...act.transforms,
+            { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+          ],
         });
         if (!res.ok) {
+          const text = await res.text().catch(() => '');
+          lastError = `FIRESTORE_COMMIT_FAILED:${res.status}:${text.slice(0, 240)}`;
+          console.warn(`Pro job commit failed (${scope}, attempt ${attempt + 1}, HTTP ${res.status}):`, text.slice(0, 240));
           if ((res.status === 400 || res.status === 403) && attempt === 0) {
             activeProCache.delete(user.uid);
-            const fresh = await fetchUserProfileWithToken(user.uid, idToken);
-            if (fresh) {
-              currentUser = fresh;
+            const freshDoc = await fetchUserDocWithToken(user.uid, idToken);
+            if (freshDoc) {
+              if (!repairedOnce) {
+                repairedOnce = true;
+                const repaired = await tryRepairLegacyProfileWithToken({
+                  uid: user.uid,
+                  idToken,
+                  docName,
+                  rawFields: freshDoc.rawFields,
+                  email: freshDoc.user.email,
+                  todayDhaka,
+                  currentMonthDhaka,
+                });
+                currentUser = repaired
+                  ? ((await fetchUserProfileWithToken(user.uid, idToken)) ?? freshDoc.user)
+                  : freshDoc.user;
+              } else {
+                currentUser = freshDoc.user;
+              }
               continue;
             }
           }
-          const text = await res.text().catch(() => '');
-          throw new Error(`FIRESTORE_COMMIT_FAILED:${res.status}:${text.slice(0, 200)}`);
+          throw new Error(lastError);
         }
         const json = (await res.json().catch(() => ({}))) as FirestoreCommitResponse;
         const totalFromServer = Number(
@@ -1244,48 +1323,54 @@ async function recordJobUsageWithToken(
         };
       }
 
-      if (!resetDay && Boolean(currentUser.dailyUsageDate) && currentUser.dailyUsageDate >= todayDhaka) {
-        const res = await fetch(`${FIRESTORE_BASE}:commit`, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${idToken}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            writes: [
-              {
-                update: {
-                  name: docName,
-                  fields: act.fields,
-                },
-                updateMask: {
-                  fieldPaths: act.fieldPaths,
-                },
-                updateTransforms: [
-                  { fieldPath: 'dailyUsageCount', increment: { integerValue: '1' } },
-                  { fieldPath: scopeCfg.field, increment: { integerValue: '1' } },
-                  { fieldPath: 'totalJobsCompleted', increment: { integerValue: '1' } },
-                  ...act.transforms,
-                  { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
-                ],
-              },
-            ],
-          }),
-        });
-        if (!res.ok) {
-          if ((res.status === 400 || res.status === 403) && attempt === 0) {
-            const fresh = await fetchUserProfileWithToken(user.uid, idToken);
-            if (fresh) {
-              currentUser = fresh;
-              resetDay = !fresh.dailyUsageDate || todayDhaka > fresh.dailyUsageDate;
-              continue;
+      const isNewDay = resetDay || !currentUser.dailyUsageDate || todayDhaka > currentUser.dailyUsageDate;
+      const writePayload = buildDailyQuotaCommitWrite({
+        docName,
+        scope,
+        todayDhaka,
+        currentActivityDate: currentUser.activityDate,
+        isNewDay,
+        includeActivity,
+      });
+
+      const res = await commitOnce(writePayload as Record<string, unknown>);
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        lastError = `FIRESTORE_COMMIT_FAILED:${res.status}:${text.slice(0, 240)}`;
+        console.warn(
+          `Daily quota commit failed (${scope}, newDay=${isNewDay}, act=${includeActivity}, attempt ${attempt + 1}, HTTP ${res.status}):`,
+          text.slice(0, 240)
+        );
+        if ((res.status === 400 || res.status === 403) && attempt < 2) {
+          const freshDoc = await fetchUserDocWithToken(user.uid, idToken);
+          if (freshDoc) {
+            if (!repairedOnce) {
+              repairedOnce = true;
+              const repaired = await tryRepairLegacyProfileWithToken({
+                uid: user.uid,
+                idToken,
+                docName,
+                rawFields: freshDoc.rawFields,
+                email: freshDoc.user.email,
+                todayDhaka,
+                currentMonthDhaka,
+              });
+              currentUser = repaired
+                ? ((await fetchUserProfileWithToken(user.uid, idToken)) ?? freshDoc.user)
+                : freshDoc.user;
+            } else {
+              currentUser = freshDoc.user;
             }
+            resetDay = !currentUser.dailyUsageDate || todayDhaka > currentUser.dailyUsageDate;
+            continue;
           }
-          const text = await res.text().catch(() => '');
-          throw new Error(`FIRESTORE_COMMIT_FAILED:${res.status}:${text.slice(0, 200)}`);
         }
-        const json = (await res.json().catch(() => ({}))) as FirestoreCommitResponse;
-        const transforms = json.writeResults?.[0]?.transformResults ?? [];
+        throw new Error(lastError);
+      }
+
+      const json = (await res.json().catch(() => ({}))) as FirestoreCommitResponse;
+      const transforms = json.writeResults?.[0]?.transformResults ?? [];
+      if (!isNewDay) {
         const nextScopeValue = Number(transforms[1]?.integerValue ?? currentUser[scopeCfg.field] + 1);
         return {
           dailyUsageDate: currentUser.dailyUsageDate,
@@ -1306,79 +1391,15 @@ async function recordJobUsageWithToken(
         dailyTrendsCount: scope === 'trends' ? 1 : 0,
         dailyCheckerCount: scope === 'checker' ? 1 : 0,
       };
-
-      const res = await fetch(`${FIRESTORE_BASE}:commit`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${idToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          writes: [
-            {
-              update: {
-                name: docName,
-                fields: {
-                  dailyUsageDate: { stringValue: todayDhaka },
-                  dailyUsageCount: { integerValue: '1' },
-                  dailyMetadataCount: { integerValue: String(nextCounts.dailyMetadataCount) },
-                  dailyPromptCount: { integerValue: String(nextCounts.dailyPromptCount) },
-                  dailyTrackerCount: { integerValue: String(nextCounts.dailyTrackerCount) },
-                  dailyTrendsCount: { integerValue: String(nextCounts.dailyTrendsCount) },
-                  dailyCheckerCount: { integerValue: String(nextCounts.dailyCheckerCount) },
-                  ...act.fields,
-                },
-              },
-              updateMask: {
-                fieldPaths: [
-                  'dailyUsageDate',
-                  'dailyUsageCount',
-                  'dailyMetadataCount',
-                  'dailyPromptCount',
-                  'dailyTrackerCount',
-                  'dailyTrendsCount',
-                  'dailyCheckerCount',
-                  ...act.fieldPaths,
-                ],
-              },
-              updateTransforms: [
-                { fieldPath: 'totalJobsCompleted', increment: { integerValue: '1' } },
-                { fieldPath: 'lastUsageResetAt', setToServerValue: 'REQUEST_TIME' },
-                ...act.transforms,
-                { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
-              ],
-            },
-          ],
-        }),
-      });
-
-      if (!res.ok) {
-        if ((res.status === 400 || res.status === 403) && attempt === 0) {
-          const fresh = await fetchUserProfileWithToken(user.uid, idToken);
-          if (fresh) {
-            currentUser = fresh;
-            resetDay = !fresh.dailyUsageDate || todayDhaka > fresh.dailyUsageDate;
-            continue;
-          }
-        }
-        const text = await res.text().catch(() => '');
-        throw new Error(`FIRESTORE_COMMIT_FAILED:${res.status}:${text.slice(0, 200)}`);
-      }
-
-      const json = (await res.json().catch(() => ({}))) as FirestoreCommitResponse;
-      const totalFromServer = Number(
-        json.writeResults?.[0]?.transformResults?.[0]?.integerValue ?? currentUser.totalJobsCompleted + 1
-      );
-
       return {
         dailyUsageDate: todayDhaka,
         dailyUsageCount: 1,
         ...nextCounts,
-        totalJobsCompleted: totalFromServer,
+        totalJobsCompleted: Number(transforms[0]?.integerValue ?? currentUser.totalJobsCompleted + 1),
       };
     }
 
-    throw new Error('FIRESTORE_COMMIT_FAILED:500:Retry exhausted');
+    throw new Error(lastError);
   });
 }
 
@@ -1401,44 +1422,64 @@ async function recordVideoUsageWithToken(
   return withUserCommitLock(user.uid, async () => {
     let currentUser = user;
     let resetMonth = shouldResetMonth;
+    let lastError = 'FIRESTORE_COMMIT_FAILED:500:Retry exhausted';
+    let repairedOnce = false;
 
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const act = buildActivityWriteParts(currentUser.activityDate, todayDhaka, 'motion', 1);
+    const commitOnce = async (write: Record<string, unknown>) =>
+      fetch(`${FIRESTORE_BASE}:commit`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ writes: [write] }),
+      });
+
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const includeActivity = attempt < 2;
 
       if (isProActive) {
-        const res = await fetch(`${FIRESTORE_BASE}:commit`, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${idToken}`,
-            'Content-Type': 'application/json',
+        const act = buildActivityWriteParts(currentUser.activityDate, todayDhaka, 'motion', 1);
+        const res = await commitOnce({
+          update: {
+            name: docName,
+            fields: act.fields,
           },
-          body: JSON.stringify({
-            writes: [
-              {
-                update: {
-                  name: docName,
-                  fields: act.fields,
-                },
-                updateMask: { fieldPaths: act.fieldPaths },
-                updateTransforms: [
-                  { fieldPath: 'totalJobsCompleted', increment: { integerValue: '1' } },
-                  ...act.transforms,
-                  { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
-                ],
-              },
-            ],
-          }),
+          updateMask: { fieldPaths: act.fieldPaths },
+          updateTransforms: [
+            { fieldPath: 'totalJobsCompleted', increment: { integerValue: '1' } },
+            ...act.transforms,
+            { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+          ],
         });
         if (!res.ok) {
+          const text = await res.text().catch(() => '');
+          lastError = `FIRESTORE_COMMIT_FAILED:${res.status}:${text.slice(0, 240)}`;
+          console.warn(`Pro video commit failed (attempt ${attempt + 1}, HTTP ${res.status}):`, text.slice(0, 240));
           if ((res.status === 400 || res.status === 403) && attempt === 0) {
-            const fresh = await fetchUserProfileWithToken(user.uid, idToken);
-            if (fresh) {
-              currentUser = fresh;
+            const freshDoc = await fetchUserDocWithToken(user.uid, idToken);
+            if (freshDoc) {
+              if (!repairedOnce) {
+                repairedOnce = true;
+                const repaired = await tryRepairLegacyProfileWithToken({
+                  uid: user.uid,
+                  idToken,
+                  docName,
+                  rawFields: freshDoc.rawFields,
+                  email: freshDoc.user.email,
+                  todayDhaka,
+                  currentMonthDhaka,
+                });
+                currentUser = repaired
+                  ? ((await fetchUserProfileWithToken(user.uid, idToken)) ?? freshDoc.user)
+                  : freshDoc.user;
+              } else {
+                currentUser = freshDoc.user;
+              }
               continue;
             }
           }
-          const text = await res.text().catch(() => '');
-          throw new Error(`FIRESTORE_COMMIT_FAILED:${res.status}:${text.slice(0, 200)}`);
+          throw new Error(lastError);
         }
         const json = (await res.json().catch(() => ({}))) as FirestoreCommitResponse;
         const totalFromServer = Number(
@@ -1457,54 +1498,64 @@ async function recordVideoUsageWithToken(
         };
       }
 
-      if (!resetMonth && Boolean(currentUser.monthlyVideoMonth) && currentUser.monthlyVideoMonth >= currentMonthDhaka) {
-        const res = await fetch(`${FIRESTORE_BASE}:commit`, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${idToken}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            writes: [
-              {
-                update: {
-                  name: docName,
-                  fields: act.fields,
-                },
-                updateMask: { fieldPaths: act.fieldPaths },
-                updateTransforms: [
-                  { fieldPath: 'monthlyVideoCount', increment: { integerValue: '1' } },
-                  { fieldPath: 'totalJobsCompleted', increment: { integerValue: '1' } },
-                  ...act.transforms,
-                  { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
-                ],
-              },
-            ],
-          }),
-        });
-        if (!res.ok) {
-          if ((res.status === 400 || res.status === 403) && attempt === 0) {
-            const fresh = await fetchUserProfileWithToken(user.uid, idToken);
-            if (fresh) {
-              currentUser = fresh;
-              const evalV = evaluateMonthlyVideoAllowance({
+      const isNewMonth =
+        resetMonth || !currentUser.monthlyVideoMonth || currentMonthDhaka > currentUser.monthlyVideoMonth;
+      const writePayload = buildVideoQuotaCommitWrite({
+        docName,
+        currentMonthDhaka,
+        todayDhaka,
+        currentActivityDate: currentUser.activityDate,
+        isNewMonth,
+        includeActivity,
+      });
+
+      const res = await commitOnce(writePayload as Record<string, unknown>);
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        lastError = `FIRESTORE_COMMIT_FAILED:${res.status}:${text.slice(0, 240)}`;
+        console.warn(
+          `Video quota commit failed (newMonth=${isNewMonth}, act=${includeActivity}, attempt ${attempt + 1}, HTTP ${res.status}):`,
+          text.slice(0, 240)
+        );
+        if ((res.status === 400 || res.status === 403) && attempt < 2) {
+          const freshDoc = await fetchUserDocWithToken(user.uid, idToken);
+          if (freshDoc) {
+            if (!repairedOnce) {
+              repairedOnce = true;
+              const repaired = await tryRepairLegacyProfileWithToken({
+                uid: user.uid,
+                idToken,
+                docName,
+                rawFields: freshDoc.rawFields,
+                email: freshDoc.user.email,
+                todayDhaka,
                 currentMonthDhaka,
-                monthlyVideoMonth: fresh.monthlyVideoMonth,
-                monthlyVideoCount: fresh.monthlyVideoCount,
-                lastVideoResetAtMs: fresh.lastVideoResetAtMs,
-                videoLimit: 1,
-                inFlightCount: 0,
-                nowMs: Date.now(),
               });
-              resetMonth = evalV.shouldResetMonth;
-              continue;
+              currentUser = repaired
+                ? ((await fetchUserProfileWithToken(user.uid, idToken)) ?? freshDoc.user)
+                : freshDoc.user;
+            } else {
+              currentUser = freshDoc.user;
             }
+            const evalV = evaluateMonthlyVideoAllowance({
+              currentMonthDhaka,
+              monthlyVideoMonth: currentUser.monthlyVideoMonth,
+              monthlyVideoCount: currentUser.monthlyVideoCount,
+              lastVideoResetAtMs: currentUser.lastVideoResetAtMs,
+              videoLimit: 1,
+              inFlightCount: 0,
+              nowMs: Date.now(),
+            });
+            resetMonth = evalV.shouldResetMonth;
+            continue;
           }
-          const text = await res.text().catch(() => '');
-          throw new Error(`FIRESTORE_COMMIT_FAILED:${res.status}:${text.slice(0, 200)}`);
         }
-        const json = (await res.json().catch(() => ({}))) as FirestoreCommitResponse;
-        const transforms = json.writeResults?.[0]?.transformResults ?? [];
+        throw new Error(lastError);
+      }
+
+      const json = (await res.json().catch(() => ({}))) as FirestoreCommitResponse;
+      const transforms = json.writeResults?.[0]?.transformResults ?? [];
+      if (!isNewMonth) {
         return {
           dailyUsageDate: currentUser.dailyUsageDate,
           dailyUsageCount: currentUser.dailyUsageCount,
@@ -1514,72 +1565,16 @@ async function recordVideoUsageWithToken(
         };
       }
 
-      const res = await fetch(`${FIRESTORE_BASE}:commit`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${idToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          writes: [
-            {
-              update: {
-                name: docName,
-                fields: {
-                  monthlyVideoMonth: { stringValue: currentMonthDhaka },
-                  monthlyVideoCount: { integerValue: '1' },
-                  ...act.fields,
-                },
-              },
-              updateMask: { fieldPaths: ['monthlyVideoMonth', 'monthlyVideoCount', ...act.fieldPaths] },
-              updateTransforms: [
-                { fieldPath: 'totalJobsCompleted', increment: { integerValue: '1' } },
-                { fieldPath: 'lastVideoResetAt', setToServerValue: 'REQUEST_TIME' },
-                ...act.transforms,
-                { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
-              ],
-            },
-          ],
-        }),
-      });
-
-      if (!res.ok) {
-        if ((res.status === 400 || res.status === 403) && attempt === 0) {
-          const fresh = await fetchUserProfileWithToken(user.uid, idToken);
-          if (fresh) {
-            currentUser = fresh;
-            const evalV = evaluateMonthlyVideoAllowance({
-              currentMonthDhaka,
-              monthlyVideoMonth: fresh.monthlyVideoMonth,
-              monthlyVideoCount: fresh.monthlyVideoCount,
-              lastVideoResetAtMs: fresh.lastVideoResetAtMs,
-              videoLimit: 1,
-              inFlightCount: 0,
-              nowMs: Date.now(),
-            });
-            resetMonth = evalV.shouldResetMonth;
-            continue;
-          }
-        }
-        const text = await res.text().catch(() => '');
-        throw new Error(`FIRESTORE_COMMIT_FAILED:${res.status}:${text.slice(0, 200)}`);
-      }
-
-      const json = (await res.json().catch(() => ({}))) as FirestoreCommitResponse;
-      const totalFromServer = Number(
-        json.writeResults?.[0]?.transformResults?.[0]?.integerValue ?? currentUser.totalJobsCompleted + 1
-      );
-
       return {
         dailyUsageDate: currentUser.dailyUsageDate,
         dailyUsageCount: currentUser.dailyUsageCount,
         monthlyVideoMonth: currentMonthDhaka,
         monthlyVideoCount: 1,
-        totalJobsCompleted: totalFromServer,
+        totalJobsCompleted: Number(transforms[0]?.integerValue ?? currentUser.totalJobsCompleted + 1),
       };
     }
 
-    throw new Error('FIRESTORE_COMMIT_FAILED:500:Retry exhausted');
+    throw new Error(lastError);
   });
 }
 

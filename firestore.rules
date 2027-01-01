@@ -514,8 +514,9 @@ service cloud.firestore {
             && ('plan' in incoming().diff(existing()).affectedKeys()
               || 'videoPlan' in incoming().diff(existing()).affectedKeys())
             && (!('plan' in incoming().diff(existing()).affectedKeys())
-              || (existing().plan == 'pro'
-                && (existing().proExpiresAt == null || existing().proExpiresAt <= request.time)
+              || (('plan' in existing())
+                && existing().plan == 'pro'
+                && (!('proExpiresAt' in existing()) || existing().proExpiresAt == null || existing().proExpiresAt <= request.time)
                 && incoming().plan == 'free'))
             && (!('videoPlan' in incoming().diff(existing()).affectedKeys())
               || (('videoPlan' in existing())
@@ -536,18 +537,34 @@ service cloud.firestore {
               || (!('displayName' in existing()) || !(existing().displayName is string) || existing().displayName.size() > 120))
             && (!('plan' in incoming().diff(existing()).affectedKeys()) || (!('plan' in existing()) && incoming().plan == 'free'))
             && (!('proExpiresAt' in incoming().diff(existing()).affectedKeys()) || (!('proExpiresAt' in existing()) && incoming().proExpiresAt == null))
-            && (!('dailyUsageDate' in incoming().diff(existing()).affectedKeys()) || ((!('dailyUsageDate' in existing()) || !(existing().dailyUsageDate is string)) && incoming().dailyUsageDate == todayDhakaStr()))
-            && (!('dailyUsageCount' in incoming().diff(existing()).affectedKeys()) || ((!('dailyUsageCount' in existing()) || !(existing().dailyUsageCount is int)) && incoming().dailyUsageCount == 0))
+            && (!('dailyUsageDate' in incoming().diff(existing()).affectedKeys())
+              || ((!('dailyUsageDate' in existing())
+                || !(existing().dailyUsageDate is string)
+                || !existing().dailyUsageDate.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'))
+                && incoming().dailyUsageDate == todayDhakaStr()))
+            && (!('dailyUsageCount' in incoming().diff(existing()).affectedKeys())
+              || ((!('dailyUsageCount' in existing()) || !(existing().dailyUsageCount is int) || existing().dailyUsageCount < 0)
+                && incoming().dailyUsageCount == 0))
             && (!('lastUsageResetAt' in incoming().diff(existing()).affectedKeys()) || ((!('lastUsageResetAt' in existing()) || !(existing().lastUsageResetAt is timestamp)) && incoming().lastUsageResetAt == request.time))
-            && (!('totalJobsCompleted' in incoming().diff(existing()).affectedKeys()) || ((!('totalJobsCompleted' in existing()) || !(existing().totalJobsCompleted is int)) && incoming().totalJobsCompleted == 0))
+            && (!('totalJobsCompleted' in incoming().diff(existing()).affectedKeys())
+              || ((!('totalJobsCompleted' in existing()) || !(existing().totalJobsCompleted is int) || existing().totalJobsCompleted < 0)
+                && incoming().totalJobsCompleted == 0))
             && (!('lastPassKeyCode' in incoming().diff(existing()).affectedKeys())
               || ((!('lastPassKeyCode' in existing()) || !(existing().lastPassKeyCode is string) || !isValidPassKeyCode(existing().lastPassKeyCode)) && incoming().lastPassKeyCode == null))
             && (!('lastVideoPassKeyCode' in incoming().diff(existing()).affectedKeys())
               || ((!('lastVideoPassKeyCode' in existing()) || !(existing().lastVideoPassKeyCode is string) || !isValidPassKeyCode(existing().lastVideoPassKeyCode)) && incoming().lastVideoPassKeyCode == null))
             && (!('monthlyVideoMonth' in incoming().diff(existing()).affectedKeys())
-              || (('monthlyVideoMonth' in existing()) && (!(existing().monthlyVideoMonth is string) || existing().monthlyVideoMonth == '') && incoming().monthlyVideoMonth == currentMonthDhakaStr()))
+              || (('monthlyVideoMonth' in existing())
+                && (!(existing().monthlyVideoMonth is string)
+                  || existing().monthlyVideoMonth == ''
+                  || !existing().monthlyVideoMonth.matches('^[0-9]{4}-(0[1-9]|1[0-2])$'))
+                && incoming().monthlyVideoMonth == currentMonthDhakaStr()))
             && (!('activityDate' in incoming().diff(existing()).affectedKeys())
-              || (('activityDate' in existing()) && (!(existing().activityDate is string) || existing().activityDate == '') && incoming().activityDate == todayDhakaStr()))
+              || (('activityDate' in existing())
+                && (!(existing().activityDate is string)
+                  || existing().activityDate == ''
+                  || !existing().activityDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))
+                && incoming().activityDate == todayDhakaStr()))
             && (!('createdAt' in incoming().diff(existing()).affectedKeys()) || ((!('createdAt' in existing()) || !(existing().createdAt is timestamp)) && incoming().createdAt == request.time)))
           // Action: Owner records live per-tool activity + bounded completed job count (cannot modify plan or quota counters)
           || (isOwner(userId)
@@ -585,12 +602,17 @@ service cloud.firestore {
             ])
             && incoming().totalJobsCompleted == countOrZero(existing(), 'totalJobsCompleted') + 1
             && (
-              (incoming().dailyUsageDate == existing().dailyUsageDate
+              (('dailyUsageDate' in existing())
+                && ('lastUsageResetAt' in existing())
+                && incoming().dailyUsageDate == existing().dailyUsageDate
                 && incoming().lastUsageResetAt == existing().lastUsageResetAt
                 && incoming().dailyUsageCount == countOrZero(existing(), 'dailyUsageCount') + 1
                 && countOrZero(existing(), 'dailyUsageCount') < 4000
                 && isValidDailySameDayIncrement(existing(), incoming()))
-              || ((!('dailyUsageDate' in existing()) || !(existing().dailyUsageDate is string) || incoming().dailyUsageDate > existing().dailyUsageDate)
+              || ((!('dailyUsageDate' in existing())
+                  || !(existing().dailyUsageDate is string)
+                  || existing().dailyUsageDate == ''
+                  || incoming().dailyUsageDate > existing().dailyUsageDate)
                 && incoming().dailyUsageDate == todayDhakaStr()
                 && incoming().lastUsageResetAt == request.time
                 && incoming().dailyUsageCount == 1
@@ -613,6 +635,7 @@ service cloud.firestore {
             && ('monthlyVideoCount' in incoming())
             && (
               (('monthlyVideoMonth' in existing())
+                && existing().monthlyVideoMonth is string
                 && incoming().monthlyVideoMonth == existing().monthlyVideoMonth
                 && (!('lastVideoResetAt' in existing()) || incoming().lastVideoResetAt == existing().lastVideoResetAt)
                 && incoming().monthlyVideoCount == countOrZero(existing(), 'monthlyVideoCount') + 1
@@ -629,7 +652,9 @@ service cloud.firestore {
           // Action: Active Metadata Pro OR active Video Pro user records 1..50 completed AI jobs
           || (isOwner(userId)
             && (
-              (existing().plan == 'pro'
+              (('plan' in existing())
+                && existing().plan == 'pro'
+                && ('proExpiresAt' in existing())
                 && existing().proExpiresAt != null
                 && existing().proExpiresAt > request.time)
               || (('videoPlan' in existing())
