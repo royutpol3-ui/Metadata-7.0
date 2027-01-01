@@ -2,12 +2,14 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   buildWhatsAppHelpUrl,
+  calcMultiMonthSavings,
   clampDurationDays,
   clampPriceBdt,
   extractWhatsAppFromNote,
   isLikelyVideoPassKey,
   normalizePaymentPricing,
   normalizeWhatsAppDigits,
+  type PaymentPricingShape,
   PRO_ONE_MONTH_DAYS,
   PRO_SIX_MONTH_DAYS,
   PRO_VIDEO_DEFAULT_DAYS,
@@ -15,9 +17,11 @@ import {
   resolvePassKeyType,
   resolveVideoDurationDays,
   resolveVideoPriceBdt,
+  resolveVideoSixMonthDurationDays,
+  resolveVideoSixMonthPriceBdt,
 } from './paymentPricing';
 
-const DEFAULTS = {
+const DEFAULTS: PaymentPricingShape = {
   bkashNumber: '01XXXXXXXXX',
   nagadNumber: '01XXXXXXXXX',
   rocketNumber: '01XXXXXXXXX',
@@ -44,6 +48,8 @@ describe('paymentPricing helpers', () => {
     assert.equal(normalized.durationDays, 30);
     assert.equal(normalized.videoPriceBdt, PRO_VIDEO_DEFAULT_PRICE_BDT);
     assert.equal(normalized.videoDurationDays, PRO_VIDEO_DEFAULT_DAYS);
+    assert.equal(normalized.videoSixMonthPriceBdt, PRO_VIDEO_DEFAULT_PRICE_BDT * 6);
+    assert.equal(normalized.videoSixMonthDurationDays, PRO_SIX_MONTH_DAYS);
     assert.equal(normalized.whatsappNumber, '');
   });
 
@@ -62,6 +68,33 @@ describe('paymentPricing helpers', () => {
     assert.equal(resolveVideoPriceBdt(normalized), 350);
     assert.equal(resolveVideoDurationDays(normalized), 45);
     assert.equal(normalized.whatsappNumber, '01712345678');
+  });
+
+  it('resolves and saves 6-month Video Pro (Super Pro) pricing and multi-month savings', () => {
+    const fallback = normalizePaymentPricing({ videoPriceBdt: 300 }, DEFAULTS);
+    assert.equal(resolveVideoSixMonthPriceBdt(fallback), 1800);
+    assert.equal(resolveVideoSixMonthDurationDays(fallback), PRO_SIX_MONTH_DAYS);
+
+    const custom = normalizePaymentPricing(
+      {
+        videoPriceBdt: 300,
+        videoSixMonthPriceBdt: 1500,
+        videoSixMonthDurationDays: 185,
+      },
+      DEFAULTS
+    );
+    assert.equal(resolveVideoSixMonthPriceBdt(custom), 1500);
+    assert.equal(resolveVideoSixMonthDurationDays(custom), 185);
+
+    const savings = calcMultiMonthSavings(300, 1500, 6);
+    assert.equal(savings.isCheaper, true);
+    assert.equal(savings.amount, 300);
+    assert.equal(savings.percent, 17);
+
+    const moreExpensive = calcMultiMonthSavings(300, 2000, 6);
+    assert.equal(moreExpensive.isCheaper, false);
+    assert.equal(moreExpensive.isMoreExpensive, true);
+    assert.equal(moreExpensive.extra, 200);
   });
 
   it('clamps invalid or out-of-range prices and durations safely', () => {

@@ -17,6 +17,8 @@ export interface PaymentPricingShape {
   videoDurationDays?: number;
   videoTwoMonthPriceBdt?: number;
   videoTwoMonthDurationDays?: number;
+  videoSixMonthPriceBdt?: number;
+  videoSixMonthDurationDays?: number;
   contactNote: string;
   whatsappNumber?: string;
 }
@@ -75,12 +77,27 @@ export function resolveVideoTwoMonthDurationDays(
   return clampDurationDays(settings?.videoTwoMonthDurationDays, PRO_TWO_MONTH_DAYS);
 }
 
-export function calcTwoMonthSavings(
+export function resolveVideoSixMonthPriceBdt(
+  settings: { videoPriceBdt?: number; videoSixMonthPriceBdt?: number } | null | undefined
+): number {
+  const oneMonth = resolveVideoPriceBdt(settings);
+  return clampPriceBdt(settings?.videoSixMonthPriceBdt, Math.min(100000, oneMonth * 6));
+}
+
+export function resolveVideoSixMonthDurationDays(
+  settings: { videoSixMonthDurationDays?: number } | null | undefined
+): number {
+  return clampDurationDays(settings?.videoSixMonthDurationDays, PRO_SIX_MONTH_DAYS);
+}
+
+export function calcMultiMonthSavings(
   oneMonthPrice: number,
-  twoMonthPrice: number
+  bundlePrice: number,
+  months: number
 ): { amount: number; percent: number; isCheaper: boolean; isMoreExpensive: boolean; extra: number } {
-  const baseline = Math.max(0, Math.round(oneMonthPrice) * 2);
-  const actual = Math.max(0, Math.round(twoMonthPrice));
+  const safeMonths = Math.max(1, Math.round(months));
+  const baseline = Math.max(0, Math.round(oneMonthPrice) * safeMonths);
+  const actual = Math.max(0, Math.round(bundlePrice));
   const diff = baseline - actual;
   if (diff > 0) {
     return {
@@ -98,6 +115,13 @@ export function calcTwoMonthSavings(
     isMoreExpensive: diff < 0,
     extra: diff < 0 ? Math.abs(diff) : 0,
   };
+}
+
+export function calcTwoMonthSavings(
+  oneMonthPrice: number,
+  twoMonthPrice: number
+): { amount: number; percent: number; isCheaper: boolean; isMoreExpensive: boolean; extra: number } {
+  return calcMultiMonthSavings(oneMonthPrice, twoMonthPrice, 2);
 }
 
 export function normalizePaymentPricing<T extends PaymentPricingShape>(
@@ -118,6 +142,10 @@ export function normalizePaymentPricing<T extends PaymentPricingShape>(
     src.videoTwoMonthPriceBdt !== undefined
       ? defaults.videoTwoMonthPriceBdt ?? Math.min(100000, videoPriceBdt * 2)
       : Math.min(100000, videoPriceBdt * 2);
+  const fallbackVideoSixMonth =
+    src.videoSixMonthPriceBdt !== undefined
+      ? defaults.videoSixMonthPriceBdt ?? Math.min(100000, videoPriceBdt * 6)
+      : Math.min(100000, videoPriceBdt * 6);
 
   return {
     ...defaults,
@@ -150,6 +178,11 @@ export function normalizePaymentPricing<T extends PaymentPricingShape>(
     videoTwoMonthDurationDays: clampDurationDays(
       src.videoTwoMonthDurationDays,
       defaults.videoTwoMonthDurationDays ?? PRO_TWO_MONTH_DAYS
+    ),
+    videoSixMonthPriceBdt: clampPriceBdt(src.videoSixMonthPriceBdt, fallbackVideoSixMonth),
+    videoSixMonthDurationDays: clampDurationDays(
+      src.videoSixMonthDurationDays,
+      defaults.videoSixMonthDurationDays ?? PRO_SIX_MONTH_DAYS
     ),
     contactNote:
       typeof src.contactNote === 'string'

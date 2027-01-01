@@ -278,6 +278,22 @@
           "type": "integer",
           "description": "Access duration in days for the Video Pro (Super Pro) plan."
         },
+        "videoTwoMonthPriceBdt": {
+          "type": "integer",
+          "description": "2-month subscription price in BDT for Video Pro (Super Pro)."
+        },
+        "videoTwoMonthDurationDays": {
+          "type": "integer",
+          "description": "Access duration in days for the 2-month Video Pro (Super Pro) plan."
+        },
+        "videoSixMonthPriceBdt": {
+          "type": "integer",
+          "description": "6-month subscription price in BDT for Video Pro (Super Pro)."
+        },
+        "videoSixMonthDurationDays": {
+          "type": "integer",
+          "description": "Access duration in days for the 6-month Video Pro (Super Pro) plan."
+        },
         "contactNote": {
           "type": "string",
           "minLength": 0,

@@ -193,6 +193,8 @@ export interface PaymentSettings {
   videoDurationDays?: number;
   videoTwoMonthPriceBdt?: number;
   videoTwoMonthDurationDays?: number;
+  videoSixMonthPriceBdt?: number;
+  videoSixMonthDurationDays?: number;
   contactNote: string;
   whatsappNumber?: string;
   updatedAt?: Timestamp | null;
@@ -210,6 +212,8 @@ export const DEFAULT_PAYMENT_SETTINGS: PaymentSettings = {
   videoDurationDays: PRO_VIDEO_DEFAULT_DAYS,
   videoTwoMonthPriceBdt: PRO_VIDEO_DEFAULT_PRICE_BDT * 2,
   videoTwoMonthDurationDays: PRO_TWO_MONTH_DAYS,
+  videoSixMonthPriceBdt: PRO_VIDEO_DEFAULT_PRICE_BDT * 6,
+  videoSixMonthDurationDays: PRO_SIX_MONTH_DAYS,
   contactNote: 'পেমেন্টের পর TrxID সহ অ্যাডমিনকে মেসেজ দিন এবং প্রো / ভিডিও প্রো চালু করে নিন।',
   whatsappNumber: '',
 };
@@ -845,6 +849,8 @@ export type PublicPricingFields = Pick<
   | 'videoDurationDays'
   | 'videoTwoMonthPriceBdt'
   | 'videoTwoMonthDurationDays'
+  | 'videoSixMonthPriceBdt'
+  | 'videoSixMonthDurationDays'
 >;
 
 export function subscribePublicPricing(
@@ -868,6 +874,8 @@ export function subscribePublicPricing(
         videoDurationDays: normalized.videoDurationDays,
         videoTwoMonthPriceBdt: normalized.videoTwoMonthPriceBdt,
         videoTwoMonthDurationDays: normalized.videoTwoMonthDurationDays,
+        videoSixMonthPriceBdt: normalized.videoSixMonthPriceBdt,
+        videoSixMonthDurationDays: normalized.videoSixMonthDurationDays,
       });
     },
     () => {
@@ -896,6 +904,14 @@ export async function savePaymentSettings(settings: Omit<PaymentSettings, 'updat
       settings.videoTwoMonthDurationDays,
       PRO_TWO_MONTH_DAYS
     );
+    const videoSixMonthPrice = clampPriceBdt(
+      settings.videoSixMonthPriceBdt,
+      Math.min(100000, videoOneMonthPrice * 6)
+    );
+    const videoSixMonthDays = clampDurationDays(
+      settings.videoSixMonthDurationDays,
+      PRO_SIX_MONTH_DAYS
+    );
     const nowTs = serverTimestamp();
 
     await Promise.all([
@@ -911,6 +927,8 @@ export async function savePaymentSettings(settings: Omit<PaymentSettings, 'updat
         videoDurationDays: videoOneMonthDays,
         videoTwoMonthPriceBdt: videoTwoMonthPrice,
         videoTwoMonthDurationDays: videoTwoMonthDays,
+        videoSixMonthPriceBdt: videoSixMonthPrice,
+        videoSixMonthDurationDays: videoSixMonthDays,
         contactNote: settings.contactNote.trim().slice(0, 300),
         whatsappNumber: (settings.whatsappNumber ?? '').trim().slice(0, 40),
         updatedAt: nowTs,
@@ -924,6 +942,8 @@ export async function savePaymentSettings(settings: Omit<PaymentSettings, 'updat
         videoDurationDays: videoOneMonthDays,
         videoTwoMonthPriceBdt: videoTwoMonthPrice,
         videoTwoMonthDurationDays: videoTwoMonthDays,
+        videoSixMonthPriceBdt: videoSixMonthPrice,
+        videoSixMonthDurationDays: videoSixMonthDays,
         updatedAt: nowTs,
       }),
     ]);

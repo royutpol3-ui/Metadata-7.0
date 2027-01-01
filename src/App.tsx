@@ -234,7 +234,7 @@ export default function App() {
   const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
   const [proModalOpen, setProModalOpen] = useState(false);
   const [proInitialPlan, setProInitialPlan] = useState<'1m' | '6m' | 'video'>('1m');
-  const [proInitialDuration, setProInitialDuration] = useState<'1m' | '2m'>('1m');
+  const [proInitialDuration, setProInitialDuration] = useState<'1m' | '2m' | '6m'>('1m');
   const [adminModalOpen, setAdminModalOpen] = useState(false);
   const [reviewsModalOpen, setReviewsModalOpen] = useState(false);
   const [reviews, setReviews] = useState<UserReview[]>([]);
@@ -836,6 +836,7 @@ export default function App() {
     (msg: string, targetPlan: '1m' | 'video' = '1m') => {
       showToast(msg, 'error');
       setProInitialPlan(targetPlan);
+      setProInitialDuration('1m');
       setProModalOpen(true);
     },
     [showToast]
@@ -2227,7 +2228,13 @@ export default function App() {
         onBackToWorkspace={() => setShowPricing(false)}
         onSelectPaidPlan={(plan, cycle) => {
           setProInitialPlan(plan === 'super_pro' ? 'video' : '1m');
-          setProInitialDuration(cycle === '2m' ? '2m' : '1m');
+          setProInitialDuration(
+            cycle === '6m' && plan === 'super_pro'
+              ? '6m'
+              : cycle === '2m'
+                ? '2m'
+                : '1m'
+          );
           setShowPricing(false);
           setProModalOpen(true);
         }}
@@ -2249,6 +2256,7 @@ export default function App() {
         adminUid={authUser.uid}
         onOpenOffer={() => {
           setProInitialPlan('1m');
+          setProInitialDuration('1m');
           setProModalOpen(true);
         }}
         onToast={showToast}
@@ -2273,6 +2281,7 @@ export default function App() {
         onToggleTheme={toggleTheme}
         onOpenProModal={() => {
           setProInitialPlan('1m');
+          setProInitialDuration('1m');
           setProModalOpen(true);
         }}
         onOpenAdminModal={() => setAdminModalOpen(true)}

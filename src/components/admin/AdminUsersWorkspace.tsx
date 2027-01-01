@@ -70,6 +70,7 @@ interface AdminUsersWorkspaceProps {
   onGrantOneMonthVideoPro: (user: UserProfile) => void;
   onGrantTwoMonthsPro: (user: UserProfile) => void;
   onGrantTwoMonthsVideoPro: (user: UserProfile) => void;
+  onGrantSixMonthsVideoPro: (user: UserProfile) => void;
   onResetQuota: (user: UserProfile) => void;
   onRequestClearHistory: (user: UserProfile) => void;
   onRequestDeleteUser: (user: UserProfile) => void;
@@ -300,6 +301,7 @@ export function AdminUsersWorkspace({
   onGrantOneMonthVideoPro,
   onGrantTwoMonthsPro,
   onGrantTwoMonthsVideoPro,
+  onGrantSixMonthsVideoPro,
   onResetQuota,
   onRequestClearHistory,
   onRequestDeleteUser,
@@ -1125,19 +1127,28 @@ export function AdminUsersWorkspace({
                       type="button"
                       disabled={detail.isRowBusy}
                       onClick={() => onGrantOneMonthVideoPro(detail.u)}
-                      className="flex-1 inline-flex items-center justify-center gap-1 h-8 px-3 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                      className="flex-1 inline-flex items-center justify-center gap-1 h-8 px-2.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
                     >
                       <Plus className="w-3 h-3" aria-hidden="true" />
-                      +১ মাস ভিডিও
+                      +১ মাস
                     </button>
                     <button
                       type="button"
                       disabled={detail.isRowBusy}
                       onClick={() => onGrantTwoMonthsVideoPro(detail.u)}
                       title="২ মাসের (৬০ দিন) ভিডিও প্রো দিন"
-                      className="h-8 px-2.5 rounded-lg border border-cyan-300 bg-cyan-50 hover:bg-cyan-100 text-cyan-700 dark:border-cyan-500/35 dark:bg-cyan-500/10 dark:hover:bg-cyan-500/20 dark:text-cyan-300 text-[10.5px] font-bold transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                      className="h-8 px-2 rounded-lg border border-cyan-300 bg-cyan-50 hover:bg-cyan-100 text-cyan-700 dark:border-cyan-500/35 dark:bg-cyan-500/10 dark:hover:bg-cyan-500/20 dark:text-cyan-300 text-[10.5px] font-bold transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
                     >
                       +২ মাস
+                    </button>
+                    <button
+                      type="button"
+                      disabled={detail.isRowBusy}
+                      onClick={() => onGrantSixMonthsVideoPro(detail.u)}
+                      title="৬ মাসের (১৮০ দিন) ভিডিও প্রো দিন"
+                      className="h-8 px-2 rounded-lg border border-cyan-300 bg-cyan-50 hover:bg-cyan-100 text-cyan-700 dark:border-cyan-500/35 dark:bg-cyan-500/10 dark:hover:bg-cyan-500/20 dark:text-cyan-300 text-[10.5px] font-bold transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                    >
+                      +৬ মাস
                     </button>
                   </div>
                 </div>

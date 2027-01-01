@@ -20,11 +20,13 @@ import {
   resolveTwoMonthPriceBdt,
   resolveVideoDurationDays,
   resolveVideoPriceBdt,
+  resolveVideoSixMonthDurationDays,
+  resolveVideoSixMonthPriceBdt,
   resolveVideoTwoMonthPriceBdt,
 } from '../utils/paymentPricing';
 import { PWAInstallButton } from './PWAInstallButton';
 
-export type BillingCycle = '1m' | '2m' | '1y';
+export type BillingCycle = '1m' | '2m' | '6m' | '1y';
 export type PricingRegion = 'BD' | 'GLOBAL';
 
 const REGION_STORAGE_KEY = 'roy-metadata-pro:pricing-region:v1';
@@ -45,6 +47,7 @@ interface PricingLandingPageProps {
 const BILLING_LABELS: Record<BillingCycle, { short: string; suffix: string; months: number; discount: number }> = {
   '1m': { short: '1 Month', suffix: '/ 1 Month', months: 1, discount: 1 },
   '2m': { short: '2 Months', suffix: '/ 2 Months', months: 2, discount: 1 },
+  '6m': { short: '6 Months', suffix: '/ 6 Months', months: 6, discount: 1 },
   '1y': { short: '1 Year', suffix: '/ 1 Year', months: 12, discount: 0.8 },
 };
 
@@ -168,7 +171,9 @@ export function PricingLandingPage({
   const twoMonthProBdt = resolveTwoMonthPriceBdt(paymentSettings);
   const baseVideoProBdt = Math.max(10, resolveVideoPriceBdt(paymentSettings));
   const twoMonthVideoProBdt = resolveVideoTwoMonthPriceBdt(paymentSettings);
+  const sixMonthVideoProBdt = resolveVideoSixMonthPriceBdt(paymentSettings);
   const videoProDays = resolveVideoDurationDays(paymentSettings);
+  const videoSixMonthDays = resolveVideoSixMonthDurationDays(paymentSettings);
   const proPrice = formatPlanPrice(
     baseProBdt,
     1,
@@ -181,7 +186,13 @@ export function PricingLandingPage({
     Math.max(1, Number((baseVideoProBdt / 100).toFixed(1))),
     cycle,
     region,
-    cycle === '2m' && region === 'BD' ? twoMonthVideoProBdt : undefined
+    region === 'BD'
+      ? cycle === '2m'
+        ? twoMonthVideoProBdt
+        : cycle === '6m'
+          ? sixMonthVideoProBdt
+          : undefined
+      : undefined
   );
 
   const handleToggleRegion = () => {
@@ -329,7 +340,7 @@ export function PricingLandingPage({
                 aria-label="Billing cycle"
                 className="inline-flex items-center gap-1 rounded-full border border-line bg-surface p-1 shadow-xs"
               >
-                {(['1m', '2m', '1y'] as const).map((id) => {
+                {(['1m', '2m', '6m', '1y'] as const).map((id) => {
                   const active = cycle === id;
                   return (
                     <button
@@ -457,7 +468,11 @@ export function PricingLandingPage({
                     {superProPrice.amount}
                   </span>
                   <span className="text-xs font-medium text-white/75 dark:text-[#111113]/70">
-                    {cycle === '1m' ? `/ ${videoProDays} Days` : superProPrice.unit}
+                    {cycle === '1m'
+                      ? `/ ${videoProDays} Days`
+                      : cycle === '6m'
+                        ? `/ ${videoSixMonthDays} Days`
+                        : superProPrice.unit}
                   </span>
                 </div>
                 <p className="mt-1 text-xs text-white/75 dark:text-[#111113]/70 min-h-[16px]">

@@ -25,11 +25,14 @@ import {
 } from '../services/accountService';
 import {
   buildWhatsAppHelpUrl,
+  calcMultiMonthSavings,
   calcTwoMonthSavings,
   resolveTwoMonthDurationDays,
   resolveTwoMonthPriceBdt,
   resolveVideoDurationDays,
   resolveVideoPriceBdt,
+  resolveVideoSixMonthDurationDays,
+  resolveVideoSixMonthPriceBdt,
   resolveVideoTwoMonthDurationDays,
   resolveVideoTwoMonthPriceBdt,
 } from '../utils/paymentPricing';
@@ -44,7 +47,7 @@ interface ProModalProps {
   paymentSettings: PaymentSettings;
   quotaSettings?: FreeQuotaSettings;
   initialPlan?: '1m' | '6m' | 'video';
-  initialDuration?: '1m' | '2m';
+  initialDuration?: '1m' | '2m' | '6m';
   onRedeemKey: (code: string) => Promise<void>;
   onOpenAdmin?: () => void;
   onOpenPricing?: () => void;
@@ -200,7 +203,9 @@ export function ProModal({
   const [selectedPlan, setSelectedPlan] = useState<'1m' | 'video'>(
     initialPlan === 'video' ? 'video' : '1m'
   );
-  const [duration, setDuration] = useState<'1m' | '2m'>(initialDuration);
+  const [duration, setDuration] = useState<'1m' | '2m' | '6m'>(
+    initialPlan !== 'video' && initialDuration === '6m' ? '1m' : initialDuration
+  );
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethodId>('bkash');
   const [senderNumber, setSenderNumber] = useState('');
   const [trxId, setTrxId] = useState('');
@@ -212,8 +217,9 @@ export function ProModal({
 
   useEffect(() => {
     if (open) {
-      setSelectedPlan(initialPlan === 'video' ? 'video' : '1m');
-      setDuration(initialDuration);
+      const nextPlan = initialPlan === 'video' ? 'video' : '1m';
+      setSelectedPlan(nextPlan);
+      setDuration(nextPlan !== 'video' && initialDuration === '6m' ? '1m' : initialDuration);
       setSenderError(null);
       setError(null);
     }
@@ -238,18 +244,34 @@ export function ProModal({
   const videoDays = resolveVideoDurationDays(paymentSettings);
   const videoTwoMonthPrice = resolveVideoTwoMonthPriceBdt(paymentSettings);
   const videoTwoMonthDays = resolveVideoTwoMonthDurationDays(paymentSettings);
+  const videoSixMonthPrice = resolveVideoSixMonthPriceBdt(paymentSettings);
+  const videoSixMonthDays = resolveVideoSixMonthDurationDays(paymentSettings);
 
   const isVideo = selectedPlan === 'video';
   const isTwoMonths = duration === '2m';
+  const isSixMonths = isVideo && duration === '6m';
   const basePrice = isVideo ? videoPrice : oneMonthPrice;
   const baseDays = isVideo ? videoDays : oneMonthDays;
   const planTwoMonthPrice = isVideo ? videoTwoMonthPrice : twoMonthPrice;
   const planTwoMonthDays = isVideo ? videoTwoMonthDays : twoMonthDays;
   const twoMonthSavings = calcTwoMonthSavings(basePrice, planTwoMonthPrice);
-  const activePlanPrice = isTwoMonths ? planTwoMonthPrice : basePrice;
-  const activePlanDays = isTwoMonths ? planTwoMonthDays : baseDays;
+  const videoSixMonthSavings = calcMultiMonthSavings(videoPrice, videoSixMonthPrice, 6);
+  const activePlanPrice = isSixMonths
+    ? videoSixMonthPrice
+    : isTwoMonths
+      ? planTwoMonthPrice
+      : basePrice;
+  const activePlanDays = isSixMonths
+    ? videoSixMonthDays
+    : isTwoMonths
+      ? planTwoMonthDays
+      : baseDays;
   const activePlanTitle = isVideo ? 'Video Pro' : 'Pro';
-  const activePlanShort = isTwoMonths ? `${activePlanTitle} • ২ মাস` : `${activePlanTitle} • ১ মাস`;
+  const activePlanShort = isSixMonths
+    ? `${activePlanTitle} • ৬ মাস`
+    : isTwoMonths
+      ? `${activePlanTitle} • ২ মাস`
+      : `${activePlanTitle} • ১ মাস`;
   const activePlanSub = isVideo
     ? `সব ফিচার + আনলিমিটেড 4K ভিডিও · ${activePlanDays} দিন`
     : `শুধু মেটাডেটা প্রো, আনলিমিটেড · ${activePlanDays} দিন`;
@@ -582,7 +604,9 @@ export function ProModal({
                   {hasAnyUserPro ? 'মেয়াদ বাড়ান বা নতুন প্ল্যান নিন' : 'প্ল্যান বেছে নিন'}
                 </h3>
               </div>
-              <span className="text-[11px] font-medium text-ink-muted">১ মাস / ২ মাস</span>
+              <span className="text-[11px] font-medium text-ink-muted">
+                {isVideo ? '১ মাস / ২ মাস / ৬ মাস' : '১ মাস / ২ মাস'}
+              </span>
             </div>
 
             {/* Segmented Pill Toggle: Pro vs Video Pro */}
@@ -595,7 +619,10 @@ export function ProModal({
                 type="button"
                 role="tab"
                 aria-selected={!isVideo}
-                onClick={() => setSelectedPlan('1m')}
+                onClick={() => {
+                  setSelectedPlan('1m');
+                  if (duration === '6m') setDuration('1m');
+                }}
                 className={`rounded-full px-3 py-2 text-center transition-all cursor-pointer ${
                   !isVideo
                     ? 'bg-surface border border-line-strong shadow-xs text-ink'
@@ -621,7 +648,7 @@ export function ProModal({
               </button>
             </div>
 
-            {/* Selectable 1-Month & 2-Month Plan Cards */}
+            {/* Selectable 1-Month, 2-Month & (for Video Pro) 6-Month Plan Cards */}
             <div className="space-y-2.5" role="radiogroup" aria-label="Plan duration">
               {[
                 {
@@ -644,6 +671,19 @@ export function ProModal({
                     ? `সাশ্রয়ী • ${twoMonthSavings.amount}৳ সাশ্রয় (${twoMonthSavings.percent}%)`
                     : null,
                 },
+                ...(isVideo
+                  ? [
+                      {
+                        id: '6m' as const,
+                        title: `${activePlanTitle} • ৬ মাস`,
+                        sub: `সব ফিচার + আনলিমিটেড 4K ভিডিও · ${videoSixMonthDays} দিন`,
+                        price: videoSixMonthPrice,
+                        badge: videoSixMonthSavings.isCheaper
+                          ? `সাশ্রয়ী • ${videoSixMonthSavings.amount}৳ সাশ্রয় (${videoSixMonthSavings.percent}%)`
+                          : null,
+                      },
+                    ]
+                  : []),
               ].map((opt) => {
                 const selected = duration === opt.id;
                 return (

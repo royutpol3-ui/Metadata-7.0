@@ -267,6 +267,7 @@ service cloud.firestore {
           'twoMonthPriceBdt', 'twoMonthDurationDays',
           'videoPriceBdt', 'videoDurationDays',
           'videoTwoMonthPriceBdt', 'videoTwoMonthDurationDays',
+          'videoSixMonthPriceBdt', 'videoSixMonthDurationDays',
           'contactNote', 'whatsappNumber', 'updatedAt'
         ])
         && data.bkashNumber is string && data.bkashNumber.size() <= 40
@@ -286,6 +287,10 @@ service cloud.firestore {
           || (data.videoTwoMonthPriceBdt is int && data.videoTwoMonthPriceBdt >= 0 && data.videoTwoMonthPriceBdt <= 100000))
         && (!('videoTwoMonthDurationDays' in data)
           || (data.videoTwoMonthDurationDays is int && data.videoTwoMonthDurationDays >= 1 && data.videoTwoMonthDurationDays <= 365))
+        && (!('videoSixMonthPriceBdt' in data)
+          || (data.videoSixMonthPriceBdt is int && data.videoSixMonthPriceBdt >= 0 && data.videoSixMonthPriceBdt <= 100000))
+        && (!('videoSixMonthDurationDays' in data)
+          || (data.videoSixMonthDurationDays is int && data.videoSixMonthDurationDays >= 1 && data.videoSixMonthDurationDays <= 365))
         && data.contactNote is string && data.contactNote.size() <= 300
         && (!('whatsappNumber' in data)
           || (data.whatsappNumber is string && data.whatsappNumber.size() <= 40))
@@ -305,6 +310,7 @@ service cloud.firestore {
           'twoMonthPriceBdt', 'twoMonthDurationDays',
           'videoPriceBdt', 'videoDurationDays',
           'videoTwoMonthPriceBdt', 'videoTwoMonthDurationDays',
+          'videoSixMonthPriceBdt', 'videoSixMonthDurationDays',
           'updatedAt'
         ])
         && data.priceBdt is int && data.priceBdt >= 0 && data.priceBdt <= 100000
@@ -315,6 +321,10 @@ service cloud.firestore {
         && data.videoDurationDays is int && data.videoDurationDays >= 1 && data.videoDurationDays <= 365
         && data.videoTwoMonthPriceBdt is int && data.videoTwoMonthPriceBdt >= 0 && data.videoTwoMonthPriceBdt <= 100000
         && data.videoTwoMonthDurationDays is int && data.videoTwoMonthDurationDays >= 1 && data.videoTwoMonthDurationDays <= 365
+        && (!('videoSixMonthPriceBdt' in data)
+          || (data.videoSixMonthPriceBdt is int && data.videoSixMonthPriceBdt >= 0 && data.videoSixMonthPriceBdt <= 100000))
+        && (!('videoSixMonthDurationDays' in data)
+          || (data.videoSixMonthDurationDays is int && data.videoSixMonthDurationDays >= 1 && data.videoSixMonthDurationDays <= 365))
         && data.updatedAt is timestamp;
     }
 
