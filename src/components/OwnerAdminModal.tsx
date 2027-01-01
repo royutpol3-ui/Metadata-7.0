@@ -893,13 +893,11 @@ export function OwnerAdminModal({
         <header className="px-4 sm:px-5 py-3 border-b border-slate-200 dark:border-slate-800/90 bg-white dark:bg-[#0D131F] flex flex-wrap xl:flex-nowrap items-center justify-between gap-3 shrink-0 transition-colors">
           {/* Left: MetaLOOM Logo + Owner Hub + Live Sync Badge */}
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-cyan-500 text-slate-950 flex items-center justify-center shrink-0 p-1.5 shadow-[0_0_16px_-2px_rgba(16,185,129,0.45)]">
-              <img
-                src="/brand-icon.png"
-                alt="MetaLOOM"
-                className="w-full h-full object-contain brightness-0 invert"
-              />
-            </div>
+            <img
+              src="/brand-icon.png"
+              alt="MetaLOOM"
+              className="w-9 h-9 rounded-xl object-cover shrink-0 border border-slate-200 dark:border-slate-700/80 shadow-xs"
+            />
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[15px] font-black tracking-tight text-slate-900 dark:text-white whitespace-nowrap">
