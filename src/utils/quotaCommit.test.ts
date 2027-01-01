@@ -128,12 +128,10 @@ test('buildDailyQuotaCommitWrite uses exact integer values with updateTime preco
     ['lastToolUsedAt', 'updatedAt']
   );
 
-  const twoWrite = expandCommitWrites(sameDay, true);
-  assert.equal(twoWrite.length, 2);
-  assert.equal(twoWrite[0].updateTransforms, undefined);
-  assert.equal(twoWrite[0].currentDocument?.updateTime, '2027-01-01T10:00:00Z');
-  assert.equal(twoWrite[1].transform?.document, DOC);
-  assert.equal(twoWrite[1].transform?.fieldTransforms.length, 2);
+  const retriedWrite = expandCommitWrites(sameDay, true);
+  assert.equal(retriedWrite.length, 1);
+  assert.equal(retriedWrite[0].currentDocument, undefined);
+  assert.equal(retriedWrite[0].updateTransforms?.length, 2);
 
   const newDay = buildDailyQuotaCommitWrite({
     docName: DOC,
@@ -198,9 +196,10 @@ test('buildVideoQuotaCommitWrite uses exact integer values for same-month and ne
     (newMonthNoAct.updateTransforms ?? []).map((t) => t.fieldPath),
     ['lastVideoResetAt', 'updatedAt']
   );
-  const twoWrite = expandCommitWrites(newMonthNoAct, true);
-  assert.equal(twoWrite.length, 2);
-  assert.equal(twoWrite[1].transform?.fieldTransforms.length, 2);
+  const retriedWrite = expandCommitWrites(newMonthNoAct, true);
+  assert.equal(retriedWrite.length, 1);
+  assert.equal(retriedWrite[0].currentDocument, undefined);
+  assert.equal(retriedWrite[0].updateTransforms?.length, 2);
 });
 
 test('extractSafeFirestoreCommitError strips PII and surfaces only safe status/reason', () => {

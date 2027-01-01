@@ -4,6 +4,7 @@ import {
   type ActivityProfileLike,
   buildLiveActivityFeedItems,
   computeEffectiveUserActivitySummary,
+  detectClientProfileRepairSpec,
   detectLegacyProfileRepairNeeds,
   mergeAdminUserSnapshots,
   sortAdminUsersList,
@@ -262,4 +263,59 @@ test('buildLiveActivityFeedItems builds descending live feed ordered by latest w
   assert.equal(feed[0].isJustNow, true);
   assert.equal(feed[1].uid, 'u-older');
   assert.equal(feed[1].isJustNow, false);
+});
+
+test('detectClientProfileRepairSpec catches unknown keys, bad identity, float counters, and malformed optional timestamps', () => {
+  const broken = detectClientProfileRepairSpec(
+    {
+      uid: 'bad uid!',
+      email: '',
+      displayName: 'Ok',
+      plan: 'free',
+      proExpiresAt: null,
+      videoPlan: 'vip',
+      videoExpiresAt: 'bad-ts',
+      dailyUsageDate: '2027-01-01',
+      dailyUsageCount: 1,
+      dailyMetadataCount: 2.3,
+      monthlyVideoCount: -1,
+      lastUsageResetAt: { seconds: 1_700_000_000 },
+      totalJobsCompleted: 5,
+      lastPassKeyCode: null,
+      lastToolUsed: 'bad',
+      activityMotionToday: 1.2,
+      createdAt: { seconds: 1_700_000_000 },
+      legacyExtraKey: 'should-delete',
+    },
+    'u_fixed_123'
+  );
+
+  assert.equal(broken.needsRepair, true);
+  assert.deepEqual(broken.unknownKeys, ['legacyExtraKey']);
+  assert.equal(broken.setFields.uid, 'uid');
+  assert.equal(broken.setFields.email, 'email');
+  assert.equal(broken.setFields.videoPlan, 'videoPlan');
+  assert.equal(broken.setFields.videoExpiresAt, 'null');
+  assert.equal(broken.setFields.lastToolUsed, 'lastToolUsed');
+  assert.equal(broken.numericRepairs.dailyMetadataCount, 3);
+  assert.equal(broken.numericRepairs.monthlyVideoCount, 0);
+  assert.equal(broken.numericRepairs.activityMotionToday, 2);
+
+  const healthy = detectClientProfileRepairSpec(
+    {
+      uid: 'u1',
+      email: 'test@example.com',
+      displayName: 'Test',
+      plan: 'free',
+      proExpiresAt: null,
+      dailyUsageDate: '2027-01-01',
+      dailyUsageCount: 0,
+      lastUsageResetAt: { seconds: 1_700_000_000 },
+      totalJobsCompleted: 0,
+      lastPassKeyCode: null,
+      createdAt: { seconds: 1_700_000_000 },
+    },
+    'u1'
+  );
+  assert.equal(healthy.needsRepair, false);
 });

@@ -287,6 +287,227 @@ export function detectLegacyProfileRepairNeeds(
   return missing;
 }
 
+const CLIENT_ALLOWED_USER_KEYS = new Set<string>([
+  'uid',
+  'email',
+  'displayName',
+  'plan',
+  'proExpiresAt',
+  'proStartedAt',
+  'videoPlan',
+  'videoExpiresAt',
+  'videoStartedAt',
+  'lastVideoPassKeyCode',
+  'dailyUsageDate',
+  'dailyUsageCount',
+  'dailyMetadataCount',
+  'dailyPromptCount',
+  'dailyTrackerCount',
+  'dailyTrendsCount',
+  'dailyCheckerCount',
+  'lastUsageResetAt',
+  'monthlyVideoMonth',
+  'monthlyVideoCount',
+  'lastVideoResetAt',
+  'totalJobsCompleted',
+  'lastPassKeyCode',
+  'activityDate',
+  'lastToolUsed',
+  'lastToolUsedAt',
+  'activityMetadataToday',
+  'activityPromptToday',
+  'activitySeoToday',
+  'activityTrackerToday',
+  'activityMotionToday',
+  'activityUpscaleToday',
+  'activityTrendsToday',
+  'activityCalendarToday',
+  'activityCheckerToday',
+  'createdAt',
+  'updatedAt',
+]);
+
+const CLIENT_OPTIONAL_QUOTA_COUNTS = [
+  'dailyMetadataCount',
+  'dailyPromptCount',
+  'dailyTrackerCount',
+  'dailyTrendsCount',
+  'dailyCheckerCount',
+  'monthlyVideoCount',
+] as const;
+
+const CLIENT_OPTIONAL_TIMESTAMPS = [
+  'proStartedAt',
+  'videoExpiresAt',
+  'videoStartedAt',
+  'lastVideoResetAt',
+  'lastToolUsedAt',
+] as const;
+
+const CLIENT_ACTIVITY_COUNT_FIELDS = Object.values(ACTIVITY_FIELD_BY_TOOL);
+
+export interface ClientProfileRepairSpec {
+  needsRepair: boolean;
+  setFields: Record<string, 'uid' | 'email' | 'displayName' | 'plan' | 'videoPlan' | 'dailyUsageDate' | 'monthlyVideoMonth' | 'activityDate' | 'lastToolUsed' | 'null' | 'zero' | 'ceil' | 'serverTimestamp'>;
+  numericRepairs: Record<string, number>;
+  unknownKeys: string[];
+}
+
+function isValidClientIntInRange(val: unknown, maxVal: number): boolean {
+  return typeof val === 'number' && Number.isInteger(val) && val >= 0 && val <= maxVal;
+}
+
+function computeClientRepairedInt(val: unknown, maxVal: number): number {
+  if (typeof val === 'number' && Number.isFinite(val) && val >= 0 && val <= maxVal) {
+    return Math.min(maxVal, Math.ceil(val));
+  }
+  return 0;
+}
+
+export function detectClientProfileRepairSpec(
+  rawData: Record<string, unknown> | null | undefined,
+  expectedUid?: string
+): ClientProfileRepairSpec {
+  const setFields: ClientProfileRepairSpec['setFields'] = {};
+  const numericRepairs: Record<string, number> = {};
+  const unknownKeys: string[] = [];
+
+  if (!rawData || typeof rawData !== 'object') {
+    return { needsRepair: false, setFields, numericRepairs, unknownKeys };
+  }
+
+  for (const k of Object.keys(rawData)) {
+    if (!CLIENT_ALLOWED_USER_KEYS.has(k)) {
+      unknownKeys.push(k);
+    }
+  }
+
+  const uidVal = rawData.uid;
+  if (
+    typeof uidVal !== 'string' ||
+    uidVal.length < 1 ||
+    uidVal.length > 128 ||
+    !/^[a-zA-Z0-9_-]+$/.test(uidVal)
+  ) {
+    if (expectedUid && /^[a-zA-Z0-9_-]{1,128}$/.test(expectedUid)) {
+      setFields.uid = 'uid';
+    }
+  }
+
+  const emailVal = rawData.email;
+  if (typeof emailVal !== 'string' || emailVal.length < 3 || emailVal.length > 200) {
+    setFields.email = 'email';
+  }
+
+  if (typeof rawData.displayName !== 'string' || rawData.displayName.length > 120) {
+    setFields.displayName = 'displayName';
+  }
+
+  if (rawData.plan !== 'free' && rawData.plan !== 'pro') {
+    setFields.plan = 'plan';
+  }
+
+  if (!('proExpiresAt' in rawData) || (rawData.proExpiresAt !== null && toEpochMillisSafe(rawData.proExpiresAt) === null)) {
+    setFields.proExpiresAt = 'null';
+  }
+
+  if ('videoPlan' in rawData && rawData.videoPlan !== 'free' && rawData.videoPlan !== 'pro') {
+    setFields.videoPlan = 'videoPlan';
+  }
+
+  for (const tsField of CLIENT_OPTIONAL_TIMESTAMPS) {
+    if (tsField in rawData && rawData[tsField] !== null && toEpochMillisSafe(rawData[tsField]) === null) {
+      setFields[tsField] = 'null';
+    }
+  }
+
+  if (
+    typeof rawData.dailyUsageDate !== 'string' ||
+    !/^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/.test(rawData.dailyUsageDate)
+  ) {
+    setFields.dailyUsageDate = 'dailyUsageDate';
+  }
+
+  if (!isValidClientIntInRange(rawData.dailyUsageCount, 10000)) {
+    setFields.dailyUsageCount = 'ceil';
+    numericRepairs.dailyUsageCount = computeClientRepairedInt(rawData.dailyUsageCount, 10000);
+  }
+
+  for (const countField of CLIENT_OPTIONAL_QUOTA_COUNTS) {
+    if (countField in rawData && !isValidClientIntInRange(rawData[countField], 10000)) {
+      setFields[countField] = 'ceil';
+      numericRepairs[countField] = computeClientRepairedInt(rawData[countField], 10000);
+    }
+  }
+
+  if (toEpochMillisSafe(rawData.lastUsageResetAt) === null) {
+    setFields.lastUsageResetAt = 'serverTimestamp';
+  }
+
+  if (!isValidClientIntInRange(rawData.totalJobsCompleted, 1000000)) {
+    setFields.totalJobsCompleted = 'ceil';
+    numericRepairs.totalJobsCompleted = computeClientRepairedInt(rawData.totalJobsCompleted, 1000000);
+  }
+
+  if (
+    !('lastPassKeyCode' in rawData) ||
+    (rawData.lastPassKeyCode !== null &&
+      (typeof rawData.lastPassKeyCode !== 'string' ||
+        rawData.lastPassKeyCode.length < 6 ||
+        rawData.lastPassKeyCode.length > 32 ||
+        !/^[A-Z0-9-]+$/.test(rawData.lastPassKeyCode)))
+  ) {
+    setFields.lastPassKeyCode = 'null';
+  }
+
+  if (
+    'lastVideoPassKeyCode' in rawData &&
+    rawData.lastVideoPassKeyCode !== null &&
+    (typeof rawData.lastVideoPassKeyCode !== 'string' ||
+      rawData.lastVideoPassKeyCode.length < 6 ||
+      rawData.lastVideoPassKeyCode.length > 32 ||
+      !/^[A-Z0-9-]+$/.test(rawData.lastVideoPassKeyCode))
+  ) {
+    setFields.lastVideoPassKeyCode = 'null';
+  }
+
+  if (
+    'monthlyVideoMonth' in rawData &&
+    (typeof rawData.monthlyVideoMonth !== 'string' ||
+      !/^[0-9]{4}-(0[1-9]|1[0-2])$/.test(rawData.monthlyVideoMonth))
+  ) {
+    setFields.monthlyVideoMonth = 'monthlyVideoMonth';
+  }
+
+  if (
+    'activityDate' in rawData &&
+    (typeof rawData.activityDate !== 'string' || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(rawData.activityDate))
+  ) {
+    setFields.activityDate = 'activityDate';
+  }
+
+  if (
+    'lastToolUsed' in rawData &&
+    (typeof rawData.lastToolUsed !== 'string' || !ACTIVITY_TOOL_KEYS.includes(rawData.lastToolUsed as ActivityToolKey))
+  ) {
+    setFields.lastToolUsed = 'lastToolUsed';
+  }
+
+  for (const actField of CLIENT_ACTIVITY_COUNT_FIELDS) {
+    if (actField in rawData && !isValidClientIntInRange(rawData[actField], 100000)) {
+      setFields[actField] = 'ceil';
+      numericRepairs[actField] = computeClientRepairedInt(rawData[actField], 100000);
+    }
+  }
+
+  if (toEpochMillisSafe(rawData.createdAt) === null) {
+    setFields.createdAt = 'serverTimestamp';
+  }
+
+  const needsRepair = Object.keys(setFields).length > 0 || unknownKeys.length > 0;
+  return { needsRepair, setFields, numericRepairs, unknownKeys };
+}
+
 export function sortAdminUsersList<T extends ActivityProfileLike & { displayName?: string; totalJobsCompleted?: number }>(
   users: readonly T[],
   mode: 'recent' | 'jobs' | 'name',

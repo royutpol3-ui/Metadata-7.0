@@ -18,8 +18,21 @@ import {
 } from '../utils/localFallback';
 import type { AiVisionScanResult, CheckerAssetType } from '../utils/rejectionChecker';
 import type { PlatformId } from '../types/metadata';
+import {
+  QuotaExceededError,
+  resolveClientCommittedQuotaIfRequired,
+} from './quotaClientService';
+
+export { QuotaExceededError };
 
 function isAiServerUnavailable(res: Response, payload: { code?: string }): boolean {
+  if (
+    payload.code === 'QUOTA_RECORD_FAILED' ||
+    payload.code === 'QUOTA_CLIENT_COMMIT_REQUIRED' ||
+    payload.code === 'QUOTA_COMMIT_NOT_VERIFIED'
+  ) {
+    return false;
+  }
   return (
     res.status === 404 ||
     res.status === 503 ||
@@ -89,13 +102,6 @@ export interface QuotaUpdate {
   limit: number;
   scope?: 'metadata' | 'prompt' | 'tracker' | 'trends' | 'checker' | 'video';
   unlimited: boolean;
-}
-
-export class QuotaExceededError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'QuotaExceededError';
-  }
 }
 
 function readStorageKey(storageKey: string): string {
@@ -596,7 +602,7 @@ export async function generateAiMetadata(params: {
     throw new Error('নেটওয়ার্ক বা সার্ভার টাইমআউট হয়েছে। আবার চেষ্টা করুন।');
   }
 
-  const payload = parseJsonPayload<{
+  let payload = parseJsonPayload<{
     code?: string;
     message?: string;
     metadata?: GeneratedMetadata;
@@ -611,6 +617,10 @@ export async function generateAiMetadata(params: {
 
   if (res.status === 413) {
     throw new Error('ফাইলের আকার বেশি বড়। ছোট ছবি দিয়ে চেষ্টা করুন।');
+  }
+
+  if (res.ok && payload.code === 'QUOTA_CLIENT_COMMIT_REQUIRED') {
+    payload = await resolveClientCommittedQuotaIfRequired(payload, token);
   }
 
   if (!res.ok || !payload.metadata) {
@@ -703,7 +713,7 @@ export async function generateAiMetadataBatch(params: {
     throw new Error('ব্যাচ প্রসেসিংয়ে টাইমআউট বা নেটওয়ার্ক সমস্যা হয়েছে।');
   }
 
-  const payload = parseJsonPayload<{
+  let payload = parseJsonPayload<{
     code?: string;
     message?: string;
     results?: BatchMetadataItemResult[];
@@ -714,6 +724,10 @@ export async function generateAiMetadataBatch(params: {
     throw new QuotaExceededError(
       payload.message || 'ফ্রী লিমিট শেষ — প্ল্যান আপডেট করুন!'
     );
+  }
+
+  if (res.ok && payload.code === 'QUOTA_CLIENT_COMMIT_REQUIRED') {
+    payload = await resolveClientCommittedQuotaIfRequired(payload, token);
   }
 
   if (!res.ok || !Array.isArray(payload.results)) {
@@ -759,7 +773,7 @@ export async function generateAiPrompt(params: {
     { maxAttempts: 2, timeoutMs: 36_000 }
   );
 
-  const payload = parseJsonPayload<{
+  let payload = parseJsonPayload<{
     code?: string;
     message?: string;
     prompts?: { googleFlow: string; adobeFirefly: string };
@@ -770,6 +784,10 @@ export async function generateAiPrompt(params: {
     throw new QuotaExceededError(
       payload.message || 'ফ্রী লিমিট শেষ — প্ল্যান আপডেট করুন!'
     );
+  }
+
+  if (res.ok && payload.code === 'QUOTA_CLIENT_COMMIT_REQUIRED') {
+    payload = await resolveClientCommittedQuotaIfRequired(payload, token);
   }
 
   if (!res.ok || !payload.prompts) {
@@ -901,7 +919,7 @@ export async function generateNichePrompts(params: {
     { maxAttempts: 2, timeoutMs: 24_000, externalSignal: params.signal }
   );
 
-  const payload = parseJsonPayload<{
+  let payload = parseJsonPayload<{
     code?: string;
     message?: string;
     prompts?: NichePromptItem[];
@@ -912,6 +930,10 @@ export async function generateNichePrompts(params: {
     throw new QuotaExceededError(
       payload.message || 'ফ্রী লিমিট শেষ — প্ল্যান আপডেট করুন!'
     );
+  }
+
+  if (res.ok && payload.code === 'QUOTA_CLIENT_COMMIT_REQUIRED') {
+    payload = await resolveClientCommittedQuotaIfRequired(payload, token);
   }
 
   if (!res.ok || !Array.isArray(payload.prompts)) {
@@ -964,7 +986,7 @@ export async function runAiRejectionVisualScan(params: {
     { maxAttempts: 2, timeoutMs: 36_000 }
   );
 
-  const payload = parseJsonPayload<{
+  let payload = parseJsonPayload<{
     code?: string;
     message?: string;
     scan?: AiVisionScanResult;
@@ -975,6 +997,10 @@ export async function runAiRejectionVisualScan(params: {
     throw new QuotaExceededError(
       payload.message || 'ফ্রী লিমিট শেষ — প্ল্যান আপডেট করুন!'
     );
+  }
+
+  if (res.ok && payload.code === 'QUOTA_CLIENT_COMMIT_REQUIRED') {
+    payload = await resolveClientCommittedQuotaIfRequired(payload, token);
   }
 
   if (!res.ok || !payload.scan) {

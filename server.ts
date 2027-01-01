@@ -128,6 +128,16 @@ import {
   type FirestoreRawValue,
   type FirestoreWritePayload,
 } from './src/utils/quotaCommit.ts';
+import {
+  createQuotaChallengeToken,
+  deriveQuotaSealSecret,
+  sealQuotaPayload,
+  unsealQuotaPayload,
+  verifyFirestoreQuotaIncrement,
+  verifyQuotaChallengeToken,
+  type LiveFirestoreUserSnapshot,
+  type QuotaBaselineSnapshot,
+} from './src/utils/quotaSeal.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -764,6 +774,10 @@ function buildActivityWriteParts(
 }
 
 const FIRESTORE_BASE = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents`;
+const QUOTA_SEAL_SECRET_KEY = deriveQuotaSealSecret({
+  projectId: firebaseConfig.projectId,
+  databaseId: firebaseConfig.firestoreDatabaseId,
+});
 const QUOTA_SETTINGS_CACHE_TTL_MS = 5_000;
 let freeQuotaSettingsCache: { expiresAtMs: number; value: FreeQuotaSettingsShape } | null = null;
 
@@ -954,31 +968,26 @@ async function tryRepairLegacyProfileWithToken(params: {
     currentMonthDhaka: params.currentMonthDhaka,
   });
   if (!repairWrite) return { repaired: false };
-  for (const separateTransform of [false, true]) {
-    try {
-      const res = await fetch(`${FIRESTORE_BASE}:commit`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${params.idToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ writes: expandCommitWrites(repairWrite, separateTransform) }),
-      });
-      if (res.ok) return { repaired: true };
-      const errText = await res.text().catch(() => '');
-      console.warn(
-        `Legacy profile repair skipped (${params.uid}, split=${separateTransform}, HTTP ${res.status}):`,
-        errText.slice(0, 240)
-      );
-      if (res.status !== 400 || separateTransform) {
-        return { repaired: false, failedStatus: res.status };
-      }
-    } catch (err) {
-      console.warn(`Legacy profile repair error (${params.uid}):`, err);
-      return { repaired: false };
-    }
+  try {
+    const res = await fetch(`${FIRESTORE_BASE}:commit`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${params.idToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ writes: expandCommitWrites(repairWrite, true) }),
+    });
+    if (res.ok) return { repaired: true };
+    const errText = await res.text().catch(() => '');
+    console.warn(
+      `Legacy profile repair skipped (${params.uid}, HTTP ${res.status}):`,
+      errText.slice(0, 240)
+    );
+    return { repaired: false, failedStatus: res.status };
+  } catch (err) {
+    console.warn(`Legacy profile repair error (${params.uid}):`, err);
+    return { repaired: false };
   }
-  return { repaired: false };
 }
 
 interface DailyUsageResult {
@@ -1041,6 +1050,74 @@ function buildQuotaResponsePayload(
   return null;
 }
 
+function buildQuotaBaselineSnapshot(
+  uid: string,
+  scope: QuotaKind,
+  quota: QuotaCheckResult
+): QuotaBaselineSnapshot | null {
+  if (!quota.userDoc) return null;
+  if (scope === 'video') {
+    return {
+      uid,
+      scope: 'video',
+      totalJobsCompleted: quota.userDoc.totalJobsCompleted,
+      scopeCount: quota.userDoc.monthlyVideoCount,
+      periodKey: quota.userDoc.monthlyVideoMonth || '',
+      todayDhaka: quota.todayDhaka,
+      currentMonthDhaka: quota.currentMonthDhaka,
+    };
+  }
+  const scopeCfg = DAILY_SCOPE_CONFIG[scope];
+  return {
+    uid,
+    scope,
+    totalJobsCompleted: quota.userDoc.totalJobsCompleted,
+    scopeCount: quota.userDoc[scopeCfg.field],
+    periodKey: quota.userDoc.dailyUsageDate || '',
+    todayDhaka: quota.todayDhaka,
+    currentMonthDhaka: quota.currentMonthDhaka,
+  };
+}
+
+function sendSealedQuotaFallback(params: {
+  res: Response;
+  uid: string;
+  quota: QuotaCheckResult;
+  scope: QuotaKind;
+  payload: Record<string, unknown>;
+  fallbackFailureCodeDetail: string;
+  fallbackFailureMessage: string;
+}): void {
+  const baseline = buildQuotaBaselineSnapshot(params.uid, params.scope, params.quota);
+  if (!baseline) {
+    params.res.status(503).json({
+      code: 'QUOTA_RECORD_FAILED',
+      detail: params.fallbackFailureCodeDetail,
+      message: `${params.fallbackFailureMessage} [${params.fallbackFailureCodeDetail}]`,
+    });
+    return;
+  }
+  const { token, claims } = createQuotaChallengeToken(
+    {
+      uid: params.uid,
+      scope: params.scope,
+      baseline,
+    },
+    QUOTA_SEAL_SECRET_KEY
+  );
+  const sealedPayload = sealQuotaPayload(params.payload, claims, QUOTA_SEAL_SECRET_KEY);
+  params.res.json({
+    ok: false,
+    code: 'QUOTA_CLIENT_COMMIT_REQUIRED',
+    scope: params.scope,
+    todayDhaka: params.quota.todayDhaka,
+    currentMonthDhaka: params.quota.currentMonthDhaka,
+    baseline,
+    challengeToken: token,
+    sealedPayload,
+  });
+}
+
 async function commitRouteJobAndActivity(params: {
   req: AuthedRequest;
   res: Response;
@@ -1050,10 +1127,12 @@ async function commitRouteJobAndActivity(params: {
   failureMessage?: string;
 }): Promise<{
   ok: boolean;
+  needsClientCommit?: boolean;
+  safeDetail?: string;
   updatedUsage: DailyUsageResult | null;
   bypassActivity: ToolActivityCommitResult | null;
 }> {
-  const { req, res, quota, scope } = params;
+  const { req, quota, scope } = params;
   const safeDelta = Math.max(1, Math.min(50, Math.round(params.delta ?? 1)));
   let updatedUsage: DailyUsageResult | null = null;
   let bypassActivity: ToolActivityCommitResult | null = null;
@@ -1079,12 +1158,13 @@ async function commitRouteJobAndActivity(params: {
       console.error(`Usage update error (${scope}):`, usageErr);
       if (!quota.bypassLimits) {
         const safeDetail = extractSafeFirestoreCommitError(usageErr);
-        res.status(503).json({
-          code: 'QUOTA_RECORD_FAILED',
-          detail: safeDetail,
-          message: `${params.failureMessage || 'কোটা আপডেট করা যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।'} [${safeDetail}]`,
-        });
-        return { ok: false, updatedUsage: null, bypassActivity: null };
+        return {
+          ok: true,
+          needsClientCommit: true,
+          safeDetail,
+          updatedUsage: null,
+          bypassActivity: null,
+        };
       }
       if (req.authUser && req.idToken) {
         bypassActivity = await recordToolActivityWithToken(
@@ -1108,7 +1188,7 @@ async function commitRouteJobAndActivity(params: {
     );
   }
 
-  return { ok: true, updatedUsage, bypassActivity };
+  return { ok: true, needsClientCommit: false, updatedUsage, bypassActivity };
 }
 
 async function downgradeExpiredPlanWithToken(
@@ -1193,7 +1273,7 @@ async function recordToolActivityWithToken(
       let repairedOnce = false;
 
       for (let attempt = 0; attempt < 3; attempt += 1) {
-        const separateTransform = attempt >= 2;
+        const stripPrecondition = attempt >= 1;
         const nextTotal = Math.max(0, Math.floor(currentUser.totalJobsCompleted)) + safeDelta;
         const currentToolCount = currentUser.activityCounts?.[tool] ?? 0;
         const act = buildActivityFieldsAndTransforms(
@@ -1226,7 +1306,7 @@ async function recordToolActivityWithToken(
             Authorization: `Bearer ${idToken}`,
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify({ writes: expandCommitWrites(writePayload, separateTransform) }),
+          body: JSON.stringify({ writes: expandCommitWrites(writePayload, stripPrecondition) }),
         });
         if (res.ok) {
           const nextActivityCount =
@@ -1296,23 +1376,27 @@ async function recordJobUsageWithToken(
     let currentUser = user;
     let resetDay = shouldResetDay;
     let lastError = 'FIRESTORE_COMMIT_FAILED:500:Retry exhausted';
+    let firstError = '';
     let lastDiag = '';
     let repairedOnce = false;
-    const formatThrown = () => (lastDiag ? `${lastError} [${lastDiag}]` : lastError);
+    const formatThrown = () => {
+      const baseErr = firstError || lastError;
+      return lastDiag ? `${baseErr} [${lastDiag}]` : baseErr;
+    };
 
-    const commitOnce = async (write: FirestoreWritePayload, separateTransform = false) =>
+    const commitOnce = async (write: FirestoreWritePayload, stripPrecondition = false) =>
       fetch(`${FIRESTORE_BASE}:commit`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${idToken}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ writes: expandCommitWrites(write, separateTransform) }),
+        body: JSON.stringify({ writes: expandCommitWrites(write, stripPrecondition) }),
       });
 
     for (let attempt = 0; attempt < 4; attempt += 1) {
       const includeActivity = attempt < 3;
-      const separateTransform = attempt >= 2;
+      const stripPrecondition = attempt >= 1;
 
       if (isProActive) {
         const nextTotal = Math.max(0, Math.floor(currentUser.totalJobsCompleted)) + safeDelta;
@@ -1341,12 +1425,13 @@ async function recordJobUsageWithToken(
           ],
           ...(currentUser.updateTime ? { currentDocument: { updateTime: currentUser.updateTime } } : {}),
         };
-        const res = await commitOnce(proWrite, separateTransform);
+        const res = await commitOnce(proWrite, stripPrecondition);
         if (!res.ok) {
           const text = await res.text().catch(() => '');
           lastError = `FIRESTORE_COMMIT_FAILED:${res.status}:${text.slice(0, 240)}`;
+          if (!firstError && res.status !== 409) firstError = lastError;
           console.warn(
-            `Pro job commit failed (${scope}, split=${separateTransform}, attempt ${attempt + 1}, HTTP ${res.status}):`,
+            `Pro job commit failed (${scope}, stripPrecond=${stripPrecondition}, attempt ${attempt + 1}, HTTP ${res.status}):`,
             text.slice(0, 240)
           );
           if ((res.status === 400 || res.status === 403 || res.status === 409) && attempt < 3) {
@@ -1409,7 +1494,8 @@ async function recordJobUsageWithToken(
         scopeLimit: 1,
         inFlightCount: 0,
       });
-      const isNewDay = resetDay || evalDaily.shouldResetDay;
+      const isNewDay =
+        resetDay || evalDaily.shouldResetDay || currentUser.lastUsageResetAtMs <= 0;
       const writePayload = buildDailyQuotaCommitWrite({
         docName,
         scope,
@@ -1424,12 +1510,13 @@ async function recordJobUsageWithToken(
         docUpdateTime: currentUser.updateTime,
       });
 
-      const res = await commitOnce(writePayload, separateTransform);
+      const res = await commitOnce(writePayload, stripPrecondition);
       if (!res.ok) {
         const text = await res.text().catch(() => '');
         lastError = `FIRESTORE_COMMIT_FAILED:${res.status}:${text.slice(0, 240)}`;
+        if (!firstError && res.status !== 409) firstError = lastError;
         console.warn(
-          `Daily quota commit failed (${scope}, newDay=${isNewDay}, act=${includeActivity}, split=${separateTransform}, attempt ${attempt + 1}, HTTP ${res.status}):`,
+          `Daily quota commit failed (${scope}, newDay=${isNewDay}, act=${includeActivity}, stripPrecond=${stripPrecondition}, attempt ${attempt + 1}, HTTP ${res.status}):`,
           text.slice(0, 240)
         );
         if ((res.status === 400 || res.status === 403 || res.status === 409) && attempt < 3) {
@@ -1531,23 +1618,27 @@ async function recordVideoUsageWithToken(
     let currentUser = user;
     let resetMonth = shouldResetMonth;
     let lastError = 'FIRESTORE_COMMIT_FAILED:500:Retry exhausted';
+    let firstError = '';
     let lastDiag = '';
     let repairedOnce = false;
-    const formatThrown = () => (lastDiag ? `${lastError} [${lastDiag}]` : lastError);
+    const formatThrown = () => {
+      const baseErr = firstError || lastError;
+      return lastDiag ? `${baseErr} [${lastDiag}]` : baseErr;
+    };
 
-    const commitOnce = async (write: FirestoreWritePayload, separateTransform = false) =>
+    const commitOnce = async (write: FirestoreWritePayload, stripPrecondition = false) =>
       fetch(`${FIRESTORE_BASE}:commit`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${idToken}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ writes: expandCommitWrites(write, separateTransform) }),
+        body: JSON.stringify({ writes: expandCommitWrites(write, stripPrecondition) }),
       });
 
     for (let attempt = 0; attempt < 4; attempt += 1) {
       const includeActivity = attempt < 3;
-      const separateTransform = attempt >= 2;
+      const stripPrecondition = attempt >= 1;
 
       if (isProActive) {
         const nextTotal = Math.max(0, Math.floor(currentUser.totalJobsCompleted)) + 1;
@@ -1574,12 +1665,13 @@ async function recordVideoUsageWithToken(
           ],
           ...(currentUser.updateTime ? { currentDocument: { updateTime: currentUser.updateTime } } : {}),
         };
-        const res = await commitOnce(proWrite, separateTransform);
+        const res = await commitOnce(proWrite, stripPrecondition);
         if (!res.ok) {
           const text = await res.text().catch(() => '');
           lastError = `FIRESTORE_COMMIT_FAILED:${res.status}:${text.slice(0, 240)}`;
+          if (!firstError && res.status !== 409) firstError = lastError;
           console.warn(
-            `Pro video commit failed (split=${separateTransform}, attempt ${attempt + 1}, HTTP ${res.status}):`,
+            `Pro video commit failed (stripPrecond=${stripPrecondition}, attempt ${attempt + 1}, HTTP ${res.status}):`,
             text.slice(0, 240)
           );
           if ((res.status === 400 || res.status === 403 || res.status === 409) && attempt < 3) {
@@ -1646,12 +1738,13 @@ async function recordVideoUsageWithToken(
         docUpdateTime: currentUser.updateTime,
       });
 
-      const res = await commitOnce(writePayload, separateTransform);
+      const res = await commitOnce(writePayload, stripPrecondition);
       if (!res.ok) {
         const text = await res.text().catch(() => '');
         lastError = `FIRESTORE_COMMIT_FAILED:${res.status}:${text.slice(0, 240)}`;
+        if (!firstError && res.status !== 409) firstError = lastError;
         console.warn(
-          `Video quota commit failed (newMonth=${isNewMonth}, act=${includeActivity}, split=${separateTransform}, attempt ${attempt + 1}, HTTP ${res.status}):`,
+          `Video quota commit failed (newMonth=${isNewMonth}, act=${includeActivity}, stripPrecond=${stripPrecondition}, attempt ${attempt + 1}, HTTP ${res.status}):`,
           text.slice(0, 240)
         );
         if ((res.status === 400 || res.status === 403 || res.status === 409) && attempt < 3) {
@@ -2759,6 +2852,18 @@ app.post('/api/ai/metadata', requireAuth, async (req: AuthedRequest, res: Respon
       delta: 1,
     });
     if (!commitRes.ok) return;
+    if (commitRes.needsClientCommit && req.authUser) {
+      sendSealedQuotaFallback({
+        res,
+        uid: req.authUser.uid,
+        quota,
+        scope: 'metadata',
+        payload: { metadata, model: GEMINI_MODEL },
+        fallbackFailureCodeDetail: commitRes.safeDetail || 'DB_COMMIT_ERR',
+        fallbackFailureMessage: 'কোটা আপডেট করা যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।',
+      });
+      return;
+    }
     const { updatedUsage, bypassActivity } = commitRes;
 
     res.json({
@@ -2999,6 +3104,18 @@ app.post('/api/ai/metadata-batch', requireAuth, async (req: AuthedRequest, res: 
       delta: succeededBatchCount,
     });
     if (!commitRes.ok) return;
+    if (commitRes.needsClientCommit && req.authUser) {
+      sendSealedQuotaFallback({
+        res,
+        uid: req.authUser.uid,
+        quota,
+        scope: 'metadata',
+        payload: { results, model: GEMINI_MODEL },
+        fallbackFailureCodeDetail: commitRes.safeDetail || 'DB_COMMIT_ERR',
+        fallbackFailureMessage: 'কোটা আপডেট করা যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।',
+      });
+      return;
+    }
     const { updatedUsage, bypassActivity } = commitRes;
 
     res.json({
@@ -3166,13 +3283,28 @@ app.post('/api/ai/prompt', requireAuth, async (req: AuthedRequest, res: Response
       delta: 1,
     });
     if (!commitRes.ok) return;
-    const { updatedUsage, bypassActivity } = commitRes;
-
-    res.json({
+    const promptsPayload = {
       prompts: {
         googleFlow: String(parsed.googleFlow || '').trim(),
         adobeFirefly: String(parsed.adobeFirefly || '').trim(),
       },
+    };
+    if (commitRes.needsClientCommit && req.authUser) {
+      sendSealedQuotaFallback({
+        res,
+        uid: req.authUser.uid,
+        quota,
+        scope: 'prompt',
+        payload: promptsPayload,
+        fallbackFailureCodeDetail: commitRes.safeDetail || 'DB_COMMIT_ERR',
+        fallbackFailureMessage: 'কোটা আপডেট করা যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।',
+      });
+      return;
+    }
+    const { updatedUsage, bypassActivity } = commitRes;
+
+    res.json({
+      ...promptsPayload,
       quota: buildQuotaResponsePayload(
         quota,
         'prompt',
@@ -3412,9 +3544,7 @@ app.post('/api/ai/rejection-scan', requireAuth, async (req: AuthedRequest, res: 
       delta: 1,
     });
     if (!commitRes.ok) return;
-    const { updatedUsage, bypassActivity } = commitRes;
-
-    res.json({
+    const scanPayload = {
       scan: {
         checkedAt: new Date().toISOString(),
         summary: String(parsed.summary || 'Visual QA scan completed.').trim(),
@@ -3430,6 +3560,23 @@ app.post('/api/ai/rejection-scan', requireAuth, async (req: AuthedRequest, res: 
         alternativePrompt,
         ...(similarContentRisk ? { similarContentRisk } : {}),
       },
+    };
+    if (commitRes.needsClientCommit && req.authUser) {
+      sendSealedQuotaFallback({
+        res,
+        uid: req.authUser.uid,
+        quota,
+        scope: 'checker',
+        payload: scanPayload,
+        fallbackFailureCodeDetail: commitRes.safeDetail || 'DB_COMMIT_ERR',
+        fallbackFailureMessage: 'কোটা আপডেট করা যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।',
+      });
+      return;
+    }
+    const { updatedUsage, bypassActivity } = commitRes;
+
+    res.json({
+      ...scanPayload,
       quota: buildQuotaResponsePayload(
         quota,
         'checker',
@@ -4321,6 +4468,17 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
     } | null = null;
     let bypassVideoActivity: ToolActivityCommitResult | null = null;
 
+    const motionResponseBody = {
+      ok: true,
+      request_id: requestId,
+      seed: activeBlueprint.seed,
+      applied_style_mode: activeBlueprint.applied_style_mode,
+      diversificationMeta,
+      promptIntegrity: finalPromptIntegrity,
+      scene,
+      vectorSceneUsed: isValidVectorScene(scene.vectorScene),
+    };
+
     if (!quota.isAdmin && quota.userDoc && req.idToken) {
       try {
         updatedUsage = await recordVideoUsageWithToken(
@@ -4334,12 +4492,16 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
       } catch (usageErr) {
         console.error('Video usage update error:', usageErr);
         // CRITICAL: Never return an uncounted free video when quota persistence fails.
-        if (!quota.bypassLimits) {
+        if (!quota.bypassLimits && req.authUser) {
           const safeDetail = extractSafeFirestoreCommitError(usageErr);
-          res.status(503).json({
-            code: 'QUOTA_RECORD_FAILED',
-            detail: safeDetail,
-            message: `ভিডিও কোটা আপডেট করা যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন। [${safeDetail}]`,
+          sendSealedQuotaFallback({
+            res,
+            uid: req.authUser.uid,
+            quota,
+            scope: 'video',
+            payload: motionResponseBody,
+            fallbackFailureCodeDetail: safeDetail,
+            fallbackFailureMessage: 'ভিডিও কোটা আপডেট করা যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।',
           });
           return;
         }
@@ -4840,13 +5002,28 @@ app.post('/api/ai/niche-prompts', requireAuth, async (req: AuthedRequest, res: R
       delta: 1,
     });
     if (!commitRes.ok) return;
-    const { updatedUsage, bypassActivity } = commitRes;
-
-    res.json({
+    const nichePayload = {
       nicheName,
       assetType,
       prompts,
       model: usedModel,
+    };
+    if (commitRes.needsClientCommit && req.authUser) {
+      sendSealedQuotaFallback({
+        res,
+        uid: req.authUser.uid,
+        quota,
+        scope: 'trends',
+        payload: nichePayload,
+        fallbackFailureCodeDetail: commitRes.safeDetail || 'DB_COMMIT_ERR',
+        fallbackFailureMessage: 'কোটা আপডেট করা যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।',
+      });
+      return;
+    }
+    const { updatedUsage, bypassActivity } = commitRes;
+
+    res.json({
+      ...nichePayload,
       quota: buildQuotaResponsePayload(
         quota,
         'trends',
@@ -4860,6 +5037,138 @@ app.post('/api/ai/niche-prompts', requireAuth, async (req: AuthedRequest, res: R
     res.status(status).json({ code, message });
   }
 });
+
+// Verifies client Web SDK Firestore quota increment and unseals sealed AI output when REST commit failed
+app.post('/api/ai/claim-sealed-quota', requireAuth, async (req: AuthedRequest, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, max-age=0');
+  if (!req.authUser || !req.idToken) {
+    res.status(401).json({ code: 'AUTH_REQUIRED', message: 'অনুগ্রহ করে প্রথমে লগইন করুন।' });
+    return;
+  }
+
+  const body = (req.body || {}) as { challengeToken?: unknown; sealedPayload?: unknown };
+  const challengeToken = typeof body.challengeToken === 'string' ? body.challengeToken.trim() : '';
+  const sealedPayload = typeof body.sealedPayload === 'string' ? body.sealedPayload.trim() : '';
+
+  const claims = verifyQuotaChallengeToken(
+    challengeToken,
+    req.authUser.uid,
+    QUOTA_SEAL_SECRET_KEY
+  );
+  if (!claims) {
+    res.status(400).json({
+      code: 'INVALID_QUOTA_CHALLENGE',
+      message: 'কোটা যাচাইয়ের সেশন মেয়াদোত্তীর্ণ হয়েছে। অনুগ্রহ করে আবার জেনারেট করুন।',
+    });
+    return;
+  }
+
+  const limits = await fetchFreeQuotaSettingsServer();
+  const admin = isAdminUser(req.authUser);
+  if (!admin && !isFeatureEnabledForQuotaKind(limits, claims.scope)) {
+    res.status(403).json({
+      code: 'FEATURE_DISABLED',
+      feature: claims.scope,
+      message: `অ্যাডমিন সাময়িকভাবে "${getFeatureLabelBn(claims.scope)}" ফিচারটি বন্ধ রেখেছেন।`,
+    });
+    return;
+  }
+
+  const liveUserDoc = await fetchUserProfileWithToken(req.authUser.uid, req.idToken);
+  if (!admin && !liveUserDoc) {
+    res.status(403).json({
+      code: 'PROFILE_MISSING',
+      message: 'অ্যাকাউন্ট প্রোফাইল পাওয়া যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।',
+    });
+    return;
+  }
+
+  if (liveUserDoc) {
+    const liveSnapshot: LiveFirestoreUserSnapshot = {
+      uid: liveUserDoc.uid,
+      plan: liveUserDoc.plan,
+      proExpiresAtMs: liveUserDoc.proExpiresAtMs,
+      videoPlan: liveUserDoc.videoPlan,
+      videoExpiresAtMs: liveUserDoc.videoExpiresAtMs,
+      dailyUsageDate: liveUserDoc.dailyUsageDate,
+      dailyMetadataCount: liveUserDoc.dailyMetadataCount,
+      dailyPromptCount: liveUserDoc.dailyPromptCount,
+      dailyTrackerCount: liveUserDoc.dailyTrackerCount,
+      dailyTrendsCount: liveUserDoc.dailyTrendsCount,
+      dailyCheckerCount: liveUserDoc.dailyCheckerCount,
+      monthlyVideoMonth: liveUserDoc.monthlyVideoMonth,
+      monthlyVideoCount: liveUserDoc.monthlyVideoCount,
+      totalJobsCompleted: liveUserDoc.totalJobsCompleted,
+    };
+
+    const verif = verifyFirestoreQuotaIncrement({
+      baseline: claims.baseline,
+      liveUser: liveSnapshot,
+      isAdmin: admin,
+    });
+    if (!verif.ok) {
+      res.status(403).json({
+        code: 'QUOTA_COMMIT_NOT_VERIFIED',
+        detail: verif.reason || 'UNVERIFIED',
+        message: 'আপনার ফ্রি কোটা আপডেট যাচাই করা যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।',
+      });
+      return;
+    }
+  }
+
+  const unsealed = unsealQuotaPayload<Record<string, unknown>>(
+    sealedPayload,
+    claims,
+    QUOTA_SEAL_SECRET_KEY
+  );
+  if (!unsealed) {
+    res.status(400).json({
+      code: 'INVALID_SEALED_PAYLOAD',
+      message: 'সুরক্ষিত রেজাল্ট আনলক করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।',
+    });
+    return;
+  }
+
+  const nowMs = Date.now();
+  const entitlements = liveUserDoc ? resolvePlanEntitlements({ ...liveUserDoc, nowMs }) : null;
+  const quotaResponse = liveUserDoc
+    ? claims.scope === 'video'
+      ? {
+          dailyUsageDate: liveUserDoc.dailyUsageDate || claims.baseline.todayDhaka,
+          dailyUsageCount: liveUserDoc.dailyUsageCount,
+          monthlyVideoMonth: liveUserDoc.monthlyVideoMonth || claims.baseline.currentMonthDhaka,
+          monthlyVideoCount: liveUserDoc.monthlyVideoCount,
+          monthlyVideoLimit: limits.freeMonthlyVideoLimit,
+          activityDate: liveUserDoc.activityDate || claims.baseline.todayDhaka,
+          lastToolUsed: 'motion',
+          totalJobsCompleted: liveUserDoc.totalJobsCompleted,
+          limit: limits.freeDailyMetadataLimit,
+          scope: 'video' as const,
+          unlimited: admin || Boolean(entitlements?.videoProActive),
+        }
+      : {
+          dailyUsageDate: liveUserDoc.dailyUsageDate || claims.baseline.todayDhaka,
+          dailyUsageCount: liveUserDoc.dailyUsageCount,
+          dailyMetadataCount: liveUserDoc.dailyMetadataCount,
+          dailyPromptCount: liveUserDoc.dailyPromptCount,
+          dailyTrackerCount: liveUserDoc.dailyTrackerCount,
+          dailyTrendsCount: liveUserDoc.dailyTrendsCount,
+          dailyCheckerCount: liveUserDoc.dailyCheckerCount,
+          activityDate: liveUserDoc.activityDate || claims.baseline.todayDhaka,
+          lastToolUsed: claims.scope,
+          totalJobsCompleted: liveUserDoc.totalJobsCompleted,
+          limit: getLiveScopeLimit(limits, claims.scope),
+          scope: claims.scope,
+          unlimited: admin || Boolean(entitlements?.hasAnyProActive),
+        }
+    : null;
+
+  res.json({
+    ...unsealed,
+    quota: quotaResponse,
+  });
+});
+
 
 app.post('/api/admin/invalidate-pro-cache', requireAuth, (req: AuthedRequest, res: Response) => {
   res.setHeader('Cache-Control', 'no-store, max-age=0');
@@ -5154,9 +5463,7 @@ app.post('/api/adobe-tracker/search', requireAuth, async (req: AuthedRequest, re
       failureMessage: 'ট্র্যাকার কোটা আপডেট করা যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।',
     });
     if (!commitRes.ok) return;
-    const { updatedUsage, bypassActivity } = commitRes;
-
-    res.json({
+    const trackerPayload = {
       ok: true,
       query: parsed,
       actorId,
@@ -5182,6 +5489,23 @@ app.post('/api/adobe-tracker/search', requireAuth, async (req: AuthedRequest, re
         filteredOutCount: validated.filteredOutCount,
         downloadsMissingCount: validated.downloadsMissingCount,
       },
+    };
+    if (commitRes.needsClientCommit && req.authUser) {
+      sendSealedQuotaFallback({
+        res,
+        uid: req.authUser.uid,
+        quota,
+        scope: 'tracker',
+        payload: trackerPayload,
+        fallbackFailureCodeDetail: commitRes.safeDetail || 'DB_COMMIT_ERR',
+        fallbackFailureMessage: 'ট্র্যাকার কোটা আপডেট করা যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।',
+      });
+      return;
+    }
+    const { updatedUsage, bypassActivity } = commitRes;
+
+    res.json({
+      ...trackerPayload,
       quota: buildQuotaResponsePayload(
         quota,
         'tracker',

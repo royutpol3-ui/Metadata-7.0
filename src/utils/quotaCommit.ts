@@ -593,34 +593,20 @@ export function buildLegacyProfileRepairWrite(params: {
 }
 
 /**
- * Splits a single `update` + `updateTransforms` write into a 2-write atomic commit
- * (`[update, transform]`) for compatibility with Firestore REST API `documents:commit`
- * servers that evaluate `update` and `transform` separately.
+ * Prepares a Firestore REST API `Write` payload for commit retries.
+ * Never splits `update` away from `updateTransforms` (because `firestore.rules` requires
+ * `updatedAt == request.time` on every update). When `stripPrecondition` is true, drops any
+ * stale `currentDocument.updateTime` precondition while keeping the atomic write intact.
  */
 export function expandCommitWrites(
   write: FirestoreWritePayload,
-  separateTransform: boolean
+  stripPrecondition: boolean
 ): FirestoreWritePayload[] {
-  if (
-    !separateTransform ||
-    !write.update ||
-    !write.updateTransforms ||
-    write.updateTransforms.length === 0
-  ) {
+  if (!stripPrecondition || !write.currentDocument) {
     return [write];
   }
-  const updateWrite: FirestoreWritePayload = {
-    update: write.update,
-    ...(write.updateMask ? { updateMask: write.updateMask } : {}),
-    ...(write.currentDocument ? { currentDocument: write.currentDocument } : {}),
-  };
-  const transformWrite: FirestoreWritePayload = {
-    transform: {
-      document: write.update.name,
-      fieldTransforms: write.updateTransforms,
-    },
-  };
-  return [updateWrite, transformWrite];
+  const { currentDocument: _omitted, ...rest } = write;
+  return [rest];
 }
 
 export function buildActivityFieldsAndTransforms(

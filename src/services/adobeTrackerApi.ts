@@ -1,5 +1,10 @@
 import { getAuthBearerToken, type QuotaUpdate } from './aiService';
 import {
+  QuotaExceededError,
+  resolveClientCommittedQuotaIfRequired,
+  SealedQuotaClaimError,
+} from './quotaClientService';
+import {
   getAdobeImageFilename,
   type LiveAdobeAsset,
   type ParsedAdobeQuery,
@@ -156,10 +161,26 @@ export async function searchLiveAdobeAssets(params: {
     }),
   });
 
-  const data = (await res.json().catch(() => ({}))) as LiveAdobeSearchResponse & {
+  let data = (await res.json().catch(() => ({}))) as LiveAdobeSearchResponse & {
     code?: string;
     message?: string;
   };
+  if (res.ok && data.code === 'QUOTA_CLIENT_COMMIT_REQUIRED') {
+    try {
+      data = await resolveClientCommittedQuotaIfRequired(data, bearer);
+    } catch (claimErr) {
+      if (claimErr instanceof QuotaExceededError) {
+        throw new AdobeTrackerApiError('QUOTA_EXCEEDED', claimErr.message);
+      }
+      if (claimErr instanceof SealedQuotaClaimError) {
+        throw new AdobeTrackerApiError(claimErr.code, claimErr.message);
+      }
+      throw new AdobeTrackerApiError(
+        'QUOTA_RECORD_FAILED',
+        claimErr instanceof Error ? claimErr.message : 'ট্র্যাকার কোটা আপডেট করা যায়নি।'
+      );
+    }
+  }
   if (!res.ok) {
     throw new AdobeTrackerApiError(
       data.code || 'SEARCH_FAILED',

@@ -1,6 +1,7 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -50,7 +51,16 @@ import {
   normalizeFreeQuotaSettings,
   type FreeQuotaSettingsShape,
 } from '../utils/quotaSettings';
-import { evaluateMonthlyVideoAllowance } from '../utils/quotaTracking';
+import {
+  buildDailyLimitExhaustedMessage,
+  DAILY_SCOPE_FIELDS,
+  evaluateDailyQuotaAllowance,
+  evaluateMonthlyVideoAllowance,
+  getLiveDailyScopeLimit,
+  isFeatureEnabledForKind,
+  resolvePlanEntitlements,
+  type QuotaKind,
+} from '../utils/quotaTracking';
 import {
   computeDetailedProCountdown,
   detectExpiredPlansToDowngrade,
@@ -58,9 +68,11 @@ import {
 } from '../utils/proExpiry';
 import {
   computeEffectiveUserActivitySummary,
+  detectClientProfileRepairSpec,
   detectLegacyProfileRepairNeeds,
   mergeAdminUserSnapshots,
   sortAdminUsersList,
+  toEpochMillisSafe,
 } from '../utils/activityTracking';
 
 export {
@@ -581,6 +593,358 @@ export async function recordToolActivity(
   });
 }
 
+export type ClientQuotaCommitResult =
+  | {
+      ok: true;
+      monthlyVideoMonth: string;
+      monthlyVideoCount: number;
+      dailyUsageDate: string;
+      dailyUsageCount: number;
+      totalJobsCompleted: number;
+    }
+  | {
+      ok: false;
+      code: 'AUTH_REQUIRED' | 'PROFILE_MISSING' | 'FEATURE_DISABLED' | 'QUOTA_EXCEEDED' | 'CLIENT_COMMIT_FAILED';
+      message: string;
+    };
+
+async function repairUserProfileDocIfNeeded(
+  uid: string,
+  rawData: Record<string, unknown>,
+  today: string,
+  currentMonth: string
+): Promise<void> {
+  const userRef = doc(db, 'users', uid);
+  const spec = detectClientProfileRepairSpec(rawData, uid);
+  if (!spec.needsRepair) return;
+
+  const user = auth.currentUser;
+  const fallbackName = (
+    user?.displayName ||
+    user?.email?.split('@')[0] ||
+    (typeof rawData.email === 'string' ? rawData.email.split('@')[0] : '') ||
+    'Contributor'
+  ).slice(0, 120);
+  const patch: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+
+  for (const uk of spec.unknownKeys) {
+    patch[uk] = deleteField();
+  }
+
+  for (const [field, action] of Object.entries(spec.setFields)) {
+    if (action === 'uid') {
+      patch[field] = uid;
+    } else if (action === 'email') {
+      const normalized = (user?.email || '').trim().toLowerCase();
+      if (normalized) patch[field] = normalized;
+    } else if (action === 'displayName') {
+      const rawName = typeof rawData.displayName === 'string' ? rawData.displayName.trim() : '';
+      patch[field] = (rawName || fallbackName).slice(0, 120);
+    } else if (action === 'plan' || action === 'videoPlan') {
+      patch[field] = 'free';
+    } else if (action === 'dailyUsageDate' || action === 'activityDate') {
+      patch[field] = today;
+    } else if (action === 'monthlyVideoMonth') {
+      patch[field] = currentMonth;
+    } else if (action === 'lastToolUsed') {
+      patch[field] = 'metadata';
+    } else if (action === 'null') {
+      patch[field] = null;
+    } else if (action === 'serverTimestamp') {
+      patch[field] = serverTimestamp();
+    } else if (action === 'ceil') {
+      patch[field] = spec.numericRepairs[field] ?? 0;
+    } else if (action === 'zero') {
+      patch[field] = 0;
+    }
+  }
+
+  try {
+    await updateDoc(userRef, patch);
+  } catch (err) {
+    console.warn('Client legacy profile pre-repair skipped:', err);
+  }
+}
+
+export async function commitClientQuotaUsage(
+  uid: string,
+  scope: QuotaKind,
+  opts?: {
+    todayDhaka?: string;
+    currentMonthDhaka?: string;
+    quotaLimits?: FreeQuotaSettingsShape;
+  }
+): Promise<ClientQuotaCommitResult> {
+  if (!uid || !auth.currentUser || auth.currentUser.uid !== uid) {
+    return {
+      ok: false,
+      code: 'AUTH_REQUIRED',
+      message: 'অনুগ্রহ করে প্রথমে Google/ইমেইল দিয়ে লগইন করুন।',
+    };
+  }
+
+  const today = opts?.todayDhaka || getTodayDhaka();
+  const currentMonth = opts?.currentMonthDhaka || today.slice(0, 7);
+  const userRef = doc(db, 'users', uid);
+  const quotasRef = doc(db, 'settings', 'quotas');
+
+  try {
+    const initialSnap = await getDoc(userRef);
+    if (!initialSnap.exists()) {
+      await ensureUserProfile(auth.currentUser);
+    } else {
+      await repairUserProfileDocIfNeeded(
+        uid,
+        initialSnap.data() as Record<string, unknown>,
+        today,
+        currentMonth
+      );
+    }
+  } catch (prepErr) {
+    console.warn('Pre-commit profile check warning:', prepErr);
+  }
+
+  const runCommitTx = async (includeActivity: boolean): Promise<ClientQuotaCommitResult> =>
+    runTransaction(db, async (tx) => {
+      const [userSnap, quotasSnap] = await Promise.all([tx.get(userRef), tx.get(quotasRef)]);
+      if (!userSnap.exists()) {
+        return {
+          ok: false,
+          code: 'PROFILE_MISSING',
+          message: 'অ্যাকাউন্ট প্রোফাইল পাওয়া যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।',
+        };
+      }
+
+      const live = userSnap.data() as UserProfile;
+      const baseLimits = opts?.quotaLimits ?? DEFAULT_FREE_QUOTA_SETTINGS;
+      const liveLimits = quotasSnap.exists()
+        ? normalizeFreeQuotaSettings(quotasSnap.data() as Partial<FreeQuotaSettingsShape>, baseLimits)
+        : baseLimits;
+
+      const admin = isAdminEmail(auth.currentUser?.email, auth.currentUser?.emailVerified);
+      if (!admin && !isFeatureEnabledForKind(liveLimits, scope)) {
+        return {
+          ok: false,
+          code: 'FEATURE_DISABLED',
+          message: 'অ্যাডমিন সাময়িকভাবে এই ফিচারটি বন্ধ রেখেছেন।',
+        };
+      }
+
+      const safeInt = (v: unknown): number => {
+        const n = Number(v);
+        return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
+      };
+      const prevTotal = safeInt(live.totalJobsCompleted);
+      const nextTotal = prevTotal + 1;
+
+      const actTool: ActivityToolKey = scope === 'video' ? 'motion' : scope;
+      const actField = ACTIVITY_TOOL_FIELD_MAP[actTool];
+      const prevToolToday = safeInt(live[actField]);
+      const effectiveActivityToday =
+        live.activityDate && live.activityDate > today ? live.activityDate : today;
+      const activityUpdate: Record<string, unknown> = includeActivity
+        ? live.activityDate === effectiveActivityToday
+          ? {
+              activityDate: effectiveActivityToday,
+              lastToolUsed: actTool,
+              lastToolUsedAt: serverTimestamp(),
+              [actField]: prevToolToday + 1,
+            }
+          : {
+              activityDate: effectiveActivityToday,
+              lastToolUsed: actTool,
+              lastToolUsedAt: serverTimestamp(),
+              activityMetadataToday: actTool === 'metadata' ? 1 : 0,
+              activityPromptToday: actTool === 'prompt' ? 1 : 0,
+              activitySeoToday: 0,
+              activityTrackerToday: actTool === 'tracker' ? 1 : 0,
+              activityMotionToday: actTool === 'motion' ? 1 : 0,
+              activityUpscaleToday: 0,
+              activityTrendsToday: actTool === 'trends' ? 1 : 0,
+              activityCalendarToday: 0,
+              activityCheckerToday: actTool === 'checker' ? 1 : 0,
+            }
+        : {};
+
+      const entitlements = resolvePlanEntitlements({
+        plan: live.plan === 'pro' ? 'pro' : 'free',
+        proExpiresAtMs: toEpochMillisSafe(live.proExpiresAt),
+        videoPlan: live.videoPlan === 'pro' ? 'pro' : 'free',
+        videoExpiresAtMs: toEpochMillisSafe(live.videoExpiresAt),
+        nowMs: Date.now(),
+      });
+
+      if (scope === 'video') {
+        if (admin || entitlements.videoProActive) {
+          tx.update(userRef, {
+            totalJobsCompleted: nextTotal,
+            ...activityUpdate,
+            updatedAt: serverTimestamp(),
+          });
+          return {
+            ok: true,
+            monthlyVideoMonth: live.monthlyVideoMonth || currentMonth,
+            monthlyVideoCount: safeInt(live.monthlyVideoCount),
+            dailyUsageDate: live.dailyUsageDate || today,
+            dailyUsageCount: safeInt(live.dailyUsageCount),
+            totalJobsCompleted: nextTotal,
+          };
+        }
+
+        const videoEval = evaluateMonthlyVideoAllowance({
+          currentMonthDhaka: currentMonth,
+          monthlyVideoMonth: live.monthlyVideoMonth ?? '',
+          monthlyVideoCount: safeInt(live.monthlyVideoCount),
+          lastVideoResetAtMs: toEpochMillisSafe(live.lastVideoResetAt) ?? 0,
+          videoLimit: liveLimits.freeMonthlyVideoLimit,
+          inFlightCount: 0,
+        });
+        if (!videoEval.allowed) {
+          return {
+            ok: false,
+            code: 'QUOTA_EXCEEDED',
+            message: entitlements.metadataProActive
+              ? `আপনার মেটাডেটা প্রো চালু আছে, তবে এই মাসের ${liveLimits.freeMonthlyVideoLimit}টি ভিডিও লিমিট শেষ! আনলিমিটেড ভিডিওর জন্য আলাদা ভিডিও প্রো পাস-কি নিন।`
+              : `এই মাসের ${liveLimits.freeMonthlyVideoLimit}টি ফ্রি ভিডিও শেষ হয়ে গেছে! আনলিমিটেড ভিডিও বানাতে আলাদা ভিডিও প্রো পাস-কি নিন অথবা হোয়াটসঅ্যাপে যোগাযোগ করুন।`,
+          };
+        }
+
+        if (videoEval.shouldResetMonth) {
+          tx.update(userRef, {
+            monthlyVideoMonth: currentMonth,
+            monthlyVideoCount: 1,
+            lastVideoResetAt: serverTimestamp(),
+            totalJobsCompleted: nextTotal,
+            ...activityUpdate,
+            updatedAt: serverTimestamp(),
+          });
+          return {
+            ok: true,
+            monthlyVideoMonth: currentMonth,
+            monthlyVideoCount: 1,
+            dailyUsageDate: live.dailyUsageDate || today,
+            dailyUsageCount: safeInt(live.dailyUsageCount),
+            totalJobsCompleted: nextTotal,
+          };
+        }
+
+        const nextVideoCount = videoEval.effectiveUsed + 1;
+        tx.update(userRef, {
+          monthlyVideoMonth: live.monthlyVideoMonth!,
+          monthlyVideoCount: nextVideoCount,
+          totalJobsCompleted: nextTotal,
+          ...activityUpdate,
+          updatedAt: serverTimestamp(),
+        });
+        return {
+          ok: true,
+          monthlyVideoMonth: live.monthlyVideoMonth!,
+          monthlyVideoCount: nextVideoCount,
+          dailyUsageDate: live.dailyUsageDate || today,
+          dailyUsageCount: safeInt(live.dailyUsageCount),
+          totalJobsCompleted: nextTotal,
+        };
+      }
+
+      if (admin || entitlements.hasAnyProActive) {
+        tx.update(userRef, {
+          totalJobsCompleted: nextTotal,
+          ...activityUpdate,
+          updatedAt: serverTimestamp(),
+        });
+        return {
+          ok: true,
+          monthlyVideoMonth: live.monthlyVideoMonth || currentMonth,
+          monthlyVideoCount: safeInt(live.monthlyVideoCount),
+          dailyUsageDate: live.dailyUsageDate || today,
+          dailyUsageCount: safeInt(live.dailyUsageCount),
+          totalJobsCompleted: nextTotal,
+        };
+      }
+
+      const scopeField = DAILY_SCOPE_FIELDS[scope];
+      const scopeLimit = getLiveDailyScopeLimit(liveLimits, scope);
+      const dailyEval = evaluateDailyQuotaAllowance({
+        todayDhaka: today,
+        dailyUsageDate: live.dailyUsageDate || '',
+        currentScopeCount: safeInt(live[scopeField]),
+        scopeLimit,
+        inFlightCount: 0,
+      });
+
+      if (!dailyEval.allowed) {
+        return {
+          ok: false,
+          code: 'QUOTA_EXCEEDED',
+          message: buildDailyLimitExhaustedMessage(scope, scopeLimit),
+        };
+      }
+
+      const hasValidResetTs = toEpochMillisSafe(live.lastUsageResetAt) !== null;
+      const isNewDay = dailyEval.shouldResetDay || !hasValidResetTs;
+
+      if (isNewDay) {
+        tx.update(userRef, {
+          dailyUsageDate: today,
+          dailyUsageCount: 1,
+          dailyMetadataCount: scope === 'metadata' ? 1 : 0,
+          dailyPromptCount: scope === 'prompt' ? 1 : 0,
+          dailyTrackerCount: scope === 'tracker' ? 1 : 0,
+          dailyTrendsCount: scope === 'trends' ? 1 : 0,
+          dailyCheckerCount: scope === 'checker' ? 1 : 0,
+          lastUsageResetAt: serverTimestamp(),
+          totalJobsCompleted: nextTotal,
+          ...activityUpdate,
+          updatedAt: serverTimestamp(),
+        });
+        return {
+          ok: true,
+          monthlyVideoMonth: live.monthlyVideoMonth || currentMonth,
+          monthlyVideoCount: safeInt(live.monthlyVideoCount),
+          dailyUsageDate: today,
+          dailyUsageCount: 1,
+          totalJobsCompleted: nextTotal,
+        };
+      }
+
+      const nextDailyCount = safeInt(live.dailyUsageCount) + 1;
+      const nextScopeCount = dailyEval.effectiveUsed + 1;
+      tx.update(userRef, {
+        dailyUsageCount: nextDailyCount,
+        [scopeField]: nextScopeCount,
+        totalJobsCompleted: nextTotal,
+        ...activityUpdate,
+        updatedAt: serverTimestamp(),
+      });
+      return {
+        ok: true,
+        monthlyVideoMonth: live.monthlyVideoMonth || currentMonth,
+        monthlyVideoCount: safeInt(live.monthlyVideoCount),
+        dailyUsageDate: live.dailyUsageDate,
+        dailyUsageCount: nextDailyCount,
+        totalJobsCompleted: nextTotal,
+      };
+    });
+
+  try {
+    return await runCommitTx(true);
+  } catch (err) {
+    console.warn(`Client quota commit (${scope}) retrying without activity fields:`, err);
+    try {
+      return await runCommitTx(false);
+    } catch (retryErr) {
+      console.warn(`Client quota commit (${scope}) failed:`, retryErr);
+      return {
+        ok: false,
+        code: 'CLIENT_COMMIT_FAILED',
+        message: 'কোটা আপডেট করা যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।',
+      };
+    }
+  }
+}
+
 export async function recordLocalVideoUsage(
   uid: string,
   _profile: UserProfile,
@@ -590,128 +954,13 @@ export async function recordLocalVideoUsage(
   monthlyVideoCount: number;
   totalJobsCompleted: number;
 } | null> {
-  if (!uid || !auth.currentUser || auth.currentUser.uid !== uid) return null;
-  const currentMonth = getCurrentMonthDhaka();
-  const today = getTodayDhaka();
-  const userRef = doc(db, 'users', uid);
-  const quotasRef = doc(db, 'settings', 'quotas');
-
-  try {
-    return await runTransaction(db, async (tx) => {
-      const [userSnap, quotasSnap] = await Promise.all([tx.get(userRef), tx.get(quotasRef)]);
-      if (!userSnap.exists()) return null;
-      const live = userSnap.data() as UserProfile;
-
-      let videoLimit = quotaLimits?.freeMonthlyVideoLimit ?? MONTHLY_FREE_VIDEO_LIMIT;
-      if (quotasSnap.exists()) {
-        const qData = quotasSnap.data() as {
-          freeMonthlyVideoLimit?: unknown;
-          featureMotionEnabled?: unknown;
-        };
-        if (qData.featureMotionEnabled === false) {
-          return null;
-        }
-        if (typeof qData.freeMonthlyVideoLimit === 'number' && Number.isFinite(qData.freeMonthlyVideoLimit)) {
-          videoLimit = clampQuotaLimit(qData.freeMonthlyVideoLimit, videoLimit);
-        }
-      }
-
-      const safeInt = (v: unknown): number => {
-        const n = Number(v);
-        return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
-      };
-      const prevTotal = safeInt(live.totalJobsCompleted);
-      const nextTotal = prevTotal + 1;
-      const prevMotionToday = safeInt(live.activityMotionToday);
-
-      const effectiveActivityToday =
-        live.activityDate && live.activityDate > today ? live.activityDate : today;
-      const activityUpdate: Record<string, unknown> =
-        live.activityDate === effectiveActivityToday
-          ? {
-              activityDate: effectiveActivityToday,
-              lastToolUsed: 'motion',
-              lastToolUsedAt: serverTimestamp(),
-              activityMotionToday: prevMotionToday + 1,
-            }
-          : {
-              activityDate: effectiveActivityToday,
-              lastToolUsed: 'motion',
-              lastToolUsedAt: serverTimestamp(),
-              activityMetadataToday: 0,
-              activityPromptToday: 0,
-              activitySeoToday: 0,
-              activityTrackerToday: 0,
-              activityMotionToday: 1,
-              activityUpscaleToday: 0,
-              activityTrendsToday: 0,
-              activityCalendarToday: 0,
-              activityCheckerToday: 0,
-            };
-
-      const isVideoPro =
-        live.videoPlan === 'pro' &&
-        Boolean(live.videoExpiresAt && live.videoExpiresAt.toMillis() > Date.now());
-      if (isVideoPro) {
-        tx.update(userRef, {
-          totalJobsCompleted: nextTotal,
-          ...activityUpdate,
-          updatedAt: serverTimestamp(),
-        });
-        return {
-          monthlyVideoMonth: live.monthlyVideoMonth || currentMonth,
-          monthlyVideoCount: safeInt(live.monthlyVideoCount),
-          totalJobsCompleted: nextTotal,
-        };
-      }
-
-      const videoEval = evaluateMonthlyVideoAllowance({
-        currentMonthDhaka: currentMonth,
-        monthlyVideoMonth: live.monthlyVideoMonth ?? '',
-        monthlyVideoCount: safeInt(live.monthlyVideoCount),
-        videoLimit,
-        inFlightCount: 0,
-      });
-      const shouldReset = videoEval.shouldResetMonth;
-      const effectiveUsed = videoEval.effectiveUsed;
-      if (!videoEval.allowed) {
-        return null;
-      }
-
-      if (shouldReset) {
-        tx.update(userRef, {
-          monthlyVideoMonth: currentMonth,
-          monthlyVideoCount: 1,
-          lastVideoResetAt: serverTimestamp(),
-          totalJobsCompleted: nextTotal,
-          ...activityUpdate,
-          updatedAt: serverTimestamp(),
-        });
-        return {
-          monthlyVideoMonth: currentMonth,
-          monthlyVideoCount: 1,
-          totalJobsCompleted: nextTotal,
-        };
-      }
-
-      const nextVideoCount = effectiveUsed + 1;
-      tx.update(userRef, {
-        monthlyVideoMonth: live.monthlyVideoMonth!,
-        monthlyVideoCount: nextVideoCount,
-        totalJobsCompleted: nextTotal,
-        ...activityUpdate,
-        updatedAt: serverTimestamp(),
-      });
-      return {
-        monthlyVideoMonth: live.monthlyVideoMonth!,
-        monthlyVideoCount: nextVideoCount,
-        totalJobsCompleted: nextTotal,
-      };
-    });
-  } catch (err) {
-    console.warn('Local video usage update failed:', err);
-    return null;
-  }
+  const res = await commitClientQuotaUsage(uid, 'video', { quotaLimits });
+  if (!res.ok) return null;
+  return {
+    monthlyVideoMonth: res.monthlyVideoMonth,
+    monthlyVideoCount: res.monthlyVideoCount,
+    totalJobsCompleted: res.totalJobsCompleted,
+  };
 }
 
 export async function ensureUserProfile(user: User): Promise<UserProfile> {
@@ -725,32 +974,17 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
   }
   if (snap.exists()) {
     const existing = snap.data() as UserProfile;
+    const rawExisting = snap.data() as Record<string, unknown>;
     const repairFields = detectLegacyProfileRepairNeeds(existing);
-    if (repairFields.length > 0) {
-      const repairPatch: Record<string, unknown> = {
-        updatedAt: serverTimestamp(),
-      };
-      for (const f of repairFields) {
-        if (f === 'displayName') {
-          repairPatch.displayName = (user.displayName || user.email?.split('@')[0] || 'Contributor').slice(0, 120);
-        } else if (f === 'plan') {
-          repairPatch.plan = 'free';
-        } else if (f === 'proExpiresAt' || f === 'lastPassKeyCode' || f === 'lastVideoPassKeyCode') {
-          repairPatch[f] = null;
-        } else if (f === 'dailyUsageDate') {
-          repairPatch.dailyUsageDate = getTodayDhaka();
-        } else if (f === 'monthlyVideoMonth') {
-          repairPatch.monthlyVideoMonth = getCurrentMonthDhaka();
-        } else if (f === 'activityDate') {
-          repairPatch.activityDate = getTodayDhaka();
-        } else if (f === 'dailyUsageCount' || f === 'totalJobsCompleted') {
-          repairPatch[f] = 0;
-        } else if (f === 'lastUsageResetAt' || f === 'createdAt') {
-          repairPatch[f] = serverTimestamp();
-        }
-      }
+    const fullRepairSpec = detectClientProfileRepairSpec(rawExisting, user.uid);
+    if (repairFields.length > 0 || fullRepairSpec.needsRepair) {
+      await repairUserProfileDocIfNeeded(
+        user.uid,
+        rawExisting,
+        getTodayDhaka(),
+        getCurrentMonthDhaka()
+      );
       try {
-        await updateDoc(ref, repairPatch);
         const repairedSnap = await getDoc(ref);
         if (repairedSnap.exists()) {
           return repairedSnap.data() as UserProfile;

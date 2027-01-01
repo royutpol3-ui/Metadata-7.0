@@ -6,6 +6,10 @@ import {
   type QuotaUpdate,
 } from './aiService';
 import {
+  resolveClientCommittedQuotaIfRequired,
+  SealedQuotaClaimError,
+} from './quotaClientService';
+import {
   type CopySpaceSide,
   enrichMotionSceneFromPrompt,
   getTargetBitrate,
@@ -336,7 +340,7 @@ export async function generateMotionScene(
     }),
   });
 
-  const data = (await res.json().catch(() => ({}))) as {
+  let data = (await res.json().catch(() => ({}))) as {
     scene?: MotionScene;
     quota?: QuotaUpdate | null;
     request_id?: string;
@@ -353,6 +357,27 @@ export async function generateMotionScene(
       data.message || 'এই মাসের ফ্রি ভিডিও লিমিট শেষ হয়ে গেছে! নিজের Google API Key দিন বা প্রো নিন।'
     );
   }
+
+  if (res.ok && data.code === 'QUOTA_CLIENT_COMMIT_REQUIRED') {
+    try {
+      data = await resolveClientCommittedQuotaIfRequired(data, token);
+    } catch (claimErr) {
+      if (claimErr instanceof QuotaExceededError) throw claimErr;
+      if (claimErr instanceof SealedQuotaClaimError) {
+        throw new MotionApiError(
+          claimErr.message,
+          claimErr.code === 'FEATURE_DISABLED' ? 403 : 503,
+          claimErr.code === 'FEATURE_DISABLED' ? 'FEATURE_DISABLED' : 'QUOTA_RECORD_FAILED'
+        );
+      }
+      throw new MotionApiError(
+        claimErr instanceof Error ? claimErr.message : 'ভিডিও কোটা আপডেট করা যায়নি।',
+        503,
+        'QUOTA_RECORD_FAILED'
+      );
+    }
+  }
+
   if (!res.ok || !data.scene) {
     throw new MotionApiError(
       data.message || `মোশন তৈরি করা যায়নি (HTTP ${res.status})।`,

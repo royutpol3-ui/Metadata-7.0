@@ -149,7 +149,7 @@ service cloud.firestore {
     }
 
     function cfgInt(cfg, field, fallback) {
-      return (field in cfg && cfg[field] is int) ? cfg[field] : fallback;
+      return (field in cfg && cfg[field] is number) ? int(cfg[field]) : fallback;
     }
 
     function cfgBool(cfg, field, fallback) {

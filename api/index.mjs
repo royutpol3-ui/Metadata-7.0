@@ -45,7 +45,7 @@ var require_main = __commonJS({
     var fs4 = __require("fs");
     var path3 = __require("path");
     var os = __require("os");
-    var crypto3 = __require("crypto");
+    var crypto4 = __require("crypto");
     var TIPS = [
       "\u25C8 encrypted .env [www.dotenvx.com]",
       "\u25C8 secrets for agents [www.dotenvx.com]",
@@ -289,7 +289,7 @@ var require_main = __commonJS({
       const authTag = ciphertext.subarray(-16);
       ciphertext = ciphertext.subarray(12, -16);
       try {
-        const aesgcm = crypto3.createDecipheriv("aes-256-gcm", key, nonce);
+        const aesgcm = crypto4.createDecipheriv("aes-256-gcm", key, nonce);
         aesgcm.setAuthTag(authTag);
         return `${aesgcm.update(ciphertext)}${aesgcm.final()}`;
       } catch (error) {
@@ -21250,14 +21250,14 @@ var require_etag = __commonJS({
   "node_modules/etag/index.js"(exports, module) {
     "use strict";
     module.exports = etag;
-    var crypto3 = __require("crypto");
+    var crypto4 = __require("crypto");
     var Stats = __require("fs").Stats;
     var toString = Object.prototype.toString;
     function entitytag(entity) {
       if (entity.length === 0) {
         return '"0-2jmj7l5rSw0yVb/vlWAYkK/YBwk"';
       }
-      var hash = crypto3.createHash("sha1").update(entity, "utf8").digest("base64").substring(0, 27);
+      var hash = crypto4.createHash("sha1").update(entity, "utf8").digest("base64").substring(0, 27);
       var len = typeof entity === "string" ? Buffer.byteLength(entity, "utf8") : entity.length;
       return '"' + len.toString(16) + "-" + hash + '"';
     }
@@ -24175,11 +24175,11 @@ var require_request = __commonJS({
 // node_modules/cookie-signature/index.js
 var require_cookie_signature = __commonJS({
   "node_modules/cookie-signature/index.js"(exports) {
-    var crypto3 = __require("crypto");
+    var crypto4 = __require("crypto");
     exports.sign = function(val, secret) {
       if ("string" !== typeof val) throw new TypeError("Cookie value must be provided as a string.");
       if (null == secret) throw new TypeError("Secret key must be provided.");
-      return val + "." + crypto3.createHmac("sha256", secret).update(val).digest("base64").replace(/\=+$/, "");
+      return val + "." + crypto4.createHmac("sha256", secret).update(val).digest("base64").replace(/\=+$/, "");
     };
     exports.unsign = function(val, secret) {
       if ("string" !== typeof val) throw new TypeError("Signed cookie string must be provided.");
@@ -24188,7 +24188,7 @@ var require_cookie_signature = __commonJS({
       return sha1(mac) == sha1(val) ? str : false;
     };
     function sha1(str) {
-      return crypto3.createHash("sha1").update(str).digest("hex");
+      return crypto4.createHash("sha1").update(str).digest("hex");
     }
   }
 });
@@ -36701,22 +36701,22 @@ var require_crypto2 = __commonJS({
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.NodeCrypto = void 0;
-    var crypto3 = __require("crypto");
+    var crypto4 = __require("crypto");
     var NodeCrypto = class {
       async sha256DigestBase64(str) {
-        return crypto3.createHash("sha256").update(str).digest("base64");
+        return crypto4.createHash("sha256").update(str).digest("base64");
       }
       randomBytesBase64(count) {
-        return crypto3.randomBytes(count).toString("base64");
+        return crypto4.randomBytes(count).toString("base64");
       }
       async verify(pubkey, data, signature) {
-        const verifier = crypto3.createVerify("RSA-SHA256");
+        const verifier = crypto4.createVerify("RSA-SHA256");
         verifier.update(data);
         verifier.end();
         return verifier.verify(pubkey, signature, "base64");
       }
       async sign(privateKey, data) {
-        const signer = crypto3.createSign("RSA-SHA256");
+        const signer = crypto4.createSign("RSA-SHA256");
         signer.update(data);
         signer.end();
         return signer.sign(privateKey, "base64");
@@ -36734,7 +36734,7 @@ var require_crypto2 = __commonJS({
        *   string in hexadecimal encoding.
        */
       async sha256DigestHex(str) {
-        return crypto3.createHash("sha256").update(str).digest("hex");
+        return crypto4.createHash("sha256").update(str).digest("hex");
       }
       /**
        * Computes the HMAC hash of a message using the provided crypto key and the
@@ -36746,7 +36746,7 @@ var require_crypto2 = __commonJS({
        */
       async signWithHmacSha256(key, msg) {
         const cryptoKey = typeof key === "string" ? key : toBuffer(key);
-        return toArrayBuffer(crypto3.createHmac("sha256", cryptoKey).update(msg).digest());
+        return toArrayBuffer(crypto4.createHmac("sha256", cryptoKey).update(msg).digest());
       }
     };
     exports.NodeCrypto = NodeCrypto;
@@ -37601,10 +37601,10 @@ var require_oauth2client = __commonJS({
        * https://github.com/googleapis/google-auth-library-nodejs/blob/main/samples/oauth2-codeVerifier.js
        */
       async generateCodeVerifierAsync() {
-        const crypto3 = (0, crypto_1.createCrypto)();
-        const randomString = crypto3.randomBytesBase64(96);
+        const crypto4 = (0, crypto_1.createCrypto)();
+        const randomString = crypto4.randomBytesBase64(96);
         const codeVerifier = randomString.replace(/\+/g, "~").replace(/=/g, "_").replace(/\//g, "-");
-        const unencodedCodeChallenge = await crypto3.sha256DigestBase64(codeVerifier);
+        const unencodedCodeChallenge = await crypto4.sha256DigestBase64(codeVerifier);
         const codeChallenge = unencodedCodeChallenge.split("=")[0].replace(/\+/g, "-").replace(/\//g, "_");
         return { codeVerifier, codeChallenge };
       }
@@ -38045,7 +38045,7 @@ var require_oauth2client = __commonJS({
        * @return Returns a promise resolving to LoginTicket on verification.
        */
       async verifySignedJwtWithCertsAsync(jwt, certs, requiredAudience, issuers, maxExpiry) {
-        const crypto3 = (0, crypto_1.createCrypto)();
+        const crypto4 = (0, crypto_1.createCrypto)();
         if (!maxExpiry) {
           maxExpiry = _OAuth2Client.DEFAULT_MAX_TOKEN_LIFETIME_SECS_;
         }
@@ -38058,7 +38058,7 @@ var require_oauth2client = __commonJS({
         let envelope;
         let payload;
         try {
-          envelope = JSON.parse(crypto3.decodeBase64StringUtf8(segments[0]));
+          envelope = JSON.parse(crypto4.decodeBase64StringUtf8(segments[0]));
         } catch (err) {
           if (err instanceof Error) {
             err.message = `Can't parse token envelope: ${segments[0]}': ${err.message}`;
@@ -38069,7 +38069,7 @@ var require_oauth2client = __commonJS({
           throw new Error("Can't parse token envelope: " + segments[0]);
         }
         try {
-          payload = JSON.parse(crypto3.decodeBase64StringUtf8(segments[1]));
+          payload = JSON.parse(crypto4.decodeBase64StringUtf8(segments[1]));
         } catch (err) {
           if (err instanceof Error) {
             err.message = `Can't parse token payload '${segments[0]}`;
@@ -38086,7 +38086,7 @@ var require_oauth2client = __commonJS({
         if (envelope.alg === "ES256") {
           signature = formatEcdsa.joseToDer(signature, "ES256").toString("base64");
         }
-        const verified = await crypto3.verify(cert2, signed, signature);
+        const verified = await crypto4.verify(cert2, signed, signature);
         if (!verified) {
           throw new Error("Invalid token signature: " + jwt);
         }
@@ -38461,14 +38461,14 @@ var require_buffer_equal_constant_time = __commonJS({
 var require_jwa = __commonJS({
   "node_modules/jwa/index.js"(exports, module) {
     var Buffer4 = require_safe_buffer().Buffer;
-    var crypto3 = __require("crypto");
+    var crypto4 = __require("crypto");
     var formatEcdsa = require_ecdsa_sig_formatter();
     var util = __require("util");
     var MSG_INVALID_ALGORITHM = '"%s" is not a valid algorithm.\n  Supported algorithms are:\n  "HS256", "HS384", "HS512", "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512" and "none".';
     var MSG_INVALID_SECRET = "secret must be a string or buffer";
     var MSG_INVALID_VERIFIER_KEY = "key must be a string or a buffer";
     var MSG_INVALID_SIGNER_KEY = "key must be a string, a buffer or an object";
-    var supportsKeyObjects = typeof crypto3.createPublicKey === "function";
+    var supportsKeyObjects = typeof crypto4.createPublicKey === "function";
     if (supportsKeyObjects) {
       MSG_INVALID_VERIFIER_KEY += " or a KeyObject";
       MSG_INVALID_SECRET += "or a KeyObject";
@@ -38558,17 +38558,17 @@ var require_jwa = __commonJS({
       return function sign(thing, secret) {
         checkIsSecretKey(secret);
         thing = normalizeInput(thing);
-        var hmac2 = crypto3.createHmac("sha" + bits, secret);
+        var hmac2 = crypto4.createHmac("sha" + bits, secret);
         var sig2 = (hmac2.update(thing), hmac2.digest("base64"));
         return fromBase64(sig2);
       };
     }
     var bufferEqual;
-    var timingSafeEqual2 = "timingSafeEqual" in crypto3 ? function timingSafeEqual3(a, b) {
+    var timingSafeEqual2 = "timingSafeEqual" in crypto4 ? function timingSafeEqual3(a, b) {
       if (a.byteLength !== b.byteLength) {
         return false;
       }
-      return crypto3.timingSafeEqual(a, b);
+      return crypto4.timingSafeEqual(a, b);
     } : function timingSafeEqual3(a, b) {
       if (!bufferEqual) {
         bufferEqual = require_buffer_equal_constant_time();
@@ -38585,7 +38585,7 @@ var require_jwa = __commonJS({
       return function sign(thing, privateKey) {
         checkIsPrivateKey(privateKey);
         thing = normalizeInput(thing);
-        var signer = crypto3.createSign("RSA-SHA" + bits);
+        var signer = crypto4.createSign("RSA-SHA" + bits);
         var sig2 = (signer.update(thing), signer.sign(privateKey, "base64"));
         return fromBase64(sig2);
       };
@@ -38595,7 +38595,7 @@ var require_jwa = __commonJS({
         checkIsPublicKey(publicKey);
         thing = normalizeInput(thing);
         signature = toBase64(signature);
-        var verifier = crypto3.createVerify("RSA-SHA" + bits);
+        var verifier = crypto4.createVerify("RSA-SHA" + bits);
         verifier.update(thing);
         return verifier.verify(publicKey, signature, "base64");
       };
@@ -38604,11 +38604,11 @@ var require_jwa = __commonJS({
       return function sign(thing, privateKey) {
         checkIsPrivateKey(privateKey);
         thing = normalizeInput(thing);
-        var signer = crypto3.createSign("RSA-SHA" + bits);
+        var signer = crypto4.createSign("RSA-SHA" + bits);
         var sig2 = (signer.update(thing), signer.sign({
           key: privateKey,
-          padding: crypto3.constants.RSA_PKCS1_PSS_PADDING,
-          saltLength: crypto3.constants.RSA_PSS_SALTLEN_DIGEST
+          padding: crypto4.constants.RSA_PKCS1_PSS_PADDING,
+          saltLength: crypto4.constants.RSA_PSS_SALTLEN_DIGEST
         }, "base64"));
         return fromBase64(sig2);
       };
@@ -38618,12 +38618,12 @@ var require_jwa = __commonJS({
         checkIsPublicKey(publicKey);
         thing = normalizeInput(thing);
         signature = toBase64(signature);
-        var verifier = crypto3.createVerify("RSA-SHA" + bits);
+        var verifier = crypto4.createVerify("RSA-SHA" + bits);
         verifier.update(thing);
         return verifier.verify({
           key: publicKey,
-          padding: crypto3.constants.RSA_PKCS1_PSS_PADDING,
-          saltLength: crypto3.constants.RSA_PSS_SALTLEN_DIGEST
+          padding: crypto4.constants.RSA_PKCS1_PSS_PADDING,
+          saltLength: crypto4.constants.RSA_PSS_SALTLEN_DIGEST
         }, signature, "base64");
       };
     }
@@ -41199,14 +41199,14 @@ var require_awsrequestsigner = __commonJS({
       }
     };
     exports.AwsRequestSigner = AwsRequestSigner;
-    async function sign(crypto3, key, msg) {
-      return await crypto3.signWithHmacSha256(key, msg);
+    async function sign(crypto4, key, msg) {
+      return await crypto4.signWithHmacSha256(key, msg);
     }
-    async function getSigningKey(crypto3, key, dateStamp, region, serviceName) {
-      const kDate = await sign(crypto3, `AWS4${key}`, dateStamp);
-      const kRegion = await sign(crypto3, kDate, region);
-      const kService = await sign(crypto3, kRegion, serviceName);
-      const kSigning = await sign(crypto3, kService, "aws4_request");
+    async function getSigningKey(crypto4, key, dateStamp, region, serviceName) {
+      const kDate = await sign(crypto4, `AWS4${key}`, dateStamp);
+      const kRegion = await sign(crypto4, kDate, region);
+      const kService = await sign(crypto4, kRegion, serviceName);
+      const kSigning = await sign(crypto4, kService, "aws4_request");
       return kSigning;
     }
     async function generateAuthenticationHeaderMap(options) {
@@ -42172,7 +42172,7 @@ var require_gdchclient = __commonJS({
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.GdchClient = exports.GDCH_SERVICE_ACCOUNT_TYPE = void 0;
-    var crypto3 = __require("crypto");
+    var crypto4 = __require("crypto");
     var fs4 = __require("fs");
     var https2 = __require("https");
     var oauth2client_1 = require_oauth2client();
@@ -42363,7 +42363,7 @@ var require_gdchclient = __commonJS({
         const encodedHeader = this.base64UrlEncode(JSON.stringify(header));
         const encodedPayload = this.base64UrlEncode(JSON.stringify(payload));
         const signingInput = `${encodedHeader}.${encodedPayload}`;
-        const signature = crypto3.sign("sha256", Buffer.from(signingInput), {
+        const signature = crypto4.sign("sha256", Buffer.from(signingInput), {
           key: this.privateKey,
           dsaEncoding: "ieee-p1363"
         });
@@ -43226,24 +43226,24 @@ var require_googleauth = __commonJS({
           const signed = await client.sign(data);
           return signed.signedBlob;
         }
-        const crypto3 = (0, crypto_1.createCrypto)();
+        const crypto4 = (0, crypto_1.createCrypto)();
         if (client instanceof jwtclient_1.JWT && client.key) {
-          const sign = await crypto3.sign(client.key, data);
+          const sign = await crypto4.sign(client.key, data);
           return sign;
         }
         const creds = await this.getCredentials();
         if (!creds.client_email) {
           throw new Error("Cannot sign data without `client_email`.");
         }
-        return this.signBlob(crypto3, creds.client_email, data, endpoint);
+        return this.signBlob(crypto4, creds.client_email, data, endpoint);
       }
-      async signBlob(crypto3, emailOrUniqueId, data, endpoint) {
+      async signBlob(crypto4, emailOrUniqueId, data, endpoint) {
         const url = new URL(endpoint + `${emailOrUniqueId}:signBlob`);
         const res = await this.request({
           method: "POST",
           url: url.href,
           data: {
-            payload: crypto3.encodeBase64StringUtf8(data)
+            payload: crypto4.encodeBase64StringUtf8(data)
           },
           retry: true,
           retryConfig: {
@@ -49600,22 +49600,22 @@ var require_crypto5 = __commonJS({
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.NodeCrypto = void 0;
-    var crypto3 = __require("crypto");
+    var crypto4 = __require("crypto");
     var NodeCrypto = class {
       async sha256DigestBase64(str) {
-        return crypto3.createHash("sha256").update(str).digest("base64");
+        return crypto4.createHash("sha256").update(str).digest("base64");
       }
       randomBytesBase64(count) {
-        return crypto3.randomBytes(count).toString("base64");
+        return crypto4.randomBytes(count).toString("base64");
       }
       async verify(pubkey, data, signature) {
-        const verifier = crypto3.createVerify("RSA-SHA256");
+        const verifier = crypto4.createVerify("RSA-SHA256");
         verifier.update(data);
         verifier.end();
         return verifier.verify(pubkey, signature, "base64");
       }
       async sign(privateKey, data) {
-        const signer = crypto3.createSign("RSA-SHA256");
+        const signer = crypto4.createSign("RSA-SHA256");
         signer.update(data);
         signer.end();
         return signer.sign(privateKey, "base64");
@@ -49633,7 +49633,7 @@ var require_crypto5 = __commonJS({
        *   string in hexadecimal encoding.
        */
       async sha256DigestHex(str) {
-        return crypto3.createHash("sha256").update(str).digest("hex");
+        return crypto4.createHash("sha256").update(str).digest("hex");
       }
       /**
        * Computes the HMAC hash of a message using the provided crypto key and the
@@ -49645,7 +49645,7 @@ var require_crypto5 = __commonJS({
        */
       async signWithHmacSha256(key, msg) {
         const cryptoKey = typeof key === "string" ? key : toBuffer(key);
-        return toArrayBuffer(crypto3.createHmac("sha256", cryptoKey).update(msg).digest());
+        return toArrayBuffer(crypto4.createHmac("sha256", cryptoKey).update(msg).digest());
       }
     };
     exports.NodeCrypto = NodeCrypto;
@@ -50376,10 +50376,10 @@ var require_oauth2client2 = __commonJS({
        * https://github.com/googleapis/google-auth-library-nodejs/blob/main/samples/oauth2-codeVerifier.js
        */
       async generateCodeVerifierAsync() {
-        const crypto3 = (0, crypto_1.createCrypto)();
-        const randomString = crypto3.randomBytesBase64(96);
+        const crypto4 = (0, crypto_1.createCrypto)();
+        const randomString = crypto4.randomBytesBase64(96);
         const codeVerifier = randomString.replace(/\+/g, "~").replace(/=/g, "_").replace(/\//g, "-");
-        const unencodedCodeChallenge = await crypto3.sha256DigestBase64(codeVerifier);
+        const unencodedCodeChallenge = await crypto4.sha256DigestBase64(codeVerifier);
         const codeChallenge = unencodedCodeChallenge.split("=")[0].replace(/\+/g, "-").replace(/\//g, "_");
         return { codeVerifier, codeChallenge };
       }
@@ -50834,7 +50834,7 @@ var require_oauth2client2 = __commonJS({
        * @return Returns a promise resolving to LoginTicket on verification.
        */
       async verifySignedJwtWithCertsAsync(jwt, certs, requiredAudience, issuers, maxExpiry) {
-        const crypto3 = (0, crypto_1.createCrypto)();
+        const crypto4 = (0, crypto_1.createCrypto)();
         if (!maxExpiry) {
           maxExpiry = _OAuth2Client.DEFAULT_MAX_TOKEN_LIFETIME_SECS_;
         }
@@ -50847,7 +50847,7 @@ var require_oauth2client2 = __commonJS({
         let envelope;
         let payload;
         try {
-          envelope = JSON.parse(crypto3.decodeBase64StringUtf8(segments[0]));
+          envelope = JSON.parse(crypto4.decodeBase64StringUtf8(segments[0]));
         } catch (err) {
           if (err instanceof Error) {
             err.message = `Can't parse token envelope: ${segments[0]}': ${err.message}`;
@@ -50858,7 +50858,7 @@ var require_oauth2client2 = __commonJS({
           throw new Error("Can't parse token envelope: " + segments[0]);
         }
         try {
-          payload = JSON.parse(crypto3.decodeBase64StringUtf8(segments[1]));
+          payload = JSON.parse(crypto4.decodeBase64StringUtf8(segments[1]));
         } catch (err) {
           if (err instanceof Error) {
             err.message = `Can't parse token payload '${segments[0]}`;
@@ -50875,7 +50875,7 @@ var require_oauth2client2 = __commonJS({
         if (envelope.alg === "ES256") {
           signature = formatEcdsa.joseToDer(signature, "ES256").toString("base64");
         }
-        const verified = await crypto3.verify(cert2, signed, signature);
+        const verified = await crypto4.verify(cert2, signed, signature);
         if (!verified) {
           throw new Error("Invalid token signature: " + jwt);
         }
@@ -53545,14 +53545,14 @@ var require_awsrequestsigner2 = __commonJS({
       }
     };
     exports.AwsRequestSigner = AwsRequestSigner;
-    async function sign(crypto3, key, msg) {
-      return await crypto3.signWithHmacSha256(key, msg);
+    async function sign(crypto4, key, msg) {
+      return await crypto4.signWithHmacSha256(key, msg);
     }
-    async function getSigningKey(crypto3, key, dateStamp, region, serviceName) {
-      const kDate = await sign(crypto3, `AWS4${key}`, dateStamp);
-      const kRegion = await sign(crypto3, kDate, region);
-      const kService = await sign(crypto3, kRegion, serviceName);
-      const kSigning = await sign(crypto3, kService, "aws4_request");
+    async function getSigningKey(crypto4, key, dateStamp, region, serviceName) {
+      const kDate = await sign(crypto4, `AWS4${key}`, dateStamp);
+      const kRegion = await sign(crypto4, kDate, region);
+      const kService = await sign(crypto4, kRegion, serviceName);
+      const kSigning = await sign(crypto4, kService, "aws4_request");
       return kSigning;
     }
     async function generateAuthenticationHeaderMap(options) {
@@ -54522,7 +54522,7 @@ var require_gdchclient2 = __commonJS({
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.GdchClient = exports.GDCH_SERVICE_ACCOUNT_TYPE = void 0;
-    var crypto3 = __require("crypto");
+    var crypto4 = __require("crypto");
     var fs4 = __require("fs");
     var https2 = __require("https");
     var oauth2client_1 = require_oauth2client2();
@@ -54713,7 +54713,7 @@ var require_gdchclient2 = __commonJS({
         const encodedHeader = this.base64UrlEncode(JSON.stringify(header));
         const encodedPayload = this.base64UrlEncode(JSON.stringify(payload));
         const signingInput = `${encodedHeader}.${encodedPayload}`;
-        const signature = crypto3.sign("sha256", Buffer.from(signingInput), {
+        const signature = crypto4.sign("sha256", Buffer.from(signingInput), {
           key: this.privateKey,
           dsaEncoding: "ieee-p1363"
         });
@@ -55646,24 +55646,24 @@ var require_googleauth2 = __commonJS({
           const signed = await client.sign(data);
           return signed.signedBlob;
         }
-        const crypto3 = (0, crypto_1.createCrypto)();
+        const crypto4 = (0, crypto_1.createCrypto)();
         if (client instanceof jwtclient_1.JWT && client.key) {
-          const sign = await crypto3.sign(client.key, data);
+          const sign = await crypto4.sign(client.key, data);
           return sign;
         }
         const creds = await this.getCredentials();
         if (!creds.client_email) {
           throw new Error("Cannot sign data without `client_email`.");
         }
-        return this.signBlob(crypto3, creds.client_email, data, endpoint);
+        return this.signBlob(crypto4, creds.client_email, data, endpoint);
       }
-      async signBlob(crypto3, emailOrUniqueId, data, endpoint) {
+      async signBlob(crypto4, emailOrUniqueId, data, endpoint) {
         const url = new URL(endpoint + `${emailOrUniqueId}:signBlob`);
         const res = await this.request({
           method: "POST",
           url: url.href,
           data: {
-            payload: crypto3.encodeBase64StringUtf8(data)
+            payload: crypto4.encodeBase64StringUtf8(data)
           },
           retry: true,
           retryConfig: {
@@ -64926,8 +64926,8 @@ var require_crypto_signer = __commonJS({
        * @inheritDoc
        */
       sign(buffer) {
-        const crypto3 = __require("node:crypto");
-        const sign = crypto3.createSign("RSA-SHA256");
+        const crypto4 = __require("node:crypto");
+        const sign = crypto4.createSign("RSA-SHA256");
         sign.update(buffer);
         return Promise.resolve(sign.sign(this.credential.privateKey));
       }
@@ -75873,7 +75873,7 @@ var require_auth2 = __commonJS({
 
 // server.ts
 var import_express = __toESM(require_express2(), 1);
-import crypto2 from "node:crypto";
+import crypto3 from "node:crypto";
 import fs3 from "fs";
 import path2 from "path";
 import { fileURLToPath } from "url";
@@ -106727,6 +106727,13 @@ function normalizeFreeQuotaSettings(raw, defaults = DEFAULT_FREE_QUOTA_SETTINGS)
 }
 
 // src/utils/quotaTracking.ts
+var DAILY_SCOPE_FIELDS = {
+  metadata: "dailyMetadataCount",
+  prompt: "dailyPromptCount",
+  tracker: "dailyTrackerCount",
+  trends: "dailyTrendsCount",
+  checker: "dailyCheckerCount"
+};
 function getLiveDailyScopeLimit(limits, scope) {
   switch (scope) {
     case "metadata":
@@ -107201,22 +107208,12 @@ function buildLegacyProfileRepairWrite(params) {
     updateTransforms: transforms
   };
 }
-function expandCommitWrites(write, separateTransform) {
-  if (!separateTransform || !write.update || !write.updateTransforms || write.updateTransforms.length === 0) {
+function expandCommitWrites(write, stripPrecondition) {
+  if (!stripPrecondition || !write.currentDocument) {
     return [write];
   }
-  const updateWrite = {
-    update: write.update,
-    ...write.updateMask ? { updateMask: write.updateMask } : {},
-    ...write.currentDocument ? { currentDocument: write.currentDocument } : {}
-  };
-  const transformWrite = {
-    transform: {
-      document: write.update.name,
-      fieldTransforms: write.updateTransforms
-    }
-  };
-  return [updateWrite, transformWrite];
+  const { currentDocument: _omitted, ...rest } = write;
+  return [rest];
 }
 function buildActivityFieldsAndTransforms(currentActivityDate, todayDhaka, tool, delta = 1, currentActivityCount) {
   const safeDelta = Math.max(1, Math.min(50, Math.round(delta)));
@@ -107440,6 +107437,140 @@ function buildVideoQuotaCommitWrite(params) {
   };
 }
 
+// src/utils/quotaSeal.ts
+import crypto2 from "node:crypto";
+var EPHEMERAL_FALLBACK_KEY = crypto2.randomBytes(32).toString("hex");
+function deriveQuotaSealSecret(envOverrides) {
+  const sealSecret = (envOverrides?.sealSecret ?? process.env.QUOTA_SEAL_SECRET ?? "").trim();
+  const geminiKey = (envOverrides?.geminiKey ?? process.env.GEMINI_API_KEY ?? "").trim();
+  const apifyToken = (envOverrides?.apifyToken ?? process.env.APIFY_API_TOKEN ?? "").trim();
+  const projectId = envOverrides?.projectId ?? "";
+  const databaseId = envOverrides?.databaseId ?? "";
+  const serverEntropy = sealSecret || geminiKey || apifyToken || EPHEMERAL_FALLBACK_KEY;
+  return crypto2.createHash("sha256").update(`roy-quota-seal:v1|${serverEntropy}|${projectId}|${databaseId}`).digest();
+}
+function toBase64Url(buf) {
+  return buf.toString("base64url");
+}
+function fromBase64Url(str) {
+  return Buffer.from(str, "base64url");
+}
+function createQuotaChallengeToken(claims, secretKey) {
+  const nowMs = claims.nowMs ?? Date.now();
+  const ttlMs = Math.max(1e4, Math.min(10 * 6e4, claims.ttlMs ?? 18e4));
+  const fullClaims = {
+    v: 1,
+    uid: claims.uid,
+    scope: claims.scope,
+    nonce: crypto2.randomBytes(12).toString("hex"),
+    exp: nowMs + ttlMs,
+    baseline: claims.baseline
+  };
+  const bodyB64 = toBase64Url(Buffer.from(JSON.stringify(fullClaims), "utf8"));
+  const sigB64 = toBase64Url(crypto2.createHmac("sha256", secretKey).update(bodyB64).digest());
+  return { token: `${bodyB64}.${sigB64}`, claims: fullClaims };
+}
+function verifyQuotaChallengeToken(token, expectedUid, secretKey, nowMs = Date.now()) {
+  if (typeof token !== "string") return null;
+  const dotIdx = token.indexOf(".");
+  if (dotIdx <= 0 || dotIdx >= token.length - 1) return null;
+  const bodyB64 = token.slice(0, dotIdx);
+  const sigB64 = token.slice(dotIdx + 1);
+  if (!bodyB64 || !sigB64 || sigB64.includes(".")) return null;
+  const expectedSig = crypto2.createHmac("sha256", secretKey).update(bodyB64).digest();
+  let providedSig;
+  try {
+    providedSig = fromBase64Url(sigB64);
+  } catch {
+    return null;
+  }
+  if (providedSig.length !== expectedSig.length) return null;
+  if (!crypto2.timingSafeEqual(providedSig, expectedSig)) return null;
+  try {
+    const parsed = JSON.parse(fromBase64Url(bodyB64).toString("utf8"));
+    if (!parsed || parsed.v !== 1 || typeof parsed.uid !== "string" || parsed.uid !== expectedUid || typeof parsed.nonce !== "string" || parsed.nonce.length < 8 || typeof parsed.exp !== "number" || !Number.isFinite(parsed.exp) || nowMs > parsed.exp || !parsed.baseline || parsed.baseline.uid !== expectedUid) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+function sealQuotaPayload(payload, claims, secretKey) {
+  const iv = crypto2.randomBytes(12);
+  const aad = Buffer.from(`${claims.uid}|${claims.scope}|${claims.nonce}`, "utf8");
+  const cipher = crypto2.createCipheriv("aes-256-gcm", secretKey, iv);
+  cipher.setAAD(aad);
+  const plaintext = Buffer.from(JSON.stringify(payload), "utf8");
+  const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  const tag2 = cipher.getAuthTag();
+  return `${toBase64Url(iv)}.${toBase64Url(tag2)}.${toBase64Url(ciphertext)}`;
+}
+function unsealQuotaPayload(sealedPayload, claims, secretKey) {
+  if (typeof sealedPayload !== "string") return null;
+  const parts = sealedPayload.split(".");
+  if (parts.length !== 3) return null;
+  try {
+    const iv = fromBase64Url(parts[0]);
+    const tag2 = fromBase64Url(parts[1]);
+    const ciphertext = fromBase64Url(parts[2]);
+    if (iv.length !== 12 || tag2.length !== 16 || ciphertext.length === 0) return null;
+    const aad = Buffer.from(`${claims.uid}|${claims.scope}|${claims.nonce}`, "utf8");
+    const decipher = crypto2.createDecipheriv("aes-256-gcm", secretKey, iv);
+    decipher.setAAD(aad);
+    decipher.setAuthTag(tag2);
+    const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+    return JSON.parse(plaintext.toString("utf8"));
+  } catch {
+    return null;
+  }
+}
+function verifyFirestoreQuotaIncrement(params) {
+  const { baseline, liveUser, isAdmin } = params;
+  const nowMs = params.nowMs ?? Date.now();
+  if (isAdmin) {
+    return { ok: true };
+  }
+  if (liveUser.uid && liveUser.uid !== baseline.uid) {
+    return { ok: false, reason: "UID_MISMATCH" };
+  }
+  const entitlements = resolvePlanEntitlements({
+    plan: liveUser.plan,
+    proExpiresAtMs: liveUser.proExpiresAtMs,
+    videoPlan: liveUser.videoPlan,
+    videoExpiresAtMs: liveUser.videoExpiresAtMs,
+    nowMs
+  });
+  const entitledPro = baseline.scope === "video" ? entitlements.videoProActive : entitlements.hasAnyProActive;
+  if (entitledPro) {
+    return { ok: true };
+  }
+  if (liveUser.totalJobsCompleted <= baseline.totalJobsCompleted) {
+    return { ok: false, reason: "TOTAL_NOT_INCREMENTED" };
+  }
+  if (baseline.scope === "video") {
+    if (liveUser.monthlyVideoMonth !== baseline.currentMonthDhaka) {
+      return { ok: false, reason: "MONTH_MISMATCH" };
+    }
+    const minRequired2 = baseline.periodKey === baseline.currentMonthDhaka ? baseline.scopeCount + 1 : 1;
+    if (liveUser.monthlyVideoCount < minRequired2) {
+      return { ok: false, reason: "VIDEO_COUNT_NOT_INCREMENTED" };
+    }
+    return { ok: true };
+  }
+  const dailyScope = baseline.scope;
+  const fieldName = DAILY_SCOPE_FIELDS[dailyScope];
+  if (liveUser.dailyUsageDate !== baseline.todayDhaka) {
+    return { ok: false, reason: "DAY_MISMATCH" };
+  }
+  const liveCount = Number(liveUser[fieldName] ?? 0);
+  const minRequired = baseline.periodKey === baseline.todayDhaka ? baseline.scopeCount + 1 : 1;
+  if (liveCount < minRequired) {
+    return { ok: false, reason: "DAILY_COUNT_NOT_INCREMENTED" };
+  }
+  return { ok: true };
+}
+
 // server.ts
 var __filename = fileURLToPath(import.meta.url);
 var __dirname = path2.dirname(__filename);
@@ -107573,7 +107704,7 @@ var roundRobinKeySlot = 0;
 var KEY_COOLDOWN_MAX_ENTRIES = 500;
 var keyCooldownByHash = /* @__PURE__ */ new Map();
 function hashApiKeyForCooldown(key) {
-  return crypto2.createHash("sha256").update(key).digest("hex").slice(0, 16);
+  return crypto3.createHash("sha256").update(key).digest("hex").slice(0, 16);
 }
 function pruneKeyCooldowns(now) {
   for (const [hash, entry] of keyCooldownByHash) {
@@ -107863,6 +107994,10 @@ var ACTIVITY_TOOL_FIELD_MAP = {
   checker: "activityCheckerToday"
 };
 var FIRESTORE_BASE = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents`;
+var QUOTA_SEAL_SECRET_KEY = deriveQuotaSealSecret({
+  projectId: firebaseConfig.projectId,
+  databaseId: firebaseConfig.firestoreDatabaseId
+});
 var QUOTA_SETTINGS_CACHE_TTL_MS = 5e3;
 var freeQuotaSettingsCache = null;
 function readFirestoreNum(val) {
@@ -108006,31 +108141,26 @@ async function tryRepairLegacyProfileWithToken(params) {
     currentMonthDhaka: params.currentMonthDhaka
   });
   if (!repairWrite) return { repaired: false };
-  for (const separateTransform of [false, true]) {
-    try {
-      const res = await fetch(`${FIRESTORE_BASE}:commit`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${params.idToken}`,
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({ writes: expandCommitWrites(repairWrite, separateTransform) })
-      });
-      if (res.ok) return { repaired: true };
-      const errText = await res.text().catch(() => "");
-      console.warn(
-        `Legacy profile repair skipped (${params.uid}, split=${separateTransform}, HTTP ${res.status}):`,
-        errText.slice(0, 240)
-      );
-      if (res.status !== 400 || separateTransform) {
-        return { repaired: false, failedStatus: res.status };
-      }
-    } catch (err) {
-      console.warn(`Legacy profile repair error (${params.uid}):`, err);
-      return { repaired: false };
-    }
+  try {
+    const res = await fetch(`${FIRESTORE_BASE}:commit`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${params.idToken}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ writes: expandCommitWrites(repairWrite, true) })
+    });
+    if (res.ok) return { repaired: true };
+    const errText = await res.text().catch(() => "");
+    console.warn(
+      `Legacy profile repair skipped (${params.uid}, HTTP ${res.status}):`,
+      errText.slice(0, 240)
+    );
+    return { repaired: false, failedStatus: res.status };
+  } catch (err) {
+    console.warn(`Legacy profile repair error (${params.uid}):`, err);
+    return { repaired: false };
   }
-  return { repaired: false };
 }
 function buildQuotaResponsePayload(quota, scope, limit, updatedUsage, bypassActivity) {
   if (updatedUsage) {
@@ -108069,8 +108199,62 @@ function buildQuotaResponsePayload(quota, scope, limit, updatedUsage, bypassActi
   }
   return null;
 }
+function buildQuotaBaselineSnapshot(uid, scope, quota) {
+  if (!quota.userDoc) return null;
+  if (scope === "video") {
+    return {
+      uid,
+      scope: "video",
+      totalJobsCompleted: quota.userDoc.totalJobsCompleted,
+      scopeCount: quota.userDoc.monthlyVideoCount,
+      periodKey: quota.userDoc.monthlyVideoMonth || "",
+      todayDhaka: quota.todayDhaka,
+      currentMonthDhaka: quota.currentMonthDhaka
+    };
+  }
+  const scopeCfg = DAILY_SCOPE_CONFIG[scope];
+  return {
+    uid,
+    scope,
+    totalJobsCompleted: quota.userDoc.totalJobsCompleted,
+    scopeCount: quota.userDoc[scopeCfg.field],
+    periodKey: quota.userDoc.dailyUsageDate || "",
+    todayDhaka: quota.todayDhaka,
+    currentMonthDhaka: quota.currentMonthDhaka
+  };
+}
+function sendSealedQuotaFallback(params) {
+  const baseline = buildQuotaBaselineSnapshot(params.uid, params.scope, params.quota);
+  if (!baseline) {
+    params.res.status(503).json({
+      code: "QUOTA_RECORD_FAILED",
+      detail: params.fallbackFailureCodeDetail,
+      message: `${params.fallbackFailureMessage} [${params.fallbackFailureCodeDetail}]`
+    });
+    return;
+  }
+  const { token, claims } = createQuotaChallengeToken(
+    {
+      uid: params.uid,
+      scope: params.scope,
+      baseline
+    },
+    QUOTA_SEAL_SECRET_KEY
+  );
+  const sealedPayload = sealQuotaPayload(params.payload, claims, QUOTA_SEAL_SECRET_KEY);
+  params.res.json({
+    ok: false,
+    code: "QUOTA_CLIENT_COMMIT_REQUIRED",
+    scope: params.scope,
+    todayDhaka: params.quota.todayDhaka,
+    currentMonthDhaka: params.quota.currentMonthDhaka,
+    baseline,
+    challengeToken: token,
+    sealedPayload
+  });
+}
 async function commitRouteJobAndActivity(params) {
-  const { req, res, quota, scope } = params;
+  const { req, quota, scope } = params;
   const safeDelta = Math.max(1, Math.min(50, Math.round(params.delta ?? 1)));
   let updatedUsage = null;
   let bypassActivity = null;
@@ -108090,12 +108274,13 @@ async function commitRouteJobAndActivity(params) {
       console.error(`Usage update error (${scope}):`, usageErr);
       if (!quota.bypassLimits) {
         const safeDetail = extractSafeFirestoreCommitError(usageErr);
-        res.status(503).json({
-          code: "QUOTA_RECORD_FAILED",
-          detail: safeDetail,
-          message: `${params.failureMessage || "\u0995\u09CB\u099F\u09BE \u0986\u09AA\u09A1\u09C7\u099F \u0995\u09B0\u09BE \u09AF\u09BE\u09DF\u09A8\u09BF\u0964 \u09AA\u09C7\u099C\u099F\u09BF \u09B0\u09BF\u09B2\u09CB\u09A1 \u0995\u09B0\u09C7 \u0986\u09AC\u09BE\u09B0 \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09C1\u09A8\u0964"} [${safeDetail}]`
-        });
-        return { ok: false, updatedUsage: null, bypassActivity: null };
+        return {
+          ok: true,
+          needsClientCommit: true,
+          safeDetail,
+          updatedUsage: null,
+          bypassActivity: null
+        };
       }
       if (req.authUser && req.idToken) {
         bypassActivity = await recordToolActivityWithToken(
@@ -108118,7 +108303,7 @@ async function commitRouteJobAndActivity(params) {
       req.authUser.email
     );
   }
-  return { ok: true, updatedUsage, bypassActivity };
+  return { ok: true, needsClientCommit: false, updatedUsage, bypassActivity };
 }
 async function downgradeExpiredPlanWithToken(uid, idToken, userDoc, nowMs) {
   const check2 = detectExpiredPlansToDowngrade({
@@ -108179,7 +108364,7 @@ async function recordToolActivityWithToken(uid, idToken, tool, delta = 1, existi
       const docName = `projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/users/${encodeURIComponent(currentUser.uid)}`;
       let repairedOnce = false;
       for (let attempt = 0; attempt < 3; attempt += 1) {
-        const separateTransform = attempt >= 2;
+        const stripPrecondition = attempt >= 1;
         const nextTotal = Math.max(0, Math.floor(currentUser.totalJobsCompleted)) + safeDelta;
         const currentToolCount = currentUser.activityCounts?.[tool] ?? 0;
         const act = buildActivityFieldsAndTransforms(
@@ -108212,7 +108397,7 @@ async function recordToolActivityWithToken(uid, idToken, tool, delta = 1, existi
             Authorization: `Bearer ${idToken}`,
             "Content-Type": "application/json"
           },
-          body: JSON.stringify({ writes: expandCommitWrites(writePayload, separateTransform) })
+          body: JSON.stringify({ writes: expandCommitWrites(writePayload, stripPrecondition) })
         });
         if (res.ok) {
           const nextActivityCount = currentUser.activityDate === todayDhaka ? currentToolCount + safeDelta : safeDelta;
@@ -108268,20 +108453,24 @@ async function recordJobUsageWithToken(user, idToken, isProActive, todayDhaka, s
     let currentUser = user;
     let resetDay = shouldResetDay;
     let lastError = "FIRESTORE_COMMIT_FAILED:500:Retry exhausted";
+    let firstError = "";
     let lastDiag = "";
     let repairedOnce = false;
-    const formatThrown = () => lastDiag ? `${lastError} [${lastDiag}]` : lastError;
-    const commitOnce = async (write, separateTransform = false) => fetch(`${FIRESTORE_BASE}:commit`, {
+    const formatThrown = () => {
+      const baseErr = firstError || lastError;
+      return lastDiag ? `${baseErr} [${lastDiag}]` : baseErr;
+    };
+    const commitOnce = async (write, stripPrecondition = false) => fetch(`${FIRESTORE_BASE}:commit`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${idToken}`,
         "Content-Type": "application/json"
       },
-      body: JSON.stringify({ writes: expandCommitWrites(write, separateTransform) })
+      body: JSON.stringify({ writes: expandCommitWrites(write, stripPrecondition) })
     });
     for (let attempt = 0; attempt < 4; attempt += 1) {
       const includeActivity = attempt < 3;
-      const separateTransform = attempt >= 2;
+      const stripPrecondition = attempt >= 1;
       if (isProActive) {
         const nextTotal2 = Math.max(0, Math.floor(currentUser.totalJobsCompleted)) + safeDelta;
         const currentToolCount = currentUser.activityCounts?.[scope] ?? 0;
@@ -108309,12 +108498,13 @@ async function recordJobUsageWithToken(user, idToken, isProActive, todayDhaka, s
           ],
           ...currentUser.updateTime ? { currentDocument: { updateTime: currentUser.updateTime } } : {}
         };
-        const res2 = await commitOnce(proWrite, separateTransform);
+        const res2 = await commitOnce(proWrite, stripPrecondition);
         if (!res2.ok) {
           const text = await res2.text().catch(() => "");
           lastError = `FIRESTORE_COMMIT_FAILED:${res2.status}:${text.slice(0, 240)}`;
+          if (!firstError && res2.status !== 409) firstError = lastError;
           console.warn(
-            `Pro job commit failed (${scope}, split=${separateTransform}, attempt ${attempt + 1}, HTTP ${res2.status}):`,
+            `Pro job commit failed (${scope}, stripPrecond=${stripPrecondition}, attempt ${attempt + 1}, HTTP ${res2.status}):`,
             text.slice(0, 240)
           );
           if ((res2.status === 400 || res2.status === 403 || res2.status === 409) && attempt < 3) {
@@ -108374,7 +108564,7 @@ async function recordJobUsageWithToken(user, idToken, isProActive, todayDhaka, s
         scopeLimit: 1,
         inFlightCount: 0
       });
-      const isNewDay = resetDay || evalDaily.shouldResetDay;
+      const isNewDay = resetDay || evalDaily.shouldResetDay || currentUser.lastUsageResetAtMs <= 0;
       const writePayload = buildDailyQuotaCommitWrite({
         docName,
         scope,
@@ -108388,12 +108578,13 @@ async function recordJobUsageWithToken(user, idToken, isProActive, todayDhaka, s
         currentActivityCount: currentUser.activityCounts?.[scope] ?? 0,
         docUpdateTime: currentUser.updateTime
       });
-      const res = await commitOnce(writePayload, separateTransform);
+      const res = await commitOnce(writePayload, stripPrecondition);
       if (!res.ok) {
         const text = await res.text().catch(() => "");
         lastError = `FIRESTORE_COMMIT_FAILED:${res.status}:${text.slice(0, 240)}`;
+        if (!firstError && res.status !== 409) firstError = lastError;
         console.warn(
-          `Daily quota commit failed (${scope}, newDay=${isNewDay}, act=${includeActivity}, split=${separateTransform}, attempt ${attempt + 1}, HTTP ${res.status}):`,
+          `Daily quota commit failed (${scope}, newDay=${isNewDay}, act=${includeActivity}, stripPrecond=${stripPrecondition}, attempt ${attempt + 1}, HTTP ${res.status}):`,
           text.slice(0, 240)
         );
         if ((res.status === 400 || res.status === 403 || res.status === 409) && attempt < 3) {
@@ -108475,20 +108666,24 @@ async function recordVideoUsageWithToken(user, idToken, isProActive, currentMont
     let currentUser = user;
     let resetMonth = shouldResetMonth;
     let lastError = "FIRESTORE_COMMIT_FAILED:500:Retry exhausted";
+    let firstError = "";
     let lastDiag = "";
     let repairedOnce = false;
-    const formatThrown = () => lastDiag ? `${lastError} [${lastDiag}]` : lastError;
-    const commitOnce = async (write, separateTransform = false) => fetch(`${FIRESTORE_BASE}:commit`, {
+    const formatThrown = () => {
+      const baseErr = firstError || lastError;
+      return lastDiag ? `${baseErr} [${lastDiag}]` : baseErr;
+    };
+    const commitOnce = async (write, stripPrecondition = false) => fetch(`${FIRESTORE_BASE}:commit`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${idToken}`,
         "Content-Type": "application/json"
       },
-      body: JSON.stringify({ writes: expandCommitWrites(write, separateTransform) })
+      body: JSON.stringify({ writes: expandCommitWrites(write, stripPrecondition) })
     });
     for (let attempt = 0; attempt < 4; attempt += 1) {
       const includeActivity = attempt < 3;
-      const separateTransform = attempt >= 2;
+      const stripPrecondition = attempt >= 1;
       if (isProActive) {
         const nextTotal2 = Math.max(0, Math.floor(currentUser.totalJobsCompleted)) + 1;
         const currentToolCount = currentUser.activityCounts?.motion ?? 0;
@@ -108514,12 +108709,13 @@ async function recordVideoUsageWithToken(user, idToken, isProActive, currentMont
           ],
           ...currentUser.updateTime ? { currentDocument: { updateTime: currentUser.updateTime } } : {}
         };
-        const res2 = await commitOnce(proWrite, separateTransform);
+        const res2 = await commitOnce(proWrite, stripPrecondition);
         if (!res2.ok) {
           const text = await res2.text().catch(() => "");
           lastError = `FIRESTORE_COMMIT_FAILED:${res2.status}:${text.slice(0, 240)}`;
+          if (!firstError && res2.status !== 409) firstError = lastError;
           console.warn(
-            `Pro video commit failed (split=${separateTransform}, attempt ${attempt + 1}, HTTP ${res2.status}):`,
+            `Pro video commit failed (stripPrecond=${stripPrecondition}, attempt ${attempt + 1}, HTTP ${res2.status}):`,
             text.slice(0, 240)
           );
           if ((res2.status === 400 || res2.status === 403 || res2.status === 409) && attempt < 3) {
@@ -108581,12 +108777,13 @@ async function recordVideoUsageWithToken(user, idToken, isProActive, currentMont
         currentActivityCount: currentUser.activityCounts?.motion ?? 0,
         docUpdateTime: currentUser.updateTime
       });
-      const res = await commitOnce(writePayload, separateTransform);
+      const res = await commitOnce(writePayload, stripPrecondition);
       if (!res.ok) {
         const text = await res.text().catch(() => "");
         lastError = `FIRESTORE_COMMIT_FAILED:${res.status}:${text.slice(0, 240)}`;
+        if (!firstError && res.status !== 409) firstError = lastError;
         console.warn(
-          `Video quota commit failed (newMonth=${isNewMonth}, act=${includeActivity}, split=${separateTransform}, attempt ${attempt + 1}, HTTP ${res.status}):`,
+          `Video quota commit failed (newMonth=${isNewMonth}, act=${includeActivity}, stripPrecond=${stripPrecondition}, attempt ${attempt + 1}, HTTP ${res.status}):`,
           text.slice(0, 240)
         );
         if ((res.status === 400 || res.status === 403 || res.status === 409) && attempt < 3) {
@@ -109450,6 +109647,18 @@ app.post("/api/ai/metadata", requireAuth, async (req, res) => {
       delta: 1
     });
     if (!commitRes.ok) return;
+    if (commitRes.needsClientCommit && req.authUser) {
+      sendSealedQuotaFallback({
+        res,
+        uid: req.authUser.uid,
+        quota,
+        scope: "metadata",
+        payload: { metadata, model: GEMINI_MODEL },
+        fallbackFailureCodeDetail: commitRes.safeDetail || "DB_COMMIT_ERR",
+        fallbackFailureMessage: "\u0995\u09CB\u099F\u09BE \u0986\u09AA\u09A1\u09C7\u099F \u0995\u09B0\u09BE \u09AF\u09BE\u09DF\u09A8\u09BF\u0964 \u09AA\u09C7\u099C\u099F\u09BF \u09B0\u09BF\u09B2\u09CB\u09A1 \u0995\u09B0\u09C7 \u0986\u09AC\u09BE\u09B0 \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09C1\u09A8\u0964"
+      });
+      return;
+    }
     const { updatedUsage, bypassActivity } = commitRes;
     res.json({
       metadata,
@@ -109629,6 +109838,18 @@ app.post("/api/ai/metadata-batch", requireAuth, async (req, res) => {
       delta: succeededBatchCount
     });
     if (!commitRes.ok) return;
+    if (commitRes.needsClientCommit && req.authUser) {
+      sendSealedQuotaFallback({
+        res,
+        uid: req.authUser.uid,
+        quota,
+        scope: "metadata",
+        payload: { results, model: GEMINI_MODEL },
+        fallbackFailureCodeDetail: commitRes.safeDetail || "DB_COMMIT_ERR",
+        fallbackFailureMessage: "\u0995\u09CB\u099F\u09BE \u0986\u09AA\u09A1\u09C7\u099F \u0995\u09B0\u09BE \u09AF\u09BE\u09DF\u09A8\u09BF\u0964 \u09AA\u09C7\u099C\u099F\u09BF \u09B0\u09BF\u09B2\u09CB\u09A1 \u0995\u09B0\u09C7 \u0986\u09AC\u09BE\u09B0 \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09C1\u09A8\u0964"
+      });
+      return;
+    }
     const { updatedUsage, bypassActivity } = commitRes;
     res.json({
       results,
@@ -109755,12 +109976,27 @@ app.post("/api/ai/prompt", requireAuth, async (req, res) => {
       delta: 1
     });
     if (!commitRes.ok) return;
-    const { updatedUsage, bypassActivity } = commitRes;
-    res.json({
+    const promptsPayload = {
       prompts: {
         googleFlow: String(parsed.googleFlow || "").trim(),
         adobeFirefly: String(parsed.adobeFirefly || "").trim()
-      },
+      }
+    };
+    if (commitRes.needsClientCommit && req.authUser) {
+      sendSealedQuotaFallback({
+        res,
+        uid: req.authUser.uid,
+        quota,
+        scope: "prompt",
+        payload: promptsPayload,
+        fallbackFailureCodeDetail: commitRes.safeDetail || "DB_COMMIT_ERR",
+        fallbackFailureMessage: "\u0995\u09CB\u099F\u09BE \u0986\u09AA\u09A1\u09C7\u099F \u0995\u09B0\u09BE \u09AF\u09BE\u09DF\u09A8\u09BF\u0964 \u09AA\u09C7\u099C\u099F\u09BF \u09B0\u09BF\u09B2\u09CB\u09A1 \u0995\u09B0\u09C7 \u0986\u09AC\u09BE\u09B0 \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09C1\u09A8\u0964"
+      });
+      return;
+    }
+    const { updatedUsage, bypassActivity } = commitRes;
+    res.json({
+      ...promptsPayload,
       quota: buildQuotaResponsePayload(
         quota,
         "prompt",
@@ -109922,8 +110158,7 @@ app.post("/api/ai/rejection-scan", requireAuth, async (req, res) => {
       delta: 1
     });
     if (!commitRes.ok) return;
-    const { updatedUsage, bypassActivity } = commitRes;
-    res.json({
+    const scanPayload = {
       scan: {
         checkedAt: (/* @__PURE__ */ new Date()).toISOString(),
         summary: String(parsed.summary || "Visual QA scan completed.").trim(),
@@ -109938,7 +110173,23 @@ app.post("/api/ai/rejection-scan", requireAuth, async (req, res) => {
         scoreAdjustment,
         alternativePrompt,
         ...similarContentRisk ? { similarContentRisk } : {}
-      },
+      }
+    };
+    if (commitRes.needsClientCommit && req.authUser) {
+      sendSealedQuotaFallback({
+        res,
+        uid: req.authUser.uid,
+        quota,
+        scope: "checker",
+        payload: scanPayload,
+        fallbackFailureCodeDetail: commitRes.safeDetail || "DB_COMMIT_ERR",
+        fallbackFailureMessage: "\u0995\u09CB\u099F\u09BE \u0986\u09AA\u09A1\u09C7\u099F \u0995\u09B0\u09BE \u09AF\u09BE\u09DF\u09A8\u09BF\u0964 \u09AA\u09C7\u099C\u099F\u09BF \u09B0\u09BF\u09B2\u09CB\u09A1 \u0995\u09B0\u09C7 \u0986\u09AC\u09BE\u09B0 \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09C1\u09A8\u0964"
+      });
+      return;
+    }
+    const { updatedUsage, bypassActivity } = commitRes;
+    res.json({
+      ...scanPayload,
       quota: buildQuotaResponsePayload(
         quota,
         "checker",
@@ -110601,6 +110852,16 @@ ${lastFidelityIssues.map((iss) => `- ${iss}`).join("\n")}` : "";
     });
     let updatedUsage = null;
     let bypassVideoActivity = null;
+    const motionResponseBody = {
+      ok: true,
+      request_id: requestId,
+      seed: activeBlueprint.seed,
+      applied_style_mode: activeBlueprint.applied_style_mode,
+      diversificationMeta,
+      promptIntegrity: finalPromptIntegrity,
+      scene,
+      vectorSceneUsed: isValidVectorScene(scene.vectorScene)
+    };
     if (!quota.isAdmin && quota.userDoc && req.idToken) {
       try {
         updatedUsage = await recordVideoUsageWithToken(
@@ -110613,12 +110874,16 @@ ${lastFidelityIssues.map((iss) => `- ${iss}`).join("\n")}` : "";
         );
       } catch (usageErr) {
         console.error("Video usage update error:", usageErr);
-        if (!quota.bypassLimits) {
+        if (!quota.bypassLimits && req.authUser) {
           const safeDetail = extractSafeFirestoreCommitError(usageErr);
-          res.status(503).json({
-            code: "QUOTA_RECORD_FAILED",
-            detail: safeDetail,
-            message: `\u09AD\u09BF\u09A1\u09BF\u0993 \u0995\u09CB\u099F\u09BE \u0986\u09AA\u09A1\u09C7\u099F \u0995\u09B0\u09BE \u09AF\u09BE\u09DF\u09A8\u09BF\u0964 \u09AA\u09C7\u099C\u099F\u09BF \u09B0\u09BF\u09B2\u09CB\u09A1 \u0995\u09B0\u09C7 \u0986\u09AC\u09BE\u09B0 \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09C1\u09A8\u0964 [${safeDetail}]`
+          sendSealedQuotaFallback({
+            res,
+            uid: req.authUser.uid,
+            quota,
+            scope: "video",
+            payload: motionResponseBody,
+            fallbackFailureCodeDetail: safeDetail,
+            fallbackFailureMessage: "\u09AD\u09BF\u09A1\u09BF\u0993 \u0995\u09CB\u099F\u09BE \u0986\u09AA\u09A1\u09C7\u099F \u0995\u09B0\u09BE \u09AF\u09BE\u09DF\u09A8\u09BF\u0964 \u09AA\u09C7\u099C\u099F\u09BF \u09B0\u09BF\u09B2\u09CB\u09A1 \u0995\u09B0\u09C7 \u0986\u09AC\u09BE\u09B0 \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09C1\u09A8\u0964"
           });
           return;
         }
@@ -110921,7 +111186,7 @@ app.post("/api/ai/niche-prompts", requireAuth, async (req, res) => {
     const keywords = Array.isArray(body.keywords) ? body.keywords.map((k) => String(k || "").trim()).filter(Boolean).slice(0, 8) : [];
     const previousTitles = Array.isArray(body.previousTitles) ? body.previousTitles.map((t2) => String(t2 || "").trim().slice(0, 80)).filter(Boolean).slice(0, 15) : [];
     const variationNonce = Math.abs(Math.floor(Number(body.variationNonce) || Date.now())) % 2147483647;
-    const serverEntropy = crypto2.randomBytes(4).readUInt32BE(0);
+    const serverEntropy = crypto3.randomBytes(4).readUInt32BE(0);
     const requesterId = req.authUser?.uid || req.authUser?.email || "anon";
     const globalNicheKey = `${nicheName.toLowerCase()}|${assetType}`;
     const globalRecentTitles = recentGlobalNicheConcepts.get(globalNicheKey) ?? [];
@@ -111012,12 +111277,27 @@ app.post("/api/ai/niche-prompts", requireAuth, async (req, res) => {
       delta: 1
     });
     if (!commitRes.ok) return;
-    const { updatedUsage, bypassActivity } = commitRes;
-    res.json({
+    const nichePayload = {
       nicheName,
       assetType,
       prompts,
-      model: usedModel,
+      model: usedModel
+    };
+    if (commitRes.needsClientCommit && req.authUser) {
+      sendSealedQuotaFallback({
+        res,
+        uid: req.authUser.uid,
+        quota,
+        scope: "trends",
+        payload: nichePayload,
+        fallbackFailureCodeDetail: commitRes.safeDetail || "DB_COMMIT_ERR",
+        fallbackFailureMessage: "\u0995\u09CB\u099F\u09BE \u0986\u09AA\u09A1\u09C7\u099F \u0995\u09B0\u09BE \u09AF\u09BE\u09DF\u09A8\u09BF\u0964 \u09AA\u09C7\u099C\u099F\u09BF \u09B0\u09BF\u09B2\u09CB\u09A1 \u0995\u09B0\u09C7 \u0986\u09AC\u09BE\u09B0 \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09C1\u09A8\u0964"
+      });
+      return;
+    }
+    const { updatedUsage, bypassActivity } = commitRes;
+    res.json({
+      ...nichePayload,
       quota: buildQuotaResponsePayload(
         quota,
         "trends",
@@ -111030,6 +111310,122 @@ app.post("/api/ai/niche-prompts", requireAuth, async (req, res) => {
     const { status, code, message: message2 } = formatGeminiErrorMessage(err, Boolean(userKey));
     res.status(status).json({ code, message: message2 });
   }
+});
+app.post("/api/ai/claim-sealed-quota", requireAuth, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store, max-age=0");
+  if (!req.authUser || !req.idToken) {
+    res.status(401).json({ code: "AUTH_REQUIRED", message: "\u0985\u09A8\u09C1\u0997\u09CD\u09B0\u09B9 \u0995\u09B0\u09C7 \u09AA\u09CD\u09B0\u09A5\u09AE\u09C7 \u09B2\u0997\u0987\u09A8 \u0995\u09B0\u09C1\u09A8\u0964" });
+    return;
+  }
+  const body = req.body || {};
+  const challengeToken = typeof body.challengeToken === "string" ? body.challengeToken.trim() : "";
+  const sealedPayload = typeof body.sealedPayload === "string" ? body.sealedPayload.trim() : "";
+  const claims = verifyQuotaChallengeToken(
+    challengeToken,
+    req.authUser.uid,
+    QUOTA_SEAL_SECRET_KEY
+  );
+  if (!claims) {
+    res.status(400).json({
+      code: "INVALID_QUOTA_CHALLENGE",
+      message: "\u0995\u09CB\u099F\u09BE \u09AF\u09BE\u099A\u09BE\u0987\u09DF\u09C7\u09B0 \u09B8\u09C7\u09B6\u09A8 \u09AE\u09C7\u09DF\u09BE\u09A6\u09CB\u09A4\u09CD\u09A4\u09C0\u09B0\u09CD\u09A3 \u09B9\u09DF\u09C7\u099B\u09C7\u0964 \u0985\u09A8\u09C1\u0997\u09CD\u09B0\u09B9 \u0995\u09B0\u09C7 \u0986\u09AC\u09BE\u09B0 \u099C\u09C7\u09A8\u09BE\u09B0\u09C7\u099F \u0995\u09B0\u09C1\u09A8\u0964"
+    });
+    return;
+  }
+  const limits = await fetchFreeQuotaSettingsServer();
+  const admin = isAdminUser(req.authUser);
+  if (!admin && !isFeatureEnabledForQuotaKind(limits, claims.scope)) {
+    res.status(403).json({
+      code: "FEATURE_DISABLED",
+      feature: claims.scope,
+      message: `\u0985\u09CD\u09AF\u09BE\u09A1\u09AE\u09BF\u09A8 \u09B8\u09BE\u09AE\u09DF\u09BF\u0995\u09AD\u09BE\u09AC\u09C7 "${getFeatureLabelBn(claims.scope)}" \u09AB\u09BF\u099A\u09BE\u09B0\u099F\u09BF \u09AC\u09A8\u09CD\u09A7 \u09B0\u09C7\u0996\u09C7\u099B\u09C7\u09A8\u0964`
+    });
+    return;
+  }
+  const liveUserDoc = await fetchUserProfileWithToken(req.authUser.uid, req.idToken);
+  if (!admin && !liveUserDoc) {
+    res.status(403).json({
+      code: "PROFILE_MISSING",
+      message: "\u0985\u09CD\u09AF\u09BE\u0995\u09BE\u0989\u09A8\u09CD\u099F \u09AA\u09CD\u09B0\u09CB\u09AB\u09BE\u0987\u09B2 \u09AA\u09BE\u0993\u09DF\u09BE \u09AF\u09BE\u09DF\u09A8\u09BF\u0964 \u09AA\u09C7\u099C\u099F\u09BF \u09B0\u09BF\u09B2\u09CB\u09A1 \u0995\u09B0\u09C7 \u0986\u09AC\u09BE\u09B0 \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09C1\u09A8\u0964"
+    });
+    return;
+  }
+  if (liveUserDoc) {
+    const liveSnapshot = {
+      uid: liveUserDoc.uid,
+      plan: liveUserDoc.plan,
+      proExpiresAtMs: liveUserDoc.proExpiresAtMs,
+      videoPlan: liveUserDoc.videoPlan,
+      videoExpiresAtMs: liveUserDoc.videoExpiresAtMs,
+      dailyUsageDate: liveUserDoc.dailyUsageDate,
+      dailyMetadataCount: liveUserDoc.dailyMetadataCount,
+      dailyPromptCount: liveUserDoc.dailyPromptCount,
+      dailyTrackerCount: liveUserDoc.dailyTrackerCount,
+      dailyTrendsCount: liveUserDoc.dailyTrendsCount,
+      dailyCheckerCount: liveUserDoc.dailyCheckerCount,
+      monthlyVideoMonth: liveUserDoc.monthlyVideoMonth,
+      monthlyVideoCount: liveUserDoc.monthlyVideoCount,
+      totalJobsCompleted: liveUserDoc.totalJobsCompleted
+    };
+    const verif = verifyFirestoreQuotaIncrement({
+      baseline: claims.baseline,
+      liveUser: liveSnapshot,
+      isAdmin: admin
+    });
+    if (!verif.ok) {
+      res.status(403).json({
+        code: "QUOTA_COMMIT_NOT_VERIFIED",
+        detail: verif.reason || "UNVERIFIED",
+        message: "\u0986\u09AA\u09A8\u09BE\u09B0 \u09AB\u09CD\u09B0\u09BF \u0995\u09CB\u099F\u09BE \u0986\u09AA\u09A1\u09C7\u099F \u09AF\u09BE\u099A\u09BE\u0987 \u0995\u09B0\u09BE \u09AF\u09BE\u09DF\u09A8\u09BF\u0964 \u09AA\u09C7\u099C\u099F\u09BF \u09B0\u09BF\u09B2\u09CB\u09A1 \u0995\u09B0\u09C7 \u0986\u09AC\u09BE\u09B0 \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09C1\u09A8\u0964"
+      });
+      return;
+    }
+  }
+  const unsealed = unsealQuotaPayload(
+    sealedPayload,
+    claims,
+    QUOTA_SEAL_SECRET_KEY
+  );
+  if (!unsealed) {
+    res.status(400).json({
+      code: "INVALID_SEALED_PAYLOAD",
+      message: "\u09B8\u09C1\u09B0\u0995\u09CD\u09B7\u09BF\u09A4 \u09B0\u09C7\u099C\u09BE\u09B2\u09CD\u099F \u0986\u09A8\u09B2\u0995 \u0995\u09B0\u09BE \u09AF\u09BE\u09DF\u09A8\u09BF\u0964 \u0985\u09A8\u09C1\u0997\u09CD\u09B0\u09B9 \u0995\u09B0\u09C7 \u0986\u09AC\u09BE\u09B0 \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09C1\u09A8\u0964"
+    });
+    return;
+  }
+  const nowMs = Date.now();
+  const entitlements = liveUserDoc ? resolvePlanEntitlements({ ...liveUserDoc, nowMs }) : null;
+  const quotaResponse = liveUserDoc ? claims.scope === "video" ? {
+    dailyUsageDate: liveUserDoc.dailyUsageDate || claims.baseline.todayDhaka,
+    dailyUsageCount: liveUserDoc.dailyUsageCount,
+    monthlyVideoMonth: liveUserDoc.monthlyVideoMonth || claims.baseline.currentMonthDhaka,
+    monthlyVideoCount: liveUserDoc.monthlyVideoCount,
+    monthlyVideoLimit: limits.freeMonthlyVideoLimit,
+    activityDate: liveUserDoc.activityDate || claims.baseline.todayDhaka,
+    lastToolUsed: "motion",
+    totalJobsCompleted: liveUserDoc.totalJobsCompleted,
+    limit: limits.freeDailyMetadataLimit,
+    scope: "video",
+    unlimited: admin || Boolean(entitlements?.videoProActive)
+  } : {
+    dailyUsageDate: liveUserDoc.dailyUsageDate || claims.baseline.todayDhaka,
+    dailyUsageCount: liveUserDoc.dailyUsageCount,
+    dailyMetadataCount: liveUserDoc.dailyMetadataCount,
+    dailyPromptCount: liveUserDoc.dailyPromptCount,
+    dailyTrackerCount: liveUserDoc.dailyTrackerCount,
+    dailyTrendsCount: liveUserDoc.dailyTrendsCount,
+    dailyCheckerCount: liveUserDoc.dailyCheckerCount,
+    activityDate: liveUserDoc.activityDate || claims.baseline.todayDhaka,
+    lastToolUsed: claims.scope,
+    totalJobsCompleted: liveUserDoc.totalJobsCompleted,
+    limit: getLiveScopeLimit(limits, claims.scope),
+    scope: claims.scope,
+    unlimited: admin || Boolean(entitlements?.hasAnyProActive)
+  } : null;
+  res.json({
+    ...unsealed,
+    quota: quotaResponse
+  });
 });
 app.post("/api/admin/invalidate-pro-cache", requireAuth, (req, res) => {
   res.setHeader("Cache-Control", "no-store, max-age=0");
@@ -111254,8 +111650,7 @@ app.post("/api/adobe-tracker/search", requireAuth, async (req, res) => {
       failureMessage: "\u099F\u09CD\u09B0\u09CD\u09AF\u09BE\u0995\u09BE\u09B0 \u0995\u09CB\u099F\u09BE \u0986\u09AA\u09A1\u09C7\u099F \u0995\u09B0\u09BE \u09AF\u09BE\u09DF\u09A8\u09BF\u0964 \u09AA\u09C7\u099C\u099F\u09BF \u09B0\u09BF\u09B2\u09CB\u09A1 \u0995\u09B0\u09C7 \u0986\u09AC\u09BE\u09B0 \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09C1\u09A8\u0964"
     });
     if (!commitRes.ok) return;
-    const { updatedUsage, bypassActivity } = commitRes;
-    res.json({
+    const trackerPayload = {
       ok: true,
       query: parsed,
       actorId,
@@ -111277,7 +111672,23 @@ app.post("/api/adobe-tracker/search", requireAuth, async (req, res) => {
         creatorMismatchCount: validated.creatorMismatchCount,
         filteredOutCount: validated.filteredOutCount,
         downloadsMissingCount: validated.downloadsMissingCount
-      },
+      }
+    };
+    if (commitRes.needsClientCommit && req.authUser) {
+      sendSealedQuotaFallback({
+        res,
+        uid: req.authUser.uid,
+        quota,
+        scope: "tracker",
+        payload: trackerPayload,
+        fallbackFailureCodeDetail: commitRes.safeDetail || "DB_COMMIT_ERR",
+        fallbackFailureMessage: "\u099F\u09CD\u09B0\u09CD\u09AF\u09BE\u0995\u09BE\u09B0 \u0995\u09CB\u099F\u09BE \u0986\u09AA\u09A1\u09C7\u099F \u0995\u09B0\u09BE \u09AF\u09BE\u09DF\u09A8\u09BF\u0964 \u09AA\u09C7\u099C\u099F\u09BF \u09B0\u09BF\u09B2\u09CB\u09A1 \u0995\u09B0\u09C7 \u0986\u09AC\u09BE\u09B0 \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09C1\u09A8\u0964"
+      });
+      return;
+    }
+    const { updatedUsage, bypassActivity } = commitRes;
+    res.json({
+      ...trackerPayload,
       quota: buildQuotaResponsePayload(
         quota,
         "tracker",
