@@ -136,6 +136,19 @@ export function readFirestoreNonNegInt(v?: FirestoreRawValue): number {
  * (e.g., "DB_403_PERMISSION_DENIED" or "DB_400_INVALID_ARGUMENT"). Never exposes tokens,
  * emails, UIDs, or document payloads.
  */
+const ALLOWED_DOC_DIAG_TAGS = new Set<string>([
+  'EXTRA_KEY',
+  'NO_UID',
+  'NO_EMAIL',
+  'BAD_CREATED',
+  'BAD_RESET',
+  'BAD_DAY',
+  'BAD_MONTH',
+  'BAD_DCNT',
+  'BAD_TOT',
+  'BAD_VCNT',
+]);
+
 export function extractSafeFirestoreCommitError(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err ?? '');
   const statusMatch = raw.match(/FIRESTORE_(?:COMMIT|READ)_FAILED:(\d{3}):?/);
@@ -155,10 +168,103 @@ export function extractSafeFirestoreCommitError(err: unknown): string {
     }
   }
 
-  if (httpStatus && reason) return `DB_${httpStatus}_${reason}`;
-  if (httpStatus) return `DB_${httpStatus}`;
-  if (reason) return `DB_${reason}`;
-  return 'DB_COMMIT_ERR';
+  let diagSuffix = '';
+  const diagMatch = raw.match(/\[([A-Z_,]+)\]\s*$/);
+  if (diagMatch) {
+    const safeTags = diagMatch[1]
+      .split(',')
+      .filter((t) => ALLOWED_DOC_DIAG_TAGS.has(t))
+      .slice(0, 3);
+    if (safeTags.length > 0) diagSuffix = `_${safeTags.join('_')}`;
+  }
+
+  const base =
+    httpStatus && reason
+      ? `DB_${httpStatus}_${reason}`
+      : httpStatus
+        ? `DB_${httpStatus}`
+        : reason
+          ? `DB_${reason}`
+          : 'DB_COMMIT_ERR';
+  return `${base}${diagSuffix}`;
+}
+
+const ALLOWED_USER_DOC_KEYS = new Set<string>([
+  'uid',
+  'email',
+  'displayName',
+  'plan',
+  'proExpiresAt',
+  'proStartedAt',
+  'videoPlan',
+  'videoExpiresAt',
+  'videoStartedAt',
+  'lastVideoPassKeyCode',
+  'dailyUsageDate',
+  'dailyUsageCount',
+  'dailyMetadataCount',
+  'dailyPromptCount',
+  'dailyTrackerCount',
+  'dailyTrendsCount',
+  'dailyCheckerCount',
+  'lastUsageResetAt',
+  'monthlyVideoMonth',
+  'monthlyVideoCount',
+  'lastVideoResetAt',
+  'totalJobsCompleted',
+  'lastPassKeyCode',
+  'activityDate',
+  'lastToolUsed',
+  'lastToolUsedAt',
+  'activityMetadataToday',
+  'activityPromptToday',
+  'activitySeoToday',
+  'activityTrackerToday',
+  'activityMotionToday',
+  'activityUpscaleToday',
+  'activityTrendsToday',
+  'activityCalendarToday',
+  'activityCheckerToday',
+  'createdAt',
+  'updatedAt',
+]);
+
+/**
+ * Returns a short, strictly non-PII diagnostic tag identifying schema defects on a user doc
+ * (never exposes field values, emails, UIDs, display names, or pass-key codes).
+ */
+export function diagnoseUserDocForRules(rawFields: Record<string, FirestoreRawValue>): string {
+  const flags: string[] = [];
+  for (const k of Object.keys(rawFields)) {
+    if (!ALLOWED_USER_DOC_KEYS.has(k)) {
+      flags.push('EXTRA_KEY');
+      break;
+    }
+  }
+  if (!('uid' in rawFields) || typeof rawFields.uid?.stringValue !== 'string') flags.push('NO_UID');
+  if (!('email' in rawFields) || typeof rawFields.email?.stringValue !== 'string') flags.push('NO_EMAIL');
+  if (!('createdAt' in rawFields) || !isFirestoreTimestamp(rawFields.createdAt)) flags.push('BAD_CREATED');
+  if (!('lastUsageResetAt' in rawFields) || !isFirestoreTimestamp(rawFields.lastUsageResetAt)) flags.push('BAD_RESET');
+  if (
+    !('dailyUsageDate' in rawFields) ||
+    typeof rawFields.dailyUsageDate?.stringValue !== 'string' ||
+    !DATE_YMD_STRICT_RE.test(rawFields.dailyUsageDate.stringValue)
+  ) {
+    flags.push('BAD_DAY');
+  }
+  if (
+    'monthlyVideoMonth' in rawFields &&
+    (typeof rawFields.monthlyVideoMonth?.stringValue !== 'string' ||
+      !MONTH_YM_STRICT_RE.test(rawFields.monthlyVideoMonth.stringValue))
+  ) {
+    flags.push('BAD_MONTH');
+  }
+  if (!isFirestoreValidIntInRange(rawFields.dailyUsageCount, 10000)) flags.push('BAD_DCNT');
+  if (!isFirestoreValidIntInRange(rawFields.totalJobsCompleted, 1000000)) flags.push('BAD_TOT');
+  if ('monthlyVideoCount' in rawFields && !isFirestoreValidIntInRange(rawFields.monthlyVideoCount, 10000)) {
+    flags.push('BAD_VCNT');
+  }
+  return flags.slice(0, 3).join(',');
 }
 
 /**
@@ -170,6 +276,7 @@ export function extractSafeFirestoreCommitError(err: unknown): string {
 export function buildLegacyProfileRepairWrite(params: {
   docName: string;
   rawFields: Record<string, FirestoreRawValue>;
+  uid?: string;
   email?: string;
   todayDhaka: string;
   currentMonthDhaka: string;
@@ -183,6 +290,14 @@ export function buildLegacyProfileRepairWrite(params: {
     fields[key] = value;
     fieldPaths.push(key);
   };
+
+  if (!('uid' in f) && params.uid) {
+    setField('uid', { stringValue: params.uid });
+  }
+
+  if (!('email' in f) && params.email) {
+    setField('email', { stringValue: params.email.toLowerCase() });
+  }
 
   if (!('displayName' in f) || typeof f.displayName?.stringValue !== 'string' || f.displayName.stringValue.length > 120) {
     const rawName = typeof f.displayName?.stringValue === 'string' ? f.displayName.stringValue.trim() : '';

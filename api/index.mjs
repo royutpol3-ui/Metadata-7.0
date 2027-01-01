@@ -106899,6 +106899,18 @@ function readFirestoreNonNegInt(v) {
   }
   return 0;
 }
+var ALLOWED_DOC_DIAG_TAGS = /* @__PURE__ */ new Set([
+  "EXTRA_KEY",
+  "NO_UID",
+  "NO_EMAIL",
+  "BAD_CREATED",
+  "BAD_RESET",
+  "BAD_DAY",
+  "BAD_MONTH",
+  "BAD_DCNT",
+  "BAD_TOT",
+  "BAD_VCNT"
+]);
 function extractSafeFirestoreCommitError(err) {
   const raw = err instanceof Error ? err.message : String(err ?? "");
   const statusMatch = raw.match(/FIRESTORE_(?:COMMIT|READ)_FAILED:(\d{3}):?/);
@@ -106916,10 +106928,78 @@ function extractSafeFirestoreCommitError(err) {
       }
     }
   }
-  if (httpStatus && reason) return `DB_${httpStatus}_${reason}`;
-  if (httpStatus) return `DB_${httpStatus}`;
-  if (reason) return `DB_${reason}`;
-  return "DB_COMMIT_ERR";
+  let diagSuffix = "";
+  const diagMatch = raw.match(/\[([A-Z_,]+)\]\s*$/);
+  if (diagMatch) {
+    const safeTags = diagMatch[1].split(",").filter((t2) => ALLOWED_DOC_DIAG_TAGS.has(t2)).slice(0, 3);
+    if (safeTags.length > 0) diagSuffix = `_${safeTags.join("_")}`;
+  }
+  const base = httpStatus && reason ? `DB_${httpStatus}_${reason}` : httpStatus ? `DB_${httpStatus}` : reason ? `DB_${reason}` : "DB_COMMIT_ERR";
+  return `${base}${diagSuffix}`;
+}
+var ALLOWED_USER_DOC_KEYS = /* @__PURE__ */ new Set([
+  "uid",
+  "email",
+  "displayName",
+  "plan",
+  "proExpiresAt",
+  "proStartedAt",
+  "videoPlan",
+  "videoExpiresAt",
+  "videoStartedAt",
+  "lastVideoPassKeyCode",
+  "dailyUsageDate",
+  "dailyUsageCount",
+  "dailyMetadataCount",
+  "dailyPromptCount",
+  "dailyTrackerCount",
+  "dailyTrendsCount",
+  "dailyCheckerCount",
+  "lastUsageResetAt",
+  "monthlyVideoMonth",
+  "monthlyVideoCount",
+  "lastVideoResetAt",
+  "totalJobsCompleted",
+  "lastPassKeyCode",
+  "activityDate",
+  "lastToolUsed",
+  "lastToolUsedAt",
+  "activityMetadataToday",
+  "activityPromptToday",
+  "activitySeoToday",
+  "activityTrackerToday",
+  "activityMotionToday",
+  "activityUpscaleToday",
+  "activityTrendsToday",
+  "activityCalendarToday",
+  "activityCheckerToday",
+  "createdAt",
+  "updatedAt"
+]);
+function diagnoseUserDocForRules(rawFields) {
+  const flags = [];
+  for (const k of Object.keys(rawFields)) {
+    if (!ALLOWED_USER_DOC_KEYS.has(k)) {
+      flags.push("EXTRA_KEY");
+      break;
+    }
+  }
+  if (!("uid" in rawFields) || typeof rawFields.uid?.stringValue !== "string") flags.push("NO_UID");
+  if (!("email" in rawFields) || typeof rawFields.email?.stringValue !== "string") flags.push("NO_EMAIL");
+  if (!("createdAt" in rawFields) || !isFirestoreTimestamp(rawFields.createdAt)) flags.push("BAD_CREATED");
+  if (!("lastUsageResetAt" in rawFields) || !isFirestoreTimestamp(rawFields.lastUsageResetAt)) flags.push("BAD_RESET");
+  if (!("dailyUsageDate" in rawFields) || typeof rawFields.dailyUsageDate?.stringValue !== "string" || !DATE_YMD_STRICT_RE.test(rawFields.dailyUsageDate.stringValue)) {
+    flags.push("BAD_DAY");
+  }
+  if ("monthlyVideoMonth" in rawFields && (typeof rawFields.monthlyVideoMonth?.stringValue !== "string" || !MONTH_YM_STRICT_RE.test(rawFields.monthlyVideoMonth.stringValue))) {
+    flags.push("BAD_MONTH");
+  }
+  if (!isFirestoreValidIntInRange(rawFields.dailyUsageCount, 1e4)) flags.push("BAD_DCNT");
+  if (!isFirestoreValidIntInRange(rawFields.totalJobsCompleted, 1e6)) flags.push("BAD_TOT");
+  if ("monthlyVideoCount" in rawFields && !isFirestoreValidIntInRange(rawFields.monthlyVideoCount, 1e4)) {
+    flags.push("BAD_VCNT");
+  }
+  return flags.slice(0, 3).join(",");
 }
 function buildLegacyProfileRepairWrite(params) {
   const f3 = params.rawFields;
@@ -106930,6 +107010,12 @@ function buildLegacyProfileRepairWrite(params) {
     fields[key] = value;
     fieldPaths.push(key);
   };
+  if (!("uid" in f3) && params.uid) {
+    setField("uid", { stringValue: params.uid });
+  }
+  if (!("email" in f3) && params.email) {
+    setField("email", { stringValue: params.email.toLowerCase() });
+  }
   if (!("displayName" in f3) || typeof f3.displayName?.stringValue !== "string" || f3.displayName.stringValue.length > 120) {
     const rawName = typeof f3.displayName?.stringValue === "string" ? f3.displayName.stringValue.trim() : "";
     const fallbackName = (params.email?.split("@")[0] || "Contributor").slice(0, 120);
@@ -107837,6 +107923,7 @@ async function tryRepairLegacyProfileWithToken(params) {
   const repairWrite = buildLegacyProfileRepairWrite({
     docName: params.docName,
     rawFields: params.rawFields,
+    uid: params.uid,
     email: params.email,
     todayDhaka: params.todayDhaka,
     currentMonthDhaka: params.currentMonthDhaka
@@ -108175,6 +108262,8 @@ async function recordJobUsageWithToken(user, idToken, isProActive, todayDhaka, s
         if ((res.status === 400 || res.status === 403 || res.status === 409) && attempt < 3) {
           const freshDoc = await fetchUserDocWithToken(user.uid, idToken);
           if (freshDoc) {
+            const diag = diagnoseUserDocForRules(freshDoc.rawFields);
+            if (diag) lastError = `${lastError} [${diag}]`;
             if (!repairedOnce && (res.status === 400 || res.status === 403)) {
               repairedOnce = true;
               const repaired = await tryRepairLegacyProfileWithToken({
@@ -108332,6 +108421,8 @@ async function recordVideoUsageWithToken(user, idToken, isProActive, currentMont
         if ((res.status === 400 || res.status === 403 || res.status === 409) && attempt < 3) {
           const freshDoc = await fetchUserDocWithToken(user.uid, idToken);
           if (freshDoc) {
+            const diag = diagnoseUserDocForRules(freshDoc.rawFields);
+            if (diag) lastError = `${lastError} [${diag}]`;
             if (!repairedOnce && (res.status === 400 || res.status === 403)) {
               repairedOnce = true;
               const repaired = await tryRepairLegacyProfileWithToken({

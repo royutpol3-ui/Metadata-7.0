@@ -45,29 +45,43 @@ service cloud.firestore {
       return n < 10 ? '0' + string(n) : string(n);
     }
 
-    function formatDateYmd(ts) {
+    function todayDhakaStr() {
+      let ts = request.time + duration.value(6, 'h');
       return string(ts.year()) + '-' + pad2(ts.month()) + '-' + pad2(ts.day());
     }
 
-    function todayDhakaStr() {
-      return formatDateYmd(request.time + duration.value(6, 'h'));
-    }
-
-    function formatMonthYm(ts) {
+    function currentMonthDhakaStr() {
+      let ts = request.time + duration.value(6, 'h');
       return string(ts.year()) + '-' + pad2(ts.month());
     }
 
-    function currentMonthDhakaStr() {
-      return formatMonthYm(request.time + duration.value(6, 'h'));
+    function isValidToolKey(tool) {
+      return tool is string
+        && tool in ['metadata', 'prompt', 'seo', 'tracker', 'motion', 'upscale', 'trends', 'calendar', 'checker'];
+    }
+
+    function isValidOptCount(data, field, maxVal) {
+      return !(field in data) || (data[field] is int && data[field] >= 0 && data[field] <= maxVal);
+    }
+
+    function isValidOptTs(data, field) {
+      return !(field in data) || data[field] == null || data[field] is timestamp;
+    }
+
+    function isValidOptPassKey(data, field) {
+      return !(field in data)
+        || data[field] == null
+        || (data[field] is string && isValidPassKeyCode(data[field]));
     }
 
     function isValidUser(data) {
-      return data.keys().hasAll([
+      let k = data.keys();
+      return k.hasAll([
           'uid', 'email', 'displayName', 'plan', 'proExpiresAt',
           'dailyUsageDate', 'dailyUsageCount', 'lastUsageResetAt',
           'totalJobsCompleted', 'lastPassKeyCode', 'createdAt', 'updatedAt'
         ])
-        && data.keys().hasOnly([
+        && k.hasOnly([
           'uid', 'email', 'displayName', 'plan', 'proExpiresAt', 'proStartedAt',
           'videoPlan', 'videoExpiresAt', 'videoStartedAt', 'lastVideoPassKeyCode',
           'dailyUsageDate', 'dailyUsageCount',
@@ -85,168 +99,422 @@ service cloud.firestore {
         && isValidId(data.uid)
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
         && data.displayName is string && data.displayName.size() <= 120
-        && (data.plan == 'free' || data.plan == 'pro')
+        && data.plan in ['free', 'pro']
         && (data.proExpiresAt == null || data.proExpiresAt is timestamp)
-        && (!('proStartedAt' in data) || data.proStartedAt == null || data.proStartedAt is timestamp)
-        && (!('videoPlan' in data) || data.videoPlan == 'free' || data.videoPlan == 'pro')
-        && (!('videoExpiresAt' in data) || data.videoExpiresAt == null || data.videoExpiresAt is timestamp)
-        && (!('videoStartedAt' in data) || data.videoStartedAt == null || data.videoStartedAt is timestamp)
-        && (!('lastVideoPassKeyCode' in data)
-          || data.lastVideoPassKeyCode == null
-          || (data.lastVideoPassKeyCode is string && isValidPassKeyCode(data.lastVideoPassKeyCode)))
+        && isValidOptTs(data, 'proStartedAt')
+        && (!('videoPlan' in data) || data.videoPlan in ['free', 'pro'])
+        && isValidOptTs(data, 'videoExpiresAt')
+        && isValidOptTs(data, 'videoStartedAt')
+        && isValidOptPassKey(data, 'lastVideoPassKeyCode')
         && data.dailyUsageDate is string && data.dailyUsageDate.size() == 10
         && data.dailyUsageDate.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$')
         && data.dailyUsageCount is int && data.dailyUsageCount >= 0 && data.dailyUsageCount <= 10000
-        && (!('dailyMetadataCount' in data)
-          || (data.dailyMetadataCount is int && data.dailyMetadataCount >= 0 && data.dailyMetadataCount <= 10000))
-        && (!('dailyPromptCount' in data)
-          || (data.dailyPromptCount is int && data.dailyPromptCount >= 0 && data.dailyPromptCount <= 10000))
-        && (!('dailyTrackerCount' in data)
-          || (data.dailyTrackerCount is int && data.dailyTrackerCount >= 0 && data.dailyTrackerCount <= 10000))
-        && (!('dailyTrendsCount' in data)
-          || (data.dailyTrendsCount is int && data.dailyTrendsCount >= 0 && data.dailyTrendsCount <= 10000))
-        && (!('dailyCheckerCount' in data)
-          || (data.dailyCheckerCount is int && data.dailyCheckerCount >= 0 && data.dailyCheckerCount <= 10000))
+        && isValidOptCount(data, 'dailyMetadataCount', 10000)
+        && isValidOptCount(data, 'dailyPromptCount', 10000)
+        && isValidOptCount(data, 'dailyTrackerCount', 10000)
+        && isValidOptCount(data, 'dailyTrendsCount', 10000)
+        && isValidOptCount(data, 'dailyCheckerCount', 10000)
         && data.lastUsageResetAt is timestamp
         && (!('monthlyVideoMonth' in data)
           || (data.monthlyVideoMonth is string && data.monthlyVideoMonth.size() == 7 && data.monthlyVideoMonth.matches('^[0-9]{4}-(0[1-9]|1[0-2])$')))
-        && (!('monthlyVideoCount' in data)
-          || (data.monthlyVideoCount is int && data.monthlyVideoCount >= 0 && data.monthlyVideoCount <= 10000))
-        && (!('lastVideoResetAt' in data)
-          || data.lastVideoResetAt == null
-          || data.lastVideoResetAt is timestamp)
+        && isValidOptCount(data, 'monthlyVideoCount', 10000)
+        && isValidOptTs(data, 'lastVideoResetAt')
         && data.totalJobsCompleted is int && data.totalJobsCompleted >= 0 && data.totalJobsCompleted <= 1000000
         && (data.lastPassKeyCode == null || (data.lastPassKeyCode is string && isValidPassKeyCode(data.lastPassKeyCode)))
         && (!('activityDate' in data)
           || (data.activityDate is string && data.activityDate.size() == 10 && data.activityDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
         && (!('lastToolUsed' in data) || isValidToolKey(data.lastToolUsed))
-        && (!('lastToolUsedAt' in data) || data.lastToolUsedAt == null || data.lastToolUsedAt is timestamp)
-        && isValidActivityCount(data, 'activityMetadataToday')
-        && isValidActivityCount(data, 'activityPromptToday')
-        && isValidActivityCount(data, 'activitySeoToday')
-        && isValidActivityCount(data, 'activityTrackerToday')
-        && isValidActivityCount(data, 'activityMotionToday')
-        && isValidActivityCount(data, 'activityUpscaleToday')
-        && isValidActivityCount(data, 'activityTrendsToday')
-        && isValidActivityCount(data, 'activityCalendarToday')
-        && isValidActivityCount(data, 'activityCheckerToday')
+        && isValidOptTs(data, 'lastToolUsedAt')
+        && isValidOptCount(data, 'activityMetadataToday', 100000)
+        && isValidOptCount(data, 'activityPromptToday', 100000)
+        && isValidOptCount(data, 'activitySeoToday', 100000)
+        && isValidOptCount(data, 'activityTrackerToday', 100000)
+        && isValidOptCount(data, 'activityMotionToday', 100000)
+        && isValidOptCount(data, 'activityUpscaleToday', 100000)
+        && isValidOptCount(data, 'activityTrendsToday', 100000)
+        && isValidOptCount(data, 'activityCalendarToday', 100000)
+        && isValidOptCount(data, 'activityCheckerToday', 100000)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
-    }
-
-    function isValidToolKey(tool) {
-      return tool is string
-        && (tool == 'metadata' || tool == 'prompt' || tool == 'seo'
-          || tool == 'tracker' || tool == 'motion' || tool == 'upscale'
-          || tool == 'trends' || tool == 'calendar' || tool == 'checker');
-    }
-
-    function isValidActivityCount(data, field) {
-      return !(field in data) || (data[field] is int && data[field] >= 0 && data[field] <= 100000);
     }
 
     function countOrZero(data, field) {
       return (field in data && data[field] is int) ? data[field] : 0;
     }
 
-    function isValidRepairQuotaCount(oldData, newData, field, maxVal) {
+    function getQuotaCfg() {
+      return exists(/databases/$(database)/documents/settings/quotas)
+        ? get(/databases/$(database)/documents/settings/quotas).data
+        : {};
+    }
+
+    function cfgInt(cfg, field, fallback) {
+      return (field in cfg && cfg[field] is int) ? cfg[field] : fallback;
+    }
+
+    function cfgBool(cfg, field, fallback) {
+      return (field in cfg && cfg[field] is bool) ? cfg[field] : fallback;
+    }
+
+    function isSameCount(ext, inc, field) {
+      return countOrZero(inc, field) == countOrZero(ext, field);
+    }
+
+    function isFeatureIncOk(ext, inc, cfg, field, limitField, enabledField) {
+      let prev = countOrZero(ext, field);
+      return cfgBool(cfg, enabledField, true)
+        && countOrZero(inc, field) == prev + 1
+        && prev < cfgInt(cfg, limitField, 5);
+    }
+
+    function isValidDailySameDayIncrement(ext, inc, cfg) {
       return (
-        (!(field in oldData) || !(oldData[field] is number) || oldData[field] < 0 || oldData[field] > maxVal)
-        && (newData[field] is int && newData[field] == 0)
+        isFeatureIncOk(ext, inc, cfg, 'dailyMetadataCount', 'freeDailyMetadataLimit', 'featureMetadataEnabled')
+        && isSameCount(ext, inc, 'dailyPromptCount')
+        && isSameCount(ext, inc, 'dailyTrackerCount')
+        && isSameCount(ext, inc, 'dailyTrendsCount')
+        && isSameCount(ext, inc, 'dailyCheckerCount')
       ) || (
-        (field in oldData)
-        && !(oldData[field] is int)
-        && (oldData[field] is float)
-        && oldData[field] >= 0
-        && oldData[field] <= maxVal
-        && (newData[field] is int)
-        && newData[field] >= oldData[field]
-        && newData[field] < oldData[field] + 1
+        isFeatureIncOk(ext, inc, cfg, 'dailyPromptCount', 'freeDailyPromptLimit', 'featureMetadataEnabled')
+        && isSameCount(ext, inc, 'dailyMetadataCount')
+        && isSameCount(ext, inc, 'dailyTrackerCount')
+        && isSameCount(ext, inc, 'dailyTrendsCount')
+        && isSameCount(ext, inc, 'dailyCheckerCount')
+      ) || (
+        isFeatureIncOk(ext, inc, cfg, 'dailyTrackerCount', 'freeDailyTrackerLimit', 'featureTrackerEnabled')
+        && isSameCount(ext, inc, 'dailyMetadataCount')
+        && isSameCount(ext, inc, 'dailyPromptCount')
+        && isSameCount(ext, inc, 'dailyTrendsCount')
+        && isSameCount(ext, inc, 'dailyCheckerCount')
+      ) || (
+        isFeatureIncOk(ext, inc, cfg, 'dailyTrendsCount', 'freeDailyTrendsLimit', 'featureTrendsEnabled')
+        && isSameCount(ext, inc, 'dailyMetadataCount')
+        && isSameCount(ext, inc, 'dailyPromptCount')
+        && isSameCount(ext, inc, 'dailyTrackerCount')
+        && isSameCount(ext, inc, 'dailyCheckerCount')
+      ) || (
+        isFeatureIncOk(ext, inc, cfg, 'dailyCheckerCount', 'freeDailyCheckerLimit', 'featureCheckerEnabled')
+        && isSameCount(ext, inc, 'dailyMetadataCount')
+        && isSameCount(ext, inc, 'dailyPromptCount')
+        && isSameCount(ext, inc, 'dailyTrackerCount')
+        && isSameCount(ext, inc, 'dailyTrendsCount')
       );
     }
 
-    function isSameOrUnchangedFeature(oldData, newData, field) {
-      return countOrZero(newData, field) == countOrZero(oldData, field);
-    }
-
-    function getFreeQuotaLimit(field, fallback) {
-      return (exists(/databases/$(database)/documents/settings/quotas)
-        && (field in get(/databases/$(database)/documents/settings/quotas).data)
-        && get(/databases/$(database)/documents/settings/quotas).data[field] is int)
-        ? get(/databases/$(database)/documents/settings/quotas).data[field]
-        : fallback;
-    }
-
-    function getFeatureEnabled(field, fallback) {
-      return (exists(/databases/$(database)/documents/settings/quotas)
-        && (field in get(/databases/$(database)/documents/settings/quotas).data)
-        && get(/databases/$(database)/documents/settings/quotas).data[field] is bool)
-        ? get(/databases/$(database)/documents/settings/quotas).data[field]
-        : fallback;
-    }
-
-    function isFeatureIncrementedWithinLimit(oldData, newData, field, limitField, fallbackLimit, enabledField) {
-      return getFeatureEnabled(enabledField, true)
-        && countOrZero(newData, field) == countOrZero(oldData, field) + 1
-        && countOrZero(oldData, field) < getFreeQuotaLimit(limitField, fallbackLimit);
-    }
-
-    function isValidDailySameDayIncrement(oldData, newData) {
-      return (
-        isFeatureIncrementedWithinLimit(oldData, newData, 'dailyMetadataCount', 'freeDailyMetadataLimit', 5, 'featureMetadataEnabled')
-        && isSameOrUnchangedFeature(oldData, newData, 'dailyPromptCount')
-        && isSameOrUnchangedFeature(oldData, newData, 'dailyTrackerCount')
-        && isSameOrUnchangedFeature(oldData, newData, 'dailyTrendsCount')
-        && isSameOrUnchangedFeature(oldData, newData, 'dailyCheckerCount')
-      ) || (
-        isFeatureIncrementedWithinLimit(oldData, newData, 'dailyPromptCount', 'freeDailyPromptLimit', 5, 'featureMetadataEnabled')
-        && isSameOrUnchangedFeature(oldData, newData, 'dailyMetadataCount')
-        && isSameOrUnchangedFeature(oldData, newData, 'dailyTrackerCount')
-        && isSameOrUnchangedFeature(oldData, newData, 'dailyTrendsCount')
-        && isSameOrUnchangedFeature(oldData, newData, 'dailyCheckerCount')
-      ) || (
-        isFeatureIncrementedWithinLimit(oldData, newData, 'dailyTrackerCount', 'freeDailyTrackerLimit', 5, 'featureTrackerEnabled')
-        && isSameOrUnchangedFeature(oldData, newData, 'dailyMetadataCount')
-        && isSameOrUnchangedFeature(oldData, newData, 'dailyPromptCount')
-        && isSameOrUnchangedFeature(oldData, newData, 'dailyTrendsCount')
-        && isSameOrUnchangedFeature(oldData, newData, 'dailyCheckerCount')
-      ) || (
-        isFeatureIncrementedWithinLimit(oldData, newData, 'dailyTrendsCount', 'freeDailyTrendsLimit', 5, 'featureTrendsEnabled')
-        && isSameOrUnchangedFeature(oldData, newData, 'dailyMetadataCount')
-        && isSameOrUnchangedFeature(oldData, newData, 'dailyPromptCount')
-        && isSameOrUnchangedFeature(oldData, newData, 'dailyTrackerCount')
-        && isSameOrUnchangedFeature(oldData, newData, 'dailyCheckerCount')
-      ) || (
-        isFeatureIncrementedWithinLimit(oldData, newData, 'dailyCheckerCount', 'freeDailyCheckerLimit', 5, 'featureCheckerEnabled')
-        && isSameOrUnchangedFeature(oldData, newData, 'dailyMetadataCount')
-        && isSameOrUnchangedFeature(oldData, newData, 'dailyPromptCount')
-        && isSameOrUnchangedFeature(oldData, newData, 'dailyTrackerCount')
-        && isSameOrUnchangedFeature(oldData, newData, 'dailyTrendsCount')
-      );
-    }
-
-    function isValidDailyNewDayReset(newData) {
-      return ('dailyMetadataCount' in newData)
-        && ('dailyPromptCount' in newData)
-        && ('dailyTrackerCount' in newData)
-        && ('dailyTrendsCount' in newData)
-        && newData.dailyMetadataCount >= 0 && newData.dailyMetadataCount <= 1
-        && newData.dailyPromptCount >= 0 && newData.dailyPromptCount <= 1
-        && newData.dailyTrackerCount >= 0 && newData.dailyTrackerCount <= 1
-        && newData.dailyTrendsCount >= 0 && newData.dailyTrendsCount <= 1
-        && countOrZero(newData, 'dailyCheckerCount') >= 0
-        && countOrZero(newData, 'dailyCheckerCount') <= 1
-        && (newData.dailyMetadataCount
-          + newData.dailyPromptCount
-          + newData.dailyTrackerCount
-          + newData.dailyTrendsCount
-          + countOrZero(newData, 'dailyCheckerCount')) == 1
+    function isValidDailyNewDayReset(inc, cfg) {
+      let cMeta = countOrZero(inc, 'dailyMetadataCount');
+      let cPrompt = countOrZero(inc, 'dailyPromptCount');
+      let cTrack = countOrZero(inc, 'dailyTrackerCount');
+      let cTrend = countOrZero(inc, 'dailyTrendsCount');
+      let cCheck = countOrZero(inc, 'dailyCheckerCount');
+      return cMeta >= 0 && cMeta <= 1
+        && cPrompt >= 0 && cPrompt <= 1
+        && cTrack >= 0 && cTrack <= 1
+        && cTrend >= 0 && cTrend <= 1
+        && cCheck >= 0 && cCheck <= 1
+        && (cMeta + cPrompt + cTrack + cTrend + cCheck) == 1
         && (
-          (newData.dailyMetadataCount == 1 && getFeatureEnabled('featureMetadataEnabled', true) && getFreeQuotaLimit('freeDailyMetadataLimit', 5) >= 1)
-          || (newData.dailyPromptCount == 1 && getFeatureEnabled('featureMetadataEnabled', true) && getFreeQuotaLimit('freeDailyPromptLimit', 5) >= 1)
-          || (newData.dailyTrackerCount == 1 && getFeatureEnabled('featureTrackerEnabled', true) && getFreeQuotaLimit('freeDailyTrackerLimit', 5) >= 1)
-          || (newData.dailyTrendsCount == 1 && getFeatureEnabled('featureTrendsEnabled', true) && getFreeQuotaLimit('freeDailyTrendsLimit', 5) >= 1)
-          || (countOrZero(newData, 'dailyCheckerCount') == 1 && getFeatureEnabled('featureCheckerEnabled', true) && getFreeQuotaLimit('freeDailyCheckerLimit', 5) >= 1)
+          (cMeta == 1 && cfgBool(cfg, 'featureMetadataEnabled', true) && cfgInt(cfg, 'freeDailyMetadataLimit', 5) >= 1)
+          || (cPrompt == 1 && cfgBool(cfg, 'featureMetadataEnabled', true) && cfgInt(cfg, 'freeDailyPromptLimit', 5) >= 1)
+          || (cTrack == 1 && cfgBool(cfg, 'featureTrackerEnabled', true) && cfgInt(cfg, 'freeDailyTrackerLimit', 5) >= 1)
+          || (cTrend == 1 && cfgBool(cfg, 'featureTrendsEnabled', true) && cfgInt(cfg, 'freeDailyTrendsLimit', 5) >= 1)
+          || (cCheck == 1 && cfgBool(cfg, 'featureCheckerEnabled', true) && cfgInt(cfg, 'freeDailyCheckerLimit', 5) >= 1)
+        );
+    }
+
+    function isValidRepairQuotaCount(ext, inc, field, maxVal) {
+      return (
+        (!(field in ext) || !(ext[field] is number) || ext[field] < 0 || ext[field] > maxVal)
+        && (inc[field] is int && inc[field] == 0)
+      ) || (
+        (field in ext)
+        && !(ext[field] is int)
+        && (ext[field] is float)
+        && ext[field] >= 0
+        && ext[field] <= maxVal
+        && (inc[field] is int)
+        && inc[field] >= ext[field]
+        && inc[field] < ext[field] + 1
+      );
+    }
+
+    function isRepairOptCountOk(ext, inc, changed, field, maxVal) {
+      return !(field in changed) || ((field in ext) && isValidRepairQuotaCount(ext, inc, field, maxVal));
+    }
+
+    function isRepairOptTsOk(ext, inc, changed, field) {
+      return !(field in changed) || ((field in ext) && ext[field] != null && !(ext[field] is timestamp) && inc[field] == null);
+    }
+
+    function isValidVideoFreeUpdate(ext, inc, changed) {
+      let cfg = getQuotaCfg();
+      let limitVal = cfgInt(cfg, 'freeMonthlyVideoLimit', 3);
+      let prevTotal = countOrZero(ext, 'totalJobsCompleted');
+      let prevVideo = countOrZero(ext, 'monthlyVideoCount');
+      let hasMonth = ('monthlyVideoMonth' in ext) && ext.monthlyVideoMonth is string;
+      return changed.hasOnly([
+          'monthlyVideoMonth', 'monthlyVideoCount', 'lastVideoResetAt',
+          'totalJobsCompleted',
+          'activityDate', 'lastToolUsed', 'lastToolUsedAt',
+          'activityMetadataToday', 'activityPromptToday', 'activitySeoToday',
+          'activityTrackerToday', 'activityMotionToday', 'activityUpscaleToday',
+          'activityTrendsToday', 'activityCalendarToday', 'activityCheckerToday',
+          'updatedAt'
+        ])
+        && cfgBool(cfg, 'featureMotionEnabled', true)
+        && inc.totalJobsCompleted == prevTotal + 1
+        && ('monthlyVideoMonth' in inc)
+        && ('monthlyVideoCount' in inc)
+        && (
+          (hasMonth
+            && inc.monthlyVideoMonth == ext.monthlyVideoMonth
+            && (!('lastVideoResetAt' in ext) || inc.lastVideoResetAt == ext.lastVideoResetAt)
+            && inc.monthlyVideoCount == prevVideo + 1
+            && prevVideo < limitVal)
+          || ((!hasMonth
+              || ext.monthlyVideoMonth == ''
+              || inc.monthlyVideoMonth > ext.monthlyVideoMonth)
+            && inc.monthlyVideoMonth == currentMonthDhakaStr()
+            && inc.lastVideoResetAt == request.time
+            && inc.monthlyVideoCount == 1
+            && limitVal >= 1)
+        );
+    }
+
+    function isValidDailyFreeUpdate(ext, inc, changed) {
+      let cfg = getQuotaCfg();
+      let prevTotal = countOrZero(ext, 'totalJobsCompleted');
+      let prevDaily = countOrZero(ext, 'dailyUsageCount');
+      let hasDate = ('dailyUsageDate' in ext) && ext.dailyUsageDate is string && ext.dailyUsageDate != '';
+      return changed.hasOnly([
+          'dailyUsageDate', 'dailyUsageCount',
+          'dailyMetadataCount', 'dailyPromptCount', 'dailyTrackerCount', 'dailyTrendsCount',
+          'dailyCheckerCount',
+          'lastUsageResetAt', 'totalJobsCompleted',
+          'activityDate', 'lastToolUsed', 'lastToolUsedAt',
+          'activityMetadataToday', 'activityPromptToday', 'activitySeoToday',
+          'activityTrackerToday', 'activityMotionToday', 'activityUpscaleToday',
+          'activityTrendsToday', 'activityCalendarToday', 'activityCheckerToday',
+          'updatedAt'
+        ])
+        && inc.totalJobsCompleted == prevTotal + 1
+        && (
+          (hasDate
+            && ('lastUsageResetAt' in ext)
+            && inc.dailyUsageDate == ext.dailyUsageDate
+            && inc.lastUsageResetAt == ext.lastUsageResetAt
+            && inc.dailyUsageCount == prevDaily + 1
+            && prevDaily < 4000
+            && isValidDailySameDayIncrement(ext, inc, cfg))
+          || ((!hasDate || inc.dailyUsageDate > ext.dailyUsageDate)
+            && inc.dailyUsageDate == todayDhakaStr()
+            && inc.lastUsageResetAt == request.time
+            && inc.dailyUsageCount == 1
+            && isValidDailyNewDayReset(inc, cfg))
+        );
+    }
+
+    function isValidActivityUpdate(ext, inc, changed) {
+      let prevTotal = countOrZero(ext, 'totalJobsCompleted');
+      return changed.hasOnly([
+          'totalJobsCompleted',
+          'activityDate', 'lastToolUsed', 'lastToolUsedAt',
+          'activityMetadataToday', 'activityPromptToday', 'activitySeoToday',
+          'activityTrackerToday', 'activityMotionToday', 'activityUpscaleToday',
+          'activityTrendsToday', 'activityCalendarToday', 'activityCheckerToday',
+          'updatedAt'
+        ])
+        && ('activityDate' in inc)
+        && ('lastToolUsed' in inc)
+        && ('lastToolUsedAt' in inc)
+        && inc.lastToolUsedAt == request.time
+        && (!('activityDate' in ext)
+          || !(ext.activityDate is string)
+          || inc.activityDate >= ext.activityDate
+          || inc.activityDate == todayDhakaStr())
+        && (!('totalJobsCompleted' in changed)
+          || (inc.totalJobsCompleted > prevTotal && inc.totalJobsCompleted <= prevTotal + 50));
+    }
+
+    function isValidProJobUpdate(ext, inc, changed) {
+      let prevTotal = countOrZero(ext, 'totalJobsCompleted');
+      let hasMetaPro = ('plan' in ext) && ext.plan == 'pro'
+        && ('proExpiresAt' in ext) && ext.proExpiresAt != null && ext.proExpiresAt > request.time;
+      let hasVideoPro = ('videoPlan' in ext) && ext.videoPlan == 'pro'
+        && ('videoExpiresAt' in ext) && ext.videoExpiresAt != null && ext.videoExpiresAt > request.time;
+      return (hasMetaPro || hasVideoPro)
+        && changed.hasOnly([
+          'totalJobsCompleted',
+          'activityDate', 'lastToolUsed', 'lastToolUsedAt',
+          'activityMetadataToday', 'activityPromptToday', 'activitySeoToday',
+          'activityTrackerToday', 'activityMotionToday', 'activityUpscaleToday',
+          'activityTrendsToday', 'activityCalendarToday', 'activityCheckerToday',
+          'updatedAt'
+        ])
+        && inc.totalJobsCompleted >= prevTotal + 1
+        && inc.totalJobsCompleted <= prevTotal + 50;
+    }
+
+    function isValidExpiredDowngrade(ext, inc, changed) {
+      return changed.hasOnly(['plan', 'videoPlan', 'updatedAt'])
+        && (('plan' in changed) || ('videoPlan' in changed))
+        && (!('plan' in changed)
+          || (('plan' in ext) && ext.plan == 'pro'
+            && (!('proExpiresAt' in ext) || ext.proExpiresAt == null || ext.proExpiresAt <= request.time)
+            && inc.plan == 'free'))
+        && (!('videoPlan' in changed)
+          || (('videoPlan' in ext) && ext.videoPlan == 'pro'
+            && (!('videoExpiresAt' in ext) || ext.videoExpiresAt == null || ext.videoExpiresAt <= request.time)
+            && ('videoPlan' in inc) && inc.videoPlan == 'free'));
+    }
+
+    function isValidLegacyProfileRepair(userId, ext, inc, changed) {
+      return changed.hasOnly([
+          'uid', 'email',
+          'displayName', 'plan', 'proExpiresAt', 'proStartedAt',
+          'videoPlan', 'videoExpiresAt', 'videoStartedAt',
+          'dailyUsageDate', 'dailyUsageCount',
+          'dailyMetadataCount', 'dailyPromptCount', 'dailyTrackerCount', 'dailyTrendsCount',
+          'dailyCheckerCount',
+          'monthlyVideoMonth', 'monthlyVideoCount', 'lastVideoResetAt',
+          'lastUsageResetAt', 'totalJobsCompleted',
+          'lastPassKeyCode', 'lastVideoPassKeyCode',
+          'activityDate', 'lastToolUsed', 'lastToolUsedAt',
+          'activityMetadataToday', 'activityPromptToday', 'activitySeoToday',
+          'activityTrackerToday', 'activityMotionToday', 'activityUpscaleToday',
+          'activityTrendsToday', 'activityCalendarToday', 'activityCheckerToday',
+          'createdAt', 'updatedAt'
+        ])
+        && (!('uid' in changed) || (!('uid' in ext) && inc.uid == userId))
+        && (!('email' in changed) || (!('email' in ext) && request.auth.token.email is string && inc.email == request.auth.token.email.lower()))
+        && (!('displayName' in changed) || !('displayName' in ext) || !(ext.displayName is string) || ext.displayName.size() > 120)
+        && (!('plan' in changed) || ((!('plan' in ext) || !(ext.plan in ['free', 'pro'])) && inc.plan == 'free'))
+        && (!('proExpiresAt' in changed) || ((!('proExpiresAt' in ext) || (ext.proExpiresAt != null && !(ext.proExpiresAt is timestamp))) && inc.proExpiresAt == null))
+        && isRepairOptTsOk(ext, inc, changed, 'proStartedAt')
+        && (!('videoPlan' in changed) || (('videoPlan' in ext) && !(ext.videoPlan in ['free', 'pro']) && inc.videoPlan == 'free'))
+        && isRepairOptTsOk(ext, inc, changed, 'videoExpiresAt')
+        && isRepairOptTsOk(ext, inc, changed, 'videoStartedAt')
+        && (!('dailyUsageDate' in changed)
+          || ((!('dailyUsageDate' in ext) || !(ext.dailyUsageDate is string) || !ext.dailyUsageDate.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'))
+            && inc.dailyUsageDate == todayDhakaStr()))
+        && (!('dailyUsageCount' in changed) || isValidRepairQuotaCount(ext, inc, 'dailyUsageCount', 10000))
+        && isRepairOptCountOk(ext, inc, changed, 'dailyMetadataCount', 10000)
+        && isRepairOptCountOk(ext, inc, changed, 'dailyPromptCount', 10000)
+        && isRepairOptCountOk(ext, inc, changed, 'dailyTrackerCount', 10000)
+        && isRepairOptCountOk(ext, inc, changed, 'dailyTrendsCount', 10000)
+        && isRepairOptCountOk(ext, inc, changed, 'dailyCheckerCount', 10000)
+        && isRepairOptCountOk(ext, inc, changed, 'monthlyVideoCount', 10000)
+        && isRepairOptTsOk(ext, inc, changed, 'lastVideoResetAt')
+        && (!('lastUsageResetAt' in changed) || ((!('lastUsageResetAt' in ext) || !(ext.lastUsageResetAt is timestamp)) && inc.lastUsageResetAt == request.time))
+        && (!('totalJobsCompleted' in changed) || isValidRepairQuotaCount(ext, inc, 'totalJobsCompleted', 1000000))
+        && (!('lastPassKeyCode' in changed) || ((!('lastPassKeyCode' in ext) || !(ext.lastPassKeyCode is string) || !isValidPassKeyCode(ext.lastPassKeyCode)) && inc.lastPassKeyCode == null))
+        && (!('lastVideoPassKeyCode' in changed) || (('lastVideoPassKeyCode' in ext) && ext.lastVideoPassKeyCode != null && (!(ext.lastVideoPassKeyCode is string) || !isValidPassKeyCode(ext.lastVideoPassKeyCode)) && inc.lastVideoPassKeyCode == null))
+        && (!('monthlyVideoMonth' in changed)
+          || (('monthlyVideoMonth' in ext) && (!(ext.monthlyVideoMonth is string) || !ext.monthlyVideoMonth.matches('^[0-9]{4}-(0[1-9]|1[0-2])$'))
+            && inc.monthlyVideoMonth == currentMonthDhakaStr()))
+        && (!('activityDate' in changed)
+          || (('activityDate' in ext) && (!(ext.activityDate is string) || !ext.activityDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))
+            && inc.activityDate == todayDhakaStr()))
+        && (!('lastToolUsed' in changed) || (('lastToolUsed' in ext) && !isValidToolKey(ext.lastToolUsed) && inc.lastToolUsed == 'metadata'))
+        && isRepairOptTsOk(ext, inc, changed, 'lastToolUsedAt')
+        && isRepairOptCountOk(ext, inc, changed, 'activityMetadataToday', 100000)
+        && isRepairOptCountOk(ext, inc, changed, 'activityPromptToday', 100000)
+        && isRepairOptCountOk(ext, inc, changed, 'activitySeoToday', 100000)
+        && isRepairOptCountOk(ext, inc, changed, 'activityTrackerToday', 100000)
+        && isRepairOptCountOk(ext, inc, changed, 'activityMotionToday', 100000)
+        && isRepairOptCountOk(ext, inc, changed, 'activityUpscaleToday', 100000)
+        && isRepairOptCountOk(ext, inc, changed, 'activityTrendsToday', 100000)
+        && isRepairOptCountOk(ext, inc, changed, 'activityCalendarToday', 100000)
+        && isRepairOptCountOk(ext, inc, changed, 'activityCheckerToday', 100000)
+        && (!('createdAt' in changed) || ((!('createdAt' in ext) || !(ext.createdAt is timestamp)) && inc.createdAt == request.time));
+    }
+
+    function isValidMetadataKeyMatch(userId, inc) {
+      let keyPath = /databases/$(database)/documents/passKeys/$(inc.lastPassKeyCode);
+      let keyBefore = get(keyPath).data;
+      let keyAfter = getAfter(keyPath).data;
+      return keyBefore.status == 'active'
+        && (!('passType' in keyBefore) || keyBefore.passType == 'metadata')
+        && isValidProExpiryForKey(inc.proExpiresAt, keyBefore.durationDays)
+        && keyAfter.status == 'used'
+        && keyAfter.usedByUid == userId
+        && keyAfter.usedByEmail == request.auth.token.email.lower()
+        && keyAfter.usedAt == request.time;
+    }
+
+    function isValidMetadataPassKeyRedeem(userId, inc, changed) {
+      return changed.hasOnly(['plan', 'proExpiresAt', 'proStartedAt', 'lastPassKeyCode', 'updatedAt'])
+        && inc.plan == 'pro'
+        && inc.proExpiresAt is timestamp
+        && (!('proStartedAt' in inc) || inc.proStartedAt == request.time)
+        && inc.lastPassKeyCode is string
+        && isValidPassKeyCode(inc.lastPassKeyCode)
+        && isValidMetadataKeyMatch(userId, inc);
+    }
+
+    function isValidVideoKeyMatch(userId, inc) {
+      let keyPath = /databases/$(database)/documents/passKeys/$(inc.lastVideoPassKeyCode);
+      let keyBefore = get(keyPath).data;
+      let keyAfter = getAfter(keyPath).data;
+      return keyBefore.status == 'active'
+        && ('passType' in keyBefore) && keyBefore.passType == 'video'
+        && isValidProExpiryForKey(inc.videoExpiresAt, keyBefore.durationDays)
+        && keyAfter.status == 'used'
+        && keyAfter.usedByUid == userId
+        && keyAfter.usedByEmail == request.auth.token.email.lower()
+        && keyAfter.usedAt == request.time;
+    }
+
+    function isValidVideoPassKeyRedeem(userId, inc, changed) {
+      return changed.hasOnly(['videoPlan', 'videoExpiresAt', 'videoStartedAt', 'lastVideoPassKeyCode', 'updatedAt'])
+        && ('videoPlan' in inc) && inc.videoPlan == 'pro'
+        && ('videoExpiresAt' in inc) && inc.videoExpiresAt is timestamp
+        && (!('videoStartedAt' in inc) || inc.videoStartedAt == request.time)
+        && ('lastVideoPassKeyCode' in inc) && inc.lastVideoPassKeyCode is string
+        && isValidPassKeyCode(inc.lastVideoPassKeyCode)
+        && isValidVideoKeyMatch(userId, inc);
+    }
+
+    function canUpdateUser(userId, ext, inc) {
+      let changed = inc.diff(ext).affectedKeys();
+      let uidOk = !('uid' in ext) ? inc.uid == userId : inc.uid == ext.uid;
+      let emailOk = !('email' in ext)
+        ? (request.auth.token.email is string && inc.email == request.auth.token.email.lower())
+        : inc.email == ext.email;
+      let createdOk = (!('createdAt' in ext) || !(ext.createdAt is timestamp))
+        ? inc.createdAt == request.time
+        : inc.createdAt == ext.createdAt;
+      return uidOk
+        && emailOk
+        && createdOk
+        && inc.updatedAt == request.time
+        && (
+          (isOwner(userId) && (
+            isValidVideoFreeUpdate(ext, inc, changed)
+            || isValidDailyFreeUpdate(ext, inc, changed)
+            || isValidActivityUpdate(ext, inc, changed)
+            || isValidProJobUpdate(ext, inc, changed)
+            || changed.hasOnly(['displayName', 'updatedAt'])
+            || isValidExpiredDowngrade(ext, inc, changed)
+            || isValidLegacyProfileRepair(userId, ext, inc, changed)
+            || isValidMetadataPassKeyRedeem(userId, inc, changed)
+            || isValidVideoPassKeyRedeem(userId, inc, changed)
+          ))
+          || (isAdmin() && changed.hasOnly([
+            'plan', 'proExpiresAt', 'proStartedAt',
+            'videoPlan', 'videoExpiresAt', 'videoStartedAt',
+            'dailyUsageCount', 'dailyUsageDate',
+            'dailyMetadataCount', 'dailyPromptCount', 'dailyTrackerCount', 'dailyTrendsCount',
+            'dailyCheckerCount',
+            'lastUsageResetAt', 'monthlyVideoMonth', 'monthlyVideoCount',
+            'lastVideoResetAt', 'totalJobsCompleted', 'lastPassKeyCode',
+            'lastVideoPassKeyCode', 'displayName',
+            'activityDate', 'lastToolUsed', 'lastToolUsedAt',
+            'activityMetadataToday', 'activityPromptToday', 'activitySeoToday',
+            'activityTrackerToday', 'activityMotionToday', 'activityUpscaleToday',
+            'activityTrendsToday', 'activityCalendarToday', 'activityCheckerToday',
+            'updatedAt'
+          ]))
         );
     }
 
@@ -262,8 +530,8 @@ service cloud.firestore {
         && isValidPassKeyCode(data.code)
         && data.durationDays is int && data.durationDays >= 1 && data.durationDays <= 365
         && data.priceBdt is int && data.priceBdt >= 0 && data.priceBdt <= 100000
-        && (data.status == 'active' || data.status == 'used' || data.status == 'revoked')
-        && (!('passType' in data) || data.passType == 'metadata' || data.passType == 'video')
+        && data.status in ['active', 'used', 'revoked']
+        && (!('passType' in data) || data.passType in ['metadata', 'video'])
         && data.note is string && data.note.size() <= 200
         && isValidId(data.createdByUid)
         && data.createdAt is timestamp
@@ -292,29 +560,18 @@ service cloud.firestore {
         && data.rocketNumber is string && data.rocketNumber.size() <= 40
         && data.priceBdt is int && data.priceBdt >= 0 && data.priceBdt <= 100000
         && data.durationDays is int && data.durationDays >= 1 && data.durationDays <= 365
-        && (!('twoMonthPriceBdt' in data)
-          || (data.twoMonthPriceBdt is int && data.twoMonthPriceBdt >= 0 && data.twoMonthPriceBdt <= 100000))
-        && (!('twoMonthDurationDays' in data)
-          || (data.twoMonthDurationDays is int && data.twoMonthDurationDays >= 1 && data.twoMonthDurationDays <= 365))
-        && (!('sixMonthPriceBdt' in data)
-          || (data.sixMonthPriceBdt is int && data.sixMonthPriceBdt >= 0 && data.sixMonthPriceBdt <= 100000))
-        && (!('sixMonthDurationDays' in data)
-          || (data.sixMonthDurationDays is int && data.sixMonthDurationDays >= 1 && data.sixMonthDurationDays <= 365))
-        && (!('videoPriceBdt' in data)
-          || (data.videoPriceBdt is int && data.videoPriceBdt >= 0 && data.videoPriceBdt <= 100000))
-        && (!('videoDurationDays' in data)
-          || (data.videoDurationDays is int && data.videoDurationDays >= 1 && data.videoDurationDays <= 365))
-        && (!('videoTwoMonthPriceBdt' in data)
-          || (data.videoTwoMonthPriceBdt is int && data.videoTwoMonthPriceBdt >= 0 && data.videoTwoMonthPriceBdt <= 100000))
-        && (!('videoTwoMonthDurationDays' in data)
-          || (data.videoTwoMonthDurationDays is int && data.videoTwoMonthDurationDays >= 1 && data.videoTwoMonthDurationDays <= 365))
-        && (!('videoSixMonthPriceBdt' in data)
-          || (data.videoSixMonthPriceBdt is int && data.videoSixMonthPriceBdt >= 0 && data.videoSixMonthPriceBdt <= 100000))
-        && (!('videoSixMonthDurationDays' in data)
-          || (data.videoSixMonthDurationDays is int && data.videoSixMonthDurationDays >= 1 && data.videoSixMonthDurationDays <= 365))
+        && isValidOptCount(data, 'twoMonthPriceBdt', 100000)
+        && (!('twoMonthDurationDays' in data) || (data.twoMonthDurationDays is int && data.twoMonthDurationDays >= 1 && data.twoMonthDurationDays <= 365))
+        && isValidOptCount(data, 'sixMonthPriceBdt', 100000)
+        && (!('sixMonthDurationDays' in data) || (data.sixMonthDurationDays is int && data.sixMonthDurationDays >= 1 && data.sixMonthDurationDays <= 365))
+        && isValidOptCount(data, 'videoPriceBdt', 100000)
+        && (!('videoDurationDays' in data) || (data.videoDurationDays is int && data.videoDurationDays >= 1 && data.videoDurationDays <= 365))
+        && isValidOptCount(data, 'videoTwoMonthPriceBdt', 100000)
+        && (!('videoTwoMonthDurationDays' in data) || (data.videoTwoMonthDurationDays is int && data.videoTwoMonthDurationDays >= 1 && data.videoTwoMonthDurationDays <= 365))
+        && isValidOptCount(data, 'videoSixMonthPriceBdt', 100000)
+        && (!('videoSixMonthDurationDays' in data) || (data.videoSixMonthDurationDays is int && data.videoSixMonthDurationDays <= 365 && data.videoSixMonthDurationDays >= 1))
         && data.contactNote is string && data.contactNote.size() <= 300
-        && (!('whatsappNumber' in data)
-          || (data.whatsappNumber is string && data.whatsappNumber.size() <= 40))
+        && (!('whatsappNumber' in data) || (data.whatsappNumber is string && data.whatsappNumber.size() <= 40))
         && data.updatedAt is timestamp;
     }
 
@@ -339,28 +596,20 @@ service cloud.firestore {
         && data.durationDays is int && data.durationDays >= 1 && data.durationDays <= 365
         && data.twoMonthPriceBdt is int && data.twoMonthPriceBdt >= 0 && data.twoMonthPriceBdt <= 100000
         && data.twoMonthDurationDays is int && data.twoMonthDurationDays >= 1 && data.twoMonthDurationDays <= 365
-        && (!('sixMonthPriceBdt' in data)
-          || (data.sixMonthPriceBdt is int && data.sixMonthPriceBdt >= 0 && data.sixMonthPriceBdt <= 100000))
-        && (!('sixMonthDurationDays' in data)
-          || (data.sixMonthDurationDays is int && data.sixMonthDurationDays >= 1 && data.sixMonthDurationDays <= 365))
+        && isValidOptCount(data, 'sixMonthPriceBdt', 100000)
+        && (!('sixMonthDurationDays' in data) || (data.sixMonthDurationDays is int && data.sixMonthDurationDays >= 1 && data.sixMonthDurationDays <= 365))
         && data.videoPriceBdt is int && data.videoPriceBdt >= 0 && data.videoPriceBdt <= 100000
         && data.videoDurationDays is int && data.videoDurationDays >= 1 && data.videoDurationDays <= 365
         && data.videoTwoMonthPriceBdt is int && data.videoTwoMonthPriceBdt >= 0 && data.videoTwoMonthPriceBdt <= 100000
         && data.videoTwoMonthDurationDays is int && data.videoTwoMonthDurationDays >= 1 && data.videoTwoMonthDurationDays <= 365
-        && (!('videoSixMonthPriceBdt' in data)
-          || (data.videoSixMonthPriceBdt is int && data.videoSixMonthPriceBdt >= 0 && data.videoSixMonthPriceBdt <= 100000))
-        && (!('videoSixMonthDurationDays' in data)
-          || (data.videoSixMonthDurationDays is int && data.videoSixMonthDurationDays >= 1 && data.videoSixMonthDurationDays <= 365))
+        && isValidOptCount(data, 'videoSixMonthPriceBdt', 100000)
+        && (!('videoSixMonthDurationDays' in data) || (data.videoSixMonthDurationDays is int && data.videoSixMonthDurationDays >= 1 && data.videoSixMonthDurationDays <= 365))
         && data.updatedAt is timestamp;
     }
 
     function isValidSiteNotice(data) {
-      return data.keys().hasAll([
-          'text', 'enabled', 'badgeLabel', 'updatedByUid', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'text', 'enabled', 'badgeLabel', 'updatedByUid', 'updatedAt'
-        ])
+      return data.keys().hasAll(['text', 'enabled', 'badgeLabel', 'updatedByUid', 'updatedAt'])
+        && data.keys().hasOnly(['text', 'enabled', 'badgeLabel', 'updatedByUid', 'updatedAt'])
         && data.text is string && data.text.size() <= 500
         && data.enabled is bool
         && data.badgeLabel is string && data.badgeLabel.size() <= 40
@@ -388,8 +637,7 @@ service cloud.firestore {
         && data.freeDailyPromptLimit is int && data.freeDailyPromptLimit >= 0 && data.freeDailyPromptLimit <= 1000
         && data.freeDailyTrackerLimit is int && data.freeDailyTrackerLimit >= 0 && data.freeDailyTrackerLimit <= 1000
         && data.freeDailyTrendsLimit is int && data.freeDailyTrendsLimit >= 0 && data.freeDailyTrendsLimit <= 1000
-        && (!('freeDailyCheckerLimit' in data)
-          || (data.freeDailyCheckerLimit is int && data.freeDailyCheckerLimit >= 0 && data.freeDailyCheckerLimit <= 1000))
+        && isValidOptCount(data, 'freeDailyCheckerLimit', 1000)
         && data.freeMonthlyVideoLimit is int && data.freeMonthlyVideoLimit >= 0 && data.freeMonthlyVideoLimit <= 1000
         && (!('featureMetadataEnabled' in data) || data.featureMetadataEnabled is bool)
         && (!('featureSeoEnabled' in data) || data.featureSeoEnabled is bool)
@@ -405,12 +653,8 @@ service cloud.firestore {
     }
 
     function isValidUserReview(data) {
-      return data.keys().hasAll([
-          'uid', 'authorName', 'rating', 'comment', 'createdAt', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'uid', 'authorName', 'authorPhotoUrl', 'rating', 'comment', 'createdAt', 'updatedAt'
-        ])
+      return data.keys().hasAll(['uid', 'authorName', 'rating', 'comment', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'authorName', 'authorPhotoUrl', 'rating', 'comment', 'createdAt', 'updatedAt'])
         && isValidId(data.uid)
         && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
         && (!('authorPhotoUrl' in data)
@@ -456,7 +700,7 @@ service cloud.firestore {
         && data.pendingCount is int && data.pendingCount >= 0 && data.pendingCount <= 1000000
         && data.downloads is int && data.downloads >= 0 && data.downloads <= 1000000
         && data.earningsUsd is number && data.earningsUsd >= 0 && data.earningsUsd <= 1000000
-        && (data.status == 'pending' || data.status == 'reviewing' || data.status == 'completed')
+        && data.status in ['pending', 'reviewing', 'completed']
         && data.note is string && data.note.size() <= 300
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -498,297 +742,7 @@ service cloud.firestore {
       allow update: if isValidId(userId)
         && isVerified()
         && isValidUser(incoming())
-        && incoming().uid == existing().uid
-        && incoming().email == existing().email
-        && (('createdAt' in existing() && existing().createdAt is timestamp)
-          ? incoming().createdAt == existing().createdAt
-          : incoming().createdAt == request.time)
-        && incoming().updatedAt == request.time
-        && (
-          // Tier 1: Admin can grant/extend/reset Metadata Pro, Video Pro, usage counters, or clear history
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-            'plan', 'proExpiresAt', 'proStartedAt',
-            'videoPlan', 'videoExpiresAt', 'videoStartedAt',
-            'dailyUsageCount', 'dailyUsageDate',
-            'dailyMetadataCount', 'dailyPromptCount', 'dailyTrackerCount', 'dailyTrendsCount',
-            'dailyCheckerCount',
-            'lastUsageResetAt', 'monthlyVideoMonth', 'monthlyVideoCount',
-            'lastVideoResetAt', 'totalJobsCompleted', 'lastPassKeyCode',
-            'lastVideoPassKeyCode', 'displayName',
-            'activityDate', 'lastToolUsed', 'lastToolUsedAt',
-            'activityMetadataToday', 'activityPromptToday', 'activitySeoToday',
-            'activityTrackerToday', 'activityMotionToday', 'activityUpscaleToday',
-            'activityTrendsToday', 'activityCalendarToday', 'activityCheckerToday',
-            'updatedAt'
-          ]))
-          // Action: Update display name only
-          || (isOwner(userId)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
-          // Action: Owner auto-downgrades already-expired Metadata Pro or Video Pro back to free
-          || (isOwner(userId)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['plan', 'videoPlan', 'updatedAt'])
-            && ('plan' in incoming().diff(existing()).affectedKeys()
-              || 'videoPlan' in incoming().diff(existing()).affectedKeys())
-            && (!('plan' in incoming().diff(existing()).affectedKeys())
-              || (('plan' in existing())
-                && existing().plan == 'pro'
-                && (!('proExpiresAt' in existing()) || existing().proExpiresAt == null || existing().proExpiresAt <= request.time)
-                && incoming().plan == 'free'))
-            && (!('videoPlan' in incoming().diff(existing()).affectedKeys())
-              || (('videoPlan' in existing())
-                && existing().videoPlan == 'pro'
-                && (!('videoExpiresAt' in existing())
-                  || existing().videoExpiresAt == null
-                  || existing().videoExpiresAt <= request.time)
-                && ('videoPlan' in incoming())
-                && incoming().videoPlan == 'free')))
-          // Action: Owner repairs missing required defaults or malformed legacy fields on user profiles (no privilege escalation or counter lowering)
-          || (isOwner(userId)
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'displayName', 'plan', 'proExpiresAt', 'proStartedAt',
-              'videoPlan', 'videoExpiresAt', 'videoStartedAt',
-              'dailyUsageDate', 'dailyUsageCount',
-              'dailyMetadataCount', 'dailyPromptCount', 'dailyTrackerCount', 'dailyTrendsCount',
-              'dailyCheckerCount',
-              'monthlyVideoMonth', 'monthlyVideoCount', 'lastVideoResetAt',
-              'lastUsageResetAt', 'totalJobsCompleted',
-              'lastPassKeyCode', 'lastVideoPassKeyCode',
-              'activityDate', 'lastToolUsed', 'lastToolUsedAt',
-              'activityMetadataToday', 'activityPromptToday', 'activitySeoToday',
-              'activityTrackerToday', 'activityMotionToday', 'activityUpscaleToday',
-              'activityTrendsToday', 'activityCalendarToday', 'activityCheckerToday',
-              'createdAt', 'updatedAt'
-            ])
-            && (!('displayName' in incoming().diff(existing()).affectedKeys())
-              || (!('displayName' in existing()) || !(existing().displayName is string) || existing().displayName.size() > 120))
-            && (!('plan' in incoming().diff(existing()).affectedKeys())
-              || ((!('plan' in existing()) || (existing().plan != 'free' && existing().plan != 'pro')) && incoming().plan == 'free'))
-            && (!('proExpiresAt' in incoming().diff(existing()).affectedKeys())
-              || ((!('proExpiresAt' in existing()) || (existing().proExpiresAt != null && !(existing().proExpiresAt is timestamp))) && incoming().proExpiresAt == null))
-            && (!('proStartedAt' in incoming().diff(existing()).affectedKeys())
-              || (('proStartedAt' in existing()) && existing().proStartedAt != null && !(existing().proStartedAt is timestamp) && incoming().proStartedAt == null))
-            && (!('videoPlan' in incoming().diff(existing()).affectedKeys())
-              || (('videoPlan' in existing()) && existing().videoPlan != 'free' && existing().videoPlan != 'pro' && incoming().videoPlan == 'free'))
-            && (!('videoExpiresAt' in incoming().diff(existing()).affectedKeys())
-              || (('videoExpiresAt' in existing()) && existing().videoExpiresAt != null && !(existing().videoExpiresAt is timestamp) && incoming().videoExpiresAt == null))
-            && (!('videoStartedAt' in incoming().diff(existing()).affectedKeys())
-              || (('videoStartedAt' in existing()) && existing().videoStartedAt != null && !(existing().videoStartedAt is timestamp) && incoming().videoStartedAt == null))
-            && (!('dailyUsageDate' in incoming().diff(existing()).affectedKeys())
-              || ((!('dailyUsageDate' in existing())
-                || !(existing().dailyUsageDate is string)
-                || !existing().dailyUsageDate.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'))
-                && incoming().dailyUsageDate == todayDhakaStr()))
-            && (!('dailyUsageCount' in incoming().diff(existing()).affectedKeys())
-              || isValidRepairQuotaCount(existing(), incoming(), 'dailyUsageCount', 10000))
-            && (!('dailyMetadataCount' in incoming().diff(existing()).affectedKeys())
-              || (('dailyMetadataCount' in existing()) && isValidRepairQuotaCount(existing(), incoming(), 'dailyMetadataCount', 10000)))
-            && (!('dailyPromptCount' in incoming().diff(existing()).affectedKeys())
-              || (('dailyPromptCount' in existing()) && isValidRepairQuotaCount(existing(), incoming(), 'dailyPromptCount', 10000)))
-            && (!('dailyTrackerCount' in incoming().diff(existing()).affectedKeys())
-              || (('dailyTrackerCount' in existing()) && isValidRepairQuotaCount(existing(), incoming(), 'dailyTrackerCount', 10000)))
-            && (!('dailyTrendsCount' in incoming().diff(existing()).affectedKeys())
-              || (('dailyTrendsCount' in existing()) && isValidRepairQuotaCount(existing(), incoming(), 'dailyTrendsCount', 10000)))
-            && (!('dailyCheckerCount' in incoming().diff(existing()).affectedKeys())
-              || (('dailyCheckerCount' in existing()) && isValidRepairQuotaCount(existing(), incoming(), 'dailyCheckerCount', 10000)))
-            && (!('monthlyVideoCount' in incoming().diff(existing()).affectedKeys())
-              || (('monthlyVideoCount' in existing()) && isValidRepairQuotaCount(existing(), incoming(), 'monthlyVideoCount', 10000)))
-            && (!('lastVideoResetAt' in incoming().diff(existing()).affectedKeys())
-              || (('lastVideoResetAt' in existing()) && existing().lastVideoResetAt != null && !(existing().lastVideoResetAt is timestamp) && incoming().lastVideoResetAt == null))
-            && (!('lastUsageResetAt' in incoming().diff(existing()).affectedKeys()) || ((!('lastUsageResetAt' in existing()) || !(existing().lastUsageResetAt is timestamp)) && incoming().lastUsageResetAt == request.time))
-            && (!('totalJobsCompleted' in incoming().diff(existing()).affectedKeys())
-              || isValidRepairQuotaCount(existing(), incoming(), 'totalJobsCompleted', 1000000))
-            && (!('lastPassKeyCode' in incoming().diff(existing()).affectedKeys())
-              || ((!('lastPassKeyCode' in existing()) || !(existing().lastPassKeyCode is string) || !isValidPassKeyCode(existing().lastPassKeyCode)) && incoming().lastPassKeyCode == null))
-            && (!('lastVideoPassKeyCode' in incoming().diff(existing()).affectedKeys())
-              || (('lastVideoPassKeyCode' in existing()) && existing().lastVideoPassKeyCode != null && (!(existing().lastVideoPassKeyCode is string) || !isValidPassKeyCode(existing().lastVideoPassKeyCode)) && incoming().lastVideoPassKeyCode == null))
-            && (!('monthlyVideoMonth' in incoming().diff(existing()).affectedKeys())
-              || (('monthlyVideoMonth' in existing())
-                && (!(existing().monthlyVideoMonth is string)
-                  || existing().monthlyVideoMonth == ''
-                  || !existing().monthlyVideoMonth.matches('^[0-9]{4}-(0[1-9]|1[0-2])$'))
-                && incoming().monthlyVideoMonth == currentMonthDhakaStr()))
-            && (!('activityDate' in incoming().diff(existing()).affectedKeys())
-              || (('activityDate' in existing())
-                && (!(existing().activityDate is string)
-                  || existing().activityDate == ''
-                  || !existing().activityDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))
-                && incoming().activityDate == todayDhakaStr()))
-            && (!('lastToolUsed' in incoming().diff(existing()).affectedKeys())
-              || (('lastToolUsed' in existing()) && !isValidToolKey(existing().lastToolUsed) && incoming().lastToolUsed == 'metadata'))
-            && (!('lastToolUsedAt' in incoming().diff(existing()).affectedKeys())
-              || (('lastToolUsedAt' in existing()) && existing().lastToolUsedAt != null && !(existing().lastToolUsedAt is timestamp) && incoming().lastToolUsedAt == null))
-            && (!('activityMetadataToday' in incoming().diff(existing()).affectedKeys())
-              || (('activityMetadataToday' in existing()) && isValidRepairQuotaCount(existing(), incoming(), 'activityMetadataToday', 100000)))
-            && (!('activityPromptToday' in incoming().diff(existing()).affectedKeys())
-              || (('activityPromptToday' in existing()) && isValidRepairQuotaCount(existing(), incoming(), 'activityPromptToday', 100000)))
-            && (!('activitySeoToday' in incoming().diff(existing()).affectedKeys())
-              || (('activitySeoToday' in existing()) && isValidRepairQuotaCount(existing(), incoming(), 'activitySeoToday', 100000)))
-            && (!('activityTrackerToday' in incoming().diff(existing()).affectedKeys())
-              || (('activityTrackerToday' in existing()) && isValidRepairQuotaCount(existing(), incoming(), 'activityTrackerToday', 100000)))
-            && (!('activityMotionToday' in incoming().diff(existing()).affectedKeys())
-              || (('activityMotionToday' in existing()) && isValidRepairQuotaCount(existing(), incoming(), 'activityMotionToday', 100000)))
-            && (!('activityUpscaleToday' in incoming().diff(existing()).affectedKeys())
-              || (('activityUpscaleToday' in existing()) && isValidRepairQuotaCount(existing(), incoming(), 'activityUpscaleToday', 100000)))
-            && (!('activityTrendsToday' in incoming().diff(existing()).affectedKeys())
-              || (('activityTrendsToday' in existing()) && isValidRepairQuotaCount(existing(), incoming(), 'activityTrendsToday', 100000)))
-            && (!('activityCalendarToday' in incoming().diff(existing()).affectedKeys())
-              || (('activityCalendarToday' in existing()) && isValidRepairQuotaCount(existing(), incoming(), 'activityCalendarToday', 100000)))
-            && (!('activityCheckerToday' in incoming().diff(existing()).affectedKeys())
-              || (('activityCheckerToday' in existing()) && isValidRepairQuotaCount(existing(), incoming(), 'activityCheckerToday', 100000)))
-            && (!('createdAt' in incoming().diff(existing()).affectedKeys()) || ((!('createdAt' in existing()) || !(existing().createdAt is timestamp)) && incoming().createdAt == request.time)))
-          // Action: Owner records live per-tool activity + bounded completed job count (cannot modify plan or quota counters)
-          || (isOwner(userId)
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'totalJobsCompleted',
-              'activityDate', 'lastToolUsed', 'lastToolUsedAt',
-              'activityMetadataToday', 'activityPromptToday', 'activitySeoToday',
-              'activityTrackerToday', 'activityMotionToday', 'activityUpscaleToday',
-              'activityTrendsToday', 'activityCalendarToday', 'activityCheckerToday',
-              'updatedAt'
-            ])
-            && ('activityDate' in incoming())
-            && ('lastToolUsed' in incoming())
-            && ('lastToolUsedAt' in incoming())
-            && incoming().lastToolUsedAt == request.time
-            && (!('activityDate' in existing())
-              || !(existing().activityDate is string)
-              || incoming().activityDate >= existing().activityDate
-              || incoming().activityDate == todayDhakaStr())
-            && (!('totalJobsCompleted' in incoming().diff(existing()).affectedKeys())
-              || (incoming().totalJobsCompleted > countOrZero(existing(), 'totalJobsCompleted')
-                && incoming().totalJobsCompleted <= countOrZero(existing(), 'totalJobsCompleted') + 50)))
-          // Action: Free user records 1 completed daily task (admin-configurable limits; reset gated by 18h server clock)
-          || (isOwner(userId)
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'dailyUsageDate', 'dailyUsageCount',
-              'dailyMetadataCount', 'dailyPromptCount', 'dailyTrackerCount', 'dailyTrendsCount',
-              'dailyCheckerCount',
-              'lastUsageResetAt', 'totalJobsCompleted',
-              'activityDate', 'lastToolUsed', 'lastToolUsedAt',
-              'activityMetadataToday', 'activityPromptToday', 'activitySeoToday',
-              'activityTrackerToday', 'activityMotionToday', 'activityUpscaleToday',
-              'activityTrendsToday', 'activityCalendarToday', 'activityCheckerToday',
-              'updatedAt'
-            ])
-            && incoming().totalJobsCompleted == countOrZero(existing(), 'totalJobsCompleted') + 1
-            && (
-              (('dailyUsageDate' in existing())
-                && ('lastUsageResetAt' in existing())
-                && incoming().dailyUsageDate == existing().dailyUsageDate
-                && incoming().lastUsageResetAt == existing().lastUsageResetAt
-                && incoming().dailyUsageCount == countOrZero(existing(), 'dailyUsageCount') + 1
-                && countOrZero(existing(), 'dailyUsageCount') < 4000
-                && isValidDailySameDayIncrement(existing(), incoming()))
-              || ((!('dailyUsageDate' in existing())
-                  || !(existing().dailyUsageDate is string)
-                  || existing().dailyUsageDate == ''
-                  || incoming().dailyUsageDate > existing().dailyUsageDate)
-                && incoming().dailyUsageDate == todayDhakaStr()
-                && incoming().lastUsageResetAt == request.time
-                && incoming().dailyUsageCount == 1
-                && isValidDailyNewDayReset(incoming()))
-            ))
-          // Action: Free user records 1 completed AI video (admin-configurable; resets strictly on each Dhaka calendar month)
-          || (isOwner(userId)
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'monthlyVideoMonth', 'monthlyVideoCount', 'lastVideoResetAt',
-              'totalJobsCompleted',
-              'activityDate', 'lastToolUsed', 'lastToolUsedAt',
-              'activityMetadataToday', 'activityPromptToday', 'activitySeoToday',
-              'activityTrackerToday', 'activityMotionToday', 'activityUpscaleToday',
-              'activityTrendsToday', 'activityCalendarToday', 'activityCheckerToday',
-              'updatedAt'
-            ])
-            && getFeatureEnabled('featureMotionEnabled', true)
-            && incoming().totalJobsCompleted == countOrZero(existing(), 'totalJobsCompleted') + 1
-            && ('monthlyVideoMonth' in incoming())
-            && ('monthlyVideoCount' in incoming())
-            && (
-              (('monthlyVideoMonth' in existing())
-                && existing().monthlyVideoMonth is string
-                && incoming().monthlyVideoMonth == existing().monthlyVideoMonth
-                && (!('lastVideoResetAt' in existing()) || incoming().lastVideoResetAt == existing().lastVideoResetAt)
-                && incoming().monthlyVideoCount == countOrZero(existing(), 'monthlyVideoCount') + 1
-                && countOrZero(existing(), 'monthlyVideoCount') < getFreeQuotaLimit('freeMonthlyVideoLimit', 3))
-              || ((!('monthlyVideoMonth' in existing())
-                  || !(existing().monthlyVideoMonth is string)
-                  || existing().monthlyVideoMonth == ''
-                  || incoming().monthlyVideoMonth > existing().monthlyVideoMonth)
-                && incoming().monthlyVideoMonth == currentMonthDhakaStr()
-                && incoming().lastVideoResetAt == request.time
-                && incoming().monthlyVideoCount == 1
-                && getFreeQuotaLimit('freeMonthlyVideoLimit', 3) >= 1)
-            ))
-          // Action: Active Metadata Pro OR active Video Pro user records 1..50 completed AI jobs
-          || (isOwner(userId)
-            && (
-              (('plan' in existing())
-                && existing().plan == 'pro'
-                && ('proExpiresAt' in existing())
-                && existing().proExpiresAt != null
-                && existing().proExpiresAt > request.time)
-              || (('videoPlan' in existing())
-                && existing().videoPlan == 'pro'
-                && ('videoExpiresAt' in existing())
-                && existing().videoExpiresAt != null
-                && existing().videoExpiresAt > request.time)
-            )
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'totalJobsCompleted',
-              'activityDate', 'lastToolUsed', 'lastToolUsedAt',
-              'activityMetadataToday', 'activityPromptToday', 'activitySeoToday',
-              'activityTrackerToday', 'activityMotionToday', 'activityUpscaleToday',
-              'activityTrendsToday', 'activityCalendarToday', 'activityCheckerToday',
-              'updatedAt'
-            ])
-            && incoming().totalJobsCompleted >= countOrZero(existing(), 'totalJobsCompleted') + 1
-            && incoming().totalJobsCompleted <= countOrZero(existing(), 'totalJobsCompleted') + 50)
-          // Action: Atomic Metadata pass-key redemption (never unlocks Video Pro)
-          || (isOwner(userId)
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'plan', 'proExpiresAt', 'proStartedAt', 'lastPassKeyCode', 'updatedAt'
-            ])
-            && incoming().plan == 'pro'
-            && incoming().proExpiresAt is timestamp
-            && (!('proStartedAt' in incoming()) || incoming().proStartedAt == request.time)
-            && incoming().lastPassKeyCode is string
-            && isValidPassKeyCode(incoming().lastPassKeyCode)
-            && get(/databases/$(database)/documents/passKeys/$(incoming().lastPassKeyCode)).data.status == 'active'
-            && (!('passType' in get(/databases/$(database)/documents/passKeys/$(incoming().lastPassKeyCode)).data)
-              || get(/databases/$(database)/documents/passKeys/$(incoming().lastPassKeyCode)).data.passType == 'metadata')
-            && isValidProExpiryForKey(
-              incoming().proExpiresAt,
-              get(/databases/$(database)/documents/passKeys/$(incoming().lastPassKeyCode)).data.durationDays
-            )
-            && getAfter(/databases/$(database)/documents/passKeys/$(incoming().lastPassKeyCode)).data.status == 'used'
-            && getAfter(/databases/$(database)/documents/passKeys/$(incoming().lastPassKeyCode)).data.usedByUid == userId
-            && getAfter(/databases/$(database)/documents/passKeys/$(incoming().lastPassKeyCode)).data.usedByEmail == request.auth.token.email.lower()
-            && getAfter(/databases/$(database)/documents/passKeys/$(incoming().lastPassKeyCode)).data.usedAt == request.time)
-          // Action: Atomic Video pass-key redemption (never unlocks Metadata Pro)
-          || (isOwner(userId)
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'videoPlan', 'videoExpiresAt', 'videoStartedAt', 'lastVideoPassKeyCode', 'updatedAt'
-            ])
-            && ('videoPlan' in incoming())
-            && incoming().videoPlan == 'pro'
-            && ('videoExpiresAt' in incoming())
-            && incoming().videoExpiresAt is timestamp
-            && (!('videoStartedAt' in incoming()) || incoming().videoStartedAt == request.time)
-            && ('lastVideoPassKeyCode' in incoming())
-            && incoming().lastVideoPassKeyCode is string
-            && isValidPassKeyCode(incoming().lastVideoPassKeyCode)
-            && get(/databases/$(database)/documents/passKeys/$(incoming().lastVideoPassKeyCode)).data.status == 'active'
-            && ('passType' in get(/databases/$(database)/documents/passKeys/$(incoming().lastVideoPassKeyCode)).data)
-            && get(/databases/$(database)/documents/passKeys/$(incoming().lastVideoPassKeyCode)).data.passType == 'video'
-            && isValidProExpiryForKey(
-              incoming().videoExpiresAt,
-              get(/databases/$(database)/documents/passKeys/$(incoming().lastVideoPassKeyCode)).data.durationDays
-            )
-            && getAfter(/databases/$(database)/documents/passKeys/$(incoming().lastVideoPassKeyCode)).data.status == 'used'
-            && getAfter(/databases/$(database)/documents/passKeys/$(incoming().lastVideoPassKeyCode)).data.usedByUid == userId
-            && getAfter(/databases/$(database)/documents/passKeys/$(incoming().lastVideoPassKeyCode)).data.usedByEmail == request.auth.token.email.lower()
-            && getAfter(/databases/$(database)/documents/passKeys/$(incoming().lastVideoPassKeyCode)).data.usedAt == request.time)
-        );
+        && canUpdateUser(userId, existing(), incoming());
 
       allow delete: if isValidId(userId) && isAdmin();
 
@@ -850,9 +804,7 @@ service cloud.firestore {
         && incoming().createdByUid == existing().createdByUid
         && incoming().createdAt == existing().createdAt
         && (
-          // Admin can revoke or edit note on keys
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'note']))
-          // Customer atomically redeems an active pass-key once (matched to its passType)
           || (existing().status == 'active'
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'usedByUid', 'usedByEmail', 'usedAt'

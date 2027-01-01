@@ -4,6 +4,7 @@ import {
   buildDailyQuotaCommitWrite,
   buildLegacyProfileRepairWrite,
   buildVideoQuotaCommitWrite,
+  diagnoseUserDocForRules,
   expandCommitWrites,
   extractSafeFirestoreCommitError,
   readFirestoreNonNegInt,
@@ -215,7 +216,45 @@ test('extractSafeFirestoreCommitError strips PII and surfaces only safe status/r
     'DB_400_INVALID_ARGUMENT'
   );
   assert.equal(extractSafeFirestoreCommitError(new Error('network blip')), 'DB_COMMIT_ERR');
+  assert.equal(
+    extractSafeFirestoreCommitError(
+      new Error('FIRESTORE_COMMIT_FAILED:403:{"status":"PERMISSION_DENIED"} [EXTRA_KEY,NO_UID]')
+    ),
+    'DB_403_PERMISSION_DENIED_EXTRA_KEY_NO_UID'
+  );
+  assert.equal(
+    extractSafeFirestoreCommitError(
+      new Error('FIRESTORE_COMMIT_FAILED:403:{"status":"PERMISSION_DENIED"} [BAD_EMAIL_SECRET]')
+    ),
+    'DB_403_PERMISSION_DENIED'
+  );
   assert.equal(readFirestoreNonNegInt({ doubleValue: 3.9 }), 3);
   assert.equal(readFirestoreNonNegInt({ integerValue: '7' }), 7);
   assert.equal(readFirestoreNonNegInt({ nullValue: null }), 0);
+});
+
+test('diagnoseUserDocForRules and buildLegacyProfileRepairWrite handle missing uid/email and extra keys', () => {
+  const broken = {
+    displayName: { stringValue: 'Legacy' },
+    plan: { stringValue: 'free' },
+    proExpiresAt: { nullValue: null },
+    dailyUsageDate: { stringValue: '2027-01-01' },
+    dailyUsageCount: { integerValue: '0' },
+    lastUsageResetAt: { timestampValue: '2027-01-01T00:00:00Z' },
+    totalJobsCompleted: { integerValue: '0' },
+    lastPassKeyCode: { nullValue: null },
+    createdAt: { timestampValue: '2027-01-01T00:00:00Z' },
+    unknownOldField: { stringValue: 'secret' },
+  };
+  assert.equal(diagnoseUserDocForRules(broken), 'EXTRA_KEY,NO_UID,NO_EMAIL');
+  const repair = buildLegacyProfileRepairWrite({
+    docName: DOC,
+    rawFields: broken,
+    uid: 'u1',
+    email: 'User@Example.com',
+    todayDhaka: '2027-01-01',
+    currentMonthDhaka: '2027-01',
+  });
+  assert.equal(repair?.update?.fields?.uid?.stringValue, 'u1');
+  assert.equal(repair?.update?.fields?.email?.stringValue, 'user@example.com');
 });

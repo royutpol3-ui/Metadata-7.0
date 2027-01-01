@@ -120,6 +120,7 @@ import {
   buildDailyQuotaCommitWrite,
   buildLegacyProfileRepairWrite,
   buildVideoQuotaCommitWrite,
+  diagnoseUserDocForRules,
   expandCommitWrites,
   extractSafeFirestoreCommitError,
   readFirestoreNonNegInt,
@@ -941,6 +942,7 @@ async function tryRepairLegacyProfileWithToken(params: {
   const repairWrite = buildLegacyProfileRepairWrite({
     docName: params.docName,
     rawFields: params.rawFields,
+    uid: params.uid,
     email: params.email,
     todayDhaka: params.todayDhaka,
     currentMonthDhaka: params.currentMonthDhaka,
@@ -1363,6 +1365,8 @@ async function recordJobUsageWithToken(
         if ((res.status === 400 || res.status === 403 || res.status === 409) && attempt < 3) {
           const freshDoc = await fetchUserDocWithToken(user.uid, idToken);
           if (freshDoc) {
+            const diag = diagnoseUserDocForRules(freshDoc.rawFields);
+            if (diag) lastError = `${lastError} [${diag}]`;
             if (!repairedOnce && (res.status === 400 || res.status === 403)) {
               repairedOnce = true;
               const repaired = await tryRepairLegacyProfileWithToken({
@@ -1548,6 +1552,8 @@ async function recordVideoUsageWithToken(
         if ((res.status === 400 || res.status === 403 || res.status === 409) && attempt < 3) {
           const freshDoc = await fetchUserDocWithToken(user.uid, idToken);
           if (freshDoc) {
+            const diag = diagnoseUserDocForRules(freshDoc.rawFields);
+            if (diag) lastError = `${lastError} [${diag}]`;
             if (!repairedOnce && (res.status === 400 || res.status === 403)) {
               repairedOnce = true;
               const repaired = await tryRepairLegacyProfileWithToken({
