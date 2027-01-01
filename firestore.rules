@@ -156,49 +156,30 @@ service cloud.firestore {
       return (field in cfg && cfg[field] is bool) ? cfg[field] : fallback;
     }
 
-    function isSameCount(ext, inc, field) {
-      return countOrZero(inc, field) == countOrZero(ext, field);
-    }
-
-    function isFeatureIncOk(ext, inc, cfg, field, limitField, enabledField) {
-      let prev = countOrZero(ext, field);
-      return cfgBool(cfg, enabledField, true)
-        && countOrZero(inc, field) == prev + 1
-        && prev < cfgInt(cfg, limitField, 5);
-    }
-
     function isValidDailySameDayIncrement(ext, inc, cfg) {
-      return (
-        isFeatureIncOk(ext, inc, cfg, 'dailyMetadataCount', 'freeDailyMetadataLimit', 'featureMetadataEnabled')
-        && isSameCount(ext, inc, 'dailyPromptCount')
-        && isSameCount(ext, inc, 'dailyTrackerCount')
-        && isSameCount(ext, inc, 'dailyTrendsCount')
-        && isSameCount(ext, inc, 'dailyCheckerCount')
-      ) || (
-        isFeatureIncOk(ext, inc, cfg, 'dailyPromptCount', 'freeDailyPromptLimit', 'featureMetadataEnabled')
-        && isSameCount(ext, inc, 'dailyMetadataCount')
-        && isSameCount(ext, inc, 'dailyTrackerCount')
-        && isSameCount(ext, inc, 'dailyTrendsCount')
-        && isSameCount(ext, inc, 'dailyCheckerCount')
-      ) || (
-        isFeatureIncOk(ext, inc, cfg, 'dailyTrackerCount', 'freeDailyTrackerLimit', 'featureTrackerEnabled')
-        && isSameCount(ext, inc, 'dailyMetadataCount')
-        && isSameCount(ext, inc, 'dailyPromptCount')
-        && isSameCount(ext, inc, 'dailyTrendsCount')
-        && isSameCount(ext, inc, 'dailyCheckerCount')
-      ) || (
-        isFeatureIncOk(ext, inc, cfg, 'dailyTrendsCount', 'freeDailyTrendsLimit', 'featureTrendsEnabled')
-        && isSameCount(ext, inc, 'dailyMetadataCount')
-        && isSameCount(ext, inc, 'dailyPromptCount')
-        && isSameCount(ext, inc, 'dailyTrackerCount')
-        && isSameCount(ext, inc, 'dailyCheckerCount')
-      ) || (
-        isFeatureIncOk(ext, inc, cfg, 'dailyCheckerCount', 'freeDailyCheckerLimit', 'featureCheckerEnabled')
-        && isSameCount(ext, inc, 'dailyMetadataCount')
-        && isSameCount(ext, inc, 'dailyPromptCount')
-        && isSameCount(ext, inc, 'dailyTrackerCount')
-        && isSameCount(ext, inc, 'dailyTrendsCount')
-      );
+      let prevMeta = countOrZero(ext, 'dailyMetadataCount');
+      let prevPrompt = countOrZero(ext, 'dailyPromptCount');
+      let prevTrack = countOrZero(ext, 'dailyTrackerCount');
+      let prevTrend = countOrZero(ext, 'dailyTrendsCount');
+      let prevCheck = countOrZero(ext, 'dailyCheckerCount');
+      let dMeta = countOrZero(inc, 'dailyMetadataCount') - prevMeta;
+      let dPrompt = countOrZero(inc, 'dailyPromptCount') - prevPrompt;
+      let dTrack = countOrZero(inc, 'dailyTrackerCount') - prevTrack;
+      let dTrend = countOrZero(inc, 'dailyTrendsCount') - prevTrend;
+      let dCheck = countOrZero(inc, 'dailyCheckerCount') - prevCheck;
+      return dMeta >= 0 && dMeta <= 1
+        && dPrompt >= 0 && dPrompt <= 1
+        && dTrack >= 0 && dTrack <= 1
+        && dTrend >= 0 && dTrend <= 1
+        && dCheck >= 0 && dCheck <= 1
+        && (dMeta + dPrompt + dTrack + dTrend + dCheck) == 1
+        && (
+          (dMeta == 1 && cfgBool(cfg, 'featureMetadataEnabled', true) && prevMeta < cfgInt(cfg, 'freeDailyMetadataLimit', 5))
+          || (dPrompt == 1 && cfgBool(cfg, 'featureMetadataEnabled', true) && prevPrompt < cfgInt(cfg, 'freeDailyPromptLimit', 5))
+          || (dTrack == 1 && cfgBool(cfg, 'featureTrackerEnabled', true) && prevTrack < cfgInt(cfg, 'freeDailyTrackerLimit', 5))
+          || (dTrend == 1 && cfgBool(cfg, 'featureTrendsEnabled', true) && prevTrend < cfgInt(cfg, 'freeDailyTrendsLimit', 5))
+          || (dCheck == 1 && cfgBool(cfg, 'featureCheckerEnabled', true) && prevCheck < cfgInt(cfg, 'freeDailyCheckerLimit', 5))
+        );
     }
 
     function isValidDailyNewDayReset(inc, cfg) {
@@ -246,22 +227,13 @@ service cloud.firestore {
       return !(field in changed) || ((field in ext) && ext[field] != null && !(ext[field] is timestamp) && inc[field] == null);
     }
 
-    function isValidVideoFreeUpdate(ext, inc, changed) {
+    function isValidVideoFreeBody(ext, inc) {
       let cfg = getQuotaCfg();
       let limitVal = cfgInt(cfg, 'freeMonthlyVideoLimit', 3);
       let prevTotal = countOrZero(ext, 'totalJobsCompleted');
       let prevVideo = countOrZero(ext, 'monthlyVideoCount');
       let hasMonth = ('monthlyVideoMonth' in ext) && ext.monthlyVideoMonth is string;
-      return changed.hasOnly([
-          'monthlyVideoMonth', 'monthlyVideoCount', 'lastVideoResetAt',
-          'totalJobsCompleted',
-          'activityDate', 'lastToolUsed', 'lastToolUsedAt',
-          'activityMetadataToday', 'activityPromptToday', 'activitySeoToday',
-          'activityTrackerToday', 'activityMotionToday', 'activityUpscaleToday',
-          'activityTrendsToday', 'activityCalendarToday', 'activityCheckerToday',
-          'updatedAt'
-        ])
-        && cfgBool(cfg, 'featureMotionEnabled', true)
+      return cfgBool(cfg, 'featureMotionEnabled', true)
         && inc.totalJobsCompleted == prevTotal + 1
         && ('monthlyVideoMonth' in inc)
         && ('monthlyVideoCount' in inc)
@@ -281,12 +253,45 @@ service cloud.firestore {
         );
     }
 
-    function isValidDailyFreeUpdate(ext, inc, changed) {
+    function isValidVideoFreeUpdate(ext, inc, changed) {
+      return (('monthlyVideoCount' in changed) || ('monthlyVideoMonth' in changed))
+        && changed.hasOnly([
+          'monthlyVideoMonth', 'monthlyVideoCount', 'lastVideoResetAt',
+          'totalJobsCompleted',
+          'activityDate', 'lastToolUsed', 'lastToolUsedAt',
+          'activityMetadataToday', 'activityPromptToday', 'activitySeoToday',
+          'activityTrackerToday', 'activityMotionToday', 'activityUpscaleToday',
+          'activityTrendsToday', 'activityCalendarToday', 'activityCheckerToday',
+          'updatedAt'
+        ])
+        && isValidVideoFreeBody(ext, inc);
+    }
+
+    function isValidDailyFreeBody(ext, inc) {
       let cfg = getQuotaCfg();
       let prevTotal = countOrZero(ext, 'totalJobsCompleted');
       let prevDaily = countOrZero(ext, 'dailyUsageCount');
       let hasDate = ('dailyUsageDate' in ext) && ext.dailyUsageDate is string && ext.dailyUsageDate != '';
-      return changed.hasOnly([
+      return inc.totalJobsCompleted == prevTotal + 1
+        && (
+          (hasDate
+            && ('lastUsageResetAt' in ext)
+            && inc.dailyUsageDate == ext.dailyUsageDate
+            && inc.lastUsageResetAt == ext.lastUsageResetAt
+            && inc.dailyUsageCount == prevDaily + 1
+            && prevDaily < 9000
+            && isValidDailySameDayIncrement(ext, inc, cfg))
+          || ((!hasDate || inc.dailyUsageDate > ext.dailyUsageDate)
+            && inc.dailyUsageDate == todayDhakaStr()
+            && inc.lastUsageResetAt == request.time
+            && inc.dailyUsageCount == 1
+            && isValidDailyNewDayReset(inc, cfg))
+        );
+    }
+
+    function isValidDailyFreeUpdate(ext, inc, changed) {
+      return (('dailyUsageCount' in changed) || ('dailyUsageDate' in changed))
+        && changed.hasOnly([
           'dailyUsageDate', 'dailyUsageCount',
           'dailyMetadataCount', 'dailyPromptCount', 'dailyTrackerCount', 'dailyTrendsCount',
           'dailyCheckerCount',
@@ -297,26 +302,12 @@ service cloud.firestore {
           'activityTrendsToday', 'activityCalendarToday', 'activityCheckerToday',
           'updatedAt'
         ])
-        && inc.totalJobsCompleted == prevTotal + 1
-        && (
-          (hasDate
-            && ('lastUsageResetAt' in ext)
-            && inc.dailyUsageDate == ext.dailyUsageDate
-            && inc.lastUsageResetAt == ext.lastUsageResetAt
-            && inc.dailyUsageCount == prevDaily + 1
-            && prevDaily < 4000
-            && isValidDailySameDayIncrement(ext, inc, cfg))
-          || ((!hasDate || inc.dailyUsageDate > ext.dailyUsageDate)
-            && inc.dailyUsageDate == todayDhakaStr()
-            && inc.lastUsageResetAt == request.time
-            && inc.dailyUsageCount == 1
-            && isValidDailyNewDayReset(inc, cfg))
-        );
+        && isValidDailyFreeBody(ext, inc);
     }
 
     function isValidActivityUpdate(ext, inc, changed) {
-      let prevTotal = countOrZero(ext, 'totalJobsCompleted');
-      return changed.hasOnly([
+      return ('lastToolUsedAt' in changed)
+        && changed.hasOnly([
           'totalJobsCompleted',
           'activityDate', 'lastToolUsed', 'lastToolUsedAt',
           'activityMetadataToday', 'activityPromptToday', 'activitySeoToday',
@@ -333,16 +324,12 @@ service cloud.firestore {
           || inc.activityDate >= ext.activityDate
           || inc.activityDate == todayDhakaStr())
         && (!('totalJobsCompleted' in changed)
-          || (inc.totalJobsCompleted > prevTotal && inc.totalJobsCompleted <= prevTotal + 50));
+          || (inc.totalJobsCompleted > countOrZero(ext, 'totalJobsCompleted')
+            && inc.totalJobsCompleted <= countOrZero(ext, 'totalJobsCompleted') + 50));
     }
 
     function isValidProJobUpdate(ext, inc, changed) {
-      let prevTotal = countOrZero(ext, 'totalJobsCompleted');
-      let hasMetaPro = ('plan' in ext) && ext.plan == 'pro'
-        && ('proExpiresAt' in ext) && ext.proExpiresAt != null && ext.proExpiresAt > request.time;
-      let hasVideoPro = ('videoPlan' in ext) && ext.videoPlan == 'pro'
-        && ('videoExpiresAt' in ext) && ext.videoExpiresAt != null && ext.videoExpiresAt > request.time;
-      return (hasMetaPro || hasVideoPro)
+      return ('totalJobsCompleted' in changed)
         && changed.hasOnly([
           'totalJobsCompleted',
           'activityDate', 'lastToolUsed', 'lastToolUsedAt',
@@ -351,8 +338,14 @@ service cloud.firestore {
           'activityTrendsToday', 'activityCalendarToday', 'activityCheckerToday',
           'updatedAt'
         ])
-        && inc.totalJobsCompleted >= prevTotal + 1
-        && inc.totalJobsCompleted <= prevTotal + 50;
+        && (
+          (('plan' in ext) && ext.plan == 'pro'
+            && ('proExpiresAt' in ext) && ext.proExpiresAt != null && ext.proExpiresAt > request.time)
+          || (('videoPlan' in ext) && ext.videoPlan == 'pro'
+            && ('videoExpiresAt' in ext) && ext.videoExpiresAt != null && ext.videoExpiresAt > request.time)
+        )
+        && inc.totalJobsCompleted >= countOrZero(ext, 'totalJobsCompleted') + 1
+        && inc.totalJobsCompleted <= countOrZero(ext, 'totalJobsCompleted') + 50;
     }
 
     function isValidExpiredDowngrade(ext, inc, changed) {

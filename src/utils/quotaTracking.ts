@@ -134,6 +134,9 @@ export function canUserAccessQuotaKind(params: {
   };
 }
 
+const STRICT_YMD_RE = /^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/;
+const STRICT_YM_RE = /^[0-9]{4}-(0[1-9]|1[0-2])$/;
+
 export function evaluateDailyQuotaAllowance(params: {
   todayDhaka: string;
   dailyUsageDate: string;
@@ -145,7 +148,8 @@ export function evaluateDailyQuotaAllowance(params: {
   effectiveUsed: number;
   allowed: boolean;
 } {
-  const shouldResetDay = !params.dailyUsageDate || params.todayDhaka > params.dailyUsageDate;
+  const validDate = STRICT_YMD_RE.test(params.dailyUsageDate || '');
+  const shouldResetDay = !validDate || params.todayDhaka > params.dailyUsageDate;
   const effectiveUsed = shouldResetDay ? 0 : Math.max(0, params.currentScopeCount);
   const allowed = effectiveUsed + Math.max(0, params.inFlightCount) < Math.max(0, params.scopeLimit);
   return { shouldResetDay, effectiveUsed, allowed };
@@ -164,11 +168,9 @@ export function evaluateMonthlyVideoAllowance(params: {
   effectiveUsed: number;
   allowed: boolean;
 } {
-  const isMissingMonth = !params.monthlyVideoMonth;
-  const isNewMonth = Boolean(
-    params.monthlyVideoMonth && params.currentMonthDhaka > params.monthlyVideoMonth
-  );
-  const shouldResetMonth = isMissingMonth || isNewMonth;
+  const validMonth = STRICT_YM_RE.test(params.monthlyVideoMonth || '');
+  const isNewMonth = validMonth && params.currentMonthDhaka > params.monthlyVideoMonth;
+  const shouldResetMonth = !validMonth || isNewMonth;
   const effectiveUsed = shouldResetMonth ? 0 : Math.max(0, params.monthlyVideoCount);
   const allowed = effectiveUsed + Math.max(0, params.inFlightCount) < Math.max(0, params.videoLimit);
   return { shouldResetMonth, effectiveUsed, allowed };

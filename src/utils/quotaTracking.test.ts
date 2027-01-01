@@ -373,3 +373,26 @@ test('checkClientDailyQuotaPreflight blocks exhausted daily free work with plan-
   assert.match(buildDailyLimitExhaustedMessage('tracker', 4), /ফ্রী লিমিট শেষ — প্ল্যান আপডেট করুন/);
 });
 
+test('malformed legacy date and month strings trigger safe rollover instead of blocking free users', () => {
+  const badDay = evaluateDailyQuotaAllowance({
+    todayDhaka: '2027-01-01',
+    dailyUsageDate: '2027-1-5',
+    currentScopeCount: 5,
+    scopeLimit: 5,
+    inFlightCount: 0,
+  });
+  assert.equal(badDay.shouldResetDay, true);
+  assert.equal(badDay.effectiveUsed, 0);
+  assert.equal(badDay.allowed, true);
+
+  const badMonth = evaluateMonthlyVideoAllowance({
+    currentMonthDhaka: '2027-01',
+    monthlyVideoMonth: '2027-1',
+    monthlyVideoCount: 5,
+    videoLimit: 5,
+    inFlightCount: 0,
+  });
+  assert.equal(badMonth.shouldResetMonth, true);
+  assert.equal(badMonth.effectiveUsed, 0);
+  assert.equal(badMonth.allowed, true);
+});

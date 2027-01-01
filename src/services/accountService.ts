@@ -1047,9 +1047,11 @@ export function subscribeFreeQuotaSettings(
   onUpdate: (settings: FreeQuotaSettings) => void
 ): () => void {
   const ref = doc(db, 'settings', 'quotas');
+  let hasReceivedSnapshot = false;
   return onSnapshot(
     ref,
     (snap) => {
+      hasReceivedSnapshot = true;
       if (!snap.exists()) {
         onUpdate({ ...DEFAULT_FREE_QUOTA_SETTINGS });
         return;
@@ -1063,7 +1065,9 @@ export function subscribeFreeQuotaSettings(
     },
     (err) => {
       console.warn('Free quota settings listener error:', err);
-      onUpdate({ ...DEFAULT_FREE_QUOTA_SETTINGS });
+      if (!hasReceivedSnapshot) {
+        onUpdate({ ...DEFAULT_FREE_QUOTA_SETTINGS });
+      }
     }
   );
 }

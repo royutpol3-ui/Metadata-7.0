@@ -117,6 +117,7 @@ import {
 import { detectExpiredPlansToDowngrade } from './src/utils/proExpiry.ts';
 import {
   ACTIVITY_TOOL_FIELD_MAP_SHARED,
+  buildActivityFieldsAndTransforms,
   buildDailyQuotaCommitWrite,
   buildLegacyProfileRepairWrite,
   buildVideoQuotaCommitWrite,
@@ -511,7 +512,12 @@ function touchActiveProCache(
   updates: Partial<
     Pick<
       FirestoreUserState,
-      'activityDate' | 'totalJobsCompleted' | 'dailyUsageDate' | 'dailyUsageCount'
+      | 'activityDate'
+      | 'totalJobsCompleted'
+      | 'dailyUsageDate'
+      | 'dailyUsageCount'
+      | 'activityCounts'
+      | 'updateTime'
     >
   >
 ): void {
@@ -1161,11 +1167,12 @@ async function recordToolActivityWithToken(
   return withUserCommitLock(uid, async () => {
     try {
       const todayDhaka = getTodayDhaka();
+      const currentMonthDhaka = todayDhaka.slice(0, 7);
       const cachedInit = activeProCache.get(uid);
       let currentUser: FirestoreUserState | null =
-        cachedInit && cachedInit.state.activityDate === todayDhaka
+        cachedInit && cachedInit.state.activityDate === todayDhaka && cachedInit.state.updateTime
           ? cachedInit.state
-          : existingUser && existingUser.activityDate === todayDhaka
+          : existingUser && existingUser.activityDate === todayDhaka && existingUser.updateTime
             ? existingUser
             : await fetchUserProfileWithToken(uid, idToken);
 
@@ -1177,50 +1184,79 @@ async function recordToolActivityWithToken(
       if (!currentUser) return null;
 
       const docName = `projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/users/${encodeURIComponent(currentUser.uid)}`;
+      let repairedOnce = false;
 
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        const cachedHit = activeProCache.get(uid);
-        if (cachedHit && cachedHit.state.activityDate === todayDhaka && attempt === 0) {
-          currentUser = cachedHit.state;
-        }
-        const act = buildActivityWriteParts(currentUser.activityDate, todayDhaka, tool, safeDelta);
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const separateTransform = attempt >= 2;
+        const nextTotal = Math.max(0, Math.floor(currentUser.totalJobsCompleted)) + safeDelta;
+        const currentToolCount = currentUser.activityCounts?.[tool] ?? 0;
+        const act = buildActivityFieldsAndTransforms(
+          currentUser.activityDate,
+          todayDhaka,
+          tool,
+          safeDelta,
+          currentToolCount
+        );
+        const writePayload: FirestoreWritePayload = {
+          update: {
+            name: docName,
+            fields: {
+              totalJobsCompleted: { integerValue: String(nextTotal) },
+              ...act.fields,
+            },
+          },
+          updateMask: {
+            fieldPaths: ['totalJobsCompleted', ...act.fieldPaths],
+          },
+          updateTransforms: [
+            ...act.transforms,
+            { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+          ],
+          ...(currentUser.updateTime ? { currentDocument: { updateTime: currentUser.updateTime } } : {}),
+        };
         const res = await fetch(`${FIRESTORE_BASE}:commit`, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${idToken}`,
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify({
-            writes: [
-              {
-                update: { name: docName, fields: act.fields },
-                updateMask: { fieldPaths: act.fieldPaths },
-                updateTransforms: [
-                  { fieldPath: 'totalJobsCompleted', increment: { integerValue: String(safeDelta) } },
-                  ...act.transforms,
-                  { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
-                ],
-              },
-            ],
-          }),
+          body: JSON.stringify({ writes: expandCommitWrites(writePayload, separateTransform) }),
         });
         if (res.ok) {
-          const json = (await res.json().catch(() => ({}))) as FirestoreCommitResponse;
-          const totalFromServer = Number(
-            json.writeResults?.[0]?.transformResults?.[0]?.integerValue ??
-              currentUser.totalJobsCompleted + safeDelta
-          );
+          const nextActivityCount =
+            currentUser.activityDate === todayDhaka ? currentToolCount + safeDelta : safeDelta;
           touchActiveProCache(uid, {
             activityDate: todayDhaka,
-            totalJobsCompleted: totalFromServer,
+            totalJobsCompleted: nextTotal,
+            activityCounts: {
+              ...(currentUser.activityDate === todayDhaka ? currentUser.activityCounts : {}),
+              [tool]: nextActivityCount,
+            },
+            updateTime: undefined,
           });
-          return { totalJobsCompleted: totalFromServer, activityDate: todayDhaka };
+          return { totalJobsCompleted: nextTotal, activityDate: todayDhaka };
         }
-        if ((res.status === 400 || res.status === 403) && attempt === 0) {
+        if ((res.status === 400 || res.status === 403 || res.status === 409) && attempt < 2) {
           activeProCache.delete(uid);
-          const fresh = await fetchUserProfileWithToken(uid, idToken);
-          if (!fresh) break;
-          currentUser = fresh;
+          const freshDoc = await fetchUserDocWithToken(uid, idToken);
+          if (!freshDoc) break;
+          if (!repairedOnce && (res.status === 400 || res.status === 403)) {
+            repairedOnce = true;
+            const repaired = await tryRepairLegacyProfileWithToken({
+              uid,
+              idToken,
+              docName,
+              rawFields: freshDoc.rawFields,
+              email: freshDoc.user.email,
+              todayDhaka,
+              currentMonthDhaka,
+            });
+            currentUser = repaired
+              ? ((await fetchUserProfileWithToken(uid, idToken)) ?? freshDoc.user)
+              : freshDoc.user;
+          } else {
+            currentUser = freshDoc.user;
+          }
           continue;
         }
         const errText = await res.text().catch(() => '');
@@ -1271,7 +1307,14 @@ async function recordJobUsageWithToken(
 
       if (isProActive) {
         const nextTotal = Math.max(0, Math.floor(currentUser.totalJobsCompleted)) + safeDelta;
-        const act = buildActivityWriteParts(currentUser.activityDate, todayDhaka, scope, safeDelta);
+        const currentToolCount = currentUser.activityCounts?.[scope] ?? 0;
+        const act = buildActivityFieldsAndTransforms(
+          currentUser.activityDate,
+          todayDhaka,
+          scope,
+          safeDelta,
+          currentToolCount
+        );
         const proWrite: FirestoreWritePayload = {
           update: {
             name: docName,
@@ -1326,6 +1369,7 @@ async function recordJobUsageWithToken(
         touchActiveProCache(user.uid, {
           activityDate: todayDhaka,
           totalJobsCompleted: nextTotal,
+          updateTime: undefined,
         });
         return {
           dailyUsageDate: currentUser.dailyUsageDate,
@@ -1339,7 +1383,14 @@ async function recordJobUsageWithToken(
         };
       }
 
-      const isNewDay = resetDay || !currentUser.dailyUsageDate || todayDhaka > currentUser.dailyUsageDate;
+      const evalDaily = evaluateDailyQuotaAllowance({
+        todayDhaka,
+        dailyUsageDate: currentUser.dailyUsageDate,
+        currentScopeCount: currentUser[scopeCfg.field],
+        scopeLimit: 1,
+        inFlightCount: 0,
+      });
+      const isNewDay = resetDay || evalDaily.shouldResetDay;
       const writePayload = buildDailyQuotaCommitWrite({
         docName,
         scope,
@@ -1384,7 +1435,13 @@ async function recordJobUsageWithToken(
             } else {
               currentUser = freshDoc.user;
             }
-            resetDay = !currentUser.dailyUsageDate || todayDhaka > currentUser.dailyUsageDate;
+            resetDay = evaluateDailyQuotaAllowance({
+              todayDhaka,
+              dailyUsageDate: currentUser.dailyUsageDate,
+              currentScopeCount: currentUser[scopeCfg.field],
+              scopeLimit: 1,
+              inFlightCount: 0,
+            }).shouldResetDay;
             continue;
           }
         }
@@ -1464,7 +1521,14 @@ async function recordVideoUsageWithToken(
 
       if (isProActive) {
         const nextTotal = Math.max(0, Math.floor(currentUser.totalJobsCompleted)) + 1;
-        const act = buildActivityWriteParts(currentUser.activityDate, todayDhaka, 'motion', 1);
+        const currentToolCount = currentUser.activityCounts?.motion ?? 0;
+        const act = buildActivityFieldsAndTransforms(
+          currentUser.activityDate,
+          todayDhaka,
+          'motion',
+          1,
+          currentToolCount
+        );
         const proWrite: FirestoreWritePayload = {
           update: {
             name: docName,
@@ -1516,6 +1580,7 @@ async function recordVideoUsageWithToken(
         touchActiveProCache(user.uid, {
           activityDate: todayDhaka,
           totalJobsCompleted: nextTotal,
+          updateTime: undefined,
         });
         return {
           dailyUsageDate: currentUser.dailyUsageDate,
@@ -4541,6 +4606,7 @@ app.post('/api/ai/trending-niches', requireAuth, async (req: AuthedRequest, res:
         ? await recordToolActivityWithToken(req.authUser.uid, req.idToken, 'trends', 1)
         : null;
     console.warn('Trending niches route recovered via curated fallback:', err instanceof Error ? err.message : err);
+    const liveLimits = await fetchFreeQuotaSettingsServer();
     res.json({
       ...curated,
       niches: curated.niches.slice(0, 5),
@@ -4553,9 +4619,9 @@ app.post('/api/ai/trending-niches', requireAuth, async (req: AuthedRequest, res:
             dailyUsageCount: 0,
             dailyTrendsCount: 0,
             totalJobsCompleted: fallbackAct.totalJobsCompleted,
-            limit: 5,
+            limit: liveLimits.freeDailyTrendsLimit,
             scope: 'trends' as const,
-            unlimited: true,
+            unlimited: req.authUser ? isAdminUser(req.authUser) : false,
           }
         : null,
     });
