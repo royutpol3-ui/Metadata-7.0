@@ -160,8 +160,9 @@ test('evaluateDailyQuotaAllowance resets automatically at Dhaka midnight and hon
   assert.equal(limitZero.allowed, false);
 });
 
-test('evaluateMonthlyVideoAllowance enforces Control Center monthly limit and resets after 27d+ on new month', () => {
+test('evaluateMonthlyVideoAllowance resets strictly on new Dhaka calendar month and enforces exact admin limit', () => {
   const now = 1_700_000_000_000;
+  // Same month at 3/3 -> strictly blocked
   const blocked = evaluateMonthlyVideoAllowance({
     currentMonthDhaka: '2026-12',
     monthlyVideoMonth: '2026-12',
@@ -171,20 +172,88 @@ test('evaluateMonthlyVideoAllowance enforces Control Center monthly limit and re
     inFlightCount: 0,
     nowMs: now,
   });
+  assert.equal(blocked.shouldResetMonth, false);
+  assert.equal(blocked.effectiveUsed, 3);
   assert.equal(blocked.allowed, false);
 
-  const nextMonthReady = evaluateMonthlyVideoAllowance({
+  // Admin raises limit from 3 to 5 -> immediately allowed on same month!
+  const raisedLimit = evaluateMonthlyVideoAllowance({
+    currentMonthDhaka: '2026-12',
+    monthlyVideoMonth: '2026-12',
+    monthlyVideoCount: 3,
+    lastVideoResetAtMs: now - 5 * 86_400_000,
+    videoLimit: 5,
+    inFlightCount: 0,
+    nowMs: now,
+  });
+  assert.equal(raisedLimit.effectiveUsed, 3);
+  assert.equal(raisedLimit.allowed, true);
+
+  // New Dhaka calendar month (Dec 20 -> Jan 1, only 12 days later!) MUST reset immediately!
+  const nextMonthShortGap = evaluateMonthlyVideoAllowance({
     currentMonthDhaka: '2027-01',
     monthlyVideoMonth: '2026-12',
     monthlyVideoCount: 3,
-    lastVideoResetAtMs: now - 28 * 86_400_000,
+    lastVideoResetAtMs: now - 12 * 86_400_000,
     videoLimit: 3,
     inFlightCount: 0,
     nowMs: now,
   });
-  assert.equal(nextMonthReady.shouldResetMonth, true);
-  assert.equal(nextMonthReady.effectiveUsed, 0);
-  assert.equal(nextMonthReady.allowed, true);
+  assert.equal(nextMonthShortGap.shouldResetMonth, true);
+  assert.equal(nextMonthShortGap.effectiveUsed, 0);
+  assert.equal(nextMonthShortGap.allowed, true);
+
+  // Missing/legacy monthlyVideoMonth resets cleanly and grants full limit
+  const legacyMissing = evaluateMonthlyVideoAllowance({
+    currentMonthDhaka: '2027-01',
+    monthlyVideoMonth: '',
+    monthlyVideoCount: 3,
+    videoLimit: 3,
+    inFlightCount: 0,
+  });
+  assert.equal(legacyMissing.shouldResetMonth, true);
+  assert.equal(legacyMissing.effectiveUsed, 0);
+  assert.equal(legacyMissing.allowed, true);
+
+  // Admin sets limit to 0 -> strictly blocked even on a new month
+  const limitZero = evaluateMonthlyVideoAllowance({
+    currentMonthDhaka: '2027-01',
+    monthlyVideoMonth: '2026-12',
+    monthlyVideoCount: 0,
+    videoLimit: 0,
+    inFlightCount: 0,
+  });
+  assert.equal(limitZero.allowed, false);
+
+  // In-flight concurrent burst protection stops 4th parallel request when limit is 3
+  const inFlightBlocked = evaluateMonthlyVideoAllowance({
+    currentMonthDhaka: '2027-01',
+    monthlyVideoMonth: '2027-01',
+    monthlyVideoCount: 2,
+    videoLimit: 3,
+    inFlightCount: 1,
+  });
+  assert.equal(inFlightBlocked.allowed, false);
+
+  // Exact 3-video progression: 0 -> allowed, 1 -> allowed, 2 -> allowed, 3 -> blocked
+  for (const used of [0, 1, 2]) {
+    const step = evaluateMonthlyVideoAllowance({
+      currentMonthDhaka: '2027-01',
+      monthlyVideoMonth: '2027-01',
+      monthlyVideoCount: used,
+      videoLimit: 3,
+      inFlightCount: 0,
+    });
+    assert.equal(step.allowed, true);
+  }
+  const fourth = evaluateMonthlyVideoAllowance({
+    currentMonthDhaka: '2027-01',
+    monthlyVideoMonth: '2027-01',
+    monthlyVideoCount: 3,
+    videoLimit: 3,
+    inFlightCount: 0,
+  });
+  assert.equal(fourth.allowed, false);
 });
 
 test('computeTodayActivityTotal reflects all completed jobs including Offline SEO, Upscale, Calendar, and AI tools', () => {

@@ -1226,7 +1226,7 @@ async function recordJobUsageWithToken(
         };
       }
 
-      if (!resetDay) {
+      if (!resetDay && Boolean(currentUser.dailyUsageDate) && currentUser.dailyUsageDate >= todayDhaka) {
         const res = await fetch(`${FIRESTORE_BASE}:commit`, {
           method: 'POST',
           headers: {
@@ -1259,7 +1259,7 @@ async function recordJobUsageWithToken(
             const fresh = await fetchUserProfileWithToken(user.uid, idToken);
             if (fresh) {
               currentUser = fresh;
-              resetDay = todayDhaka > fresh.dailyUsageDate;
+              resetDay = !fresh.dailyUsageDate || todayDhaka > fresh.dailyUsageDate;
               continue;
             }
           }
@@ -1339,7 +1339,7 @@ async function recordJobUsageWithToken(
           const fresh = await fetchUserProfileWithToken(user.uid, idToken);
           if (fresh) {
             currentUser = fresh;
-            resetDay = todayDhaka > fresh.dailyUsageDate;
+            resetDay = !fresh.dailyUsageDate || todayDhaka > fresh.dailyUsageDate;
             continue;
           }
         }
@@ -1439,7 +1439,7 @@ async function recordVideoUsageWithToken(
         };
       }
 
-      if (!resetMonth && currentUser.monthlyVideoMonth === currentMonthDhaka) {
+      if (!resetMonth && Boolean(currentUser.monthlyVideoMonth) && currentUser.monthlyVideoMonth >= currentMonthDhaka) {
         const res = await fetch(`${FIRESTORE_BASE}:commit`, {
           method: 'POST',
           headers: {

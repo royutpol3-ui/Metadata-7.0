@@ -155,24 +155,20 @@ export function evaluateMonthlyVideoAllowance(params: {
   currentMonthDhaka: string;
   monthlyVideoMonth: string;
   monthlyVideoCount: number;
-  lastVideoResetAtMs: number;
+  lastVideoResetAtMs?: number;
   videoLimit: number;
   inFlightCount: number;
-  nowMs: number;
+  nowMs?: number;
 }): {
   shouldResetMonth: boolean;
   effectiveUsed: number;
   allowed: boolean;
 } {
   const isMissingMonth = !params.monthlyVideoMonth;
-  const isNewMonth = params.currentMonthDhaka > params.monthlyVideoMonth;
-  const minResetGapMs = 27 * 24 * 60 * 60 * 1000;
-  const shouldResetMonth =
-    isMissingMonth ||
-    (isNewMonth &&
-      (params.monthlyVideoCount === 0 ||
-        params.lastVideoResetAtMs === 0 ||
-        params.nowMs >= params.lastVideoResetAtMs + minResetGapMs));
+  const isNewMonth = Boolean(
+    params.monthlyVideoMonth && params.currentMonthDhaka > params.monthlyVideoMonth
+  );
+  const shouldResetMonth = isMissingMonth || isNewMonth;
   const effectiveUsed = shouldResetMonth ? 0 : Math.max(0, params.monthlyVideoCount);
   const allowed = effectiveUsed + Math.max(0, params.inFlightCount) < Math.max(0, params.videoLimit);
   return { shouldResetMonth, effectiveUsed, allowed };

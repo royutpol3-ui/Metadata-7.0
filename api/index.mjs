@@ -106773,9 +106773,10 @@ function evaluateDailyQuotaAllowance(params) {
 }
 function evaluateMonthlyVideoAllowance(params) {
   const isMissingMonth = !params.monthlyVideoMonth;
-  const isNewMonth = params.currentMonthDhaka > params.monthlyVideoMonth;
-  const minResetGapMs = 27 * 24 * 60 * 60 * 1e3;
-  const shouldResetMonth = isMissingMonth || isNewMonth && (params.monthlyVideoCount === 0 || params.lastVideoResetAtMs === 0 || params.nowMs >= params.lastVideoResetAtMs + minResetGapMs);
+  const isNewMonth = Boolean(
+    params.monthlyVideoMonth && params.currentMonthDhaka > params.monthlyVideoMonth
+  );
+  const shouldResetMonth = isMissingMonth || isNewMonth;
   const effectiveUsed = shouldResetMonth ? 0 : Math.max(0, params.monthlyVideoCount);
   const allowed = effectiveUsed + Math.max(0, params.inFlightCount) < Math.max(0, params.videoLimit);
   return { shouldResetMonth, effectiveUsed, allowed };
@@ -107628,7 +107629,7 @@ async function recordJobUsageWithToken(user, idToken, isProActive, todayDhaka, s
           totalJobsCompleted: totalFromServer2
         };
       }
-      if (!resetDay) {
+      if (!resetDay && Boolean(currentUser.dailyUsageDate) && currentUser.dailyUsageDate >= todayDhaka) {
         const res2 = await fetch(`${FIRESTORE_BASE}:commit`, {
           method: "POST",
           headers: {
@@ -107661,7 +107662,7 @@ async function recordJobUsageWithToken(user, idToken, isProActive, todayDhaka, s
             const fresh = await fetchUserProfileWithToken(user.uid, idToken);
             if (fresh) {
               currentUser = fresh;
-              resetDay = todayDhaka > fresh.dailyUsageDate;
+              resetDay = !fresh.dailyUsageDate || todayDhaka > fresh.dailyUsageDate;
               continue;
             }
           }
@@ -107738,7 +107739,7 @@ async function recordJobUsageWithToken(user, idToken, isProActive, todayDhaka, s
           const fresh = await fetchUserProfileWithToken(user.uid, idToken);
           if (fresh) {
             currentUser = fresh;
-            resetDay = todayDhaka > fresh.dailyUsageDate;
+            resetDay = !fresh.dailyUsageDate || todayDhaka > fresh.dailyUsageDate;
             continue;
           }
         }
@@ -107818,7 +107819,7 @@ async function recordVideoUsageWithToken(user, idToken, isProActive, currentMont
           totalJobsCompleted: totalFromServer2
         };
       }
-      if (!resetMonth && currentUser.monthlyVideoMonth === currentMonthDhaka) {
+      if (!resetMonth && Boolean(currentUser.monthlyVideoMonth) && currentUser.monthlyVideoMonth >= currentMonthDhaka) {
         const res2 = await fetch(`${FIRESTORE_BASE}:commit`, {
           method: "POST",
           headers: {

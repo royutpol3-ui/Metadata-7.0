@@ -50,6 +50,7 @@ import {
   normalizeFreeQuotaSettings,
   type FreeQuotaSettingsShape,
 } from '../utils/quotaSettings';
+import { evaluateMonthlyVideoAllowance } from '../utils/quotaTracking';
 import {
   computeDetailedProCountdown,
   detectExpiredPlansToDowngrade,
@@ -398,19 +399,14 @@ export function getRemainingFreeToday(
 }
 
 export function getEffectiveUsedVideosThisMonth(profile: UserProfile | null): number {
-  if (!profile || !profile.monthlyVideoMonth) return 0;
-  const currentMonth = getCurrentMonthDhaka();
-  if (profile.monthlyVideoMonth !== currentMonth) {
-    const resetMs = profile.lastVideoResetAt?.toMillis() ?? 0;
-    if (
-      (profile.monthlyVideoCount ?? 0) === 0 ||
-      resetMs === 0 ||
-      Date.now() >= resetMs + 27 * 24 * 60 * 60 * 1000
-    ) {
-      return 0;
-    }
-  }
-  return profile.monthlyVideoCount ?? 0;
+  if (!profile) return 0;
+  return evaluateMonthlyVideoAllowance({
+    currentMonthDhaka: getCurrentMonthDhaka(),
+    monthlyVideoMonth: profile.monthlyVideoMonth ?? '',
+    monthlyVideoCount: profile.monthlyVideoCount ?? 0,
+    videoLimit: Number.MAX_SAFE_INTEGER,
+    inFlightCount: 0,
+  }).effectiveUsed;
 }
 
 export function getRemainingFreeVideosThisMonth(
@@ -641,18 +637,16 @@ export async function recordLocalVideoUsage(
         };
       }
 
-      const isMissingMonth = !live.monthlyVideoMonth;
-      const isNewMonth = Boolean(live.monthlyVideoMonth && currentMonth > live.monthlyVideoMonth);
-      const resetMs = live.lastVideoResetAt?.toMillis() ?? 0;
-      const currentCount = live.monthlyVideoCount ?? 0;
-      const shouldReset =
-        isMissingMonth ||
-        (isNewMonth &&
-          (currentCount === 0 ||
-            resetMs === 0 ||
-            Date.now() >= resetMs + 27 * 24 * 60 * 60 * 1000));
-      const effectiveUsed = shouldReset ? 0 : currentCount;
-      if (videoLimit <= 0 || effectiveUsed >= videoLimit) {
+      const videoEval = evaluateMonthlyVideoAllowance({
+        currentMonthDhaka: currentMonth,
+        monthlyVideoMonth: live.monthlyVideoMonth ?? '',
+        monthlyVideoCount: live.monthlyVideoCount ?? 0,
+        videoLimit,
+        inFlightCount: 0,
+      });
+      const shouldReset = videoEval.shouldResetMonth;
+      const effectiveUsed = videoEval.effectiveUsed;
+      if (!videoEval.allowed) {
         return null;
       }
 

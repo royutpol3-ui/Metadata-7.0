@@ -53,6 +53,14 @@ service cloud.firestore {
       return formatDateYmd(request.time + duration.value(6, 'h'));
     }
 
+    function formatMonthYm(ts) {
+      return string(ts.year()) + '-' + pad2(ts.month());
+    }
+
+    function currentMonthDhakaStr() {
+      return formatMonthYm(request.time + duration.value(6, 'h'));
+    }
+
     function isValidUser(data) {
       return data.keys().hasAll([
           'uid', 'email', 'displayName', 'plan', 'proExpiresAt',
@@ -555,7 +563,7 @@ service cloud.firestore {
                 && incoming().dailyUsageCount == 1
                 && isValidDailyNewDayReset(incoming()))
             ))
-          // Action: Free user records 1 completed AI video (admin-configurable; default 3/month, reset gated by 27d server clock)
+          // Action: Free user records 1 completed AI video (admin-configurable; resets strictly on each Dhaka calendar month)
           || (isOwner(userId)
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'monthlyVideoMonth', 'monthlyVideoCount', 'lastVideoResetAt',
@@ -577,11 +585,10 @@ service cloud.firestore {
                 && incoming().monthlyVideoCount == countOrZero(existing(), 'monthlyVideoCount') + 1
                 && countOrZero(existing(), 'monthlyVideoCount') < getFreeQuotaLimit('freeMonthlyVideoLimit', 3))
               || ((!('monthlyVideoMonth' in existing())
-                  || (incoming().monthlyVideoMonth > existing().monthlyVideoMonth
-                    && (countOrZero(existing(), 'monthlyVideoCount') == 0
-                      || (('lastVideoResetAt' in existing())
-                        && existing().lastVideoResetAt != null
-                        && request.time >= existing().lastVideoResetAt + duration.value(27, 'd')))))
+                  || !(existing().monthlyVideoMonth is string)
+                  || existing().monthlyVideoMonth == ''
+                  || incoming().monthlyVideoMonth > existing().monthlyVideoMonth)
+                && incoming().monthlyVideoMonth == currentMonthDhakaStr()
                 && incoming().lastVideoResetAt == request.time
                 && incoming().monthlyVideoCount == 1
                 && getFreeQuotaLimit('freeMonthlyVideoLimit', 3) >= 1)
