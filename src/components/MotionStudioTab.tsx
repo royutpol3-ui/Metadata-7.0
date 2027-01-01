@@ -1553,12 +1553,16 @@ export function MotionStudioTab({
       {/* Studio Top Bar */}
       <div className="surface-card rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-[#1c1c1e] dark:bg-[#f4f4f5] flex items-center justify-center text-white dark:text-[#141416] font-bold text-sm">
-            M
-          </div>
+          <img
+            src="/brand-icon.png"
+            alt="Motion LOOM 4K"
+            className="w-8 h-8 rounded-lg object-cover shrink-0 border border-emerald-500/45"
+          />
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-sm font-bold tracking-tight text-ink">Motion Studio</span>
-            <span className="px-1.5 py-0.5 rounded bg-[#1c1c1e] dark:bg-[#f4f4f5] text-white dark:text-[#141416] text-[10px] font-bold">
+            <span className="text-sm font-bold tracking-tight text-emerald-700 dark:text-emerald-400">
+              Motion LOOM
+            </span>
+            <span className="px-1.5 py-0.5 rounded bg-emerald-600 dark:bg-emerald-500 text-white text-[10px] font-bold">
               4K
             </span>
             <span
