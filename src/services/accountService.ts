@@ -997,11 +997,12 @@ export function subscribeSiteNotice(
         return;
       }
       const data = snap.data() as Partial<SiteNotice>;
+      const rawText = typeof data.text === 'string' ? data.text.trim() : '';
       onUpdate({
-        text: typeof data.text === 'string' ? data.text.slice(0, 500) : '',
-        enabled: typeof data.enabled === 'boolean' ? data.enabled : false,
+        text: rawText.length > 0 ? rawText.slice(0, 500) : DEFAULT_SITE_NOTICE.text,
+        enabled: typeof data.enabled === 'boolean' ? data.enabled : true,
         badgeLabel:
-          typeof data.badgeLabel === 'string'
+          typeof data.badgeLabel === 'string' && data.badgeLabel.trim().length > 0
             ? data.badgeLabel.slice(0, 40)
             : DEFAULT_SITE_NOTICE.badgeLabel,
         updatedByUid: typeof data.updatedByUid === 'string' ? data.updatedByUid : undefined,

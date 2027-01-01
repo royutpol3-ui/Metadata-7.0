@@ -33,7 +33,8 @@ export function isLegacySiteNotice(text: string, badgeLabel: string): boolean {
     trimmedText.includes('মেটাডাটা এবং ভিডিও একসাথে নিলে') ||
     trimmedText.includes('মেটাডাটা আনলিমিটেড') ||
     trimmedText.includes('২৫০ টাকায় পাচ্ছেন') ||
-    trimmedText.includes('৯৯/-')
+    trimmedText.includes('৯৯/-') ||
+    trimmedText === 'বিশেষ অফার'
   ) {
     return true;
   }
