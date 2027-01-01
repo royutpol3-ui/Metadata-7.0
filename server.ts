@@ -1155,9 +1155,27 @@ async function commitRouteJobAndActivity(params: {
         req.authUser?.email
       );
     } catch (usageErr) {
-      console.error(`Usage update error (${scope}):`, usageErr);
+      const safeDetail = extractSafeFirestoreCommitError(usageErr);
+      const errMsg = usageErr instanceof Error ? usageErr.message : String(usageErr);
+      console.error(`[QuotaSync] Usage update error (${scope}, ${safeDetail}):`, errMsg);
+      const raceMatch = errMsg.match(/^QUOTA_EXCEEDED_RACE:([a-z]+):(\d+)/);
+      if (raceMatch) {
+        const raceScope = raceMatch[1] as DailyQuotaScope;
+        const raceLimit = Number(raceMatch[2]);
+        params.res.status(402).json({
+          code: 'QUOTA_EXCEEDED',
+          quotaType: raceScope,
+          message: buildDailyLimitExhaustedMessage(raceScope, raceLimit),
+          usedToday: raceLimit,
+          limit: raceLimit,
+        });
+        return {
+          ok: false,
+          updatedUsage: null,
+          bypassActivity: null,
+        };
+      }
       if (!quota.bypassLimits) {
-        const safeDetail = extractSafeFirestoreCommitError(usageErr);
         return {
           ok: true,
           needsClientCommit: true,
@@ -1545,13 +1563,19 @@ async function recordJobUsageWithToken(
             } else {
               currentUser = freshDoc.user;
             }
-            resetDay = evaluateDailyQuotaAllowance({
+            const liveLimits = await fetchFreeQuotaSettingsServer();
+            const liveScopeLimit = getLiveScopeLimit(liveLimits, scope);
+            const evalDailyRetry = evaluateDailyQuotaAllowance({
               todayDhaka,
               dailyUsageDate: currentUser.dailyUsageDate,
               currentScopeCount: currentUser[scopeCfg.field],
-              scopeLimit: 1,
+              scopeLimit: liveScopeLimit,
               inFlightCount: 0,
-            }).shouldResetDay;
+            });
+            if (!evalDailyRetry.allowed) {
+              throw new Error(`QUOTA_EXCEEDED_RACE:${scope}:${liveScopeLimit}`);
+            }
+            resetDay = evalDailyRetry.shouldResetDay;
             continue;
           }
         }
@@ -1773,15 +1797,20 @@ async function recordVideoUsageWithToken(
             } else {
               currentUser = freshDoc.user;
             }
+            const liveLimits = await fetchFreeQuotaSettingsServer();
+            const liveVideoLimit = liveLimits.freeMonthlyVideoLimit;
             const evalV = evaluateMonthlyVideoAllowance({
               currentMonthDhaka,
               monthlyVideoMonth: currentUser.monthlyVideoMonth,
               monthlyVideoCount: currentUser.monthlyVideoCount,
               lastVideoResetAtMs: currentUser.lastVideoResetAtMs,
-              videoLimit: 1,
+              videoLimit: liveVideoLimit,
               inFlightCount: 0,
               nowMs: Date.now(),
             });
+            if (!evalV.allowed) {
+              throw new Error(`QUOTA_EXCEEDED_RACE:video:${liveVideoLimit}`);
+            }
             resetMonth = evalV.shouldResetMonth;
             continue;
           }
@@ -4490,10 +4519,23 @@ app.post('/api/ai/motion-scene', requireAuth, async (req: AuthedRequest, res: Re
           req.authUser?.email
         );
       } catch (usageErr) {
-        console.error('Video usage update error:', usageErr);
+        const safeDetail = extractSafeFirestoreCommitError(usageErr);
+        const errMsg = usageErr instanceof Error ? usageErr.message : String(usageErr);
+        console.error(`[QuotaSync] Video usage update error (${safeDetail}):`, errMsg);
+        const videoRaceMatch = errMsg.match(/^QUOTA_EXCEEDED_RACE:video:(\d+)/);
+        if (videoRaceMatch) {
+          const raceLimit = Number(videoRaceMatch[1]);
+          res.status(402).json({
+            code: 'QUOTA_EXCEEDED',
+            quotaType: 'video',
+            message: `এই মাসের ${raceLimit}টি ফ্রি ভিডিও শেষ হয়ে গেছে! আনলিমিটেড ভিডিও বানাতে আলাদা ভিডিও প্রো পাস-কি নিন অথবা হোয়াটসঅ্যাপে যোগাযোগ করুন।`,
+            usedThisMonth: raceLimit,
+            limit: raceLimit,
+          });
+          return;
+        }
         // CRITICAL: Never return an uncounted free video when quota persistence fails.
         if (!quota.bypassLimits && req.authUser) {
-          const safeDetail = extractSafeFirestoreCommitError(usageErr);
           sendSealedQuotaFallback({
             res,
             uid: req.authUser.uid,
@@ -5056,6 +5098,7 @@ app.post('/api/ai/claim-sealed-quota', requireAuth, async (req: AuthedRequest, r
     QUOTA_SEAL_SECRET_KEY
   );
   if (!claims) {
+    console.warn('[QuotaSync] Invalid or expired challenge token on /api/ai/claim-sealed-quota');
     res.status(400).json({
       code: 'INVALID_QUOTA_CHALLENGE',
       message: 'কোটা যাচাইয়ের সেশন মেয়াদোত্তীর্ণ হয়েছে। অনুগ্রহ করে আবার জেনারেট করুন।',
@@ -5076,6 +5119,7 @@ app.post('/api/ai/claim-sealed-quota', requireAuth, async (req: AuthedRequest, r
 
   const liveUserDoc = await fetchUserProfileWithToken(req.authUser.uid, req.idToken);
   if (!admin && !liveUserDoc) {
+    console.warn(`[QuotaSync] Profile missing during /api/ai/claim-sealed-quota for scope=${claims.scope}`);
     res.status(403).json({
       code: 'PROFILE_MISSING',
       message: 'অ্যাকাউন্ট প্রোফাইল পাওয়া যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।',
@@ -5107,6 +5151,9 @@ app.post('/api/ai/claim-sealed-quota', requireAuth, async (req: AuthedRequest, r
       isAdmin: admin,
     });
     if (!verif.ok) {
+      console.warn(
+        `[QuotaSync] Claim verification rejected (scope=${claims.scope}, reason=${verif.reason || 'UNVERIFIED'})`
+      );
       res.status(403).json({
         code: 'QUOTA_COMMIT_NOT_VERIFIED',
         detail: verif.reason || 'UNVERIFIED',

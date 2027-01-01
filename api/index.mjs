@@ -107444,9 +107444,10 @@ function deriveQuotaSealSecret(envOverrides) {
   const sealSecret = (envOverrides?.sealSecret ?? process.env.QUOTA_SEAL_SECRET ?? "").trim();
   const geminiKey = (envOverrides?.geminiKey ?? process.env.GEMINI_API_KEY ?? "").trim();
   const apifyToken = (envOverrides?.apifyToken ?? process.env.APIFY_API_TOKEN ?? "").trim();
+  const vercelEntropy = (envOverrides?.vercelDeploymentId ?? process.env.VERCEL_DEPLOYMENT_ID ?? process.env.VERCEL_GIT_COMMIT_SHA ?? process.env.VERCEL_PROJECT_PRODUCTION_URL ?? "").trim();
   const projectId = envOverrides?.projectId ?? "";
   const databaseId = envOverrides?.databaseId ?? "";
-  const serverEntropy = sealSecret || geminiKey || apifyToken || EPHEMERAL_FALLBACK_KEY;
+  const serverEntropy = sealSecret || geminiKey || apifyToken || vercelEntropy || EPHEMERAL_FALLBACK_KEY;
   return crypto2.createHash("sha256").update(`roy-quota-seal:v1|${serverEntropy}|${projectId}|${databaseId}`).digest();
 }
 function toBase64Url(buf) {
@@ -108271,9 +108272,27 @@ async function commitRouteJobAndActivity(params) {
         req.authUser?.email
       );
     } catch (usageErr) {
-      console.error(`Usage update error (${scope}):`, usageErr);
+      const safeDetail = extractSafeFirestoreCommitError(usageErr);
+      const errMsg = usageErr instanceof Error ? usageErr.message : String(usageErr);
+      console.error(`[QuotaSync] Usage update error (${scope}, ${safeDetail}):`, errMsg);
+      const raceMatch = errMsg.match(/^QUOTA_EXCEEDED_RACE:([a-z]+):(\d+)/);
+      if (raceMatch) {
+        const raceScope = raceMatch[1];
+        const raceLimit = Number(raceMatch[2]);
+        params.res.status(402).json({
+          code: "QUOTA_EXCEEDED",
+          quotaType: raceScope,
+          message: buildDailyLimitExhaustedMessage(raceScope, raceLimit),
+          usedToday: raceLimit,
+          limit: raceLimit
+        });
+        return {
+          ok: false,
+          updatedUsage: null,
+          bypassActivity: null
+        };
+      }
       if (!quota.bypassLimits) {
-        const safeDetail = extractSafeFirestoreCommitError(usageErr);
         return {
           ok: true,
           needsClientCommit: true,
@@ -108611,13 +108630,19 @@ async function recordJobUsageWithToken(user, idToken, isProActive, todayDhaka, s
             } else {
               currentUser = freshDoc.user;
             }
-            resetDay = evaluateDailyQuotaAllowance({
+            const liveLimits = await fetchFreeQuotaSettingsServer();
+            const liveScopeLimit = getLiveScopeLimit(liveLimits, scope);
+            const evalDailyRetry = evaluateDailyQuotaAllowance({
               todayDhaka,
               dailyUsageDate: currentUser.dailyUsageDate,
               currentScopeCount: currentUser[scopeCfg.field],
-              scopeLimit: 1,
+              scopeLimit: liveScopeLimit,
               inFlightCount: 0
-            }).shouldResetDay;
+            });
+            if (!evalDailyRetry.allowed) {
+              throw new Error(`QUOTA_EXCEEDED_RACE:${scope}:${liveScopeLimit}`);
+            }
+            resetDay = evalDailyRetry.shouldResetDay;
             continue;
           }
         }
@@ -108810,15 +108835,20 @@ async function recordVideoUsageWithToken(user, idToken, isProActive, currentMont
             } else {
               currentUser = freshDoc.user;
             }
+            const liveLimits = await fetchFreeQuotaSettingsServer();
+            const liveVideoLimit = liveLimits.freeMonthlyVideoLimit;
             const evalV = evaluateMonthlyVideoAllowance({
               currentMonthDhaka,
               monthlyVideoMonth: currentUser.monthlyVideoMonth,
               monthlyVideoCount: currentUser.monthlyVideoCount,
               lastVideoResetAtMs: currentUser.lastVideoResetAtMs,
-              videoLimit: 1,
+              videoLimit: liveVideoLimit,
               inFlightCount: 0,
               nowMs: Date.now()
             });
+            if (!evalV.allowed) {
+              throw new Error(`QUOTA_EXCEEDED_RACE:video:${liveVideoLimit}`);
+            }
             resetMonth = evalV.shouldResetMonth;
             continue;
           }
@@ -110873,9 +110903,22 @@ ${lastFidelityIssues.map((iss) => `- ${iss}`).join("\n")}` : "";
           req.authUser?.email
         );
       } catch (usageErr) {
-        console.error("Video usage update error:", usageErr);
+        const safeDetail = extractSafeFirestoreCommitError(usageErr);
+        const errMsg = usageErr instanceof Error ? usageErr.message : String(usageErr);
+        console.error(`[QuotaSync] Video usage update error (${safeDetail}):`, errMsg);
+        const videoRaceMatch = errMsg.match(/^QUOTA_EXCEEDED_RACE:video:(\d+)/);
+        if (videoRaceMatch) {
+          const raceLimit = Number(videoRaceMatch[1]);
+          res.status(402).json({
+            code: "QUOTA_EXCEEDED",
+            quotaType: "video",
+            message: `\u098F\u0987 \u09AE\u09BE\u09B8\u09C7\u09B0 ${raceLimit}\u099F\u09BF \u09AB\u09CD\u09B0\u09BF \u09AD\u09BF\u09A1\u09BF\u0993 \u09B6\u09C7\u09B7 \u09B9\u09DF\u09C7 \u0997\u09C7\u099B\u09C7! \u0986\u09A8\u09B2\u09BF\u09AE\u09BF\u099F\u09C7\u09A1 \u09AD\u09BF\u09A1\u09BF\u0993 \u09AC\u09BE\u09A8\u09BE\u09A4\u09C7 \u0986\u09B2\u09BE\u09A6\u09BE \u09AD\u09BF\u09A1\u09BF\u0993 \u09AA\u09CD\u09B0\u09CB \u09AA\u09BE\u09B8-\u0995\u09BF \u09A8\u09BF\u09A8 \u0985\u09A5\u09AC\u09BE \u09B9\u09CB\u09DF\u09BE\u099F\u09B8\u0985\u09CD\u09AF\u09BE\u09AA\u09C7 \u09AF\u09CB\u0997\u09BE\u09AF\u09CB\u0997 \u0995\u09B0\u09C1\u09A8\u0964`,
+            usedThisMonth: raceLimit,
+            limit: raceLimit
+          });
+          return;
+        }
         if (!quota.bypassLimits && req.authUser) {
-          const safeDetail = extractSafeFirestoreCommitError(usageErr);
           sendSealedQuotaFallback({
             res,
             uid: req.authUser.uid,
@@ -111326,6 +111369,7 @@ app.post("/api/ai/claim-sealed-quota", requireAuth, async (req, res) => {
     QUOTA_SEAL_SECRET_KEY
   );
   if (!claims) {
+    console.warn("[QuotaSync] Invalid or expired challenge token on /api/ai/claim-sealed-quota");
     res.status(400).json({
       code: "INVALID_QUOTA_CHALLENGE",
       message: "\u0995\u09CB\u099F\u09BE \u09AF\u09BE\u099A\u09BE\u0987\u09DF\u09C7\u09B0 \u09B8\u09C7\u09B6\u09A8 \u09AE\u09C7\u09DF\u09BE\u09A6\u09CB\u09A4\u09CD\u09A4\u09C0\u09B0\u09CD\u09A3 \u09B9\u09DF\u09C7\u099B\u09C7\u0964 \u0985\u09A8\u09C1\u0997\u09CD\u09B0\u09B9 \u0995\u09B0\u09C7 \u0986\u09AC\u09BE\u09B0 \u099C\u09C7\u09A8\u09BE\u09B0\u09C7\u099F \u0995\u09B0\u09C1\u09A8\u0964"
@@ -111344,6 +111388,7 @@ app.post("/api/ai/claim-sealed-quota", requireAuth, async (req, res) => {
   }
   const liveUserDoc = await fetchUserProfileWithToken(req.authUser.uid, req.idToken);
   if (!admin && !liveUserDoc) {
+    console.warn(`[QuotaSync] Profile missing during /api/ai/claim-sealed-quota for scope=${claims.scope}`);
     res.status(403).json({
       code: "PROFILE_MISSING",
       message: "\u0985\u09CD\u09AF\u09BE\u0995\u09BE\u0989\u09A8\u09CD\u099F \u09AA\u09CD\u09B0\u09CB\u09AB\u09BE\u0987\u09B2 \u09AA\u09BE\u0993\u09DF\u09BE \u09AF\u09BE\u09DF\u09A8\u09BF\u0964 \u09AA\u09C7\u099C\u099F\u09BF \u09B0\u09BF\u09B2\u09CB\u09A1 \u0995\u09B0\u09C7 \u0986\u09AC\u09BE\u09B0 \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09C1\u09A8\u0964"
@@ -111373,6 +111418,9 @@ app.post("/api/ai/claim-sealed-quota", requireAuth, async (req, res) => {
       isAdmin: admin
     });
     if (!verif.ok) {
+      console.warn(
+        `[QuotaSync] Claim verification rejected (scope=${claims.scope}, reason=${verif.reason || "UNVERIFIED"})`
+      );
       res.status(403).json({
         code: "QUOTA_COMMIT_NOT_VERIFIED",
         detail: verif.reason || "UNVERIFIED",

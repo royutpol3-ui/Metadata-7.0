@@ -193,3 +193,33 @@ test('verifyFirestoreQuotaIncrement allows entitled Pro users without counter in
     true
   );
 });
+
+test('deriveQuotaSealSecret stays deterministic across lambdas in BYOK-only Vercel deployments', () => {
+  const keyA = deriveQuotaSealSecret({
+    sealSecret: '',
+    geminiKey: '',
+    apifyToken: '',
+    vercelDeploymentId: 'dpl_test_123456',
+    projectId: 'pelagic-generator-lc43l',
+    databaseId: 'ai-studio-db',
+  });
+  const keyB = deriveQuotaSealSecret({
+    sealSecret: '',
+    geminiKey: '',
+    apifyToken: '',
+    vercelDeploymentId: 'dpl_test_123456',
+    projectId: 'pelagic-generator-lc43l',
+    databaseId: 'ai-studio-db',
+  });
+  const keyDifferentDeploy = deriveQuotaSealSecret({
+    sealSecret: '',
+    geminiKey: '',
+    apifyToken: '',
+    vercelDeploymentId: 'dpl_other_999999',
+    projectId: 'pelagic-generator-lc43l',
+    databaseId: 'ai-studio-db',
+  });
+  assert.ok(keyA.equals(keyB));
+  assert.ok(!keyA.equals(keyDifferentDeploy));
+});
+

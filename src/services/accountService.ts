@@ -668,6 +668,20 @@ async function repairUserProfileDocIfNeeded(
   }
 }
 
+function formatFirestoreClientErrorDetail(err: unknown): { code: string; message: string } {
+  if (typeof err === 'object' && err !== null) {
+    const code = 'code' in err ? String((err as { code?: unknown }).code ?? '') : '';
+    const message =
+      err instanceof Error
+        ? err.message
+        : 'message' in err
+          ? String((err as { message?: unknown }).message ?? '')
+          : String(err);
+    return { code: code || 'unknown', message: message || 'Unknown Firestore error' };
+  }
+  return { code: 'unknown', message: String(err ?? 'Unknown error') };
+}
+
 export async function commitClientQuotaUsage(
   uid: string,
   scope: QuotaKind,
@@ -677,11 +691,48 @@ export async function commitClientQuotaUsage(
     quotaLimits?: FreeQuotaSettingsShape;
   }
 ): Promise<ClientQuotaCommitResult> {
-  if (!uid || !auth.currentUser || auth.currentUser.uid !== uid) {
+  if (typeof auth.authStateReady === 'function') {
+    await auth.authStateReady();
+  }
+  const currentUser = auth.currentUser;
+  if (!uid || !currentUser || currentUser.uid !== uid) {
+    console.error('[QuotaSync] Auth check failed before Firestore quota commit:', {
+      expectedUid: uid || null,
+      currentUid: currentUser?.uid ?? null,
+      scope,
+    });
     return {
       ok: false,
       code: 'AUTH_REQUIRED',
       message: 'অনুগ্রহ করে প্রথমে Google/ইমেইল দিয়ে লগইন করুন।',
+    };
+  }
+  if (!currentUser.emailVerified) {
+    console.error('[QuotaSync] Unverified email cannot update Firestore quota:', {
+      uid,
+      scope,
+      emailVerified: currentUser.emailVerified,
+    });
+    return {
+      ok: false,
+      code: 'AUTH_REQUIRED',
+      message: 'ভেরিফাইড Google/ইমেইল অ্যাকাউন্ট দিয়ে লগইন করুন।',
+    };
+  }
+
+  try {
+    await currentUser.getIdToken();
+  } catch (tokenErr) {
+    const detail = formatFirestoreClientErrorDetail(tokenErr);
+    console.error('[QuotaSync] Failed to validate Firebase Auth ID token before commit:', {
+      uid,
+      scope,
+      ...detail,
+    });
+    return {
+      ok: false,
+      code: 'AUTH_REQUIRED',
+      message: 'লগইন সেশন যাচাই করা যায়নি। পেজটি রিলোড করে আবার লগইন করুন।',
     };
   }
 
@@ -690,21 +741,26 @@ export async function commitClientQuotaUsage(
   const userRef = doc(db, 'users', uid);
   const quotasRef = doc(db, 'settings', 'quotas');
 
-  try {
-    const initialSnap = await getDoc(userRef);
-    if (!initialSnap.exists()) {
-      await ensureUserProfile(auth.currentUser);
-    } else {
-      await repairUserProfileDocIfNeeded(
-        uid,
-        initialSnap.data() as Record<string, unknown>,
-        today,
-        currentMonth
-      );
+  const ensureAndRepairProfile = async () => {
+    try {
+      const initialSnap = await getDoc(userRef);
+      if (!initialSnap.exists()) {
+        await ensureUserProfile(currentUser);
+      } else {
+        await repairUserProfileDocIfNeeded(
+          uid,
+          initialSnap.data() as Record<string, unknown>,
+          today,
+          currentMonth
+        );
+      }
+    } catch (prepErr) {
+      const detail = formatFirestoreClientErrorDetail(prepErr);
+      console.warn('[QuotaSync] Pre-commit profile check warning:', { uid, scope, ...detail });
     }
-  } catch (prepErr) {
-    console.warn('Pre-commit profile check warning:', prepErr);
-  }
+  };
+
+  await ensureAndRepairProfile();
 
   const runCommitTx = async (includeActivity: boolean): Promise<ClientQuotaCommitResult> =>
     runTransaction(db, async (tx) => {
@@ -931,11 +987,34 @@ export async function commitClientQuotaUsage(
   try {
     return await runCommitTx(true);
   } catch (err) {
-    console.warn(`Client quota commit (${scope}) retrying without activity fields:`, err);
+    const firstErr = formatFirestoreClientErrorDetail(err);
+    console.warn(`[QuotaSync] Client quota commit (${scope}) retrying:`, {
+      uid,
+      scope,
+      ...firstErr,
+    });
+    if (
+      firstErr.code.includes('permission-denied') ||
+      firstErr.code.includes('unauthenticated') ||
+      firstErr.message.includes('PERMISSION_DENIED')
+    ) {
+      try {
+        await currentUser.getIdToken(true);
+        await ensureAndRepairProfile();
+      } catch (refreshErr) {
+        console.warn('[QuotaSync] Token refresh / repair before retry failed:', refreshErr);
+      }
+    }
     try {
       return await runCommitTx(false);
     } catch (retryErr) {
-      console.warn(`Client quota commit (${scope}) failed:`, retryErr);
+      const finalErr = formatFirestoreClientErrorDetail(retryErr);
+      console.error(`[QuotaSync] Client quota commit (${scope}) failed permanently:`, {
+        uid,
+        scope,
+        emailVerified: currentUser.emailVerified,
+        ...finalErr,
+      });
       return {
         ok: false,
         code: 'CLIENT_COMMIT_FAILED',

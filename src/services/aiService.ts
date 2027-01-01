@@ -216,12 +216,18 @@ export async function checkAiServerStatus(): Promise<AiServerStatus | null> {
   }
 }
 
-export async function getAuthBearerToken(): Promise<string> {
+export async function getAuthBearerToken(opts?: { forceRefresh?: boolean }): Promise<string> {
+  if (typeof auth.authStateReady === 'function') {
+    await auth.authStateReady();
+  }
   const user = auth.currentUser;
   if (!user) {
     throw new Error('অনুগ্রহ করে প্রথমে Google/ইমেইল দিয়ে লগইন করুন।');
   }
-  return user.getIdToken();
+  if (!user.emailVerified) {
+    throw new Error('অনুগ্রহ করে ভেরিফাইড Google/ইমেইল অ্যাকাউন্ট দিয়ে লগইন করুন।');
+  }
+  return user.getIdToken(Boolean(opts?.forceRefresh));
 }
 
 export async function verifyUserGeminiApiKey(
@@ -753,32 +759,44 @@ export async function generateAiPrompt(params: {
   prompts: { googleFlow: string; adobeFirefly: string };
   quota: QuotaUpdate | null;
 }> {
-  const token = await getAuthBearerToken();
+  let token = await getAuthBearerToken();
   const compressed = await compressImageBlobToBase64(params.imageBlob, 1024, 0.88);
 
-  const { res, text } = await fetchJsonWithRetry(
-    '/api/ai/prompt',
-    {
-      method: 'POST',
-      headers: buildAiHeaders(token, params.userApiKey),
-      body: JSON.stringify({
-        imageBase64: compressed.base64,
-        mimeType: compressed.mimeType,
-        imageWidth: compressed.width,
-        imageHeight: compressed.height,
-        aspectRatio: params.aspectRatio,
-        detailLevel: params.detailLevel,
-      }),
-    },
-    { maxAttempts: 2, timeoutMs: 36_000 }
-  );
+  const sendPromptRequest = async (bearerToken: string) =>
+    fetchJsonWithRetry(
+      '/api/ai/prompt',
+      {
+        method: 'POST',
+        headers: buildAiHeaders(bearerToken, params.userApiKey),
+        body: JSON.stringify({
+          imageBase64: compressed.base64,
+          mimeType: compressed.mimeType,
+          imageWidth: compressed.width,
+          imageHeight: compressed.height,
+          aspectRatio: params.aspectRatio,
+          detailLevel: params.detailLevel,
+        }),
+      },
+      { maxAttempts: 2, timeoutMs: 36_000 }
+    );
+
+  let { res, text } = await sendPromptRequest(token);
 
   let payload = parseJsonPayload<{
     code?: string;
+    detail?: string;
     message?: string;
     prompts?: { googleFlow: string; adobeFirefly: string };
     quota?: QuotaUpdate | null;
   }>(text);
+
+  // Refresh Firebase ID token automatically once if session expired mid-flight
+  if (res.status === 401 && (payload.code === 'INVALID_TOKEN' || payload.code === 'AUTH_REQUIRED')) {
+    console.warn('[PromptGen] Bearer token rejected, refreshing Firebase ID token and retrying...');
+    token = await getAuthBearerToken({ forceRefresh: true });
+    ({ res, text } = await sendPromptRequest(token));
+    payload = parseJsonPayload(text);
+  }
 
   if (res.status === 402 || payload.code === 'QUOTA_EXCEEDED') {
     throw new QuotaExceededError(
@@ -791,6 +809,12 @@ export async function generateAiPrompt(params: {
   }
 
   if (!res.ok || !payload.prompts) {
+    console.error('[PromptGen] /api/ai/prompt failed:', {
+      status: res.status,
+      code: payload.code,
+      detail: payload.detail,
+      message: payload.message,
+    });
     if (payload.code === 'API_KEY_INVALID' || payload.code === 'SERVER_KEY_MISSING') {
       throw new Error(
         payload.message ||

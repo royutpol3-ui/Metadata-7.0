@@ -2913,6 +2913,12 @@ export default function App() {
           <PromptTab
             sourceItems={items}
             userApiKey={userApiKey}
+            canBypassQuotaLimits={
+              isAdmin ||
+              isProActive ||
+              (Boolean(quotaSettings.allowOwnKeyBypassLimits) &&
+                (userApiKey.trim().length >= 20 || getUserGeminiApiKeys().activeKeys.length > 0))
+            }
             onBeforeRun={() => ensureDailyQuotaAvailable('prompt')}
             onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
             onSwitchToMetadata={() => setActiveTab('metadata')}

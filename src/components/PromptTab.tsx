@@ -65,6 +65,7 @@ export interface PromptItem {
 interface PromptTabProps {
   sourceItems: MediaItem[];
   userApiKey?: string;
+  canBypassQuotaLimits?: boolean;
   onBeforeRun?: () => boolean;
   onOpenApiKeyModal?: () => void;
   onSwitchToMetadata?: () => void;
@@ -77,6 +78,7 @@ interface PromptTabProps {
 export function PromptTab({
   sourceItems,
   userApiKey,
+  canBypassQuotaLimits = false,
   onBeforeRun,
   onOpenApiKeyModal,
   onSwitchToMetadata,
@@ -224,7 +226,7 @@ export function PromptTab({
 
     await runWithConcurrency({
       items: targets,
-      concurrency: hasOwnKey ? 3 : 1,
+      concurrency: canBypassQuotaLimits ? 3 : 1,
       shouldStop: () => abortRef.current,
       onProgress: (completed, total) => setProgress({ current: completed, total }),
       worker: async (target) => {
@@ -266,6 +268,11 @@ export function PromptTab({
             return 'stop';
           }
           const msg = err instanceof Error ? err.message : 'প্রম্পট তৈরি হয়নি।';
+          console.error('[PromptTab] Prompt generation failed for item:', {
+            filename: target.filename,
+            message: msg,
+            error: err,
+          });
           setItems((prev) =>
             prev.map((x) =>
               x.id === target.id ? { ...x, status: 'error', errorMsg: msg } : x
@@ -281,6 +288,9 @@ export function PromptTab({
             onToast(msg, 'error');
             onOpenApiKeyModal?.();
             return 'stop';
+          }
+          if (/DB_403_PERMISSION_DENIED|CLIENT_COMMIT_FAILED|QUOTA_COMMIT_NOT_VERIFIED|QUOTA_RECORD_FAILED/i.test(msg)) {
+            onToast(msg, 'error');
           }
           return 'error';
         }

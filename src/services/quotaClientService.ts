@@ -51,38 +51,86 @@ export async function resolveClientCommittedQuotaIfRequired<T extends object>(
     return payload;
   }
 
-  const uid = auth.currentUser?.uid;
+  if (typeof auth.authStateReady === 'function') {
+    await auth.authStateReady();
+  }
+  const currentUser = auth.currentUser;
+  const uid = currentUser?.uid;
   const scope = payload.scope;
   const challengeToken = typeof payload.challengeToken === 'string' ? payload.challengeToken : '';
   const sealedPayload = typeof payload.sealedPayload === 'string' ? payload.sealedPayload : '';
 
-  if (!uid || !scope || !VALID_SCOPES.has(scope) || !challengeToken || !sealedPayload) {
+  if (!uid || !currentUser || !currentUser.emailVerified || !scope || !VALID_SCOPES.has(scope) || !challengeToken || !sealedPayload) {
+    console.error('[QuotaSync] Invalid auth or challenge state for client quota commit:', {
+      hasUser: Boolean(currentUser),
+      emailVerified: Boolean(currentUser?.emailVerified),
+      scope,
+      hasChallenge: Boolean(challengeToken),
+      hasSealed: Boolean(sealedPayload),
+    });
     throw new SealedQuotaClaimError(
       'INVALID_QUOTA_CHALLENGE',
-      payload.message || 'ফ্রি কোটা যাচাই করা যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।'
+      payload.message || 'ফ্রি কোটা যাচাই করা যায়নি। অনুগ্রহ করে লগইন চেক করে আবার চেষ্টা করুন।'
     );
   }
 
-  const commitRes = await commitClientQuotaUsage(uid, scope, {
+  let commitRes = await commitClientQuotaUsage(uid, scope, {
     todayDhaka: payload.todayDhaka,
     currentMonthDhaka: payload.currentMonthDhaka,
   });
+
+  if (!commitRes.ok && commitRes.code === 'CLIENT_COMMIT_FAILED') {
+    console.warn('[QuotaSync] Transient client commit failure; forcing ID token refresh and retrying once:', {
+      uid,
+      scope,
+      code: commitRes.code,
+    });
+    try {
+      await currentUser.getIdToken(true);
+    } catch {
+      // Ignore refresh failure and let retry report final state
+    }
+    commitRes = await commitClientQuotaUsage(uid, scope, {
+      todayDhaka: payload.todayDhaka,
+      currentMonthDhaka: payload.currentMonthDhaka,
+    });
+  }
 
   if (!commitRes.ok) {
     if (commitRes.code === 'QUOTA_EXCEEDED') {
       throw new QuotaExceededError(commitRes.message);
     }
+    console.error('[QuotaSync] Client quota commit failed:', {
+      uid,
+      scope,
+      code: commitRes.code,
+      message: commitRes.message,
+    });
     throw new SealedQuotaClaimError(commitRes.code, commitRes.message);
   }
 
-  const claimRes = await fetch('/api/ai/claim-sealed-quota', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${idToken}`,
-    },
-    body: JSON.stringify({ challengeToken, sealedPayload }),
-  });
+  let activeToken = idToken;
+  const callClaim = async (tokenToUse: string) =>
+    fetch('/api/ai/claim-sealed-quota', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tokenToUse}`,
+      },
+      body: JSON.stringify({ challengeToken, sealedPayload }),
+    });
+
+  let claimRes = await callClaim(activeToken);
+  if (claimRes.status === 401 || claimRes.status === 403) {
+    // Allow brief Firestore replica propagation + force-refresh auth token before failing
+    await new Promise((r) => window.setTimeout(r, 250));
+    try {
+      activeToken = await currentUser.getIdToken(true);
+    } catch {
+      // Fall back to existing token
+    }
+    claimRes = await callClaim(activeToken);
+  }
 
   const claimData = (await claimRes.json().catch(() => ({}))) as T & {
     code?: string;
@@ -97,6 +145,14 @@ export async function resolveClientCommittedQuotaIfRequired<T extends object>(
   if (!claimRes.ok) {
     const code = claimData.code || 'QUOTA_COMMIT_NOT_VERIFIED';
     const suffix = claimData.detail ? ` [${claimData.detail}]` : '';
+    console.error('[QuotaSync] Claim sealed quota rejected:', {
+      uid,
+      scope,
+      status: claimRes.status,
+      code,
+      detail: claimData.detail,
+      message: claimData.message,
+    });
     throw new SealedQuotaClaimError(
       code,
       `${claimData.message || 'ফ্রি কোটা আপডেট যাচাই করা যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।'}${suffix}`
