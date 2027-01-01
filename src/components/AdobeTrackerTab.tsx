@@ -100,8 +100,8 @@ export function AdobeTrackerTab({
     } catch (err) {
       onToast(
         err instanceof Error && err.message.includes('Missing or insufficient permissions')
-          ? 'Adobe Tracker লোড করতে পারমিশন এরর হয়েছে। পেজ রিলোড করুন।'
-          : 'Adobe Tracker ডাটা লোড করা যায়নি।',
+          ? 'Stock Tracker লোড করতে পারমিশন এরর হয়েছে। পেজ রিলোড করুন।'
+          : 'Stock Tracker ডাটা লোড করা যায়নি।',
         'error'
       );
     } finally {
@@ -264,7 +264,7 @@ export function AdobeTrackerTab({
     ];
     const body = '\uFEFF' + rows.map((r) => r.map(escapeCsvCell).join(',')).join('\r\n');
     downloadTextFile(body, `adobe-stock-tracker-${todayIso()}.csv`, 'text/csv;charset=utf-8;');
-    onToast('Adobe Tracker CSV ডাউনলোড হয়েছে!', 'success');
+    onToast('Stock Tracker CSV ডাউনলোড হয়েছে!', 'success');
   };
 
   const totals = useMemo(() => {
@@ -715,7 +715,7 @@ export function AdobeTrackerTab({
       {/* Entries List */}
       {loading ? (
         <div className="rounded-xl border border-line bg-surface py-10 text-center text-xs text-ink-muted">
-          Adobe Stock ট্র্যাকার লোড হচ্ছে...
+          Stock Tracker লোড হচ্ছে...
         </div>
       ) : visibleEntries.length === 0 ? (
         <div className="rounded-xl border border-line bg-surface/80 py-10 text-center text-xs text-ink-muted">

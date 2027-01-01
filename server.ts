@@ -157,7 +157,7 @@ const DAILY_SCOPE_CONFIG: Record<
   tracker: {
     field: 'dailyTrackerCount',
     limit: FREE_DAILY_TRACKER_LIMIT,
-    labelBn: 'Adobe Stock ট্র্যাকার',
+    labelBn: 'Stock Tracker',
   },
   trends: {
     field: 'dailyTrendsCount',
@@ -822,7 +822,7 @@ function getFeatureLabelBn(quotaKind: QuotaKind): string {
     case 'prompt':
       return 'মেটাডেটা ও প্রম্পট';
     case 'tracker':
-      return 'Adobe Stock ট্র্যাকার';
+      return 'Stock Tracker';
     case 'video':
       return 'মোশন ভিডিও স্টুডিও';
     case 'trends':

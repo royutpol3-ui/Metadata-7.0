@@ -2946,7 +2946,7 @@ export function downloadEventCalendarDoc(
 <html>
 <head>
   <meta charset="utf-8" />
-  <title>Roy Metadata Pro 7.0 — ${year} Stock Event Calendar</title>
+  <title>Roy Metadata Pro 7.0 — ${year} OccasionHub</title>
 </head>
 <body style="font-family:Segoe UI,Arial,sans-serif;color:#0f172a;line-height:1.45;">
   <h1 style="margin:0 0 4px 0;color:#312e81;">Roy Metadata Pro 7.0 — ${year} Master Stock Event Map</h1>

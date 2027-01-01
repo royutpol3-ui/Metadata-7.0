@@ -348,7 +348,7 @@ export function EventCalendarTab({ onRecordActivity, onToast }: EventCalendarTab
     <div className="flex flex-col lg:flex-row gap-5 items-start">
       {/* Left Filter Rail */}
       <aside
-        aria-label="Event calendar filters"
+        aria-label="OccasionHub filters"
         className="w-full lg:w-[292px] xl:w-[310px] shrink-0 lg:sticky lg:top-[84px]"
       >
         <div className="surface-card rounded-2xl divide-y divide-line">
@@ -365,7 +365,7 @@ export function EventCalendarTab({ onRecordActivity, onToast }: EventCalendarTab
             </div>
             <div className="min-w-0">
               <h2 className="text-[15px] font-bold tracking-tight text-ink leading-tight">
-                Event Calendar
+                OccasionHub
               </h2>
               <p className="text-[11px] text-ink-muted leading-snug mt-0.5">
                 Contributor timing &amp; verified dates
@@ -757,7 +757,7 @@ export function EventCalendarTab({ onRecordActivity, onToast }: EventCalendarTab
               </span>
             </h2>
             <p className="text-[11.5px] text-ink-muted mt-0.5">
-              2026, 2027 ও 2028-এর ভেরিফাইড ক্যালেন্ডার — আজকের তারিখ অনুযায়ী লাইভ স্ট্যাটাস আপডেট হয়
+              2026, 2027 ও 2028-এর ভেরিফাইড OccasionHub — আজকের তারিখ অনুযায়ী লাইভ স্ট্যাটাস আপডেট হয়
             </p>
           </div>
 

@@ -193,7 +193,7 @@ export function computeTodayActivityTotal(params: {
 export const DAILY_SCOPE_LABELS_BN: Record<DailyQuotaScope, string> = {
   metadata: 'মেটাডেটা ও CSV',
   prompt: 'ইমেজ টু প্রম্পট',
-  tracker: 'Adobe Stock ট্র্যাকার',
+  tracker: 'Stock Tracker',
   trends: 'ট্রেন্ডিং নিস সিলেকশন',
   checker: 'রিজেকশন চেকার',
 };

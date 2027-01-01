@@ -312,7 +312,7 @@ export function PricingLandingPage({
               for 4K motion.
             </h1>
             <p className="mt-3 text-[14.5px] sm:text-[15.5px] text-ink-muted max-w-xl mx-auto leading-relaxed">
-              Free gives you {quotaSettings.freeDailyMetadataLimit} metadata, {quotaSettings.freeDailyPromptLimit} prompts, {quotaSettings.freeDailyTrackerLimit} Adobe Tracker search, and {quotaSettings.freeDailyTrendsLimit} trending niche selection daily — plus {quotaSettings.freeMonthlyVideoLimit} monthly 4K videos.
+              Free gives you {quotaSettings.freeDailyMetadataLimit} metadata, {quotaSettings.freeDailyPromptLimit} prompts, {quotaSettings.freeDailyTrackerLimit} Stock Tracker search, and {quotaSettings.freeDailyTrendsLimit} trending niche selection daily — plus {quotaSettings.freeMonthlyVideoLimit} monthly 4K videos.
               Video Pro unlocks every feature plus unlimited 4K videos.
             </p>
 
@@ -393,7 +393,7 @@ export function PricingLandingPage({
                   {[
                     `প্রতিদিন ${quotaSettings.freeDailyMetadataLimit}টি মেটাডেটা ও CSV তৈরি`,
                     `প্রতিদিন ${quotaSettings.freeDailyPromptLimit}টি Image to Prompt`,
-                    `প্রতিদিন ${quotaSettings.freeDailyTrackerLimit}টি Adobe Tracker ও ${quotaSettings.freeDailyTrendsLimit}টি ট্রেন্ডিং নিস সিলেকশন`,
+                    `প্রতিদিন ${quotaSettings.freeDailyTrackerLimit}টি Stock Tracker ও ${quotaSettings.freeDailyTrendsLimit}টি ট্রেন্ডিং নিস সিলেকশন`,
                     `প্রতি মাসে ${quotaSettings.freeMonthlyVideoLimit}টি 4K মোশন ভিডিও ফ্রি`,
                     'Embed Metadata (JPG, EPS, AI, SVG)',
                   ].map((line) => (
@@ -496,7 +496,7 @@ export function PricingLandingPage({
                     'আনলিমিটেড AI মেটাডেটা ও CSV',
                     'Embed Metadata (JPG, EPS, AI, SVG)',
                     'আনলিমিটেড Image to Prompt',
-                    'আনলিমিটেড Adobe Tracker ও নিস ট্রেন্ডস',
+                    'আনলিমিটেড Stock Tracker ও নিস ট্রেন্ডস',
                     'নিজের ডুয়াল Gemini API ও WhatsApp সাপোর্ট',
                   ].map((line) => (
                     <li key={line} className="flex items-start gap-2.5">
@@ -609,7 +609,7 @@ export function PricingLandingPage({
 
             <div className="space-y-2 text-xs text-ink-secondary leading-relaxed">
               <p>
-                ১. <strong className="text-ink">Start free</strong> বাটনে ক্লিক করে Google দিয়ে লগইন করলেই প্রতিদিন মেটাডেটা {quotaSettings.freeDailyMetadataLimit}টি, প্রম্পট {quotaSettings.freeDailyPromptLimit}টি, Adobe Tracker {quotaSettings.freeDailyTrackerLimit}টি, ট্রেন্ডিং নিস সিলেকশন {quotaSettings.freeDailyTrendsLimit}টি এবং মাসে {quotaSettings.freeMonthlyVideoLimit}টি 4K ভিডিও ফ্রি ব্যবহার করতে পারবেন।
+                ১. <strong className="text-ink">Start free</strong> বাটনে ক্লিক করে Google দিয়ে লগইন করলেই প্রতিদিন মেটাডেটা {quotaSettings.freeDailyMetadataLimit}টি, প্রম্পট {quotaSettings.freeDailyPromptLimit}টি, Stock Tracker {quotaSettings.freeDailyTrackerLimit}টি, ট্রেন্ডিং নিস সিলেকশন {quotaSettings.freeDailyTrendsLimit}টি এবং মাসে {quotaSettings.freeMonthlyVideoLimit}টি 4K ভিডিও ফ্রি ব্যবহার করতে পারবেন।
               </p>
               <p>
                 ২. প্রো নিতে নিচের নম্বরে Send Money করে লগইনের পর প্রো মোডাল থেকে পাস-কি দিয়ে আনলক করুন।

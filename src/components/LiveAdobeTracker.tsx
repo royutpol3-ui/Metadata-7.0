@@ -433,9 +433,8 @@ export function LiveAdobeTracker({
               LIVE PORTFOLIO INSPECTOR · REAL DOWNLOAD COUNTS
             </span>
             <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight text-ink">
-              Adobe Stock Asset &amp;{' '}
               <span className="bg-gradient-to-r from-cyan-500 via-indigo-400 to-violet-400 bg-clip-text text-transparent">
-                Live Download Tracker
+                Stock Tracker
               </span>
             </h2>
             <p className="text-xs sm:text-sm text-ink-muted">

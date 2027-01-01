@@ -358,7 +358,7 @@ export function ProModal({
         { label: 'আনলিমিটেড AI মেটাডেটা ও CSV', ok: true },
         { label: 'Embed Metadata (JPG, EPS, AI, SVG)', ok: true },
         { label: 'আনলিমিটেড Image to Prompt', ok: true },
-        { label: 'আনলিমিটেড Adobe Tracker ও নিস ট্রেন্ডস', ok: true },
+        { label: 'আনলিমিটেড Stock Tracker ও নিস ট্রেন্ডস', ok: true },
         { label: 'ডুয়াল Gemini API সাপোর্ট', ok: true },
         { label: 'WhatsApp সাপোর্ট', ok: true },
         { label: 'আনলিমিটেড 4K Motion Studio ভিডিও', ok: true },
@@ -368,7 +368,7 @@ export function ProModal({
         { label: 'আনলিমিটেড AI মেটাডেটা ও CSV', ok: true },
         { label: 'Embed Metadata (JPG, EPS, AI, SVG)', ok: true },
         { label: 'আনলিমিটেড Image to Prompt', ok: true },
-        { label: 'আনলিমিটেড Adobe Tracker ও নিস ট্রেন্ডস', ok: true },
+        { label: 'আনলিমিটেড Stock Tracker ও নিস ট্রেন্ডস', ok: true },
         { label: 'ডুয়াল Gemini API সাপোর্ট', ok: true },
         { label: 'WhatsApp সাপোর্ট', ok: true },
         {

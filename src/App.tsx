@@ -2469,11 +2469,11 @@ export default function App() {
           {[
             { id: 'metadata' as const, label: '01. Metadata & Prompt', shortLabel: '01. Metadata & Prompt', icon: Wand2, enabled: quotaSettings.featureMetadataEnabled },
             { id: 'seo' as const, label: '02. Offline SEO', shortLabel: '02. Offline SEO', icon: FileImage, enabled: true },
-            { id: 'tracker' as const, label: '03. Adobe Tracker', shortLabel: '03. Tracker', icon: BarChart3, enabled: quotaSettings.featureTrackerEnabled },
+            { id: 'tracker' as const, label: '03. Stock Tracker', shortLabel: '03. Stock Tracker', icon: BarChart3, enabled: quotaSettings.featureTrackerEnabled },
             { id: 'motion' as const, label: '04. Motion LOOM 4K', shortLabel: '04. Motion LOOM 4K', icon: Film, enabled: quotaSettings.featureMotionEnabled },
             { id: 'upscale' as const, label: '05. AI Upscale', shortLabel: '05. Upscale', icon: Maximize2, enabled: true },
             { id: 'trends' as const, label: '06. Trending Niches', shortLabel: '06. Trends', icon: TrendingUp, enabled: quotaSettings.featureTrendsEnabled },
-            { id: 'calendar' as const, label: '07. Event Calendar', shortLabel: '07. Calendar', icon: CalendarDays, enabled: true },
+            { id: 'calendar' as const, label: '07. OccasionHub', shortLabel: '07. OccasionHub', icon: CalendarDays, enabled: true },
             { id: 'checker' as const, label: '08. Rejection Checker', shortLabel: '08. Checker', icon: ShieldCheck, enabled: quotaSettings.featureCheckerEnabled },
           ].map((t) => {
             const Icon = t.icon;

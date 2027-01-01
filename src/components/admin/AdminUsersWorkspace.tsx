@@ -524,7 +524,7 @@ export function AdminUsersWorkspace({
     const extraActivity = [
       summary.seo > 0 ? { label: 'SEO', count: summary.seo } : null,
       summary.upscale > 0 ? { label: 'আপস্কেল', count: summary.upscale } : null,
-      summary.calendar > 0 ? { label: 'ক্যালেন্ডার', count: summary.calendar } : null,
+      summary.calendar > 0 ? { label: 'OccasionHub', count: summary.calendar } : null,
     ].filter((x): x is { label: string; count: number } => Boolean(x));
 
     return {

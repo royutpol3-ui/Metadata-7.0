@@ -104,11 +104,11 @@ export const ACTIVITY_TOOL_LABELS: Record<ActivityToolKey, string> = {
   metadata: 'মেটাডেটা',
   prompt: 'প্রম্পট',
   seo: 'Offline SEO',
-  tracker: 'ট্র্যাকার',
+  tracker: 'Stock Tracker',
   motion: 'মোশন ভিডিও',
   upscale: 'AI Upscale',
   trends: 'ট্রেন্ডিং নিস',
-  calendar: 'ক্যালেন্ডার',
+  calendar: 'OccasionHub',
   checker: 'রিজেকশন চেকার',
 };
 

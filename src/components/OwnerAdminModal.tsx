@@ -1209,8 +1209,8 @@ export function OwnerAdminModal({
                 </p>
                 <p className="text-[11.5px] text-ink-secondary leading-relaxed">
                   {confirmAction.type === 'delete-user'
-                    ? 'ইউজারের ডাটাবেজ প্রোফাইল, সক্রিয় সাবস্ক্রিপশন ও সব Adobe Tracker হিস্টরি মুছে যাবে। পরে আবার লগইন করলে নতুন Free অ্যাকাউন্ট হিসেবে শুরু হবে।'
-                    : 'মোট কাজ, আজকের/মাসিক কাউন্টার, পাস-কি রেফারেন্স ও সব Adobe Tracker হিস্টরি শূন্য করা হবে (অ্যাকাউন্ট ও প্রো মেয়াদ অক্ষত থাকবে)।'}
+                    ? 'ইউজারের ডাটাবেজ প্রোফাইল, সক্রিয় সাবস্ক্রিপশন ও সব Stock Tracker হিস্টরি মুছে যাবে। পরে আবার লগইন করলে নতুন Free অ্যাকাউন্ট হিসেবে শুরু হবে।'
+                    : 'মোট কাজ, আজকের/মাসিক কাউন্টার, পাস-কি রেফারেন্স ও সব Stock Tracker হিস্টরি শূন্য করা হবে (অ্যাকাউন্ট ও প্রো মেয়াদ অক্ষত থাকবে)।'}
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
@@ -1238,7 +1238,7 @@ export function OwnerAdminModal({
           {tab === 'control' && (() => {
             const moduleFlags = [
               { id: 'cc-toggle-metadata', code: '01', label: 'মেটাডেটা ও প্রম্পট', desc: 'AI Title, Keywords & Prompt', enabled: featureMetadataEnabled, onToggle: () => setFeatureMetadataEnabled((v) => !v) },
-              { id: 'cc-toggle-tracker', code: '03', label: 'Adobe Tracker', desc: 'Contributor Analytics', enabled: featureTrackerEnabled, onToggle: () => setFeatureTrackerEnabled((v) => !v) },
+              { id: 'cc-toggle-tracker', code: '03', label: 'Stock Tracker', desc: 'Contributor Analytics', enabled: featureTrackerEnabled, onToggle: () => setFeatureTrackerEnabled((v) => !v) },
               { id: 'cc-toggle-motion', code: '04', label: 'মোশন ভিডিও', desc: '4K Motion Studio', enabled: featureMotionEnabled, onToggle: () => setFeatureMotionEnabled((v) => !v) },
               { id: 'cc-toggle-trends', code: '06', label: 'ট্রেন্ডিং নিস', desc: '৩০–৬০ দিনের ট্রেন্ড', enabled: featureTrendsEnabled, onToggle: () => setFeatureTrendsEnabled((v) => !v) },
               { id: 'cc-toggle-checker', code: '08', label: 'রিজেকশন চেকার', desc: 'EPS / Image Risk Scan', enabled: featureCheckerEnabled, onToggle: () => setFeatureCheckerEnabled((v) => !v) },
@@ -1422,7 +1422,7 @@ export function OwnerAdminModal({
                     <div>
                       <h3 className="text-sm font-bold text-ink">টুল চালু / বন্ধ কন্ট্রোল (৫টি নিয়ন্ত্রিত)</h3>
                       <p className="text-[11px] text-ink-muted mt-0.5">
-                        Offline SEO, AI Upscale ও Event Calendar সবার জন্য আনলিমিটেড ফ্রি চালু থাকবে।
+                        Offline SEO, AI Upscale ও OccasionHub সবার জন্য আনলিমিটেড ফ্রি চালু থাকবে।
                       </p>
                     </div>
                     <span className="text-[11px] font-mono text-ink-muted">অ্যাডমিন ছাড়া সবাই ব্লক হবে</span>
@@ -1504,7 +1504,7 @@ export function OwnerAdminModal({
                       },
                       {
                         id: 'cc-free-tracker-limit',
-                        label: 'Adobe Tracker (দৈনিক)',
+                        label: 'Stock Tracker (দৈনিক)',
                         hint: '০৩ নং টুলে প্রতিদিন সর্বোচ্চ ট্র্যাক',
                         value: freeTrackerLimit,
                         setValue: setFreeTrackerLimit,
