@@ -106935,7 +106935,9 @@ var ALLOWED_DOC_DIAG_TAGS = /* @__PURE__ */ new Set([
   "BAD_ACTDT",
   "BAD_TOOL",
   "BAD_ACNT",
-  "BAD_TS"
+  "BAD_TS",
+  "REPAIR_403",
+  "REPAIR_400"
 ]);
 function extractSafeFirestoreCommitError(err) {
   const raw = err instanceof Error ? err.message : String(err ?? "");
@@ -106955,7 +106957,7 @@ function extractSafeFirestoreCommitError(err) {
     }
   }
   let diagSuffix = "";
-  const diagMatch = raw.match(/\[([A-Z_,]+)\]\s*$/);
+  const diagMatch = raw.match(/\[([A-Z0-9_,]+)\]\s*$/);
   if (diagMatch) {
     const safeTags = diagMatch[1].split(",").filter((t2) => ALLOWED_DOC_DIAG_TAGS.has(t2)).slice(0, 3);
     if (safeTags.length > 0) diagSuffix = `_${safeTags.join("_")}`;
@@ -107191,7 +107193,10 @@ function buildLegacyProfileRepairWrite(params) {
     };
   }
   return {
-    update: { name: params.docName, fields },
+    update: {
+      name: params.docName,
+      ...Object.keys(fields).length > 0 ? { fields } : {}
+    },
     updateMask: { fieldPaths },
     updateTransforms: transforms
   };
@@ -108000,7 +108005,7 @@ async function tryRepairLegacyProfileWithToken(params) {
     todayDhaka: params.todayDhaka,
     currentMonthDhaka: params.currentMonthDhaka
   });
-  if (!repairWrite) return false;
+  if (!repairWrite) return { repaired: false };
   for (const separateTransform of [false, true]) {
     try {
       const res = await fetch(`${FIRESTORE_BASE}:commit`, {
@@ -108011,19 +108016,21 @@ async function tryRepairLegacyProfileWithToken(params) {
         },
         body: JSON.stringify({ writes: expandCommitWrites(repairWrite, separateTransform) })
       });
-      if (res.ok) return true;
+      if (res.ok) return { repaired: true };
       const errText = await res.text().catch(() => "");
       console.warn(
         `Legacy profile repair skipped (${params.uid}, split=${separateTransform}, HTTP ${res.status}):`,
         errText.slice(0, 240)
       );
-      if (res.status !== 400 || separateTransform) return false;
+      if (res.status !== 400 || separateTransform) {
+        return { repaired: false, failedStatus: res.status };
+      }
     } catch (err) {
       console.warn(`Legacy profile repair error (${params.uid}):`, err);
-      return false;
+      return { repaired: false };
     }
   }
-  return false;
+  return { repaired: false };
 }
 function buildQuotaResponsePayload(quota, scope, limit, updatedUsage, bypassActivity) {
   if (updatedUsage) {
@@ -108226,7 +108233,7 @@ async function recordToolActivityWithToken(uid, idToken, tool, delta = 1, existi
           if (!freshDoc) break;
           if (!repairedOnce && (res.status === 400 || res.status === 403)) {
             repairedOnce = true;
-            const repaired = await tryRepairLegacyProfileWithToken({
+            const repairRes = await tryRepairLegacyProfileWithToken({
               uid,
               idToken,
               docName,
@@ -108235,7 +108242,7 @@ async function recordToolActivityWithToken(uid, idToken, tool, delta = 1, existi
               todayDhaka,
               currentMonthDhaka
             });
-            currentUser = repaired ? await fetchUserProfileWithToken(uid, idToken) ?? freshDoc.user : freshDoc.user;
+            currentUser = repairRes.repaired ? await fetchUserProfileWithToken(uid, idToken) ?? freshDoc.user : freshDoc.user;
           } else {
             currentUser = freshDoc.user;
           }
@@ -108318,7 +108325,7 @@ async function recordJobUsageWithToken(user, idToken, isProActive, todayDhaka, s
               if (diag) lastDiag = diag;
               if (!repairedOnce && (res2.status === 400 || res2.status === 403)) {
                 repairedOnce = true;
-                const repaired = await tryRepairLegacyProfileWithToken({
+                const repairRes = await tryRepairLegacyProfileWithToken({
                   uid: user.uid,
                   idToken,
                   docName,
@@ -108327,7 +108334,11 @@ async function recordJobUsageWithToken(user, idToken, isProActive, todayDhaka, s
                   todayDhaka,
                   currentMonthDhaka
                 });
-                currentUser = repaired ? await fetchUserProfileWithToken(user.uid, idToken) ?? freshDoc.user : freshDoc.user;
+                if (!repairRes.repaired && (repairRes.failedStatus === 403 || repairRes.failedStatus === 400)) {
+                  const tag2 = `REPAIR_${repairRes.failedStatus}`;
+                  lastDiag = lastDiag ? `${lastDiag},${tag2}` : tag2;
+                }
+                currentUser = repairRes.repaired ? await fetchUserProfileWithToken(user.uid, idToken) ?? freshDoc.user : freshDoc.user;
               } else {
                 currentUser = freshDoc.user;
               }
@@ -108392,7 +108403,7 @@ async function recordJobUsageWithToken(user, idToken, isProActive, todayDhaka, s
             if (diag) lastDiag = diag;
             if (!repairedOnce && (res.status === 400 || res.status === 403)) {
               repairedOnce = true;
-              const repaired = await tryRepairLegacyProfileWithToken({
+              const repairRes = await tryRepairLegacyProfileWithToken({
                 uid: user.uid,
                 idToken,
                 docName,
@@ -108401,7 +108412,11 @@ async function recordJobUsageWithToken(user, idToken, isProActive, todayDhaka, s
                 todayDhaka,
                 currentMonthDhaka
               });
-              currentUser = repaired ? await fetchUserProfileWithToken(user.uid, idToken) ?? freshDoc.user : freshDoc.user;
+              if (!repairRes.repaired && (repairRes.failedStatus === 403 || repairRes.failedStatus === 400)) {
+                const tag2 = `REPAIR_${repairRes.failedStatus}`;
+                lastDiag = lastDiag ? `${lastDiag},${tag2}` : tag2;
+              }
+              currentUser = repairRes.repaired ? await fetchUserProfileWithToken(user.uid, idToken) ?? freshDoc.user : freshDoc.user;
             } else {
               currentUser = freshDoc.user;
             }
@@ -108514,7 +108529,7 @@ async function recordVideoUsageWithToken(user, idToken, isProActive, currentMont
               if (diag) lastDiag = diag;
               if (!repairedOnce && (res2.status === 400 || res2.status === 403)) {
                 repairedOnce = true;
-                const repaired = await tryRepairLegacyProfileWithToken({
+                const repairRes = await tryRepairLegacyProfileWithToken({
                   uid: user.uid,
                   idToken,
                   docName,
@@ -108523,7 +108538,11 @@ async function recordVideoUsageWithToken(user, idToken, isProActive, currentMont
                   todayDhaka,
                   currentMonthDhaka
                 });
-                currentUser = repaired ? await fetchUserProfileWithToken(user.uid, idToken) ?? freshDoc.user : freshDoc.user;
+                if (!repairRes.repaired && (repairRes.failedStatus === 403 || repairRes.failedStatus === 400)) {
+                  const tag2 = `REPAIR_${repairRes.failedStatus}`;
+                  lastDiag = lastDiag ? `${lastDiag},${tag2}` : tag2;
+                }
+                currentUser = repairRes.repaired ? await fetchUserProfileWithToken(user.uid, idToken) ?? freshDoc.user : freshDoc.user;
               } else {
                 currentUser = freshDoc.user;
               }
@@ -108577,7 +108596,7 @@ async function recordVideoUsageWithToken(user, idToken, isProActive, currentMont
             if (diag) lastDiag = diag;
             if (!repairedOnce && (res.status === 400 || res.status === 403)) {
               repairedOnce = true;
-              const repaired = await tryRepairLegacyProfileWithToken({
+              const repairRes = await tryRepairLegacyProfileWithToken({
                 uid: user.uid,
                 idToken,
                 docName,
@@ -108586,7 +108605,11 @@ async function recordVideoUsageWithToken(user, idToken, isProActive, currentMont
                 todayDhaka,
                 currentMonthDhaka
               });
-              currentUser = repaired ? await fetchUserProfileWithToken(user.uid, idToken) ?? freshDoc.user : freshDoc.user;
+              if (!repairRes.repaired && (repairRes.failedStatus === 403 || repairRes.failedStatus === 400)) {
+                const tag2 = `REPAIR_${repairRes.failedStatus}`;
+                lastDiag = lastDiag ? `${lastDiag},${tag2}` : tag2;
+              }
+              currentUser = repairRes.repaired ? await fetchUserProfileWithToken(user.uid, idToken) ?? freshDoc.user : freshDoc.user;
             } else {
               currentUser = freshDoc.user;
             }

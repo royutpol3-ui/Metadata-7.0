@@ -232,20 +232,20 @@ service cloud.firestore {
       let limitVal = cfgInt(cfg, 'freeMonthlyVideoLimit', 3);
       let prevTotal = countOrZero(ext, 'totalJobsCompleted');
       let prevVideo = countOrZero(ext, 'monthlyVideoCount');
-      let hasMonth = ('monthlyVideoMonth' in ext) && ext.monthlyVideoMonth is string;
+      let validExtMonth = ('monthlyVideoMonth' in ext)
+        && ext.monthlyVideoMonth is string
+        && ext.monthlyVideoMonth.matches('^[0-9]{4}-(0[1-9]|1[0-2])$');
       return cfgBool(cfg, 'featureMotionEnabled', true)
         && inc.totalJobsCompleted == prevTotal + 1
         && ('monthlyVideoMonth' in inc)
         && ('monthlyVideoCount' in inc)
         && (
-          (hasMonth
+          (validExtMonth
             && inc.monthlyVideoMonth == ext.monthlyVideoMonth
             && (!('lastVideoResetAt' in ext) || inc.lastVideoResetAt == ext.lastVideoResetAt)
             && inc.monthlyVideoCount == prevVideo + 1
             && prevVideo < limitVal)
-          || ((!hasMonth
-              || ext.monthlyVideoMonth == ''
-              || inc.monthlyVideoMonth > ext.monthlyVideoMonth)
+          || ((!validExtMonth || inc.monthlyVideoMonth > ext.monthlyVideoMonth)
             && inc.monthlyVideoMonth == currentMonthDhakaStr()
             && inc.lastVideoResetAt == request.time
             && inc.monthlyVideoCount == 1
@@ -271,17 +271,20 @@ service cloud.firestore {
       let cfg = getQuotaCfg();
       let prevTotal = countOrZero(ext, 'totalJobsCompleted');
       let prevDaily = countOrZero(ext, 'dailyUsageCount');
-      let hasDate = ('dailyUsageDate' in ext) && ext.dailyUsageDate is string && ext.dailyUsageDate != '';
+      let validExtDate = ('dailyUsageDate' in ext)
+        && ext.dailyUsageDate is string
+        && ext.dailyUsageDate.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
+      let validResetTs = ('lastUsageResetAt' in ext) && (ext.lastUsageResetAt is timestamp);
       return inc.totalJobsCompleted == prevTotal + 1
         && (
-          (hasDate
-            && ('lastUsageResetAt' in ext)
+          (validExtDate
+            && validResetTs
             && inc.dailyUsageDate == ext.dailyUsageDate
             && inc.lastUsageResetAt == ext.lastUsageResetAt
             && inc.dailyUsageCount == prevDaily + 1
             && prevDaily < 9000
             && isValidDailySameDayIncrement(ext, inc, cfg))
-          || ((!hasDate || inc.dailyUsageDate > ext.dailyUsageDate)
+          || ((!validExtDate || !validResetTs || inc.dailyUsageDate > ext.dailyUsageDate)
             && inc.dailyUsageDate == todayDhakaStr()
             && inc.lastUsageResetAt == request.time
             && inc.dailyUsageCount == 1
@@ -362,23 +365,9 @@ service cloud.firestore {
     }
 
     function isValidLegacyProfileRepair(userId, ext, inc, changed) {
-      let allowedKeys = [
-        'uid', 'email', 'displayName', 'plan', 'proExpiresAt', 'proStartedAt',
-        'videoPlan', 'videoExpiresAt', 'videoStartedAt', 'lastVideoPassKeyCode',
-        'dailyUsageDate', 'dailyUsageCount',
-        'dailyMetadataCount', 'dailyPromptCount', 'dailyTrackerCount', 'dailyTrendsCount',
-        'dailyCheckerCount',
-        'lastUsageResetAt',
-        'monthlyVideoMonth', 'monthlyVideoCount', 'lastVideoResetAt',
-        'totalJobsCompleted', 'lastPassKeyCode',
-        'activityDate', 'lastToolUsed', 'lastToolUsedAt',
-        'activityMetadataToday', 'activityPromptToday', 'activitySeoToday',
-        'activityTrackerToday', 'activityMotionToday', 'activityUpscaleToday',
-        'activityTrendsToday', 'activityCalendarToday', 'activityCheckerToday',
-        'createdAt', 'updatedAt'
-      ];
-      let extraChanged = changed.removeAll(allowedKeys);
-      return (extraChanged.size() == 0 || !inc.keys().hasAny(extraChanged))
+      // Every allowed schema key is guarded individually below, and isValidUser(incoming())
+      // enforces incoming().keys().hasOnly(allowedKeys), so any extra changed key can only be deleted.
+      return changed.size() >= 1
         && (!('uid' in changed) || ((!('uid' in ext) || !(ext.uid is string) || !isValidId(ext.uid)) && inc.uid == userId))
         && (!('email' in changed) || ((!('email' in ext) || !(ext.email is string) || ext.email.size() < 3 || ext.email.size() > 200) && request.auth.token.email is string && inc.email == request.auth.token.email.lower()))
         && (!('displayName' in changed) || !('displayName' in ext) || !(ext.displayName is string) || ext.displayName.size() > 120)

@@ -944,7 +944,7 @@ async function tryRepairLegacyProfileWithToken(params: {
   email?: string;
   todayDhaka: string;
   currentMonthDhaka: string;
-}): Promise<boolean> {
+}): Promise<{ repaired: boolean; failedStatus?: number }> {
   const repairWrite = buildLegacyProfileRepairWrite({
     docName: params.docName,
     rawFields: params.rawFields,
@@ -953,7 +953,7 @@ async function tryRepairLegacyProfileWithToken(params: {
     todayDhaka: params.todayDhaka,
     currentMonthDhaka: params.currentMonthDhaka,
   });
-  if (!repairWrite) return false;
+  if (!repairWrite) return { repaired: false };
   for (const separateTransform of [false, true]) {
     try {
       const res = await fetch(`${FIRESTORE_BASE}:commit`, {
@@ -964,19 +964,21 @@ async function tryRepairLegacyProfileWithToken(params: {
         },
         body: JSON.stringify({ writes: expandCommitWrites(repairWrite, separateTransform) }),
       });
-      if (res.ok) return true;
+      if (res.ok) return { repaired: true };
       const errText = await res.text().catch(() => '');
       console.warn(
         `Legacy profile repair skipped (${params.uid}, split=${separateTransform}, HTTP ${res.status}):`,
         errText.slice(0, 240)
       );
-      if (res.status !== 400 || separateTransform) return false;
+      if (res.status !== 400 || separateTransform) {
+        return { repaired: false, failedStatus: res.status };
+      }
     } catch (err) {
       console.warn(`Legacy profile repair error (${params.uid}):`, err);
-      return false;
+      return { repaired: false };
     }
   }
-  return false;
+  return { repaired: false };
 }
 
 interface DailyUsageResult {
@@ -1246,7 +1248,7 @@ async function recordToolActivityWithToken(
           if (!freshDoc) break;
           if (!repairedOnce && (res.status === 400 || res.status === 403)) {
             repairedOnce = true;
-            const repaired = await tryRepairLegacyProfileWithToken({
+            const repairRes = await tryRepairLegacyProfileWithToken({
               uid,
               idToken,
               docName,
@@ -1255,7 +1257,7 @@ async function recordToolActivityWithToken(
               todayDhaka,
               currentMonthDhaka,
             });
-            currentUser = repaired
+            currentUser = repairRes.repaired
               ? ((await fetchUserProfileWithToken(uid, idToken)) ?? freshDoc.user)
               : freshDoc.user;
           } else {
@@ -1355,7 +1357,7 @@ async function recordJobUsageWithToken(
               if (diag) lastDiag = diag;
               if (!repairedOnce && (res.status === 400 || res.status === 403)) {
                 repairedOnce = true;
-                const repaired = await tryRepairLegacyProfileWithToken({
+                const repairRes = await tryRepairLegacyProfileWithToken({
                   uid: user.uid,
                   idToken,
                   docName,
@@ -1364,7 +1366,11 @@ async function recordJobUsageWithToken(
                   todayDhaka,
                   currentMonthDhaka,
                 });
-                currentUser = repaired
+                if (!repairRes.repaired && (repairRes.failedStatus === 403 || repairRes.failedStatus === 400)) {
+                  const tag = `REPAIR_${repairRes.failedStatus}`;
+                  lastDiag = lastDiag ? `${lastDiag},${tag}` : tag;
+                }
+                currentUser = repairRes.repaired
                   ? ((await fetchUserProfileWithToken(user.uid, idToken)) ?? freshDoc.user)
                   : freshDoc.user;
               } else {
@@ -1433,7 +1439,7 @@ async function recordJobUsageWithToken(
             if (diag) lastDiag = diag;
             if (!repairedOnce && (res.status === 400 || res.status === 403)) {
               repairedOnce = true;
-              const repaired = await tryRepairLegacyProfileWithToken({
+              const repairRes = await tryRepairLegacyProfileWithToken({
                 uid: user.uid,
                 idToken,
                 docName,
@@ -1442,7 +1448,11 @@ async function recordJobUsageWithToken(
                 todayDhaka,
                 currentMonthDhaka,
               });
-              currentUser = repaired
+              if (!repairRes.repaired && (repairRes.failedStatus === 403 || repairRes.failedStatus === 400)) {
+                const tag = `REPAIR_${repairRes.failedStatus}`;
+                lastDiag = lastDiag ? `${lastDiag},${tag}` : tag;
+              }
+              currentUser = repairRes.repaired
                 ? ((await fetchUserProfileWithToken(user.uid, idToken)) ?? freshDoc.user)
                 : freshDoc.user;
             } else {
@@ -1579,7 +1589,7 @@ async function recordVideoUsageWithToken(
               if (diag) lastDiag = diag;
               if (!repairedOnce && (res.status === 400 || res.status === 403)) {
                 repairedOnce = true;
-                const repaired = await tryRepairLegacyProfileWithToken({
+                const repairRes = await tryRepairLegacyProfileWithToken({
                   uid: user.uid,
                   idToken,
                   docName,
@@ -1588,7 +1598,11 @@ async function recordVideoUsageWithToken(
                   todayDhaka,
                   currentMonthDhaka,
                 });
-                currentUser = repaired
+                if (!repairRes.repaired && (repairRes.failedStatus === 403 || repairRes.failedStatus === 400)) {
+                  const tag = `REPAIR_${repairRes.failedStatus}`;
+                  lastDiag = lastDiag ? `${lastDiag},${tag}` : tag;
+                }
+                currentUser = repairRes.repaired
                   ? ((await fetchUserProfileWithToken(user.uid, idToken)) ?? freshDoc.user)
                   : freshDoc.user;
               } else {
@@ -1647,7 +1661,7 @@ async function recordVideoUsageWithToken(
             if (diag) lastDiag = diag;
             if (!repairedOnce && (res.status === 400 || res.status === 403)) {
               repairedOnce = true;
-              const repaired = await tryRepairLegacyProfileWithToken({
+              const repairRes = await tryRepairLegacyProfileWithToken({
                 uid: user.uid,
                 idToken,
                 docName,
@@ -1656,7 +1670,11 @@ async function recordVideoUsageWithToken(
                 todayDhaka,
                 currentMonthDhaka,
               });
-              currentUser = repaired
+              if (!repairRes.repaired && (repairRes.failedStatus === 403 || repairRes.failedStatus === 400)) {
+                const tag = `REPAIR_${repairRes.failedStatus}`;
+                lastDiag = lastDiag ? `${lastDiag},${tag}` : tag;
+              }
+              currentUser = repairRes.repaired
                 ? ((await fetchUserProfileWithToken(user.uid, idToken)) ?? freshDoc.user)
                 : freshDoc.user;
             } else {

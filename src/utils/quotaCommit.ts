@@ -176,6 +176,8 @@ const ALLOWED_DOC_DIAG_TAGS = new Set<string>([
   'BAD_TOOL',
   'BAD_ACNT',
   'BAD_TS',
+  'REPAIR_403',
+  'REPAIR_400',
 ]);
 
 export function extractSafeFirestoreCommitError(err: unknown): string {
@@ -198,7 +200,7 @@ export function extractSafeFirestoreCommitError(err: unknown): string {
   }
 
   let diagSuffix = '';
-  const diagMatch = raw.match(/\[([A-Z_,]+)\]\s*$/);
+  const diagMatch = raw.match(/\[([A-Z0-9_,]+)\]\s*$/);
   if (diagMatch) {
     const safeTags = diagMatch[1]
       .split(',')
@@ -581,7 +583,10 @@ export function buildLegacyProfileRepairWrite(params: {
   }
 
   return {
-    update: { name: params.docName, fields },
+    update: {
+      name: params.docName,
+      ...(Object.keys(fields).length > 0 ? { fields } : {}),
+    },
     updateMask: { fieldPaths },
     updateTransforms: transforms,
   };

@@ -342,4 +342,10 @@ test('buildLegacyProfileRepairWrite repairs malformed uid/email and diagnoseUser
     ),
     'DB_403_PERMISSION_DENIED_MISS_REQ_UID_MISMATCH_BAD_SCNT'
   );
+  assert.equal(
+    extractSafeFirestoreCommitError(
+      new Error('FIRESTORE_COMMIT_FAILED:403:{"status":"PERMISSION_DENIED"} [REPAIR_403]')
+    ),
+    'DB_403_PERMISSION_DENIED_REPAIR_403'
+  );
 });
