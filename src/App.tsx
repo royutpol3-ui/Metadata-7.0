@@ -74,6 +74,7 @@ import {
   fetchPaymentSettings,
   fetchUserProfile,
   FreeQuotaSettings,
+  getEffectiveFeatureUsedToday,
   getRemainingFreeToday,
   getRemainingFreeVideosThisMonth,
   getRemainingProDays,
@@ -100,6 +101,7 @@ import {
   detectExpiredPlansToDowngrade,
   getNextProExpiryTimestampMs,
 } from './utils/proExpiry';
+import { checkClientDailyQuotaPreflight, type DailyQuotaScope } from './utils/quotaTracking';
 import { buildWhatsAppHelpUrl } from './utils/paymentPricing';
 import {
   checkAiServerStatus,
@@ -235,6 +237,7 @@ export default function App() {
   const [proModalOpen, setProModalOpen] = useState(false);
   const [proInitialPlan, setProInitialPlan] = useState<'1m' | '6m' | 'video'>('1m');
   const [proInitialDuration, setProInitialDuration] = useState<'1m' | '2m' | '6m'>('1m');
+  const [proQuotaNotice, setProQuotaNotice] = useState<string | null>(null);
   const [adminModalOpen, setAdminModalOpen] = useState(false);
   const [reviewsModalOpen, setReviewsModalOpen] = useState(false);
   const [reviews, setReviews] = useState<UserReview[]>([]);
@@ -834,12 +837,39 @@ export default function App() {
 
   const handleQuotaExceeded = useCallback(
     (msg: string, targetPlan: '1m' | 'video' = '1m') => {
+      setProQuotaNotice(msg);
       showToast(msg, 'error');
       setProInitialPlan(targetPlan);
       setProInitialDuration('1m');
       setProModalOpen(true);
     },
     [showToast]
+  );
+
+  const ensureDailyQuotaAvailable = useCallback(
+    (scope: DailyQuotaScope): boolean => {
+      const currentProfile = profileRef.current;
+      if (!currentProfile) return true;
+      const hasOwnKey =
+        userApiKey.trim().length >= 20 || getUserGeminiApiKeys().activeKeys.length > 0;
+      const check = checkClientDailyQuotaPreflight({
+        scope,
+        isAdmin,
+        metadataProActive: isProActive,
+        videoProActive: isVideoProActive,
+        usingUserKey: hasOwnKey,
+        limits: quotaSettings,
+        todayDhaka: getTodayDhaka(),
+        dailyUsageDate: currentProfile.dailyUsageDate,
+        currentScopeCount: getEffectiveFeatureUsedToday(currentProfile, scope),
+      });
+      if (!check.allowed && check.message) {
+        handleQuotaExceeded(check.message, '1m');
+        return false;
+      }
+      return true;
+    },
+    [userApiKey, isAdmin, isProActive, isVideoProActive, quotaSettings, handleQuotaExceeded]
   );
 
   const handleRedeemPassKey = useCallback(
@@ -978,6 +1008,7 @@ export default function App() {
       opts?: { idToken?: string; signal?: AbortSignal }
     ): Promise<'ok' | 'quota' | 'error' | 'aborted'> => {
       if (opts?.signal?.aborted) return 'aborted';
+      if (!ensureDailyQuotaAvailable('metadata')) return 'quota';
       if (!requireUserApiKey()) return 'aborted';
 
       setItems((prev) =>
@@ -1078,6 +1109,7 @@ export default function App() {
       effectiveStyleHint,
       bannedKeywords,
       userApiKey,
+      ensureDailyQuotaAvailable,
       requireUserApiKey,
       handleQuotaUpdate,
       handleQuotaExceeded,
@@ -1095,6 +1127,7 @@ export default function App() {
         return;
       }
 
+      if (!ensureDailyQuotaAvailable('metadata')) return;
       if (!requireUserApiKey()) return;
 
       let idToken: string | undefined;
@@ -1117,6 +1150,7 @@ export default function App() {
       let totalSucceeded = 0;
       let totalFailed = 0;
       let totalCompleted = 0;
+      let quotaStopped = false;
 
       const label = ownKeyBypassesLimits
         ? 'নিজের API Key দিয়ে আল্ট্রা-ফাস্ট ব্যাচ তৈরি হচ্ছে...'
@@ -1252,6 +1286,7 @@ export default function App() {
                     batchIds.has(x.id) ? { ...x, aiStatus: 'idle', aiError: undefined } : x
                   )
                 );
+                quotaStopped = true;
                 stopRetry = true;
                 aiAbortRef.current = true;
                 controller.abort();
@@ -1273,14 +1308,20 @@ export default function App() {
                 currentFile: batch[batch.length - 1]?.filename,
               });
               // Stop immediately on daily quota or invalid key errors so we don't spam failures
-              if (/আজকের ফ্রি AI লিমিট|আজকের ফ্রি লিমিট|API Key টি সঠিক নয়|কাজ করছে না|মেয়াদোত্তীর্ণ|GEMINI_API_KEY/i.test(message)) {
+              if (/ফ্রী লিমিট শেষ|আজকের ফ্রি AI লিমিট|আজকের ফ্রি লিমিট/i.test(message)) {
+                quotaStopped = true;
+                stopRetry = true;
+                aiAbortRef.current = true;
+                controller.abort();
+                handleQuotaExceeded(message);
+                return 'stop';
+              }
+              if (/API Key টি সঠিক নয়|কাজ করছে না|মেয়াদোত্তীর্ণ|GEMINI_API_KEY/i.test(message)) {
                 stopRetry = true;
                 aiAbortRef.current = true;
                 controller.abort();
                 showToast(message, 'error');
-                if (/API Key|GEMINI_API_KEY|মেয়াদোত্তীর্ণ|কাজ করছে না/i.test(message)) {
-                  setApiKeyModalOpen(true);
-                }
+                setApiKeyModalOpen(true);
                 return 'stop';
               }
               retryQueue.push(...batch);
@@ -1326,6 +1367,7 @@ export default function App() {
                 return 'ok';
               }
               if (outcome === 'quota') {
+                quotaStopped = true;
                 aiAbortRef.current = true;
                 controller.abort();
                 return 'stop';
@@ -1357,6 +1399,7 @@ export default function App() {
               signal: controller.signal,
             });
             if (outcome === 'quota') {
+              quotaStopped = true;
               aiAbortRef.current = true;
               controller.abort();
               return 'stop';
@@ -1378,6 +1421,9 @@ export default function App() {
       setIsAiRunning(false);
       window.setTimeout(() => setBatchProgress(null), 400);
 
+      if (quotaStopped) {
+        return;
+      }
       if (totalSucceeded > 0 && totalFailed === 0) {
         showToast(`${totalSucceeded}টি ফাইলের SEO টাইটেল ও কিওয়ার্ড তৈরি হয়েছে!`, 'success');
         setMetaCompleteModalOpen(true);
@@ -1396,6 +1442,7 @@ export default function App() {
     },
     [
       runAiForSingleItem,
+      ensureDailyQuotaAvailable,
       requireUserApiKey,
       showToast,
       isProActive,
@@ -2251,6 +2298,7 @@ export default function App() {
         isAdmin={isAdmin}
         adminUid={authUser.uid}
         onOpenOffer={() => {
+          setProQuotaNotice(null);
           setProInitialPlan('1m');
           setProInitialDuration('1m');
           setProModalOpen(true);
@@ -2276,6 +2324,7 @@ export default function App() {
         theme={theme}
         onToggleTheme={toggleTheme}
         onOpenProModal={() => {
+          setProQuotaNotice(null);
           setProInitialPlan('1m');
           setProInitialDuration('1m');
           setProModalOpen(true);
@@ -2796,6 +2845,7 @@ export default function App() {
           <PromptTab
             sourceItems={items}
             userApiKey={userApiKey}
+            onBeforeRun={() => ensureDailyQuotaAvailable('prompt')}
             onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
             onSwitchToMetadata={() => setActiveTab('metadata')}
             onQuotaUpdate={handleQuotaUpdate}
@@ -2823,6 +2873,7 @@ export default function App() {
           <AdobeTrackerTab
             userId={authUser.uid}
             sourceItems={items}
+            onBeforeRun={() => ensureDailyQuotaAvailable('tracker')}
             onQuotaUpdate={handleQuotaUpdate}
             onQuotaExceeded={handleQuotaExceeded}
             onRecordActivity={() => trackToolActivity('tracker', 1)}
@@ -2859,6 +2910,7 @@ export default function App() {
           <TrendingNichesTab
             userId={authUser.uid}
             userApiKey={userApiKey}
+            onBeforeRun={() => ensureDailyQuotaAvailable('trends')}
             onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
             onQuotaUpdate={handleQuotaUpdate}
             onQuotaExceeded={handleQuotaExceeded}
@@ -2889,6 +2941,7 @@ export default function App() {
             <RejectionCheckerTab
               sourceItems={items}
               userApiKey={userApiKey}
+              onBeforeRun={() => ensureDailyQuotaAvailable('checker')}
               onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
               onQuotaUpdate={handleQuotaUpdate}
               onQuotaExceeded={handleQuotaExceeded}
@@ -2902,7 +2955,10 @@ export default function App() {
       {/* Pro Subscription & Pass-Key Modal */}
       <ProModal
         open={proModalOpen}
-        onClose={() => setProModalOpen(false)}
+        onClose={() => {
+          setProModalOpen(false);
+          setProQuotaNotice(null);
+        }}
         profile={profile}
         nowMs={clockMs}
         isAdmin={isAdmin}
@@ -2910,10 +2966,12 @@ export default function App() {
         quotaSettings={quotaSettings}
         initialPlan={proInitialPlan}
         initialDuration={proInitialDuration}
+        quotaNotice={proQuotaNotice}
         onRedeemKey={handleRedeemPassKey}
         onOpenAdmin={isAdmin ? () => setAdminModalOpen(true) : undefined}
         onOpenPricing={() => {
           setProModalOpen(false);
+          setProQuotaNotice(null);
           setShowPricing(true);
         }}
         onCopyFeedback={(msg) => showToast(msg, 'success')}
@@ -3008,7 +3066,7 @@ export default function App() {
           key={toast.id}
           role={toast.tone === 'error' ? 'alert' : 'status'}
           aria-live={toast.tone === 'error' ? 'assertive' : 'polite'}
-          className={`fixed bottom-18 lg:bottom-5 left-4 lg:left-6 z-50 inline-flex items-center gap-2 rounded-lg bg-surface border px-3.5 py-2.5 text-xs font-medium text-ink shadow-md animate-scale-in max-w-[calc(100vw-2rem)] ${
+          className={`fixed bottom-18 lg:bottom-5 left-4 lg:left-6 z-[70] inline-flex items-center gap-2 rounded-lg bg-surface border px-3.5 py-2.5 text-xs font-medium text-ink shadow-md animate-scale-in max-w-[calc(100vw-2rem)] ${
             toast.tone === 'error'
               ? 'border-rose-400/70'
               : toast.tone === 'success'

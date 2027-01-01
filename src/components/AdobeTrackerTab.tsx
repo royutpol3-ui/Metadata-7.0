@@ -33,6 +33,7 @@ import { LiveAdobeTracker } from './LiveAdobeTracker';
 interface AdobeTrackerTabProps {
   userId: string;
   sourceItems: MediaItem[];
+  onBeforeRun?: () => boolean;
   onQuotaUpdate?: (q: QuotaUpdate) => void;
   onQuotaExceeded?: (msg: string) => void;
   onRecordActivity?: () => void;
@@ -74,6 +75,7 @@ const EMPTY_FORM: AdobeTrackerInput = {
 export function AdobeTrackerTab({
   userId,
   sourceItems,
+  onBeforeRun,
   onQuotaUpdate,
   onQuotaExceeded,
   onRecordActivity,
@@ -353,6 +355,7 @@ export function AdobeTrackerTab({
 
       {subTab === 'live' ? (
         <LiveAdobeTracker
+          onBeforeRun={onBeforeRun}
           onQuotaUpdate={onQuotaUpdate}
           onQuotaExceeded={onQuotaExceeded}
           onRecordActivity={onRecordActivity}

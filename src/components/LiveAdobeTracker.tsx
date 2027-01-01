@@ -53,6 +53,7 @@ import { type QuotaUpdate } from '../services/aiService';
 import { copyTextToClipboard, downloadTextFile, escapeCsvCell } from '../utils/csvExporter';
 
 interface LiveAdobeTrackerProps {
+  onBeforeRun?: () => boolean;
   onQuotaUpdate?: (q: QuotaUpdate) => void;
   onQuotaExceeded?: (msg: string) => void;
   onRecordActivity?: () => void;
@@ -101,6 +102,7 @@ function loadWatchlist(): WatchlistItem[] {
 }
 
 export function LiveAdobeTracker({
+  onBeforeRun,
   onQuotaUpdate,
   onQuotaExceeded,
   onRecordActivity,
@@ -226,6 +228,8 @@ export function LiveAdobeTracker({
       if (explicitQuery !== undefined) setQueryInput(raw);
       if (explicitMode !== undefined) setMode(explicitMode);
 
+      if (onBeforeRun && !onBeforeRun()) return;
+
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
@@ -280,7 +284,7 @@ export function LiveAdobeTracker({
         setSearching(false);
       }
     },
-    [queryInput, mode, sortBy, contentType, aiFilter, filesToLoad, apifyActorDraft, pushRecent, onQuotaExceeded, onQuotaUpdate, onRecordActivity, onToast]
+    [queryInput, mode, sortBy, contentType, aiFilter, filesToLoad, apifyActorDraft, pushRecent, onBeforeRun, onQuotaExceeded, onQuotaUpdate, onRecordActivity, onToast]
   );
 
   const handlePaste = async () => {

@@ -61,6 +61,7 @@ import {
 interface RejectionCheckerTabProps {
   sourceItems?: MediaItem[];
   userApiKey?: string;
+  onBeforeRun?: () => boolean;
   onOpenApiKeyModal?: () => void;
   onQuotaUpdate?: (q: QuotaUpdate) => void;
   onQuotaExceeded?: (msg: string) => void;
@@ -757,6 +758,7 @@ const CheckerEntryCard = memo(function CheckerEntryCard({
 export function RejectionCheckerTab({
   sourceItems = [],
   userApiKey,
+  onBeforeRun,
   onQuotaUpdate,
   onQuotaExceeded,
   onRecordActivity,
@@ -1194,6 +1196,10 @@ export function RejectionCheckerTab({
         : [entry.pixelQuality ?? null, entry.dHash];
 
       if (blob) {
+        if (onBeforeRun && !onBeforeRun()) {
+          updateEntry(entry.id, { aiScanning: false });
+          return 'quota' as const;
+        }
         try {
           const { scan, quota } = await runAiRejectionVisualScan({
             imageBlob: blob,
@@ -1224,9 +1230,13 @@ export function RejectionCheckerTab({
               : `${entry.filename}: চেক সম্পন্ন (${updated.riskScore}% — ${getRiskTierLabel(updated.riskTier)})`,
             forcePrompt || updated.riskTier === 'safe' ? 'success' : updated.riskTier === 'high' ? 'error' : 'info'
           );
-          return;
+          return 'ok' as const;
         } catch (err) {
-          if (err instanceof QuotaExceededError) onQuotaExceeded?.(err.message);
+          if (err instanceof QuotaExceededError) {
+            updateEntry(entry.id, { aiScanning: false, aiScanError: err.message });
+            onQuotaExceeded?.(err.message);
+            return 'quota' as const;
+          }
           const msg = err instanceof Error ? err.message : 'AI স্ক্যান ব্যর্থ হয়েছে।';
           const updated = reEvaluate({
             ...entry,
@@ -1239,7 +1249,7 @@ export function RejectionCheckerTab({
           });
           setEntries((prev) => prev.map((it) => (it.id === entry.id ? updated : it)));
           onToast(`${entry.filename}: আংশিক চেক (${msg})`, 'error');
-          return;
+          return 'error' as const;
         }
       }
 
@@ -1254,8 +1264,9 @@ export function RejectionCheckerTab({
       setEntries((prev) => prev.map((it) => (it.id === entry.id ? updated : it)));
       onRecordActivity?.();
       onToast(`${entry.filename}: টেকনিক্যাল চেক সম্পন্ন।`, 'info');
+      return 'ok' as const;
     },
-    [onQuotaExceeded, onQuotaUpdate, onRecordActivity, onToast, updateEntry, userApiKey]
+    [onBeforeRun, onQuotaExceeded, onQuotaUpdate, onRecordActivity, onToast, updateEntry, userApiKey]
   );
 
   const handleBatchCheckSide = async (side: 'eps' | 'media') => {
@@ -1268,7 +1279,8 @@ export function RejectionCheckerTab({
 
     setBatchCheckingSide(side);
     for (const item of queue.slice(0, 12)) {
-      await handleCheckEntryNow(item, false);
+      const outcome = await handleCheckEntryNow(item, false);
+      if (outcome === 'quota') break;
     }
     setBatchCheckingSide(null);
   };

@@ -65,6 +65,7 @@ export interface PromptItem {
 interface PromptTabProps {
   sourceItems: MediaItem[];
   userApiKey?: string;
+  onBeforeRun?: () => boolean;
   onOpenApiKeyModal?: () => void;
   onSwitchToMetadata?: () => void;
   onQuotaUpdate: (q: QuotaUpdate) => void;
@@ -76,6 +77,7 @@ interface PromptTabProps {
 export function PromptTab({
   sourceItems,
   userApiKey,
+  onBeforeRun,
   onOpenApiKeyModal,
   onSwitchToMetadata,
   onQuotaUpdate,
@@ -208,6 +210,7 @@ export function PromptTab({
 
   const runItems = async (targets: PromptItem[], openCompleteAfter: boolean) => {
     if (targets.length === 0) return;
+    if (onBeforeRun && !onBeforeRun()) return;
     if (!hasOwnKey) {
       onToast('প্রম্পট তৈরি করতে প্রথমে আপনার ফ্রি Google API Key বসান!', 'info');
       onOpenApiKeyModal?.();
@@ -268,7 +271,12 @@ export function PromptTab({
               x.id === target.id ? { ...x, status: 'error', errorMsg: msg } : x
             )
           );
-          if (/আজকের ফ্রি AI লিমিট|আজকের ফ্রি লিমিট|API Key টি সঠিক নয়|কাজ করছে না|মেয়াদোত্তীর্ণ|GEMINI_API_KEY/i.test(msg)) {
+          if (/ফ্রী লিমিট শেষ|আজকের ফ্রি AI লিমিট|আজকের ফ্রি লিমিট/i.test(msg)) {
+            abortRef.current = true;
+            onQuotaExceeded(msg);
+            return 'stop';
+          }
+          if (/API Key টি সঠিক নয়|কাজ করছে না|মেয়াদোত্তীর্ণ|GEMINI_API_KEY/i.test(msg)) {
             abortRef.current = true;
             onToast(msg, 'error');
             onOpenApiKeyModal?.();

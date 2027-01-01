@@ -189,3 +189,62 @@ export function computeTodayActivityTotal(params: {
     params.dailyUsageDate === params.todayDhaka ? Math.max(0, Number(params.dailyUsageCount) || 0) : 0;
   return Math.max(sumActivity, dailyFallback);
 }
+
+export const DAILY_SCOPE_LABELS_BN: Record<DailyQuotaScope, string> = {
+  metadata: 'মেটাডেটা ও CSV',
+  prompt: 'ইমেজ টু প্রম্পট',
+  tracker: 'Adobe Stock ট্র্যাকার',
+  trends: 'ট্রেন্ডিং নিস সিলেকশন',
+  checker: 'রিজেকশন চেকার',
+};
+
+export function buildDailyLimitExhaustedMessage(
+  scope: DailyQuotaScope,
+  scopeLimit: number
+): string {
+  const labelBn = DAILY_SCOPE_LABELS_BN[scope];
+  if (scopeLimit <= 0) {
+    return `ফ্রী লিমিট শেষ — প্ল্যান আপডেট করুন! ফ্রি প্ল্যানে ${labelBn} সীমা ০ সেট করা আছে।`;
+  }
+  return `ফ্রী লিমিট শেষ — প্ল্যান আপডেট করুন! আজকের ${scopeLimit}টি ফ্রি ${labelBn} কাজ শেষ হয়ে গেছে।`;
+}
+
+export function checkClientDailyQuotaPreflight(params: {
+  scope: DailyQuotaScope;
+  isAdmin: boolean;
+  metadataProActive: boolean;
+  videoProActive: boolean;
+  usingUserKey: boolean;
+  limits: FreeQuotaSettingsShape;
+  todayDhaka: string;
+  dailyUsageDate: string;
+  currentScopeCount: number;
+}): { allowed: boolean; message: string | null } {
+  const access = canUserAccessQuotaKind({
+    quotaKind: params.scope,
+    isAdmin: params.isAdmin,
+    metadataProActive: params.metadataProActive,
+    videoProActive: params.videoProActive,
+    usingUserKey: params.usingUserKey,
+    limits: params.limits,
+  });
+  if (!access.featureEnabled || access.canBypassLimits) {
+    return { allowed: true, message: null };
+  }
+  const scopeLimit = getLiveDailyScopeLimit(params.limits, params.scope);
+  const allowance = evaluateDailyQuotaAllowance({
+    todayDhaka: params.todayDhaka,
+    dailyUsageDate: params.dailyUsageDate,
+    currentScopeCount: params.currentScopeCount,
+    scopeLimit,
+    inFlightCount: 0,
+  });
+  if (allowance.allowed) {
+    return { allowed: true, message: null };
+  }
+  return {
+    allowed: false,
+    message: buildDailyLimitExhaustedMessage(params.scope, scopeLimit),
+  };
+}
+

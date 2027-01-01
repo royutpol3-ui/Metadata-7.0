@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_FREE_QUOTA_SETTINGS } from './quotaSettings';
 import {
+  buildDailyLimitExhaustedMessage,
   canUserAccessQuotaKind,
+  checkClientDailyQuotaPreflight,
   computeTodayActivityTotal,
   evaluateDailyQuotaAllowance,
   evaluateMonthlyVideoAllowance,
@@ -282,3 +284,92 @@ test('computeTodayActivityTotal reflects all completed jobs including Offline SE
 
   assert.equal(getLiveDailyScopeLimit({ ...DEFAULT_FREE_QUOTA_SETTINGS, freeDailyCheckerLimit: 12 }, 'checker'), 12);
 });
+
+test('checkClientDailyQuotaPreflight blocks exhausted daily free work with plan-update message and allows Pro/Admin/next-day', () => {
+  const limits = {
+    ...DEFAULT_FREE_QUOTA_SETTINGS,
+    freeDailyMetadataLimit: 3,
+    freeDailyPromptLimit: 2,
+    freeDailyTrackerLimit: 4,
+    freeDailyTrendsLimit: 1,
+    freeDailyCheckerLimit: 0,
+    allowOwnKeyBypassLimits: false,
+  };
+
+  // Exhausted free user (even with own API key when strict lock is on) sees plan update message
+  const metaBlocked = checkClientDailyQuotaPreflight({
+    scope: 'metadata',
+    isAdmin: false,
+    metadataProActive: false,
+    videoProActive: false,
+    usingUserKey: true,
+    limits,
+    todayDhaka: '2026-12-30',
+    dailyUsageDate: '2026-12-30',
+    currentScopeCount: 3,
+  });
+  assert.equal(metaBlocked.allowed, false);
+  assert.match(metaBlocked.message || '', /ফ্রী লিমিট শেষ — প্ল্যান আপডেট করুন/);
+
+  // Zero daily limit (checker=0) blocks immediately with plan update message
+  const checkerZero = checkClientDailyQuotaPreflight({
+    scope: 'checker',
+    isAdmin: false,
+    metadataProActive: false,
+    videoProActive: false,
+    usingUserKey: false,
+    limits,
+    todayDhaka: '2026-12-30',
+    dailyUsageDate: '2026-12-30',
+    currentScopeCount: 0,
+  });
+  assert.equal(checkerZero.allowed, false);
+  assert.match(checkerZero.message || '', /ফ্রী লিমিট শেষ — প্ল্যান আপডেট করুন/);
+
+  // User still has remaining daily prompt (1 of 2 used) -> allowed
+  const promptRemaining = checkClientDailyQuotaPreflight({
+    scope: 'prompt',
+    isAdmin: false,
+    metadataProActive: false,
+    videoProActive: false,
+    usingUserKey: false,
+    limits,
+    todayDhaka: '2026-12-30',
+    dailyUsageDate: '2026-12-30',
+    currentScopeCount: 1,
+  });
+  assert.equal(promptRemaining.allowed, true);
+  assert.equal(promptRemaining.message, null);
+
+  // Next Dhaka day resets usage -> allowed even if yesterday was 3/3
+  const nextDayAllowed = checkClientDailyQuotaPreflight({
+    scope: 'metadata',
+    isAdmin: false,
+    metadataProActive: false,
+    videoProActive: false,
+    usingUserKey: false,
+    limits,
+    todayDhaka: '2026-12-31',
+    dailyUsageDate: '2026-12-30',
+    currentScopeCount: 3,
+  });
+  assert.equal(nextDayAllowed.allowed, true);
+
+  // Metadata Pro or Admin bypasses exhausted daily count
+  const proAllowed = checkClientDailyQuotaPreflight({
+    scope: 'trends',
+    isAdmin: false,
+    metadataProActive: true,
+    videoProActive: false,
+    usingUserKey: false,
+    limits,
+    todayDhaka: '2026-12-30',
+    dailyUsageDate: '2026-12-30',
+    currentScopeCount: 99,
+  });
+  assert.equal(proAllowed.allowed, true);
+
+  // Exact limit-zero vs positive-limit phrasing includes plan update notice
+  assert.match(buildDailyLimitExhaustedMessage('tracker', 4), /ফ্রী লিমিট শেষ — প্ল্যান আপডেট করুন/);
+});
+

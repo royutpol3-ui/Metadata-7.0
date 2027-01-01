@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   CalendarClock,
   Check,
   Clock,
@@ -50,6 +51,7 @@ interface ProModalProps {
   quotaSettings?: FreeQuotaSettings;
   initialPlan?: '1m' | '6m' | 'video';
   initialDuration?: '1m' | '2m' | '6m';
+  quotaNotice?: string | null;
   onRedeemKey: (code: string) => Promise<void>;
   onOpenAdmin?: () => void;
   onOpenPricing?: () => void;
@@ -197,6 +199,7 @@ export function ProModal({
   quotaSettings = DEFAULT_FREE_QUOTA_SETTINGS,
   initialPlan = '1m',
   initialDuration = '1m',
+  quotaNotice = null,
   onRedeemKey,
   onOpenAdmin,
   onOpenPricing,
@@ -486,6 +489,23 @@ export function ProModal({
         </div>
 
         <div className="p-4 sm:p-5 space-y-4">
+          {quotaNotice && (
+            <div
+              role="alert"
+              className="rounded-2xl border border-rose-500/45 bg-rose-500/10 px-4 py-3 flex items-start gap-3 text-xs"
+            >
+              <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="min-w-0 space-y-0.5">
+                <p className="font-bold text-rose-700 dark:text-rose-300">
+                  ফ্রী লিমিট শেষ — প্ল্যান আপডেট করুন
+                </p>
+                <p className="text-[11px] text-ink-secondary leading-relaxed">
+                  {quotaNotice}
+                </p>
+              </div>
+            </div>
+          )}
+
           {/* Active Pro / Video Pro Live Countdown Hero */}
           {hasAnyUserPro && (
             <div className="space-y-3">

@@ -107,6 +107,7 @@ import {
   type FreeQuotaSettingsShape,
 } from './src/utils/quotaSettings.ts';
 import {
+  buildDailyLimitExhaustedMessage,
   evaluateDailyQuotaAllowance,
   evaluateMonthlyVideoAllowance,
   getLiveDailyScopeLimit,
@@ -1901,9 +1902,7 @@ async function enforceQuotaOrReject(
     res.status(402).json({
       code: 'QUOTA_EXCEEDED',
       quotaType: scope,
-      message: videoProActive
-        ? `আপনার ভিডিও প্রো চালু আছে, তবে আজকের ${scopeLimit}টি ফ্রি ${scopeCfg.labelBn} লিমিট শেষ! আনলিমিটেড ব্যবহারের জন্য মেটাডেটা প্রো পাস-কি নিন।`
-        : `আজকের ${scopeLimit}টি ফ্রি ${scopeCfg.labelBn} লিমিট শেষ হয়ে গেছে! আনলিমিটেড ব্যবহারের জন্য প্রো পাস-কি নিন অথবা হোয়াটসঅ্যাপে যোগাযোগ করুন।`,
+      message: buildDailyLimitExhaustedMessage(scope, scopeLimit),
       usedToday: dailyEval.effectiveUsed,
       limit: scopeLimit,
     });
@@ -4269,8 +4268,7 @@ app.post('/api/ai/trending-niches', requireAuth, async (req: AuthedRequest, res:
         res.status(402).json({
           code: 'QUOTA_EXCEEDED',
           quotaType: 'trends',
-          message:
-            'ফ্রি প্ল্যানে ট্রেন্ডিং নিস সীমা ০ সেট করা আছে! আনলিমিটেড ব্যবহারের জন্য প্রো প্ল্যান নিন অথবা হোয়াটসঅ্যাপে যোগাযোগ করুন।',
+          message: buildDailyLimitExhaustedMessage('trends', 0),
           usedToday: 0,
           limit: 0,
         });

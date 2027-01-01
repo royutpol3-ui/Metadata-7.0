@@ -31,6 +31,7 @@ import type {
 interface TrendingNichesTabProps {
   userId?: string;
   userApiKey: string;
+  onBeforeRun?: () => boolean;
   onOpenApiKeyModal?: () => void;
   onQuotaUpdate: (quota: QuotaUpdate) => void;
   onQuotaExceeded: (message: string) => void;
@@ -156,6 +157,7 @@ function writeJsonCache<T>(storageKey: string, map: Record<string, T>): void {
 export function TrendingNichesTab({
   userId,
   userApiKey,
+  onBeforeRun,
   onOpenApiKeyModal,
   onQuotaUpdate,
   onQuotaExceeded,
@@ -237,6 +239,10 @@ export function TrendingNichesTab({
         }
       }
 
+      if (onBeforeRun && !onBeforeRun()) {
+        return;
+      }
+
       if (!hasOwnGeminiKey) {
         onToast('প্রম্পট তৈরি করতে প্রথমে আপনার ফ্রি Google API Key বসান!', 'info');
         onOpenApiKeyModal?.();
@@ -304,7 +310,7 @@ export function TrendingNichesTab({
         }
       }
     },
-    [analysis?.windowDays, hasOwnGeminiKey, onOpenApiKeyModal, onQuotaExceeded, onQuotaUpdate, onRecordActivity, onToast, userApiKey, userScope, windowDays]
+    [analysis?.windowDays, hasOwnGeminiKey, onBeforeRun, onOpenApiKeyModal, onQuotaExceeded, onQuotaUpdate, onRecordActivity, onToast, userApiKey, userScope, windowDays]
   );
 
   const handleAnalyze = useCallback(
@@ -323,6 +329,10 @@ export function TrendingNichesTab({
           setPromptError('');
           return;
         }
+      }
+
+      if (onBeforeRun && !onBeforeRun()) {
+        return;
       }
 
       if (!hasOwnGeminiKey) {
@@ -384,7 +394,7 @@ export function TrendingNichesTab({
         }
       }
     },
-    [assetFilter, focusTopic, hasOwnGeminiKey, onOpenApiKeyModal, onQuotaExceeded, onQuotaUpdate, onRecordActivity, onToast, userApiKey, windowDays]
+    [assetFilter, focusTopic, hasOwnGeminiKey, onBeforeRun, onOpenApiKeyModal, onQuotaExceeded, onQuotaUpdate, onRecordActivity, onToast, userApiKey, windowDays]
   );
 
   const handleSelectNiche = (niche: TrendingNicheItem) => {
