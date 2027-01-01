@@ -616,6 +616,14 @@ export async function recordLocalVideoUsage(
         }
       }
 
+      const safeInt = (v: unknown): number => {
+        const n = Number(v);
+        return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
+      };
+      const prevTotal = safeInt(live.totalJobsCompleted);
+      const nextTotal = prevTotal + 1;
+      const prevMotionToday = safeInt(live.activityMotionToday);
+
       const effectiveActivityToday =
         live.activityDate && live.activityDate > today ? live.activityDate : today;
       const activityUpdate: Record<string, unknown> =
@@ -624,7 +632,7 @@ export async function recordLocalVideoUsage(
               activityDate: effectiveActivityToday,
               lastToolUsed: 'motion',
               lastToolUsedAt: serverTimestamp(),
-              activityMotionToday: increment(1),
+              activityMotionToday: prevMotionToday + 1,
             }
           : {
               activityDate: effectiveActivityToday,
@@ -646,21 +654,21 @@ export async function recordLocalVideoUsage(
         Boolean(live.videoExpiresAt && live.videoExpiresAt.toMillis() > Date.now());
       if (isVideoPro) {
         tx.update(userRef, {
-          totalJobsCompleted: increment(1),
+          totalJobsCompleted: nextTotal,
           ...activityUpdate,
           updatedAt: serverTimestamp(),
         });
         return {
           monthlyVideoMonth: live.monthlyVideoMonth || currentMonth,
-          monthlyVideoCount: live.monthlyVideoCount ?? 0,
-          totalJobsCompleted: (live.totalJobsCompleted ?? 0) + 1,
+          monthlyVideoCount: safeInt(live.monthlyVideoCount),
+          totalJobsCompleted: nextTotal,
         };
       }
 
       const videoEval = evaluateMonthlyVideoAllowance({
         currentMonthDhaka: currentMonth,
         monthlyVideoMonth: live.monthlyVideoMonth ?? '',
-        monthlyVideoCount: live.monthlyVideoCount ?? 0,
+        monthlyVideoCount: safeInt(live.monthlyVideoCount),
         videoLimit,
         inFlightCount: 0,
       });
@@ -675,28 +683,29 @@ export async function recordLocalVideoUsage(
           monthlyVideoMonth: currentMonth,
           monthlyVideoCount: 1,
           lastVideoResetAt: serverTimestamp(),
-          totalJobsCompleted: increment(1),
+          totalJobsCompleted: nextTotal,
           ...activityUpdate,
           updatedAt: serverTimestamp(),
         });
         return {
           monthlyVideoMonth: currentMonth,
           monthlyVideoCount: 1,
-          totalJobsCompleted: (live.totalJobsCompleted ?? 0) + 1,
+          totalJobsCompleted: nextTotal,
         };
       }
 
+      const nextVideoCount = effectiveUsed + 1;
       tx.update(userRef, {
         monthlyVideoMonth: live.monthlyVideoMonth!,
-        monthlyVideoCount: increment(1),
-        totalJobsCompleted: increment(1),
+        monthlyVideoCount: nextVideoCount,
+        totalJobsCompleted: nextTotal,
         ...activityUpdate,
         updatedAt: serverTimestamp(),
       });
       return {
         monthlyVideoMonth: live.monthlyVideoMonth!,
-        monthlyVideoCount: effectiveUsed + 1,
-        totalJobsCompleted: (live.totalJobsCompleted ?? 0) + 1,
+        monthlyVideoCount: nextVideoCount,
+        totalJobsCompleted: nextTotal,
       };
     });
   } catch (err) {

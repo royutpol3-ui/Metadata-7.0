@@ -106830,24 +106830,96 @@ var ACTIVITY_TOOL_FIELD_MAP_SHARED = {
   calendar: "activityCalendarToday",
   checker: "activityCheckerToday"
 };
+var VALID_TOOL_KEYS = new Set(Object.keys(ACTIVITY_TOOL_FIELD_MAP_SHARED));
 var DATE_YMD_STRICT_RE = /^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/;
 var DATE_YMD_LOOSE_RE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
 var MONTH_YM_STRICT_RE = /^[0-9]{4}-(0[1-9]|1[0-2])$/;
 var PASS_KEY_RE = /^[A-Z0-9-]+$/;
+var OPTIONAL_QUOTA_COUNT_FIELDS = [
+  "dailyMetadataCount",
+  "dailyPromptCount",
+  "dailyTrackerCount",
+  "dailyTrendsCount",
+  "dailyCheckerCount",
+  "monthlyVideoCount"
+];
+var OPTIONAL_TIMESTAMP_FIELDS = [
+  "proStartedAt",
+  "videoExpiresAt",
+  "videoStartedAt",
+  "lastVideoResetAt",
+  "lastToolUsedAt"
+];
+var ALLOWED_FIRESTORE_ERROR_CODES = /* @__PURE__ */ new Set([
+  "PERMISSION_DENIED",
+  "INVALID_ARGUMENT",
+  "FAILED_PRECONDITION",
+  "UNAUTHENTICATED",
+  "NOT_FOUND",
+  "ABORTED",
+  "ALREADY_EXISTS",
+  "RESOURCE_EXHAUSTED",
+  "UNAVAILABLE",
+  "DEADLINE_EXCEEDED",
+  "INTERNAL"
+]);
 function isValidPassKeyString(val) {
   return typeof val === "string" && val.length >= 6 && val.length <= 32 && PASS_KEY_RE.test(val);
 }
-function isFirestoreInt(v) {
+function isFirestoreValidIntInRange(v, maxVal) {
   if (!v || v.integerValue === void 0) return false;
   const n = Number(v.integerValue);
-  return Number.isInteger(n);
+  return Number.isInteger(n) && n >= 0 && n <= maxVal;
 }
-function isFirestoreNonNegInt(v) {
-  if (!isFirestoreInt(v)) return false;
-  return Number(v.integerValue) >= 0;
+function computeRepairedIntValue(v, maxVal) {
+  if (v && typeof v.doubleValue === "number" && Number.isFinite(v.doubleValue)) {
+    if (v.doubleValue >= 0 && v.doubleValue <= maxVal) {
+      const ceiled = Math.ceil(v.doubleValue);
+      return String(Math.min(maxVal, ceiled));
+    }
+  }
+  return "0";
 }
 function isFirestoreTimestamp(v) {
   return Boolean(v && typeof v.timestampValue === "string" && Number.isFinite(Date.parse(v.timestampValue)));
+}
+function isFirestoreNullOrTimestamp(v) {
+  if (!v) return false;
+  if ("nullValue" in v) return true;
+  return isFirestoreTimestamp(v);
+}
+function readFirestoreNonNegInt(v) {
+  if (!v) return 0;
+  if (v.integerValue !== void 0) {
+    const n = Number(v.integerValue);
+    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
+  }
+  if (typeof v.doubleValue === "number" && Number.isFinite(v.doubleValue) && v.doubleValue >= 0) {
+    return Math.floor(v.doubleValue);
+  }
+  return 0;
+}
+function extractSafeFirestoreCommitError(err) {
+  const raw = err instanceof Error ? err.message : String(err ?? "");
+  const statusMatch = raw.match(/FIRESTORE_(?:COMMIT|READ)_FAILED:(\d{3}):?/);
+  const httpStatus = statusMatch ? statusMatch[1] : "";
+  const body = statusMatch ? raw.slice(raw.indexOf(statusMatch[0]) + statusMatch[0].length) : raw;
+  let reason = "";
+  const statusFieldMatch = body.match(/"status"\s*:\s*"([A-Z_]+)"/);
+  if (statusFieldMatch && ALLOWED_FIRESTORE_ERROR_CODES.has(statusFieldMatch[1])) {
+    reason = statusFieldMatch[1];
+  } else {
+    for (const token of ALLOWED_FIRESTORE_ERROR_CODES) {
+      if (body.includes(token)) {
+        reason = token;
+        break;
+      }
+    }
+  }
+  if (httpStatus && reason) return `DB_${httpStatus}_${reason}`;
+  if (httpStatus) return `DB_${httpStatus}`;
+  if (reason) return `DB_${reason}`;
+  return "DB_COMMIT_ERR";
 }
 function buildLegacyProfileRepairWrite(params) {
   const f3 = params.rawFields;
@@ -106863,28 +106935,41 @@ function buildLegacyProfileRepairWrite(params) {
     const fallbackName = (params.email?.split("@")[0] || "Contributor").slice(0, 120);
     setField("displayName", { stringValue: (rawName || fallbackName).slice(0, 120) });
   }
-  if (!("plan" in f3)) {
+  if (!("plan" in f3) || f3.plan?.stringValue !== "free" && f3.plan?.stringValue !== "pro") {
     setField("plan", { stringValue: "free" });
   }
-  if (!("proExpiresAt" in f3)) {
+  if (!("proExpiresAt" in f3) || !isFirestoreNullOrTimestamp(f3.proExpiresAt)) {
     setField("proExpiresAt", { nullValue: null });
+  }
+  if ("videoPlan" in f3 && f3.videoPlan?.stringValue !== "free" && f3.videoPlan?.stringValue !== "pro") {
+    setField("videoPlan", { stringValue: "free" });
+  }
+  for (const tsField of OPTIONAL_TIMESTAMP_FIELDS) {
+    if (tsField in f3 && !isFirestoreNullOrTimestamp(f3[tsField])) {
+      setField(tsField, { nullValue: null });
+    }
   }
   if (!("dailyUsageDate" in f3) || typeof f3.dailyUsageDate?.stringValue !== "string" || !DATE_YMD_STRICT_RE.test(f3.dailyUsageDate.stringValue)) {
     setField("dailyUsageDate", { stringValue: params.todayDhaka });
   }
-  if (!("dailyUsageCount" in f3) || !isFirestoreNonNegInt(f3.dailyUsageCount)) {
-    setField("dailyUsageCount", { integerValue: "0" });
+  if (!("dailyUsageCount" in f3) || !isFirestoreValidIntInRange(f3.dailyUsageCount, 1e4)) {
+    setField("dailyUsageCount", { integerValue: computeRepairedIntValue(f3.dailyUsageCount, 1e4) });
+  }
+  for (const countField of OPTIONAL_QUOTA_COUNT_FIELDS) {
+    if (countField in f3 && !isFirestoreValidIntInRange(f3[countField], 1e4)) {
+      setField(countField, { integerValue: computeRepairedIntValue(f3[countField], 1e4) });
+    }
   }
   if (!("lastUsageResetAt" in f3) || !isFirestoreTimestamp(f3.lastUsageResetAt)) {
     transforms.push({ fieldPath: "lastUsageResetAt", setToServerValue: "REQUEST_TIME" });
   }
-  if (!("totalJobsCompleted" in f3) || !isFirestoreNonNegInt(f3.totalJobsCompleted)) {
-    setField("totalJobsCompleted", { integerValue: "0" });
+  if (!("totalJobsCompleted" in f3) || !isFirestoreValidIntInRange(f3.totalJobsCompleted, 1e6)) {
+    setField("totalJobsCompleted", { integerValue: computeRepairedIntValue(f3.totalJobsCompleted, 1e6) });
   }
-  if (!("lastPassKeyCode" in f3) || f3.lastPassKeyCode?.nullValue === void 0 && !isValidPassKeyString(f3.lastPassKeyCode?.stringValue)) {
+  if (!("lastPassKeyCode" in f3) || !("nullValue" in (f3.lastPassKeyCode ?? {})) && !isValidPassKeyString(f3.lastPassKeyCode?.stringValue)) {
     setField("lastPassKeyCode", { nullValue: null });
   }
-  if ("lastVideoPassKeyCode" in f3 && f3.lastVideoPassKeyCode?.nullValue === void 0 && !isValidPassKeyString(f3.lastVideoPassKeyCode?.stringValue)) {
+  if ("lastVideoPassKeyCode" in f3 && !("nullValue" in (f3.lastVideoPassKeyCode ?? {})) && !isValidPassKeyString(f3.lastVideoPassKeyCode?.stringValue)) {
     setField("lastVideoPassKeyCode", { nullValue: null });
   }
   if ("monthlyVideoMonth" in f3 && (typeof f3.monthlyVideoMonth?.stringValue !== "string" || !MONTH_YM_STRICT_RE.test(f3.monthlyVideoMonth.stringValue))) {
@@ -106892,6 +106977,14 @@ function buildLegacyProfileRepairWrite(params) {
   }
   if ("activityDate" in f3 && (typeof f3.activityDate?.stringValue !== "string" || !DATE_YMD_LOOSE_RE.test(f3.activityDate.stringValue))) {
     setField("activityDate", { stringValue: params.todayDhaka });
+  }
+  if ("lastToolUsed" in f3 && (typeof f3.lastToolUsed?.stringValue !== "string" || !VALID_TOOL_KEYS.has(f3.lastToolUsed.stringValue))) {
+    setField("lastToolUsed", { stringValue: "metadata" });
+  }
+  for (const actField of Object.values(ACTIVITY_TOOL_FIELD_MAP_SHARED)) {
+    if (actField in f3 && !isFirestoreValidIntInRange(f3[actField], 1e5)) {
+      setField(actField, { integerValue: computeRepairedIntValue(f3[actField], 1e5) });
+    }
   }
   if (!("createdAt" in f3) || !isFirestoreTimestamp(f3.createdAt)) {
     transforms.push({ fieldPath: "createdAt", setToServerValue: "REQUEST_TIME" });
@@ -106914,10 +107007,39 @@ function buildLegacyProfileRepairWrite(params) {
     updateTransforms: transforms
   };
 }
-function buildActivityFieldsAndTransforms(currentActivityDate, todayDhaka, tool, delta = 1) {
+function expandCommitWrites(write, separateTransform) {
+  if (!separateTransform || !write.update || !write.updateTransforms || write.updateTransforms.length === 0) {
+    return [write];
+  }
+  const updateWrite = {
+    update: write.update,
+    ...write.updateMask ? { updateMask: write.updateMask } : {},
+    ...write.currentDocument ? { currentDocument: write.currentDocument } : {}
+  };
+  const transformWrite = {
+    transform: {
+      document: write.update.name,
+      fieldTransforms: write.updateTransforms
+    }
+  };
+  return [updateWrite, transformWrite];
+}
+function buildActivityFieldsAndTransforms(currentActivityDate, todayDhaka, tool, delta = 1, currentActivityCount) {
   const safeDelta = Math.max(1, Math.min(50, Math.round(delta)));
   const activeField = ACTIVITY_TOOL_FIELD_MAP_SHARED[tool];
   if (currentActivityDate === todayDhaka) {
+    if (typeof currentActivityCount === "number" && Number.isFinite(currentActivityCount)) {
+      const nextCount = Math.max(0, Math.floor(currentActivityCount)) + safeDelta;
+      return {
+        fields: {
+          activityDate: { stringValue: todayDhaka },
+          lastToolUsed: { stringValue: tool },
+          [activeField]: { integerValue: String(nextCount) }
+        },
+        fieldPaths: ["activityDate", "lastToolUsed", activeField],
+        transforms: [{ fieldPath: "lastToolUsedAt", setToServerValue: "REQUEST_TIME" }]
+      };
+    }
     return {
       fields: {
         activityDate: { stringValue: todayDhaka },
@@ -106947,8 +107069,40 @@ function buildActivityFieldsAndTransforms(currentActivityDate, todayDhaka, tool,
 }
 function buildDailyQuotaCommitWrite(params) {
   const scopeField = DAILY_SCOPE_FIELD_NAME[params.scope];
-  const act = params.includeActivity ? buildActivityFieldsAndTransforms(params.currentActivityDate, params.todayDhaka, params.scope, 1) : { fields: {}, fieldPaths: [], transforms: [] };
+  const hasExactCounts = typeof params.currentDailyUsageCount === "number" && typeof params.currentScopeCount === "number" && typeof params.currentTotalJobsCompleted === "number";
+  const act = params.includeActivity ? buildActivityFieldsAndTransforms(
+    params.currentActivityDate,
+    params.todayDhaka,
+    params.scope,
+    1,
+    hasExactCounts ? params.currentActivityCount ?? 0 : void 0
+  ) : { fields: {}, fieldPaths: [], transforms: [] };
+  const precondition = params.docUpdateTime ? { currentDocument: { updateTime: params.docUpdateTime } } : {};
   if (!params.isNewDay) {
+    if (hasExactCounts) {
+      const nextDaily = Math.max(0, Math.floor(params.currentDailyUsageCount)) + 1;
+      const nextScope = Math.max(0, Math.floor(params.currentScopeCount)) + 1;
+      const nextTotal2 = Math.max(0, Math.floor(params.currentTotalJobsCompleted)) + 1;
+      return {
+        update: {
+          name: params.docName,
+          fields: {
+            dailyUsageCount: { integerValue: String(nextDaily) },
+            [scopeField]: { integerValue: String(nextScope) },
+            totalJobsCompleted: { integerValue: String(nextTotal2) },
+            ...act.fields
+          }
+        },
+        updateMask: {
+          fieldPaths: ["dailyUsageCount", scopeField, "totalJobsCompleted", ...act.fieldPaths]
+        },
+        updateTransforms: [
+          ...act.transforms,
+          { fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }
+        ],
+        ...precondition
+      };
+    }
     const transforms = [
       { fieldPath: "dailyUsageCount", increment: { integerValue: "1" } },
       { fieldPath: scopeField, increment: { integerValue: "1" } },
@@ -106967,9 +107121,11 @@ function buildDailyQuotaCommitWrite(params) {
     return {
       update: { name: params.docName, fields: act.fields },
       updateMask: { fieldPaths: act.fieldPaths },
-      updateTransforms: transforms
+      updateTransforms: transforms,
+      ...precondition
     };
   }
+  const nextTotal = typeof params.currentTotalJobsCompleted === "number" ? Math.max(0, Math.floor(params.currentTotalJobsCompleted)) + 1 : null;
   return {
     update: {
       name: params.docName,
@@ -106981,6 +107137,7 @@ function buildDailyQuotaCommitWrite(params) {
         dailyTrackerCount: { integerValue: params.scope === "tracker" ? "1" : "0" },
         dailyTrendsCount: { integerValue: params.scope === "trends" ? "1" : "0" },
         dailyCheckerCount: { integerValue: params.scope === "checker" ? "1" : "0" },
+        ...nextTotal !== null ? { totalJobsCompleted: { integerValue: String(nextTotal) } } : {},
         ...act.fields
       }
     },
@@ -106993,20 +107150,52 @@ function buildDailyQuotaCommitWrite(params) {
         "dailyTrackerCount",
         "dailyTrendsCount",
         "dailyCheckerCount",
+        ...nextTotal !== null ? ["totalJobsCompleted"] : [],
         ...act.fieldPaths
       ]
     },
     updateTransforms: [
-      { fieldPath: "totalJobsCompleted", increment: { integerValue: "1" } },
+      ...nextTotal === null ? [{ fieldPath: "totalJobsCompleted", increment: { integerValue: "1" } }] : [],
       { fieldPath: "lastUsageResetAt", setToServerValue: "REQUEST_TIME" },
       ...act.transforms,
       { fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }
-    ]
+    ],
+    ...precondition
   };
 }
 function buildVideoQuotaCommitWrite(params) {
-  const act = params.includeActivity ? buildActivityFieldsAndTransforms(params.currentActivityDate, params.todayDhaka, "motion", 1) : { fields: {}, fieldPaths: [], transforms: [] };
+  const hasExactCounts = typeof params.currentMonthlyVideoCount === "number" && typeof params.currentTotalJobsCompleted === "number";
+  const act = params.includeActivity ? buildActivityFieldsAndTransforms(
+    params.currentActivityDate,
+    params.todayDhaka,
+    "motion",
+    1,
+    hasExactCounts ? params.currentActivityCount ?? 0 : void 0
+  ) : { fields: {}, fieldPaths: [], transforms: [] };
+  const precondition = params.docUpdateTime ? { currentDocument: { updateTime: params.docUpdateTime } } : {};
   if (!params.isNewMonth) {
+    if (hasExactCounts) {
+      const nextVideoCount = Math.max(0, Math.floor(params.currentMonthlyVideoCount)) + 1;
+      const nextTotal2 = Math.max(0, Math.floor(params.currentTotalJobsCompleted)) + 1;
+      return {
+        update: {
+          name: params.docName,
+          fields: {
+            monthlyVideoCount: { integerValue: String(nextVideoCount) },
+            totalJobsCompleted: { integerValue: String(nextTotal2) },
+            ...act.fields
+          }
+        },
+        updateMask: {
+          fieldPaths: ["monthlyVideoCount", "totalJobsCompleted", ...act.fieldPaths]
+        },
+        updateTransforms: [
+          ...act.transforms,
+          { fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }
+        ],
+        ...precondition
+      };
+    }
     const transforms = [
       { fieldPath: "monthlyVideoCount", increment: { integerValue: "1" } },
       { fieldPath: "totalJobsCompleted", increment: { integerValue: "1" } },
@@ -107024,27 +107213,36 @@ function buildVideoQuotaCommitWrite(params) {
     return {
       update: { name: params.docName, fields: act.fields },
       updateMask: { fieldPaths: act.fieldPaths },
-      updateTransforms: transforms
+      updateTransforms: transforms,
+      ...precondition
     };
   }
+  const nextTotal = typeof params.currentTotalJobsCompleted === "number" ? Math.max(0, Math.floor(params.currentTotalJobsCompleted)) + 1 : null;
   return {
     update: {
       name: params.docName,
       fields: {
         monthlyVideoMonth: { stringValue: params.currentMonthDhaka },
         monthlyVideoCount: { integerValue: "1" },
+        ...nextTotal !== null ? { totalJobsCompleted: { integerValue: String(nextTotal) } } : {},
         ...act.fields
       }
     },
     updateMask: {
-      fieldPaths: ["monthlyVideoMonth", "monthlyVideoCount", ...act.fieldPaths]
+      fieldPaths: [
+        "monthlyVideoMonth",
+        "monthlyVideoCount",
+        ...nextTotal !== null ? ["totalJobsCompleted"] : [],
+        ...act.fieldPaths
+      ]
     },
     updateTransforms: [
-      { fieldPath: "totalJobsCompleted", increment: { integerValue: "1" } },
+      ...nextTotal === null ? [{ fieldPath: "totalJobsCompleted", increment: { integerValue: "1" } }] : [],
       { fieldPath: "lastVideoResetAt", setToServerValue: "REQUEST_TIME" },
       ...act.transforms,
       { fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }
-    ]
+    ],
+    ...precondition
   };
 }
 
@@ -107581,14 +107779,18 @@ function getFeatureLabelBn(quotaKind) {
       return "\u09B0\u09BF\u099C\u09C7\u0995\u09B6\u09A8 \u099A\u09C7\u0995\u09BE\u09B0";
   }
 }
-function parseFirestoreUser(doc) {
+function parseFirestoreUser(doc, fallbackUid) {
   const f3 = doc.fields ?? {};
   const proRaw = f3.proExpiresAt?.timestampValue;
   const videoProRaw = f3.videoExpiresAt?.timestampValue;
   const resetRaw = f3.lastUsageResetAt?.timestampValue;
   const videoResetRaw = f3.lastVideoResetAt?.timestampValue;
+  const activityCounts = {};
+  for (const [toolKey, fieldName] of Object.entries(ACTIVITY_TOOL_FIELD_MAP_SHARED)) {
+    activityCounts[toolKey] = readFirestoreNonNegInt(f3[fieldName]);
+  }
   return {
-    uid: f3.uid?.stringValue ?? "",
+    uid: f3.uid?.stringValue || fallbackUid || "",
     email: f3.email?.stringValue ?? "",
     displayName: f3.displayName?.stringValue ?? "",
     plan: f3.plan?.stringValue === "pro" ? "pro" : "free",
@@ -107596,18 +107798,20 @@ function parseFirestoreUser(doc) {
     videoPlan: f3.videoPlan?.stringValue === "pro" ? "pro" : "free",
     videoExpiresAtMs: videoProRaw ? Date.parse(videoProRaw) : null,
     dailyUsageDate: f3.dailyUsageDate?.stringValue ?? "",
-    dailyUsageCount: Number(f3.dailyUsageCount?.integerValue ?? "0"),
-    dailyMetadataCount: Number(f3.dailyMetadataCount?.integerValue ?? "0"),
-    dailyPromptCount: Number(f3.dailyPromptCount?.integerValue ?? "0"),
-    dailyTrackerCount: Number(f3.dailyTrackerCount?.integerValue ?? "0"),
-    dailyTrendsCount: Number(f3.dailyTrendsCount?.integerValue ?? "0"),
-    dailyCheckerCount: Number(f3.dailyCheckerCount?.integerValue ?? "0"),
+    dailyUsageCount: readFirestoreNonNegInt(f3.dailyUsageCount),
+    dailyMetadataCount: readFirestoreNonNegInt(f3.dailyMetadataCount),
+    dailyPromptCount: readFirestoreNonNegInt(f3.dailyPromptCount),
+    dailyTrackerCount: readFirestoreNonNegInt(f3.dailyTrackerCount),
+    dailyTrendsCount: readFirestoreNonNegInt(f3.dailyTrendsCount),
+    dailyCheckerCount: readFirestoreNonNegInt(f3.dailyCheckerCount),
     lastUsageResetAtMs: resetRaw ? Date.parse(resetRaw) : 0,
     monthlyVideoMonth: f3.monthlyVideoMonth?.stringValue ?? "",
-    monthlyVideoCount: Number(f3.monthlyVideoCount?.integerValue ?? "0"),
+    monthlyVideoCount: readFirestoreNonNegInt(f3.monthlyVideoCount),
     lastVideoResetAtMs: videoResetRaw ? Date.parse(videoResetRaw) : 0,
-    totalJobsCompleted: Number(f3.totalJobsCompleted?.integerValue ?? "0"),
-    activityDate: f3.activityDate?.stringValue ?? ""
+    totalJobsCompleted: readFirestoreNonNegInt(f3.totalJobsCompleted),
+    activityDate: f3.activityDate?.stringValue ?? "",
+    activityCounts,
+    updateTime: doc.updateTime
   };
 }
 async function fetchUserDocWithToken(uid, idToken) {
@@ -107621,7 +107825,7 @@ async function fetchUserDocWithToken(uid, idToken) {
   }
   const json2 = await res.json();
   return {
-    user: parseFirestoreUser(json2),
+    user: parseFirestoreUser(json2, uid),
     rawFields: json2.fields ?? {}
   };
 }
@@ -107638,28 +107842,29 @@ async function tryRepairLegacyProfileWithToken(params) {
     currentMonthDhaka: params.currentMonthDhaka
   });
   if (!repairWrite) return false;
-  try {
-    const res = await fetch(`${FIRESTORE_BASE}:commit`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${params.idToken}`,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({ writes: [repairWrite] })
-    });
-    if (!res.ok) {
+  for (const separateTransform of [false, true]) {
+    try {
+      const res = await fetch(`${FIRESTORE_BASE}:commit`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${params.idToken}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ writes: expandCommitWrites(repairWrite, separateTransform) })
+      });
+      if (res.ok) return true;
       const errText = await res.text().catch(() => "");
       console.warn(
-        `Legacy profile repair skipped (${params.uid}, HTTP ${res.status}):`,
+        `Legacy profile repair skipped (${params.uid}, split=${separateTransform}, HTTP ${res.status}):`,
         errText.slice(0, 240)
       );
+      if (res.status !== 400 || separateTransform) return false;
+    } catch (err) {
+      console.warn(`Legacy profile repair error (${params.uid}):`, err);
       return false;
     }
-    return true;
-  } catch (err) {
-    console.warn(`Legacy profile repair error (${params.uid}):`, err);
-    return false;
   }
+  return false;
 }
 function buildQuotaResponsePayload(quota, scope, limit, updatedUsage, bypassActivity) {
   if (updatedUsage) {
@@ -107717,9 +107922,11 @@ async function commitRouteJobAndActivity(params) {
     } catch (usageErr) {
       console.error(`Usage update error (${scope}):`, usageErr);
       if (!quota.bypassLimits) {
+        const safeDetail = extractSafeFirestoreCommitError(usageErr);
         res.status(503).json({
           code: "QUOTA_RECORD_FAILED",
-          message: params.failureMessage || "\u0995\u09CB\u099F\u09BE \u0986\u09AA\u09A1\u09C7\u099F \u0995\u09B0\u09BE \u09AF\u09BE\u09DF\u09A8\u09BF\u0964 \u09AA\u09C7\u099C\u099F\u09BF \u09B0\u09BF\u09B2\u09CB\u09A1 \u0995\u09B0\u09C7 \u0986\u09AC\u09BE\u09B0 \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09C1\u09A8\u0964"
+          detail: safeDetail,
+          message: `${params.failureMessage || "\u0995\u09CB\u099F\u09BE \u0986\u09AA\u09A1\u09C7\u099F \u0995\u09B0\u09BE \u09AF\u09BE\u09DF\u09A8\u09BF\u0964 \u09AA\u09C7\u099C\u099F\u09BF \u09B0\u09BF\u09B2\u09CB\u09A1 \u0995\u09B0\u09C7 \u0986\u09AC\u09BE\u09B0 \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09C1\u09A8\u0964"} [${safeDetail}]`
         });
         return { ok: false, updatedUsage: null, bypassActivity: null };
       }
@@ -107865,48 +108072,50 @@ async function recordJobUsageWithToken(user, idToken, isProActive, todayDhaka, s
     let resetDay = shouldResetDay;
     let lastError = "FIRESTORE_COMMIT_FAILED:500:Retry exhausted";
     let repairedOnce = false;
-    const commitOnce = async (write) => fetch(`${FIRESTORE_BASE}:commit`, {
+    const commitOnce = async (write, separateTransform = false) => fetch(`${FIRESTORE_BASE}:commit`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${idToken}`,
         "Content-Type": "application/json"
       },
-      body: JSON.stringify({ writes: [write] })
+      body: JSON.stringify({ writes: expandCommitWrites(write, separateTransform) })
     });
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      const cachedHit = activeProCache.get(user.uid);
-      if (cachedHit && cachedHit.state.activityDate === todayDhaka && attempt === 0) {
-        currentUser = {
-          ...currentUser,
-          activityDate: cachedHit.state.activityDate
-        };
-      }
-      const includeActivity = attempt < 2;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const includeActivity = attempt < 3;
+      const separateTransform = attempt >= 2;
       if (isProActive) {
+        const nextTotal2 = Math.max(0, Math.floor(currentUser.totalJobsCompleted)) + safeDelta;
         const act = buildActivityWriteParts(currentUser.activityDate, todayDhaka, scope, safeDelta);
-        const res2 = await commitOnce({
+        const proWrite = {
           update: {
             name: docName,
-            fields: act.fields
+            fields: {
+              totalJobsCompleted: { integerValue: String(nextTotal2) },
+              ...act.fields
+            }
           },
           updateMask: {
-            fieldPaths: act.fieldPaths
+            fieldPaths: ["totalJobsCompleted", ...act.fieldPaths]
           },
           updateTransforms: [
-            { fieldPath: "totalJobsCompleted", increment: { integerValue: String(safeDelta) } },
             ...act.transforms,
             { fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }
-          ]
-        });
+          ],
+          ...currentUser.updateTime ? { currentDocument: { updateTime: currentUser.updateTime } } : {}
+        };
+        const res2 = await commitOnce(proWrite, separateTransform);
         if (!res2.ok) {
           const text = await res2.text().catch(() => "");
           lastError = `FIRESTORE_COMMIT_FAILED:${res2.status}:${text.slice(0, 240)}`;
-          console.warn(`Pro job commit failed (${scope}, attempt ${attempt + 1}, HTTP ${res2.status}):`, text.slice(0, 240));
-          if ((res2.status === 400 || res2.status === 403) && attempt === 0) {
+          console.warn(
+            `Pro job commit failed (${scope}, split=${separateTransform}, attempt ${attempt + 1}, HTTP ${res2.status}):`,
+            text.slice(0, 240)
+          );
+          if ((res2.status === 400 || res2.status === 403 || res2.status === 409) && attempt < 3) {
             activeProCache.delete(user.uid);
             const freshDoc = await fetchUserDocWithToken(user.uid, idToken);
             if (freshDoc) {
-              if (!repairedOnce) {
+              if (!repairedOnce && (res2.status === 400 || res2.status === 403)) {
                 repairedOnce = true;
                 const repaired = await tryRepairLegacyProfileWithToken({
                   uid: user.uid,
@@ -107926,13 +108135,9 @@ async function recordJobUsageWithToken(user, idToken, isProActive, todayDhaka, s
           }
           throw new Error(lastError);
         }
-        const json3 = await res2.json().catch(() => ({}));
-        const totalFromServer = Number(
-          json3.writeResults?.[0]?.transformResults?.[0]?.integerValue ?? currentUser.totalJobsCompleted + safeDelta
-        );
         touchActiveProCache(user.uid, {
           activityDate: todayDhaka,
-          totalJobsCompleted: totalFromServer
+          totalJobsCompleted: nextTotal2
         });
         return {
           dailyUsageDate: currentUser.dailyUsageDate,
@@ -107942,7 +108147,7 @@ async function recordJobUsageWithToken(user, idToken, isProActive, todayDhaka, s
           dailyTrackerCount: currentUser.dailyTrackerCount,
           dailyTrendsCount: currentUser.dailyTrendsCount,
           dailyCheckerCount: currentUser.dailyCheckerCount,
-          totalJobsCompleted: totalFromServer
+          totalJobsCompleted: nextTotal2
         };
       }
       const isNewDay = resetDay || !currentUser.dailyUsageDate || todayDhaka > currentUser.dailyUsageDate;
@@ -107952,20 +108157,25 @@ async function recordJobUsageWithToken(user, idToken, isProActive, todayDhaka, s
         todayDhaka,
         currentActivityDate: currentUser.activityDate,
         isNewDay,
-        includeActivity
+        includeActivity,
+        currentDailyUsageCount: currentUser.dailyUsageCount,
+        currentScopeCount: currentUser[scopeCfg.field],
+        currentTotalJobsCompleted: currentUser.totalJobsCompleted,
+        currentActivityCount: currentUser.activityCounts?.[scope] ?? 0,
+        docUpdateTime: currentUser.updateTime
       });
-      const res = await commitOnce(writePayload);
+      const res = await commitOnce(writePayload, separateTransform);
       if (!res.ok) {
         const text = await res.text().catch(() => "");
         lastError = `FIRESTORE_COMMIT_FAILED:${res.status}:${text.slice(0, 240)}`;
         console.warn(
-          `Daily quota commit failed (${scope}, newDay=${isNewDay}, act=${includeActivity}, attempt ${attempt + 1}, HTTP ${res.status}):`,
+          `Daily quota commit failed (${scope}, newDay=${isNewDay}, act=${includeActivity}, split=${separateTransform}, attempt ${attempt + 1}, HTTP ${res.status}):`,
           text.slice(0, 240)
         );
-        if ((res.status === 400 || res.status === 403) && attempt < 2) {
+        if ((res.status === 400 || res.status === 403 || res.status === 409) && attempt < 3) {
           const freshDoc = await fetchUserDocWithToken(user.uid, idToken);
           if (freshDoc) {
-            if (!repairedOnce) {
+            if (!repairedOnce && (res.status === 400 || res.status === 403)) {
               repairedOnce = true;
               const repaired = await tryRepairLegacyProfileWithToken({
                 uid: user.uid,
@@ -107986,19 +108196,19 @@ async function recordJobUsageWithToken(user, idToken, isProActive, todayDhaka, s
         }
         throw new Error(lastError);
       }
-      const json2 = await res.json().catch(() => ({}));
-      const transforms = json2.writeResults?.[0]?.transformResults ?? [];
+      const nextTotal = Math.max(0, Math.floor(currentUser.totalJobsCompleted)) + 1;
       if (!isNewDay) {
-        const nextScopeValue = Number(transforms[1]?.integerValue ?? currentUser[scopeCfg.field] + 1);
+        const nextDaily = Math.max(0, Math.floor(currentUser.dailyUsageCount)) + 1;
+        const nextScopeValue = Math.max(0, Math.floor(currentUser[scopeCfg.field])) + 1;
         return {
           dailyUsageDate: currentUser.dailyUsageDate,
-          dailyUsageCount: Number(transforms[0]?.integerValue ?? currentUser.dailyUsageCount + 1),
+          dailyUsageCount: nextDaily,
           dailyMetadataCount: scope === "metadata" ? nextScopeValue : currentUser.dailyMetadataCount,
           dailyPromptCount: scope === "prompt" ? nextScopeValue : currentUser.dailyPromptCount,
           dailyTrackerCount: scope === "tracker" ? nextScopeValue : currentUser.dailyTrackerCount,
           dailyTrendsCount: scope === "trends" ? nextScopeValue : currentUser.dailyTrendsCount,
           dailyCheckerCount: scope === "checker" ? nextScopeValue : currentUser.dailyCheckerCount,
-          totalJobsCompleted: Number(transforms[2]?.integerValue ?? currentUser.totalJobsCompleted + 1)
+          totalJobsCompleted: nextTotal
         };
       }
       const nextCounts = {
@@ -108012,7 +108222,7 @@ async function recordJobUsageWithToken(user, idToken, isProActive, todayDhaka, s
         dailyUsageDate: todayDhaka,
         dailyUsageCount: 1,
         ...nextCounts,
-        totalJobsCompleted: Number(transforms[0]?.integerValue ?? currentUser.totalJobsCompleted + 1)
+        totalJobsCompleted: nextTotal
       };
     }
     throw new Error(lastError);
@@ -108026,38 +108236,47 @@ async function recordVideoUsageWithToken(user, idToken, isProActive, currentMont
     let resetMonth = shouldResetMonth;
     let lastError = "FIRESTORE_COMMIT_FAILED:500:Retry exhausted";
     let repairedOnce = false;
-    const commitOnce = async (write) => fetch(`${FIRESTORE_BASE}:commit`, {
+    const commitOnce = async (write, separateTransform = false) => fetch(`${FIRESTORE_BASE}:commit`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${idToken}`,
         "Content-Type": "application/json"
       },
-      body: JSON.stringify({ writes: [write] })
+      body: JSON.stringify({ writes: expandCommitWrites(write, separateTransform) })
     });
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      const includeActivity = attempt < 2;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const includeActivity = attempt < 3;
+      const separateTransform = attempt >= 2;
       if (isProActive) {
+        const nextTotal2 = Math.max(0, Math.floor(currentUser.totalJobsCompleted)) + 1;
         const act = buildActivityWriteParts(currentUser.activityDate, todayDhaka, "motion", 1);
-        const res2 = await commitOnce({
+        const proWrite = {
           update: {
             name: docName,
-            fields: act.fields
+            fields: {
+              totalJobsCompleted: { integerValue: String(nextTotal2) },
+              ...act.fields
+            }
           },
-          updateMask: { fieldPaths: act.fieldPaths },
+          updateMask: { fieldPaths: ["totalJobsCompleted", ...act.fieldPaths] },
           updateTransforms: [
-            { fieldPath: "totalJobsCompleted", increment: { integerValue: "1" } },
             ...act.transforms,
             { fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }
-          ]
-        });
+          ],
+          ...currentUser.updateTime ? { currentDocument: { updateTime: currentUser.updateTime } } : {}
+        };
+        const res2 = await commitOnce(proWrite, separateTransform);
         if (!res2.ok) {
           const text = await res2.text().catch(() => "");
           lastError = `FIRESTORE_COMMIT_FAILED:${res2.status}:${text.slice(0, 240)}`;
-          console.warn(`Pro video commit failed (attempt ${attempt + 1}, HTTP ${res2.status}):`, text.slice(0, 240));
-          if ((res2.status === 400 || res2.status === 403) && attempt === 0) {
+          console.warn(
+            `Pro video commit failed (split=${separateTransform}, attempt ${attempt + 1}, HTTP ${res2.status}):`,
+            text.slice(0, 240)
+          );
+          if ((res2.status === 400 || res2.status === 403 || res2.status === 409) && attempt < 3) {
             const freshDoc = await fetchUserDocWithToken(user.uid, idToken);
             if (freshDoc) {
-              if (!repairedOnce) {
+              if (!repairedOnce && (res2.status === 400 || res2.status === 403)) {
                 repairedOnce = true;
                 const repaired = await tryRepairLegacyProfileWithToken({
                   uid: user.uid,
@@ -108077,20 +108296,16 @@ async function recordVideoUsageWithToken(user, idToken, isProActive, currentMont
           }
           throw new Error(lastError);
         }
-        const json3 = await res2.json().catch(() => ({}));
-        const totalFromServer = Number(
-          json3.writeResults?.[0]?.transformResults?.[0]?.integerValue ?? currentUser.totalJobsCompleted + 1
-        );
         touchActiveProCache(user.uid, {
           activityDate: todayDhaka,
-          totalJobsCompleted: totalFromServer
+          totalJobsCompleted: nextTotal2
         });
         return {
           dailyUsageDate: currentUser.dailyUsageDate,
           dailyUsageCount: currentUser.dailyUsageCount,
           monthlyVideoMonth: currentUser.monthlyVideoMonth,
           monthlyVideoCount: currentUser.monthlyVideoCount,
-          totalJobsCompleted: totalFromServer
+          totalJobsCompleted: nextTotal2
         };
       }
       const isNewMonth = resetMonth || !currentUser.monthlyVideoMonth || currentMonthDhaka > currentUser.monthlyVideoMonth;
@@ -108100,20 +108315,24 @@ async function recordVideoUsageWithToken(user, idToken, isProActive, currentMont
         todayDhaka,
         currentActivityDate: currentUser.activityDate,
         isNewMonth,
-        includeActivity
+        includeActivity,
+        currentMonthlyVideoCount: currentUser.monthlyVideoCount,
+        currentTotalJobsCompleted: currentUser.totalJobsCompleted,
+        currentActivityCount: currentUser.activityCounts?.motion ?? 0,
+        docUpdateTime: currentUser.updateTime
       });
-      const res = await commitOnce(writePayload);
+      const res = await commitOnce(writePayload, separateTransform);
       if (!res.ok) {
         const text = await res.text().catch(() => "");
         lastError = `FIRESTORE_COMMIT_FAILED:${res.status}:${text.slice(0, 240)}`;
         console.warn(
-          `Video quota commit failed (newMonth=${isNewMonth}, act=${includeActivity}, attempt ${attempt + 1}, HTTP ${res.status}):`,
+          `Video quota commit failed (newMonth=${isNewMonth}, act=${includeActivity}, split=${separateTransform}, attempt ${attempt + 1}, HTTP ${res.status}):`,
           text.slice(0, 240)
         );
-        if ((res.status === 400 || res.status === 403) && attempt < 2) {
+        if ((res.status === 400 || res.status === 403 || res.status === 409) && attempt < 3) {
           const freshDoc = await fetchUserDocWithToken(user.uid, idToken);
           if (freshDoc) {
-            if (!repairedOnce) {
+            if (!repairedOnce && (res.status === 400 || res.status === 403)) {
               repairedOnce = true;
               const repaired = await tryRepairLegacyProfileWithToken({
                 uid: user.uid,
@@ -108143,15 +108362,15 @@ async function recordVideoUsageWithToken(user, idToken, isProActive, currentMont
         }
         throw new Error(lastError);
       }
-      const json2 = await res.json().catch(() => ({}));
-      const transforms = json2.writeResults?.[0]?.transformResults ?? [];
+      const nextTotal = Math.max(0, Math.floor(currentUser.totalJobsCompleted)) + 1;
       if (!isNewMonth) {
+        const nextVideoCount = Math.max(0, Math.floor(currentUser.monthlyVideoCount)) + 1;
         return {
           dailyUsageDate: currentUser.dailyUsageDate,
           dailyUsageCount: currentUser.dailyUsageCount,
           monthlyVideoMonth: currentUser.monthlyVideoMonth,
-          monthlyVideoCount: Number(transforms[0]?.integerValue ?? currentUser.monthlyVideoCount + 1),
-          totalJobsCompleted: Number(transforms[1]?.integerValue ?? currentUser.totalJobsCompleted + 1)
+          monthlyVideoCount: nextVideoCount,
+          totalJobsCompleted: nextTotal
         };
       }
       return {
@@ -108159,7 +108378,7 @@ async function recordVideoUsageWithToken(user, idToken, isProActive, currentMont
         dailyUsageCount: currentUser.dailyUsageCount,
         monthlyVideoMonth: currentMonthDhaka,
         monthlyVideoCount: 1,
-        totalJobsCompleted: Number(transforms[0]?.integerValue ?? currentUser.totalJobsCompleted + 1)
+        totalJobsCompleted: nextTotal
       };
     }
     throw new Error(lastError);
@@ -110124,9 +110343,11 @@ ${lastFidelityIssues.map((iss) => `- ${iss}`).join("\n")}` : "";
       } catch (usageErr) {
         console.error("Video usage update error:", usageErr);
         if (!quota.bypassLimits) {
+          const safeDetail = extractSafeFirestoreCommitError(usageErr);
           res.status(503).json({
             code: "QUOTA_RECORD_FAILED",
-            message: "\u09AD\u09BF\u09A1\u09BF\u0993 \u0995\u09CB\u099F\u09BE \u0986\u09AA\u09A1\u09C7\u099F \u0995\u09B0\u09BE \u09AF\u09BE\u09DF\u09A8\u09BF\u0964 \u09AA\u09C7\u099C\u099F\u09BF \u09B0\u09BF\u09B2\u09CB\u09A1 \u0995\u09B0\u09C7 \u0986\u09AC\u09BE\u09B0 \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09C1\u09A8\u0964"
+            detail: safeDetail,
+            message: `\u09AD\u09BF\u09A1\u09BF\u0993 \u0995\u09CB\u099F\u09BE \u0986\u09AA\u09A1\u09C7\u099F \u0995\u09B0\u09BE \u09AF\u09BE\u09DF\u09A8\u09BF\u0964 \u09AA\u09C7\u099C\u099F\u09BF \u09B0\u09BF\u09B2\u09CB\u09A1 \u0995\u09B0\u09C7 \u0986\u09AC\u09BE\u09B0 \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09C1\u09A8\u0964 [${safeDetail}]`
           });
           return;
         }

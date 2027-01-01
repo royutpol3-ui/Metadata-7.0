@@ -22,6 +22,10 @@ export interface FirestoreWritePayload {
     document: string;
     fieldTransforms: Array<Record<string, unknown>>;
   };
+  currentDocument?: {
+    updateTime?: string;
+    exists?: boolean;
+  };
 }
 
 export const DAILY_SCOPE_FIELD_NAME: Record<DailyQuotaScope, string> = {
@@ -44,35 +48,124 @@ export const ACTIVITY_TOOL_FIELD_MAP_SHARED: Record<ActivityToolKey, string> = {
   checker: 'activityCheckerToday',
 };
 
+const VALID_TOOL_KEYS = new Set<string>(Object.keys(ACTIVITY_TOOL_FIELD_MAP_SHARED));
 const DATE_YMD_STRICT_RE = /^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/;
 const DATE_YMD_LOOSE_RE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
 const MONTH_YM_STRICT_RE = /^[0-9]{4}-(0[1-9]|1[0-2])$/;
 const PASS_KEY_RE = /^[A-Z0-9-]+$/;
 
+const OPTIONAL_QUOTA_COUNT_FIELDS = [
+  'dailyMetadataCount',
+  'dailyPromptCount',
+  'dailyTrackerCount',
+  'dailyTrendsCount',
+  'dailyCheckerCount',
+  'monthlyVideoCount',
+] as const;
+
+const OPTIONAL_TIMESTAMP_FIELDS = [
+  'proStartedAt',
+  'videoExpiresAt',
+  'videoStartedAt',
+  'lastVideoResetAt',
+  'lastToolUsedAt',
+] as const;
+
+const ALLOWED_FIRESTORE_ERROR_CODES = new Set<string>([
+  'PERMISSION_DENIED',
+  'INVALID_ARGUMENT',
+  'FAILED_PRECONDITION',
+  'UNAUTHENTICATED',
+  'NOT_FOUND',
+  'ABORTED',
+  'ALREADY_EXISTS',
+  'RESOURCE_EXHAUSTED',
+  'UNAVAILABLE',
+  'DEADLINE_EXCEEDED',
+  'INTERNAL',
+]);
+
 function isValidPassKeyString(val: unknown): boolean {
   return typeof val === 'string' && val.length >= 6 && val.length <= 32 && PASS_KEY_RE.test(val);
 }
 
-function isFirestoreInt(v?: FirestoreRawValue): boolean {
+function isFirestoreValidIntInRange(v: FirestoreRawValue | undefined, maxVal: number): boolean {
   if (!v || v.integerValue === undefined) return false;
   const n = Number(v.integerValue);
-  return Number.isInteger(n);
+  return Number.isInteger(n) && n >= 0 && n <= maxVal;
 }
 
-function isFirestoreNonNegInt(v?: FirestoreRawValue): boolean {
-  if (!isFirestoreInt(v)) return false;
-  return Number(v!.integerValue) >= 0;
+function computeRepairedIntValue(v: FirestoreRawValue | undefined, maxVal: number): string {
+  if (v && typeof v.doubleValue === 'number' && Number.isFinite(v.doubleValue)) {
+    if (v.doubleValue >= 0 && v.doubleValue <= maxVal) {
+      const ceiled = Math.ceil(v.doubleValue);
+      return String(Math.min(maxVal, ceiled));
+    }
+  }
+  return '0';
 }
 
 function isFirestoreTimestamp(v?: FirestoreRawValue): boolean {
   return Boolean(v && typeof v.timestampValue === 'string' && Number.isFinite(Date.parse(v.timestampValue)));
 }
 
+function isFirestoreNullOrTimestamp(v?: FirestoreRawValue): boolean {
+  if (!v) return false;
+  if ('nullValue' in v) return true;
+  return isFirestoreTimestamp(v);
+}
+
+/**
+ * Safely reads a Firestore integer or double field as a non-negative integer.
+ * Returns 0 for missing, null, malformed, or negative values.
+ */
+export function readFirestoreNonNegInt(v?: FirestoreRawValue): number {
+  if (!v) return 0;
+  if (v.integerValue !== undefined) {
+    const n = Number(v.integerValue);
+    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
+  }
+  if (typeof v.doubleValue === 'number' && Number.isFinite(v.doubleValue) && v.doubleValue >= 0) {
+    return Math.floor(v.doubleValue);
+  }
+  return 0;
+}
+
+/**
+ * Produces a short, safe, non-PII diagnostic code from a Firestore commit error string
+ * (e.g., "DB_403_PERMISSION_DENIED" or "DB_400_INVALID_ARGUMENT"). Never exposes tokens,
+ * emails, UIDs, or document payloads.
+ */
+export function extractSafeFirestoreCommitError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err ?? '');
+  const statusMatch = raw.match(/FIRESTORE_(?:COMMIT|READ)_FAILED:(\d{3}):?/);
+  const httpStatus = statusMatch ? statusMatch[1] : '';
+  const body = statusMatch ? raw.slice(raw.indexOf(statusMatch[0]) + statusMatch[0].length) : raw;
+
+  let reason = '';
+  const statusFieldMatch = body.match(/"status"\s*:\s*"([A-Z_]+)"/);
+  if (statusFieldMatch && ALLOWED_FIRESTORE_ERROR_CODES.has(statusFieldMatch[1])) {
+    reason = statusFieldMatch[1];
+  } else {
+    for (const token of ALLOWED_FIRESTORE_ERROR_CODES) {
+      if (body.includes(token)) {
+        reason = token;
+        break;
+      }
+    }
+  }
+
+  if (httpStatus && reason) return `DB_${httpStatus}_${reason}`;
+  if (httpStatus) return `DB_${httpStatus}`;
+  if (reason) return `DB_${reason}`;
+  return 'DB_COMMIT_ERR';
+}
+
 /**
  * Inspects raw Firestore document fields for missing required defaults or
- * malformed legacy values that would cause `firestore.rules` `isValidUser()`
- * or `allow update` predicates to reject otherwise legitimate quota updates.
- * Strictly preserves valid plans, expiries, and usage counters.
+ * malformed legacy values (including float/null optional fields) that would cause
+ * `firestore.rules` `isValidUser()` or `allow update` predicates to reject otherwise
+ * legitimate quota updates. Strictly preserves valid plans, expiries, and usage counters.
  */
 export function buildLegacyProfileRepairWrite(params: {
   docName: string;
@@ -97,12 +190,22 @@ export function buildLegacyProfileRepairWrite(params: {
     setField('displayName', { stringValue: (rawName || fallbackName).slice(0, 120) });
   }
 
-  if (!('plan' in f)) {
+  if (!('plan' in f) || (f.plan?.stringValue !== 'free' && f.plan?.stringValue !== 'pro')) {
     setField('plan', { stringValue: 'free' });
   }
 
-  if (!('proExpiresAt' in f)) {
+  if (!('proExpiresAt' in f) || !isFirestoreNullOrTimestamp(f.proExpiresAt)) {
     setField('proExpiresAt', { nullValue: null });
+  }
+
+  if ('videoPlan' in f && f.videoPlan?.stringValue !== 'free' && f.videoPlan?.stringValue !== 'pro') {
+    setField('videoPlan', { stringValue: 'free' });
+  }
+
+  for (const tsField of OPTIONAL_TIMESTAMP_FIELDS) {
+    if (tsField in f && !isFirestoreNullOrTimestamp(f[tsField])) {
+      setField(tsField, { nullValue: null });
+    }
   }
 
   if (
@@ -113,28 +216,34 @@ export function buildLegacyProfileRepairWrite(params: {
     setField('dailyUsageDate', { stringValue: params.todayDhaka });
   }
 
-  if (!('dailyUsageCount' in f) || !isFirestoreNonNegInt(f.dailyUsageCount)) {
-    setField('dailyUsageCount', { integerValue: '0' });
+  if (!('dailyUsageCount' in f) || !isFirestoreValidIntInRange(f.dailyUsageCount, 10000)) {
+    setField('dailyUsageCount', { integerValue: computeRepairedIntValue(f.dailyUsageCount, 10000) });
+  }
+
+  for (const countField of OPTIONAL_QUOTA_COUNT_FIELDS) {
+    if (countField in f && !isFirestoreValidIntInRange(f[countField], 10000)) {
+      setField(countField, { integerValue: computeRepairedIntValue(f[countField], 10000) });
+    }
   }
 
   if (!('lastUsageResetAt' in f) || !isFirestoreTimestamp(f.lastUsageResetAt)) {
     transforms.push({ fieldPath: 'lastUsageResetAt', setToServerValue: 'REQUEST_TIME' });
   }
 
-  if (!('totalJobsCompleted' in f) || !isFirestoreNonNegInt(f.totalJobsCompleted)) {
-    setField('totalJobsCompleted', { integerValue: '0' });
+  if (!('totalJobsCompleted' in f) || !isFirestoreValidIntInRange(f.totalJobsCompleted, 1000000)) {
+    setField('totalJobsCompleted', { integerValue: computeRepairedIntValue(f.totalJobsCompleted, 1000000) });
   }
 
   if (
     !('lastPassKeyCode' in f) ||
-    (f.lastPassKeyCode?.nullValue === undefined && !isValidPassKeyString(f.lastPassKeyCode?.stringValue))
+    (!('nullValue' in (f.lastPassKeyCode ?? {})) && !isValidPassKeyString(f.lastPassKeyCode?.stringValue))
   ) {
     setField('lastPassKeyCode', { nullValue: null });
   }
 
   if (
     'lastVideoPassKeyCode' in f &&
-    f.lastVideoPassKeyCode?.nullValue === undefined &&
+    !('nullValue' in (f.lastVideoPassKeyCode ?? {})) &&
     !isValidPassKeyString(f.lastVideoPassKeyCode?.stringValue)
   ) {
     setField('lastVideoPassKeyCode', { nullValue: null });
@@ -154,6 +263,16 @@ export function buildLegacyProfileRepairWrite(params: {
       !DATE_YMD_LOOSE_RE.test(f.activityDate.stringValue))
   ) {
     setField('activityDate', { stringValue: params.todayDhaka });
+  }
+
+  if ('lastToolUsed' in f && (typeof f.lastToolUsed?.stringValue !== 'string' || !VALID_TOOL_KEYS.has(f.lastToolUsed.stringValue))) {
+    setField('lastToolUsed', { stringValue: 'metadata' });
+  }
+
+  for (const actField of Object.values(ACTIVITY_TOOL_FIELD_MAP_SHARED)) {
+    if (actField in f && !isFirestoreValidIntInRange(f[actField], 100000)) {
+      setField(actField, { integerValue: computeRepairedIntValue(f[actField], 100000) });
+    }
   }
 
   if (!('createdAt' in f) || !isFirestoreTimestamp(f.createdAt)) {
@@ -182,11 +301,43 @@ export function buildLegacyProfileRepairWrite(params: {
   };
 }
 
+/**
+ * Splits a single `update` + `updateTransforms` write into a 2-write atomic commit
+ * (`[update, transform]`) for compatibility with Firestore REST API `documents:commit`
+ * servers that evaluate `update` and `transform` separately.
+ */
+export function expandCommitWrites(
+  write: FirestoreWritePayload,
+  separateTransform: boolean
+): FirestoreWritePayload[] {
+  if (
+    !separateTransform ||
+    !write.update ||
+    !write.updateTransforms ||
+    write.updateTransforms.length === 0
+  ) {
+    return [write];
+  }
+  const updateWrite: FirestoreWritePayload = {
+    update: write.update,
+    ...(write.updateMask ? { updateMask: write.updateMask } : {}),
+    ...(write.currentDocument ? { currentDocument: write.currentDocument } : {}),
+  };
+  const transformWrite: FirestoreWritePayload = {
+    transform: {
+      document: write.update.name,
+      fieldTransforms: write.updateTransforms,
+    },
+  };
+  return [updateWrite, transformWrite];
+}
+
 export function buildActivityFieldsAndTransforms(
   currentActivityDate: string,
   todayDhaka: string,
   tool: ActivityToolKey,
-  delta = 1
+  delta = 1,
+  currentActivityCount?: number
 ): {
   fields: Record<string, FirestoreRawValue>;
   fieldPaths: string[];
@@ -195,6 +346,18 @@ export function buildActivityFieldsAndTransforms(
   const safeDelta = Math.max(1, Math.min(50, Math.round(delta)));
   const activeField = ACTIVITY_TOOL_FIELD_MAP_SHARED[tool];
   if (currentActivityDate === todayDhaka) {
+    if (typeof currentActivityCount === 'number' && Number.isFinite(currentActivityCount)) {
+      const nextCount = Math.max(0, Math.floor(currentActivityCount)) + safeDelta;
+      return {
+        fields: {
+          activityDate: { stringValue: todayDhaka },
+          lastToolUsed: { stringValue: tool },
+          [activeField]: { integerValue: String(nextCount) },
+        },
+        fieldPaths: ['activityDate', 'lastToolUsed', activeField],
+        transforms: [{ fieldPath: 'lastToolUsedAt', setToServerValue: 'REQUEST_TIME' }],
+      };
+    }
     return {
       fields: {
         activityDate: { stringValue: todayDhaka },
@@ -231,13 +394,56 @@ export function buildDailyQuotaCommitWrite(params: {
   currentActivityDate: string;
   isNewDay: boolean;
   includeActivity: boolean;
+  currentDailyUsageCount?: number;
+  currentScopeCount?: number;
+  currentTotalJobsCompleted?: number;
+  currentActivityCount?: number;
+  docUpdateTime?: string;
 }): FirestoreWritePayload {
   const scopeField = DAILY_SCOPE_FIELD_NAME[params.scope];
+  const hasExactCounts =
+    typeof params.currentDailyUsageCount === 'number' &&
+    typeof params.currentScopeCount === 'number' &&
+    typeof params.currentTotalJobsCompleted === 'number';
   const act = params.includeActivity
-    ? buildActivityFieldsAndTransforms(params.currentActivityDate, params.todayDhaka, params.scope, 1)
+    ? buildActivityFieldsAndTransforms(
+        params.currentActivityDate,
+        params.todayDhaka,
+        params.scope,
+        1,
+        hasExactCounts ? (params.currentActivityCount ?? 0) : undefined
+      )
     : { fields: {}, fieldPaths: [], transforms: [] };
+  const precondition = params.docUpdateTime
+    ? { currentDocument: { updateTime: params.docUpdateTime } }
+    : {};
 
   if (!params.isNewDay) {
+    if (hasExactCounts) {
+      const nextDaily = Math.max(0, Math.floor(params.currentDailyUsageCount!)) + 1;
+      const nextScope = Math.max(0, Math.floor(params.currentScopeCount!)) + 1;
+      const nextTotal = Math.max(0, Math.floor(params.currentTotalJobsCompleted!)) + 1;
+      return {
+        update: {
+          name: params.docName,
+          fields: {
+            dailyUsageCount: { integerValue: String(nextDaily) },
+            [scopeField]: { integerValue: String(nextScope) },
+            totalJobsCompleted: { integerValue: String(nextTotal) },
+            ...act.fields,
+          },
+        },
+        updateMask: {
+          fieldPaths: ['dailyUsageCount', scopeField, 'totalJobsCompleted', ...act.fieldPaths],
+        },
+        updateTransforms: [
+          ...act.transforms,
+          { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+        ],
+        ...precondition,
+      };
+    }
+
     const transforms: Array<Record<string, unknown>> = [
       { fieldPath: 'dailyUsageCount', increment: { integerValue: '1' } },
       { fieldPath: scopeField, increment: { integerValue: '1' } },
@@ -257,8 +463,14 @@ export function buildDailyQuotaCommitWrite(params: {
       update: { name: params.docName, fields: act.fields },
       updateMask: { fieldPaths: act.fieldPaths },
       updateTransforms: transforms,
+      ...precondition,
     };
   }
+
+  const nextTotal =
+    typeof params.currentTotalJobsCompleted === 'number'
+      ? Math.max(0, Math.floor(params.currentTotalJobsCompleted)) + 1
+      : null;
 
   return {
     update: {
@@ -271,6 +483,7 @@ export function buildDailyQuotaCommitWrite(params: {
         dailyTrackerCount: { integerValue: params.scope === 'tracker' ? '1' : '0' },
         dailyTrendsCount: { integerValue: params.scope === 'trends' ? '1' : '0' },
         dailyCheckerCount: { integerValue: params.scope === 'checker' ? '1' : '0' },
+        ...(nextTotal !== null ? { totalJobsCompleted: { integerValue: String(nextTotal) } } : {}),
         ...act.fields,
       },
     },
@@ -283,15 +496,19 @@ export function buildDailyQuotaCommitWrite(params: {
         'dailyTrackerCount',
         'dailyTrendsCount',
         'dailyCheckerCount',
+        ...(nextTotal !== null ? ['totalJobsCompleted'] : []),
         ...act.fieldPaths,
       ],
     },
     updateTransforms: [
-      { fieldPath: 'totalJobsCompleted', increment: { integerValue: '1' } },
+      ...(nextTotal === null
+        ? [{ fieldPath: 'totalJobsCompleted', increment: { integerValue: '1' } }]
+        : []),
       { fieldPath: 'lastUsageResetAt', setToServerValue: 'REQUEST_TIME' },
       ...act.transforms,
       { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
     ],
+    ...precondition,
   };
 }
 
@@ -302,12 +519,51 @@ export function buildVideoQuotaCommitWrite(params: {
   currentActivityDate: string;
   isNewMonth: boolean;
   includeActivity: boolean;
+  currentMonthlyVideoCount?: number;
+  currentTotalJobsCompleted?: number;
+  currentActivityCount?: number;
+  docUpdateTime?: string;
 }): FirestoreWritePayload {
+  const hasExactCounts =
+    typeof params.currentMonthlyVideoCount === 'number' &&
+    typeof params.currentTotalJobsCompleted === 'number';
   const act = params.includeActivity
-    ? buildActivityFieldsAndTransforms(params.currentActivityDate, params.todayDhaka, 'motion', 1)
+    ? buildActivityFieldsAndTransforms(
+        params.currentActivityDate,
+        params.todayDhaka,
+        'motion',
+        1,
+        hasExactCounts ? (params.currentActivityCount ?? 0) : undefined
+      )
     : { fields: {}, fieldPaths: [], transforms: [] };
+  const precondition = params.docUpdateTime
+    ? { currentDocument: { updateTime: params.docUpdateTime } }
+    : {};
 
   if (!params.isNewMonth) {
+    if (hasExactCounts) {
+      const nextVideoCount = Math.max(0, Math.floor(params.currentMonthlyVideoCount!)) + 1;
+      const nextTotal = Math.max(0, Math.floor(params.currentTotalJobsCompleted!)) + 1;
+      return {
+        update: {
+          name: params.docName,
+          fields: {
+            monthlyVideoCount: { integerValue: String(nextVideoCount) },
+            totalJobsCompleted: { integerValue: String(nextTotal) },
+            ...act.fields,
+          },
+        },
+        updateMask: {
+          fieldPaths: ['monthlyVideoCount', 'totalJobsCompleted', ...act.fieldPaths],
+        },
+        updateTransforms: [
+          ...act.transforms,
+          { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+        ],
+        ...precondition,
+      };
+    }
+
     const transforms: Array<Record<string, unknown>> = [
       { fieldPath: 'monthlyVideoCount', increment: { integerValue: '1' } },
       { fieldPath: 'totalJobsCompleted', increment: { integerValue: '1' } },
@@ -326,8 +582,14 @@ export function buildVideoQuotaCommitWrite(params: {
       update: { name: params.docName, fields: act.fields },
       updateMask: { fieldPaths: act.fieldPaths },
       updateTransforms: transforms,
+      ...precondition,
     };
   }
+
+  const nextTotal =
+    typeof params.currentTotalJobsCompleted === 'number'
+      ? Math.max(0, Math.floor(params.currentTotalJobsCompleted)) + 1
+      : null;
 
   return {
     update: {
@@ -335,17 +597,26 @@ export function buildVideoQuotaCommitWrite(params: {
       fields: {
         monthlyVideoMonth: { stringValue: params.currentMonthDhaka },
         monthlyVideoCount: { integerValue: '1' },
+        ...(nextTotal !== null ? { totalJobsCompleted: { integerValue: String(nextTotal) } } : {}),
         ...act.fields,
       },
     },
     updateMask: {
-      fieldPaths: ['monthlyVideoMonth', 'monthlyVideoCount', ...act.fieldPaths],
+      fieldPaths: [
+        'monthlyVideoMonth',
+        'monthlyVideoCount',
+        ...(nextTotal !== null ? ['totalJobsCompleted'] : []),
+        ...act.fieldPaths,
+      ],
     },
     updateTransforms: [
-      { fieldPath: 'totalJobsCompleted', increment: { integerValue: '1' } },
+      ...(nextTotal === null
+        ? [{ fieldPath: 'totalJobsCompleted', increment: { integerValue: '1' } }]
+        : []),
       { fieldPath: 'lastVideoResetAt', setToServerValue: 'REQUEST_TIME' },
       ...act.transforms,
       { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
     ],
+    ...precondition,
   };
 }
