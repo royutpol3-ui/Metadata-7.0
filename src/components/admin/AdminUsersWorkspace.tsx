@@ -69,6 +69,7 @@ interface AdminUsersWorkspaceProps {
   onGrantOneMonthPro: (user: UserProfile) => void;
   onGrantOneMonthVideoPro: (user: UserProfile) => void;
   onGrantTwoMonthsPro: (user: UserProfile) => void;
+  onGrantSixMonthsPro: (user: UserProfile) => void;
   onGrantTwoMonthsVideoPro: (user: UserProfile) => void;
   onGrantSixMonthsVideoPro: (user: UserProfile) => void;
   onResetQuota: (user: UserProfile) => void;
@@ -300,6 +301,7 @@ export function AdminUsersWorkspace({
   onGrantOneMonthPro,
   onGrantOneMonthVideoPro,
   onGrantTwoMonthsPro,
+  onGrantSixMonthsPro,
   onGrantTwoMonthsVideoPro,
   onGrantSixMonthsVideoPro,
   onResetQuota,
@@ -1074,19 +1076,28 @@ export function AdminUsersWorkspace({
                       type="button"
                       disabled={detail.isRowBusy}
                       onClick={() => onGrantOneMonthPro(detail.u)}
-                      className="flex-1 inline-flex items-center justify-center gap-1 h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                      className="flex-1 inline-flex items-center justify-center gap-1 h-8 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
                     >
                       <Plus className="w-3 h-3" aria-hidden="true" />
-                      +১ মাস PRO
+                      +১ মাস
                     </button>
                     <button
                       type="button"
                       disabled={detail.isRowBusy}
                       onClick={() => onGrantTwoMonthsPro(detail.u)}
                       title="২ মাসের (৬০ দিন) মেটাডেটা প্রো দিন"
-                      className="h-8 px-2.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 dark:border-emerald-500/35 dark:bg-emerald-500/10 dark:hover:bg-emerald-500/20 dark:text-emerald-300 text-[10.5px] font-bold transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                      className="h-8 px-2 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 dark:border-emerald-500/35 dark:bg-emerald-500/10 dark:hover:bg-emerald-500/20 dark:text-emerald-300 text-[10.5px] font-bold transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
                     >
                       +২ মাস
+                    </button>
+                    <button
+                      type="button"
+                      disabled={detail.isRowBusy}
+                      onClick={() => onGrantSixMonthsPro(detail.u)}
+                      title="৬ মাসের (১৮০ দিন) মেটাডেটা প্রো দিন"
+                      className="h-8 px-2 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 dark:border-emerald-500/35 dark:bg-emerald-500/10 dark:hover:bg-emerald-500/20 dark:text-emerald-300 text-[10.5px] font-bold transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                    >
+                      +৬ মাস
                     </button>
                   </div>
                 </div>

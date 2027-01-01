@@ -15,6 +15,8 @@ import {
   PRO_VIDEO_DEFAULT_DAYS,
   PRO_VIDEO_DEFAULT_PRICE_BDT,
   resolvePassKeyType,
+  resolveSixMonthDurationDays,
+  resolveSixMonthPriceBdt,
   resolveVideoDurationDays,
   resolveVideoPriceBdt,
   resolveVideoSixMonthDurationDays,
@@ -46,6 +48,8 @@ describe('paymentPricing helpers', () => {
     assert.equal(normalized.bkashNumber, '01700000000');
     assert.equal(normalized.priceBdt, 99);
     assert.equal(normalized.durationDays, 30);
+    assert.equal(normalized.sixMonthPriceBdt, 99 * 6);
+    assert.equal(normalized.sixMonthDurationDays, PRO_SIX_MONTH_DAYS);
     assert.equal(normalized.videoPriceBdt, PRO_VIDEO_DEFAULT_PRICE_BDT);
     assert.equal(normalized.videoDurationDays, PRO_VIDEO_DEFAULT_DAYS);
     assert.equal(normalized.videoSixMonthPriceBdt, PRO_VIDEO_DEFAULT_PRICE_BDT * 6);
@@ -95,6 +99,27 @@ describe('paymentPricing helpers', () => {
     assert.equal(moreExpensive.isCheaper, false);
     assert.equal(moreExpensive.isMoreExpensive, true);
     assert.equal(moreExpensive.extra, 200);
+  });
+
+  it('resolves and saves 6-month Metadata Pro pricing and duration', () => {
+    const fallback = normalizePaymentPricing({ priceBdt: 100 }, DEFAULTS);
+    assert.equal(resolveSixMonthPriceBdt(fallback), 600);
+    assert.equal(resolveSixMonthDurationDays(fallback), PRO_SIX_MONTH_DAYS);
+
+    const custom = normalizePaymentPricing(
+      {
+        priceBdt: 100,
+        sixMonthPriceBdt: 445,
+        sixMonthDurationDays: 180,
+      },
+      DEFAULTS
+    );
+    assert.equal(resolveSixMonthPriceBdt(custom), 445);
+    assert.equal(resolveSixMonthDurationDays(custom), 180);
+
+    const savings = calcMultiMonthSavings(100, 445, 6);
+    assert.equal(savings.isCheaper, true);
+    assert.equal(savings.amount, 155);
   });
 
   it('clamps invalid or out-of-range prices and durations safely', () => {

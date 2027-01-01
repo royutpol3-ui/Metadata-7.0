@@ -189,6 +189,8 @@ export interface PaymentSettings {
   durationDays: number;
   twoMonthPriceBdt?: number;
   twoMonthDurationDays?: number;
+  sixMonthPriceBdt?: number;
+  sixMonthDurationDays?: number;
   videoPriceBdt?: number;
   videoDurationDays?: number;
   videoTwoMonthPriceBdt?: number;
@@ -208,6 +210,8 @@ export const DEFAULT_PAYMENT_SETTINGS: PaymentSettings = {
   durationDays: PRO_ONE_MONTH_DAYS,
   twoMonthPriceBdt: 198,
   twoMonthDurationDays: PRO_TWO_MONTH_DAYS,
+  sixMonthPriceBdt: 99 * 6,
+  sixMonthDurationDays: PRO_SIX_MONTH_DAYS,
   videoPriceBdt: PRO_VIDEO_DEFAULT_PRICE_BDT,
   videoDurationDays: PRO_VIDEO_DEFAULT_DAYS,
   videoTwoMonthPriceBdt: PRO_VIDEO_DEFAULT_PRICE_BDT * 2,
@@ -845,6 +849,8 @@ export type PublicPricingFields = Pick<
   | 'durationDays'
   | 'twoMonthPriceBdt'
   | 'twoMonthDurationDays'
+  | 'sixMonthPriceBdt'
+  | 'sixMonthDurationDays'
   | 'videoPriceBdt'
   | 'videoDurationDays'
   | 'videoTwoMonthPriceBdt'
@@ -870,6 +876,8 @@ export function subscribePublicPricing(
         durationDays: normalized.durationDays,
         twoMonthPriceBdt: normalized.twoMonthPriceBdt,
         twoMonthDurationDays: normalized.twoMonthDurationDays,
+        sixMonthPriceBdt: normalized.sixMonthPriceBdt,
+        sixMonthDurationDays: normalized.sixMonthDurationDays,
         videoPriceBdt: normalized.videoPriceBdt,
         videoDurationDays: normalized.videoDurationDays,
         videoTwoMonthPriceBdt: normalized.videoTwoMonthPriceBdt,
@@ -894,6 +902,11 @@ export async function savePaymentSettings(settings: Omit<PaymentSettings, 'updat
       Math.min(100000, oneMonthPrice * 2)
     );
     const twoMonthDays = clampDurationDays(settings.twoMonthDurationDays, PRO_TWO_MONTH_DAYS);
+    const sixMonthPrice = clampPriceBdt(
+      settings.sixMonthPriceBdt,
+      Math.min(100000, oneMonthPrice * 6)
+    );
+    const sixMonthDays = clampDurationDays(settings.sixMonthDurationDays, PRO_SIX_MONTH_DAYS);
     const videoOneMonthPrice = clampPriceBdt(settings.videoPriceBdt, PRO_VIDEO_DEFAULT_PRICE_BDT);
     const videoOneMonthDays = clampDurationDays(settings.videoDurationDays, PRO_VIDEO_DEFAULT_DAYS);
     const videoTwoMonthPrice = clampPriceBdt(
@@ -923,6 +936,8 @@ export async function savePaymentSettings(settings: Omit<PaymentSettings, 'updat
         durationDays: oneMonthDays,
         twoMonthPriceBdt: twoMonthPrice,
         twoMonthDurationDays: twoMonthDays,
+        sixMonthPriceBdt: sixMonthPrice,
+        sixMonthDurationDays: sixMonthDays,
         videoPriceBdt: videoOneMonthPrice,
         videoDurationDays: videoOneMonthDays,
         videoTwoMonthPriceBdt: videoTwoMonthPrice,
@@ -938,6 +953,8 @@ export async function savePaymentSettings(settings: Omit<PaymentSettings, 'updat
         durationDays: oneMonthDays,
         twoMonthPriceBdt: twoMonthPrice,
         twoMonthDurationDays: twoMonthDays,
+        sixMonthPriceBdt: sixMonthPrice,
+        sixMonthDurationDays: sixMonthDays,
         videoPriceBdt: videoOneMonthPrice,
         videoDurationDays: videoOneMonthDays,
         videoTwoMonthPriceBdt: videoTwoMonthPrice,

@@ -13,6 +13,8 @@ export interface PaymentPricingShape {
   durationDays: number;
   twoMonthPriceBdt?: number;
   twoMonthDurationDays?: number;
+  sixMonthPriceBdt?: number;
+  sixMonthDurationDays?: number;
   videoPriceBdt?: number;
   videoDurationDays?: number;
   videoTwoMonthPriceBdt?: number;
@@ -52,6 +54,19 @@ export function resolveTwoMonthDurationDays(
   settings: { twoMonthDurationDays?: number } | null | undefined
 ): number {
   return clampDurationDays(settings?.twoMonthDurationDays, PRO_TWO_MONTH_DAYS);
+}
+
+export function resolveSixMonthPriceBdt(
+  settings: { priceBdt?: number; sixMonthPriceBdt?: number } | null | undefined
+): number {
+  const oneMonth = clampPriceBdt(settings?.priceBdt, 99);
+  return clampPriceBdt(settings?.sixMonthPriceBdt, Math.min(100000, oneMonth * 6));
+}
+
+export function resolveSixMonthDurationDays(
+  settings: { sixMonthDurationDays?: number } | null | undefined
+): number {
+  return clampDurationDays(settings?.sixMonthDurationDays, PRO_SIX_MONTH_DAYS);
 }
 
 export function resolveVideoPriceBdt(settings: { videoPriceBdt?: number } | null | undefined): number {
@@ -138,6 +153,10 @@ export function normalizePaymentPricing<T extends PaymentPricingShape>(
     src.twoMonthPriceBdt !== undefined
       ? defaults.twoMonthPriceBdt ?? Math.min(100000, priceBdt * 2)
       : Math.min(100000, priceBdt * 2);
+  const fallbackSixMonth =
+    src.sixMonthPriceBdt !== undefined
+      ? defaults.sixMonthPriceBdt ?? Math.min(100000, priceBdt * 6)
+      : Math.min(100000, priceBdt * 6);
   const fallbackVideoTwoMonth =
     src.videoTwoMonthPriceBdt !== undefined
       ? defaults.videoTwoMonthPriceBdt ?? Math.min(100000, videoPriceBdt * 2)
@@ -168,6 +187,11 @@ export function normalizePaymentPricing<T extends PaymentPricingShape>(
     twoMonthDurationDays: clampDurationDays(
       src.twoMonthDurationDays,
       defaults.twoMonthDurationDays ?? PRO_TWO_MONTH_DAYS
+    ),
+    sixMonthPriceBdt: clampPriceBdt(src.sixMonthPriceBdt, fallbackSixMonth),
+    sixMonthDurationDays: clampDurationDays(
+      src.sixMonthDurationDays,
+      defaults.sixMonthDurationDays ?? PRO_SIX_MONTH_DAYS
     ),
     videoPriceBdt,
     videoDurationDays: clampDurationDays(

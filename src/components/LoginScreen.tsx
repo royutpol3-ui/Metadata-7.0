@@ -25,6 +25,8 @@ import {
 } from '../services/accountService';
 import {
   calcTwoMonthSavings,
+  resolveSixMonthDurationDays,
+  resolveSixMonthPriceBdt,
   resolveTwoMonthDurationDays,
   resolveTwoMonthPriceBdt,
   resolveVideoDurationDays,
@@ -149,6 +151,8 @@ export function LoginScreen({
   const durationDays = Number(paymentSettings.durationDays) || 30;
   const twoMonthPriceBdt = resolveTwoMonthPriceBdt(paymentSettings);
   const twoMonthDurationDays = resolveTwoMonthDurationDays(paymentSettings);
+  const sixMonthPriceBdt = resolveSixMonthPriceBdt(paymentSettings);
+  const sixMonthDurationDays = resolveSixMonthDurationDays(paymentSettings);
   const videoPriceBdt = resolveVideoPriceBdt(paymentSettings);
   const videoDurationDays = resolveVideoDurationDays(paymentSettings);
   const videoTwoMonthPriceBdt = resolveVideoTwoMonthPriceBdt(paymentSettings);
@@ -289,6 +293,10 @@ export function LoginScreen({
                     </span>
                     <span className="mx-1.5 text-ink-muted" aria-hidden="true">·</span>
                     <span className="text-ink font-semibold tabular-nums">
+                      {sixMonthPriceBdt}৳ / {sixMonthDurationDays} দিন
+                    </span>
+                    <span className="mx-1.5 text-ink-muted" aria-hidden="true">·</span>
+                    <span className="text-ink font-semibold tabular-nums">
                       ভিডিও {videoPriceBdt}৳ / {videoTwoMonthPriceBdt}৳ / {videoSixMonthPriceBdt}৳
                     </span>{' '}
                     <span className="text-ink-muted">(বিকাশ / নগদ / রকেট)</span>
@@ -356,7 +364,7 @@ export function LoginScreen({
                   <div className="flex items-center justify-between gap-4 py-3">
                     <dt className="text-ink-muted shrink-0">প্রো মোড</dt>
                     <dd className="text-right font-semibold text-ink tabular-nums text-[12px]">
-                      {priceBdt}৳ ({durationDays} দিন) · {twoMonthPriceBdt}৳ ({twoMonthDurationDays} দিন)
+                      {priceBdt}৳ ({durationDays} দিন) · {twoMonthPriceBdt}৳ ({twoMonthDurationDays} দিন) · {sixMonthPriceBdt}৳ ({sixMonthDurationDays} দিন)
                       {proSavings.isCheaper && (
                         <span className="ml-1.5 text-[10.5px] font-bold text-emerald-700 dark:text-emerald-400">
                           {proSavings.amount}৳ সাশ্রয়

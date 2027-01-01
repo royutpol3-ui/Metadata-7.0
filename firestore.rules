@@ -265,6 +265,7 @@ service cloud.firestore {
           'bkashNumber', 'nagadNumber', 'rocketNumber',
           'priceBdt', 'durationDays',
           'twoMonthPriceBdt', 'twoMonthDurationDays',
+          'sixMonthPriceBdt', 'sixMonthDurationDays',
           'videoPriceBdt', 'videoDurationDays',
           'videoTwoMonthPriceBdt', 'videoTwoMonthDurationDays',
           'videoSixMonthPriceBdt', 'videoSixMonthDurationDays',
@@ -279,6 +280,10 @@ service cloud.firestore {
           || (data.twoMonthPriceBdt is int && data.twoMonthPriceBdt >= 0 && data.twoMonthPriceBdt <= 100000))
         && (!('twoMonthDurationDays' in data)
           || (data.twoMonthDurationDays is int && data.twoMonthDurationDays >= 1 && data.twoMonthDurationDays <= 365))
+        && (!('sixMonthPriceBdt' in data)
+          || (data.sixMonthPriceBdt is int && data.sixMonthPriceBdt >= 0 && data.sixMonthPriceBdt <= 100000))
+        && (!('sixMonthDurationDays' in data)
+          || (data.sixMonthDurationDays is int && data.sixMonthDurationDays >= 1 && data.sixMonthDurationDays <= 365))
         && (!('videoPriceBdt' in data)
           || (data.videoPriceBdt is int && data.videoPriceBdt >= 0 && data.videoPriceBdt <= 100000))
         && (!('videoDurationDays' in data)
@@ -308,6 +313,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'priceBdt', 'durationDays',
           'twoMonthPriceBdt', 'twoMonthDurationDays',
+          'sixMonthPriceBdt', 'sixMonthDurationDays',
           'videoPriceBdt', 'videoDurationDays',
           'videoTwoMonthPriceBdt', 'videoTwoMonthDurationDays',
           'videoSixMonthPriceBdt', 'videoSixMonthDurationDays',
@@ -317,6 +323,10 @@ service cloud.firestore {
         && data.durationDays is int && data.durationDays >= 1 && data.durationDays <= 365
         && data.twoMonthPriceBdt is int && data.twoMonthPriceBdt >= 0 && data.twoMonthPriceBdt <= 100000
         && data.twoMonthDurationDays is int && data.twoMonthDurationDays >= 1 && data.twoMonthDurationDays <= 365
+        && (!('sixMonthPriceBdt' in data)
+          || (data.sixMonthPriceBdt is int && data.sixMonthPriceBdt >= 0 && data.sixMonthPriceBdt <= 100000))
+        && (!('sixMonthDurationDays' in data)
+          || (data.sixMonthDurationDays is int && data.sixMonthDurationDays >= 1 && data.sixMonthDurationDays <= 365))
         && data.videoPriceBdt is int && data.videoPriceBdt >= 0 && data.videoPriceBdt <= 100000
         && data.videoDurationDays is int && data.videoDurationDays >= 1 && data.videoDurationDays <= 365
         && data.videoTwoMonthPriceBdt is int && data.videoTwoMonthPriceBdt >= 0 && data.videoTwoMonthPriceBdt <= 100000

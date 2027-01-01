@@ -270,6 +270,22 @@
         "durationDays": {
           "type": "integer"
         },
+        "twoMonthPriceBdt": {
+          "type": "integer",
+          "description": "2-month subscription price in BDT for Metadata Pro."
+        },
+        "twoMonthDurationDays": {
+          "type": "integer",
+          "description": "Access duration in days for the 2-month Metadata Pro plan."
+        },
+        "sixMonthPriceBdt": {
+          "type": "integer",
+          "description": "6-month subscription price in BDT for Metadata Pro."
+        },
+        "sixMonthDurationDays": {
+          "type": "integer",
+          "description": "Access duration in days for the 6-month Metadata Pro plan."
+        },
         "videoPriceBdt": {
           "type": "integer",
           "description": "Higher subscription price in BDT for Pro + unlimited 4K Video (Super Pro)."

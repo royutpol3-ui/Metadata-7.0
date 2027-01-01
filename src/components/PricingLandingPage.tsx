@@ -17,6 +17,8 @@ import {
 } from '../services/accountService';
 import {
   buildWhatsAppHelpUrl,
+  resolveSixMonthDurationDays,
+  resolveSixMonthPriceBdt,
   resolveTwoMonthPriceBdt,
   resolveVideoDurationDays,
   resolveVideoPriceBdt,
@@ -169,6 +171,8 @@ export function PricingLandingPage({
 
   const baseProBdt = Math.max(10, Number(paymentSettings.priceBdt) || 99);
   const twoMonthProBdt = resolveTwoMonthPriceBdt(paymentSettings);
+  const sixMonthProBdt = resolveSixMonthPriceBdt(paymentSettings);
+  const proSixMonthDays = resolveSixMonthDurationDays(paymentSettings);
   const baseVideoProBdt = Math.max(10, resolveVideoPriceBdt(paymentSettings));
   const twoMonthVideoProBdt = resolveVideoTwoMonthPriceBdt(paymentSettings);
   const sixMonthVideoProBdt = resolveVideoSixMonthPriceBdt(paymentSettings);
@@ -179,7 +183,13 @@ export function PricingLandingPage({
     1,
     cycle,
     region,
-    cycle === '2m' && region === 'BD' ? twoMonthProBdt : undefined
+    region === 'BD'
+      ? cycle === '2m'
+        ? twoMonthProBdt
+        : cycle === '6m'
+          ? sixMonthProBdt
+          : undefined
+      : undefined
   );
   const superProPrice = formatPlanPrice(
     baseVideoProBdt,
@@ -420,7 +430,9 @@ export function PricingLandingPage({
                   <span className="text-4xl font-bold tracking-tight text-ink">
                     {proPrice.amount}
                   </span>
-                  <span className="text-xs font-medium text-ink-muted">{proPrice.unit}</span>
+                  <span className="text-xs font-medium text-ink-muted">
+                    {cycle === '6m' ? `/ ${proSixMonthDays} Days` : proPrice.unit}
+                  </span>
                 </div>
                 <p className="mt-1 text-xs text-ink-muted min-h-[16px]">
                   {proPrice.note ?? 'বিকাশ / নগদ / রকেট পেমেন্টে চালু'}

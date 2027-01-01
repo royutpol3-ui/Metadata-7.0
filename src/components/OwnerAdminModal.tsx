@@ -67,6 +67,8 @@ import {
   calcTwoMonthSavings,
   clampDurationDays,
   clampPriceBdt,
+  resolveSixMonthDurationDays,
+  resolveSixMonthPriceBdt,
   resolveTwoMonthDurationDays,
   resolveTwoMonthPriceBdt,
   resolveVideoDurationDays,
@@ -159,6 +161,12 @@ export function OwnerAdminModal({
   const [twoMonthDurationDays, setTwoMonthDurationDays] = useState(
     String(resolveTwoMonthDurationDays(paymentSettings))
   );
+  const [sixMonthPriceBdt, setSixMonthPriceBdt] = useState(
+    String(resolveSixMonthPriceBdt(paymentSettings))
+  );
+  const [sixMonthDurationDays, setSixMonthDurationDays] = useState(
+    String(resolveSixMonthDurationDays(paymentSettings))
+  );
   const [videoPriceBdt, setVideoPriceBdt] = useState(
     String(resolveVideoPriceBdt(paymentSettings))
   );
@@ -226,6 +234,8 @@ export function OwnerAdminModal({
     setDurationDays(String(paymentSettings.durationDays));
     setTwoMonthPriceBdt(String(resolveTwoMonthPriceBdt(paymentSettings)));
     setTwoMonthDurationDays(String(resolveTwoMonthDurationDays(paymentSettings)));
+    setSixMonthPriceBdt(String(resolveSixMonthPriceBdt(paymentSettings)));
+    setSixMonthDurationDays(String(resolveSixMonthDurationDays(paymentSettings)));
     setVideoPriceBdt(String(resolveVideoPriceBdt(paymentSettings)));
     setVideoDurationDays(String(resolveVideoDurationDays(paymentSettings)));
     setVideoTwoMonthPriceBdt(String(resolveVideoTwoMonthPriceBdt(paymentSettings)));
@@ -348,6 +358,8 @@ export function OwnerAdminModal({
   const regularDaysNum = clampDurationDays(durationDays, PRO_ONE_MONTH_DAYS);
   const twoMonthPriceNum = clampPriceBdt(twoMonthPriceBdt, Math.min(100000, regularPriceNum * 2));
   const twoMonthDaysNum = clampDurationDays(twoMonthDurationDays, PRO_TWO_MONTH_DAYS);
+  const sixMonthPriceNum = clampPriceBdt(sixMonthPriceBdt, Math.min(100000, regularPriceNum * 6));
+  const sixMonthDaysNum = clampDurationDays(sixMonthDurationDays, PRO_SIX_MONTH_DAYS);
   const videoPriceNum = clampPriceBdt(videoPriceBdt, PRO_VIDEO_DEFAULT_PRICE_BDT);
   const videoDaysNum = clampDurationDays(videoDurationDays, PRO_VIDEO_DEFAULT_DAYS);
   const videoTwoMonthPriceNum = clampPriceBdt(
@@ -361,6 +373,7 @@ export function OwnerAdminModal({
   );
   const videoSixMonthDaysNum = clampDurationDays(videoSixMonthDurationDays, PRO_SIX_MONTH_DAYS);
   const proTwoMonthSavings = calcTwoMonthSavings(regularPriceNum, twoMonthPriceNum);
+  const proSixMonthSavings = calcMultiMonthSavings(regularPriceNum, sixMonthPriceNum, 6);
   const videoTwoMonthSavings = calcTwoMonthSavings(videoPriceNum, videoTwoMonthPriceNum);
   const videoSixMonthSavings = calcMultiMonthSavings(videoPriceNum, videoSixMonthPriceNum, 6);
 
@@ -428,6 +441,8 @@ export function OwnerAdminModal({
         durationDays: regularDaysNum,
         twoMonthPriceBdt: twoMonthPriceNum,
         twoMonthDurationDays: twoMonthDaysNum,
+        sixMonthPriceBdt: sixMonthPriceNum,
+        sixMonthDurationDays: sixMonthDaysNum,
         videoPriceBdt: videoPriceNum,
         videoDurationDays: videoDaysNum,
         videoTwoMonthPriceBdt: videoTwoMonthPriceNum,
@@ -621,6 +636,35 @@ export function OwnerAdminModal({
     } catch (err) {
       setUsers(previousUsers);
       onToast(err instanceof Error ? err.message : '২ মাসের প্রো চালু করা যায়নি।', 'error');
+    } finally {
+      setBusyUid(null);
+    }
+  };
+
+  const grantSixMonthsPro = async (u: UserProfile) => {
+    const grantDays = PRO_SIX_MONTH_DAYS;
+    const nowMs = Date.now();
+    const expiresMs = nowMs + grantDays * 24 * 60 * 60 * 1000;
+    const previousUsers = users;
+    setUsers((prev) =>
+      prev.map((item) =>
+        item.uid === u.uid
+          ? {
+              ...item,
+              plan: 'pro' as const,
+              proStartedAt: Timestamp.fromMillis(nowMs),
+              proExpiresAt: Timestamp.fromMillis(expiresMs),
+            }
+          : item
+      )
+    );
+    setBusyUid(u.uid);
+    try {
+      await adminGrantUserPro(u.uid, grantDays, u);
+      onToast(`${u.displayName || u.email}-কে ৬ মাসের (${grantDays} দিন) প্রো দেওয়া হয়েছে (সবুজ কালার)।`, 'success');
+    } catch (err) {
+      setUsers(previousUsers);
+      onToast(err instanceof Error ? err.message : '৬ মাসের প্রো চালু করা যায়নি।', 'error');
     } finally {
       setBusyUid(null);
     }
@@ -1527,6 +1571,7 @@ export function OwnerAdminModal({
               onGrantOneMonthPro={(u) => void grantOneMonthPro(u)}
               onGrantOneMonthVideoPro={(u) => void grantOneMonthVideoPro(u)}
               onGrantTwoMonthsPro={(u) => void grantTwoMonthsPro(u)}
+              onGrantSixMonthsPro={(u) => void grantSixMonthsPro(u)}
               onGrantTwoMonthsVideoPro={(u) => void grantTwoMonthsVideoPro(u)}
               onGrantSixMonthsVideoPro={(u) => void grantSixMonthsVideoPro(u)}
               onResetQuota={(u) => void resetUserQuotaInstant(u)}
@@ -1601,11 +1646,11 @@ export function OwnerAdminModal({
                         <h3 className="text-sm font-bold text-ink">মেটাডেটা প্রো রেট</h3>
                       </div>
                       <span className="text-[11px] font-mono font-bold text-ink-secondary">
-                        {regularPriceNum}৳ ({regularDaysNum} দিন) • {twoMonthPriceNum}৳ ({twoMonthDaysNum} দিন)
+                        {regularPriceNum}৳ ({regularDaysNum} দিন) • {twoMonthPriceNum}৳ ({twoMonthDaysNum} দিন) • {sixMonthPriceNum}৳ ({sixMonthDaysNum} দিন)
                       </span>
                     </div>
                     <p className="text-[11px] text-ink-muted">
-                      ১ মাস ও ২ মাসের রেট আলাদাভাবে বসান — এখানে সেভ করা মাত্র ইউজারদের প্রো অপশনে আপডেট হয়ে যাবে।
+                      ১ মাস, ২ মাস ও ৬ মাসের রেট আলাদাভাবে বসান — এখানে সেভ করা মাত্র ইউজারদের প্রো অপশনে আপডেট হয়ে যাবে।
                     </p>
 
                     <div className="space-y-2.5">
@@ -1682,6 +1727,55 @@ export function OwnerAdminModal({
                               max="365"
                               value={twoMonthDurationDays}
                               onChange={(e) => setTwoMonthDurationDays(e.target.value)}
+                              className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-xs font-mono text-ink focus:border-accent focus:outline-none"
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl bg-surface-subtle border border-line p-3 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-[11px] font-bold text-ink">৬ মাস প্যাকেজ</p>
+                          {proSixMonthSavings.isCheaper ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-surface border border-line text-[10px] font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                              সাশ্রয়ী: {proSixMonthSavings.amount}৳ সাশ্রয় ({proSixMonthSavings.percent}%)
+                            </span>
+                          ) : proSixMonthSavings.isMoreExpensive ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-surface border border-line text-[10px] font-bold text-rose-600 dark:text-rose-400 tabular-nums">
+                              ১ মাসের তুলনায় {proSixMonthSavings.extra}৳ বেশি
+                            </span>
+                          ) : (
+                            <span className="text-[10px] font-medium text-ink-muted">
+                              সাধারণ রেট (৬×১ মাস)
+                            </span>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-[10.5px] font-semibold text-ink-muted mb-1">
+                              ৬ মাস মূল্য (৳)
+                            </label>
+                            <input
+                              type="number"
+                              min="0"
+                              max="100000"
+                              value={sixMonthPriceBdt}
+                              onChange={(e) => setSixMonthPriceBdt(e.target.value)}
+                              placeholder={String(regularPriceNum * 6)}
+                              className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-xs font-mono text-ink focus:border-accent focus:outline-none"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10.5px] font-semibold text-ink-muted mb-1">
+                              মেয়াদ (দিন)
+                            </label>
+                            <input
+                              type="number"
+                              min="1"
+                              max="365"
+                              value={sixMonthDurationDays}
+                              onChange={(e) => setSixMonthDurationDays(e.target.value)}
+                              placeholder={String(PRO_SIX_MONTH_DAYS)}
                               className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-xs font-mono text-ink focus:border-accent focus:outline-none"
                             />
                           </div>

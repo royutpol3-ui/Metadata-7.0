@@ -2229,11 +2229,7 @@ export default function App() {
         onSelectPaidPlan={(plan, cycle) => {
           setProInitialPlan(plan === 'super_pro' ? 'video' : '1m');
           setProInitialDuration(
-            cycle === '6m' && plan === 'super_pro'
-              ? '6m'
-              : cycle === '2m'
-                ? '2m'
-                : '1m'
+            cycle === '6m' ? '6m' : cycle === '2m' ? '2m' : '1m'
           );
           setShowPricing(false);
           setProModalOpen(true);
