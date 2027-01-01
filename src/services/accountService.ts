@@ -232,9 +232,9 @@ export interface SiteNotice {
 }
 
 export const DEFAULT_SITE_NOTICE: SiteNotice = {
-  text: 'বিশেষ অফার! মেটাডাটা এবং ভিডিও একসাথে নিলে ২৫০ টাকায় পাচ্ছেন — ৪০% ছাড়!',
+  text: 'এক্সক্লুসিভ ঘোষণা:\nসদস্যদের জন্য [[অতিরিক্ত ১৫% ছাড়]]',
   enabled: true,
-  badgeLabel: 'বিশেষ অফার',
+  badgeLabel: 'LIMITED OFFER',
 };
 
 export function getTodayDhaka(): string {

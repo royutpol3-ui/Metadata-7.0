@@ -1,10 +1,26 @@
 import { useEffect, useState } from 'react';
-import { Check, Eye, EyeOff, Loader2, Megaphone, Pencil, Sparkles, X } from 'lucide-react';
+import {
+  Check,
+  Eye,
+  EyeOff,
+  Loader2,
+  Megaphone,
+  Pencil,
+  Sparkles,
+  X,
+} from 'lucide-react';
 import {
   DEFAULT_SITE_NOTICE,
   saveSiteNotice,
   type SiteNotice,
 } from '../services/accountService';
+import {
+  DEFAULT_MARKER_NOTICE_TEXT,
+  OFFER_HEADLINE_DEFAULTS,
+  isLegacySiteNotice,
+  parseOfferHeadline,
+  type OfferHeadlineModel,
+} from '../utils/offerHeadline';
 
 interface LiveNoticeBarProps {
   notice: SiteNotice;
@@ -14,8 +30,125 @@ interface LiveNoticeBarProps {
   onToast?: (message: string, tone?: 'info' | 'success' | 'error') => void;
 }
 
-const EXAMPLE_NOTICE =
-  'বিশেষ অফার! মেটাডাটা এবং ভিডিও একসাথে নিলে ২৫০ টাকায় পাচ্ছেন — ৪০% ছাড়!';
+interface MarkerOfferCardProps {
+  headline: OfferHeadlineModel;
+  onClaim?: () => void;
+  isAdmin?: boolean;
+  onOpenEditor?: () => void;
+  compactPreview?: boolean;
+}
+
+function MarkerOfferCard({
+  headline,
+  onClaim,
+  isAdmin = false,
+  onOpenEditor,
+  compactPreview = false,
+}: MarkerOfferCardProps) {
+  const contentNode = (
+    <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-center sm:text-left">
+      {headline.kicker && (
+        <span className="font-extrabold text-red-600 dark:text-red-400 text-[13px] sm:text-[14px] whitespace-nowrap">
+          {headline.kicker}
+        </span>
+      )}
+
+      <span className="font-extrabold text-red-600 dark:text-red-400 text-[13px] sm:text-[14px] inline-flex items-center flex-wrap gap-1.5 justify-center sm:justify-start">
+        {headline.prefix && <span>{headline.prefix}</span>}
+
+        {headline.highlight && (
+          <span className="relative inline-block whitespace-nowrap px-2 py-0.5 mx-0.5">
+            {/* Cyan Marker Brush Stroke Backdrop */}
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 320 56"
+              preserveAspectRatio="none"
+              className="pointer-events-none select-none absolute -inset-x-1.5 inset-y-[4%] w-[calc(100%+12px)] h-[92%] z-0"
+            >
+              <path
+                d="M10 11 C78 6, 224 5, 309 9 L302 15 L314 19 L305 27 L315 35 L303 44 C232 48, 86 49, 13 46 L4 41 L14 34 L3 27 L13 19 Z"
+                fill="#1CC2DC"
+              />
+              <path
+                d="M18 14 C105 9, 218 9, 299 13 L296 20 C205 17, 102 18, 16 21 Z"
+                fill="#35D4EC"
+                opacity="0.72"
+              />
+              <path
+                d="M14 39 C96 42, 215 41, 304 37 L300 44 C216 47, 94 47, 12 44 Z"
+                fill="#14ADC6"
+                opacity="0.55"
+              />
+            </svg>
+
+            {/* Highlighted Text */}
+            <span className="relative z-10 text-[#0A0D12] font-bold">
+              {headline.highlight}
+            </span>
+
+            {/* Hand-Drawn Double Cyan Underline */}
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 320 18"
+              preserveAspectRatio="none"
+              className="pointer-events-none select-none absolute left-0 -bottom-1 w-full h-2 z-10"
+              fill="none"
+            >
+              <path
+                d="M6 6.5 C98 2.2, 216 2.5, 314 5.5"
+                stroke="#18BDD6"
+                strokeWidth="2.8"
+                strokeLinecap="round"
+              />
+              <path
+                d="M58 13 C138 10.2, 226 10.4, 292 12.6"
+                stroke="#2AD0EA"
+                strokeWidth="2.3"
+                strokeLinecap="round"
+              />
+            </svg>
+          </span>
+        )}
+
+        {headline.suffix && <span>{headline.suffix}</span>}
+      </span>
+    </div>
+  );
+
+  return (
+    <div
+      className={`relative w-full flex items-center justify-between gap-3 px-3 sm:px-5 py-2 rounded-xl border border-[#DDD8CC] dark:border-zinc-700/80 bg-[#FCFBF7] dark:bg-[#18181b] shadow-xs ${
+        compactPreview ? 'scale-100' : ''
+      }`}
+    >
+      <div className="flex-1 min-w-0 flex items-center justify-center sm:justify-start">
+        {onClaim && !compactPreview ? (
+          <button
+            type="button"
+            onClick={onClaim}
+            className="text-left w-full sm:w-auto hover:opacity-90 transition-opacity cursor-pointer"
+          >
+            {contentNode}
+          </button>
+        ) : (
+          contentNode
+        )}
+      </div>
+
+      {isAdmin && onOpenEditor && !compactPreview && (
+        <button
+          type="button"
+          onClick={onOpenEditor}
+          className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border border-[#D4CFC2] dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-white/90 text-[11px] font-medium text-[#3D352A] dark:text-zinc-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          title="লাইভ নোটিশ ইডিট করুন"
+        >
+          <Pencil className="w-3 h-3 shrink-0" aria-hidden="true" />
+          <span>ইডিট করুন</span>
+        </button>
+      )}
+    </div>
+  );
+}
 
 export function LiveNoticeBar({
   notice,
@@ -35,8 +168,13 @@ export function LiveNoticeBar({
 
   useEffect(() => {
     if (!editorOpen) {
-      setDraftText(notice.text);
-      setDraftBadge(notice.badgeLabel || DEFAULT_SITE_NOTICE.badgeLabel);
+      const legacy = isLegacySiteNotice(notice.text, notice.badgeLabel);
+      setDraftText(legacy ? DEFAULT_MARKER_NOTICE_TEXT : notice.text);
+      setDraftBadge(
+        legacy
+          ? OFFER_HEADLINE_DEFAULTS.badgeLabel
+          : notice.badgeLabel || DEFAULT_SITE_NOTICE.badgeLabel
+      );
       setDraftEnabled(notice.enabled);
       setSaveError(null);
     }
@@ -51,10 +189,10 @@ export function LiveNoticeBar({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [editorOpen, saving]);
 
-  const trimmedText = notice.text.trim();
-  const isVisibleToUsers = notice.enabled && trimmedText.length > 0;
+  const parsedHeadline = parseOfferHeadline(notice);
+  const isVisibleToUsers = notice.enabled && (notice.text.trim().length > 0 || parsedHeadline.isPreset);
 
-  // Hide completely for regular users when notice is disabled or empty
+  // Hide completely for regular users when notice is disabled
   if (!isVisibleToUsers && !isAdmin) {
     return null;
   }
@@ -96,47 +234,26 @@ export function LiveNoticeBar({
     }
   };
 
+  const previewHeadline = parseOfferHeadline({
+    text: draftText.trim() || DEFAULT_MARKER_NOTICE_TEXT,
+    badgeLabel: draftBadge.trim() || OFFER_HEADLINE_DEFAULTS.badgeLabel,
+  });
+
   return (
     <>
       {isVisibleToUsers ? (
         <div
           role="region"
           aria-label="Live site notice"
-          className="relative z-40 w-full border-b border-red-200 dark:border-red-900/50 bg-red-50/90 dark:bg-red-950/35"
+          className="relative z-40 w-full border-b border-[#E5E1D5] dark:border-zinc-800 bg-[#F7F5EE] dark:bg-[#131316] px-3 sm:px-6 py-1.5"
         >
-          <div className="max-w-[1600px] mx-auto px-3 sm:px-5 lg:px-6 py-1.5 flex items-center justify-between gap-3">
-            <div className="flex-1 min-w-0 flex flex-wrap sm:flex-nowrap items-center justify-center gap-x-2.5 gap-y-1 text-center sm:text-left">
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-red-600 text-white text-[10.5px] font-bold tracking-wide whitespace-nowrap shrink-0">
-                <Megaphone className="w-3 h-3 shrink-0" aria-hidden="true" />
-                <span>{notice.badgeLabel || DEFAULT_SITE_NOTICE.badgeLabel}</span>
-              </span>
-
-              {onOpenOffer ? (
-                <button
-                  type="button"
-                  onClick={onOpenOffer}
-                  className="text-[12.5px] sm:text-[13px] font-semibold text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 transition-colors cursor-pointer leading-snug"
-                >
-                  {trimmedText}
-                </button>
-              ) : (
-                <p className="text-[12.5px] sm:text-[13px] font-semibold text-red-600 dark:text-red-400 leading-snug">
-                  {trimmedText}
-                </p>
-              )}
-            </div>
-
-            {isAdmin && (
-              <button
-                type="button"
-                onClick={() => setEditorOpen(true)}
-                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border border-[#d8ccb7] dark:border-[#493f32] bg-white/85 dark:bg-white/8 hover:bg-white dark:hover:bg-white/14 text-[11px] font-medium text-[#3d352a] dark:text-[#e7dfd3] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                title="লাইভ নোটিশ ইডিট করুন"
-              >
-                <Pencil className="w-3 h-3 shrink-0" aria-hidden="true" />
-                <span>ইডিট করুন</span>
-              </button>
-            )}
+          <div className="max-w-[1200px] mx-auto">
+            <MarkerOfferCard
+              headline={parsedHeadline}
+              onClaim={onOpenOffer}
+              isAdmin={isAdmin}
+              onOpenEditor={() => setEditorOpen(true)}
+            />
           </div>
         </div>
       ) : (
@@ -228,25 +345,6 @@ export function LiveNoticeBar({
                 </button>
               </div>
 
-              {/* Badge label */}
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="live-notice-badge"
-                  className="block text-[11.5px] font-semibold text-ink-secondary"
-                >
-                  ব্যাজ লেবেল (সংক্ষিপ্ত)
-                </label>
-                <input
-                  id="live-notice-badge"
-                  type="text"
-                  maxLength={40}
-                  value={draftBadge}
-                  onChange={(e) => setDraftBadge(e.target.value)}
-                  placeholder="বিশেষ অফার / লাইভ নোটিশ"
-                  className="cosmic-input w-full rounded-xl px-3.5 py-2 text-xs text-ink"
-                />
-              </div>
-
               {/* Main Notice Text */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
@@ -254,7 +352,7 @@ export function LiveNoticeBar({
                     htmlFor="live-notice-text"
                     className="block text-[11.5px] font-semibold text-ink-secondary"
                   >
-                    নোটিশের লেখা
+                    নোটিশের লেখা (হাইলাইট অংশ [[...]] এর ভেতর লিখুন)
                   </label>
                   <span className="text-[11px] font-mono tabular-nums text-ink-muted">
                     {draftText.length}/500
@@ -266,20 +364,20 @@ export function LiveNoticeBar({
                   maxLength={500}
                   value={draftText}
                   onChange={(e) => setDraftText(e.target.value)}
-                  placeholder={EXAMPLE_NOTICE}
+                  placeholder={DEFAULT_MARKER_NOTICE_TEXT}
                   className="cosmic-input w-full rounded-xl px-3.5 py-2.5 text-[13px] text-ink leading-relaxed resize-none"
                 />
                 <button
                   type="button"
                   onClick={() => {
-                    setDraftBadge('বিশেষ অফার');
-                    setDraftText(EXAMPLE_NOTICE);
+                    setDraftBadge(OFFER_HEADLINE_DEFAULTS.badgeLabel);
+                    setDraftText(DEFAULT_MARKER_NOTICE_TEXT);
                     setDraftEnabled(true);
                   }}
                   className="inline-flex items-center gap-1.5 text-[11px] font-medium text-ink-secondary hover:text-ink hover:underline cursor-pointer"
                 >
                   <Sparkles className="w-3 h-3" aria-hidden="true" />
-                  <span>৪০% ছাড়ের উদাহরণ লেখা বসান</span>
+                  <span>অতিরিক্ত ১৫% ছাড়ের ডিফল্ট লেখা বসান</span>
                 </button>
               </div>
 
@@ -288,14 +386,8 @@ export function LiveNoticeBar({
                 <span className="block text-[11px] font-semibold text-ink-muted">
                   লাইভ প্রিভিউ
                 </span>
-                <div className="rounded-lg border border-red-200 dark:border-red-900/50 bg-red-50/90 dark:bg-red-950/35 px-3 py-2 flex flex-wrap items-center justify-center gap-2 text-center">
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-red-600 text-white text-[10px] font-bold whitespace-nowrap">
-                    <Megaphone className="w-2.5 h-2.5" aria-hidden="true" />
-                    {draftBadge.trim() || DEFAULT_SITE_NOTICE.badgeLabel}
-                  </span>
-                  <span className="text-xs font-semibold text-red-600 dark:text-red-400">
-                    {draftText.trim() || 'আপনার নোটিশ এখানে দেখাবে...'}
-                  </span>
+                <div className="rounded-xl border border-[#E5E1D5] bg-[#F7F5EE] p-2">
+                  <MarkerOfferCard headline={previewHeadline} compactPreview />
                 </div>
               </div>
 

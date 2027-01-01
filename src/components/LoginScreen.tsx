@@ -191,7 +191,13 @@ export function LoginScreen({
 
   return (
     <div className="cosmic-shell min-h-screen w-full text-ink relative overflow-x-clip flex flex-col">
-      {siteNotice && <LiveNoticeBar notice={siteNotice} isAdmin={false} />}
+      {siteNotice && (
+        <LiveNoticeBar
+          notice={siteNotice}
+          isAdmin={false}
+          onOpenOffer={onSignIn}
+        />
+      )}
       {/* Clean minimal header bar */}
       <header className="relative z-10 w-full bg-surface border-b border-line">
         <div className="w-full max-w-6xl mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-4">
