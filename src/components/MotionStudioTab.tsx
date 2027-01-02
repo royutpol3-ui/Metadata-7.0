@@ -203,23 +203,32 @@ function compressImageForMotionApi(
   fallback: { base64: string; mimeType: string }
 ): { base64: string; mimeType: string } {
   try {
-    const maxDim = 1024;
     const natW = img.naturalWidth || 1024;
     const natH = img.naturalHeight || 1024;
-    const scale = Math.min(1, maxDim / Math.max(natW, natH));
-    const w = Math.max(64, Math.round(natW * scale));
-    const h = Math.max(64, Math.round(natH * scale));
-    const canvas = document.createElement('canvas');
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return fallback;
-    ctx.drawImage(img, 0, 0, w, h);
-    const compressedUrl = canvas.toDataURL('image/jpeg', 0.84);
-    const comma = compressedUrl.indexOf(',');
-    if (comma < 0) return fallback;
-    const base64 = compressedUrl.slice(comma + 1);
-    return base64.length > 50 ? { base64, mimeType: 'image/jpeg' } : fallback;
+    const attempts = [
+      { maxDim: 1024, quality: 0.84 },
+      { maxDim: 768, quality: 0.72 },
+      { maxDim: 512, quality: 0.58 },
+    ];
+    for (const attempt of attempts) {
+      const scale = Math.min(1, attempt.maxDim / Math.max(natW, natH));
+      const w = Math.max(64, Math.round(natW * scale));
+      const h = Math.max(64, Math.round(natH * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return fallback;
+      ctx.drawImage(img, 0, 0, w, h);
+      const compressedUrl = canvas.toDataURL('image/jpeg', attempt.quality);
+      const comma = compressedUrl.indexOf(',');
+      if (comma < 0) continue;
+      const base64 = compressedUrl.slice(comma + 1);
+      if (base64.length > 50 && base64.length <= 2_600_000) {
+        return { base64, mimeType: 'image/jpeg' };
+      }
+    }
+    return fallback.base64.length <= 2_800_000 ? fallback : { base64: '', mimeType: 'image/jpeg' };
   } catch {
     return fallback;
   }

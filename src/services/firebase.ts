@@ -147,7 +147,7 @@ export function formatFirebaseAuthError(
   }
   if (code === 'auth/unauthorized-domain' || raw.includes('unauthorized-domain')) {
     return {
-      message: `এই ডোমেইনটি (${hostname}) Firebase Auth Authorized Domains-এ যুক্ত নেই।`,
+      message: `এই ডোমেইনটি (${hostname}) Firebase Console → Authentication → Settings → Authorized domains-এ যুক্ত করতে হবে।`,
       hint: null,
     };
   }

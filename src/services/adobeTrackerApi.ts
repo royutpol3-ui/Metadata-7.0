@@ -146,20 +146,29 @@ export async function searchLiveAdobeAssets(params: {
   };
   if (token) headers['x-apify-token'] = token;
 
-  const res = await fetch('/api/adobe-tracker/search', {
-    method: 'POST',
-    headers,
-    signal: params.signal,
-    body: JSON.stringify({
-      query: params.query,
-      mode: params.mode,
-      sortBy: params.sortBy,
-      contentType: params.contentType,
-      aiFilter: params.aiFilter,
-      limit: params.limit,
-      actorId: params.actorId || getSavedApifyActor(),
-    }),
-  });
+  let res: Response;
+  try {
+    res = await fetch('/api/adobe-tracker/search', {
+      method: 'POST',
+      headers,
+      signal: params.signal,
+      body: JSON.stringify({
+        query: params.query,
+        mode: params.mode,
+        sortBy: params.sortBy,
+        contentType: params.contentType,
+        aiFilter: params.aiFilter,
+        limit: params.limit,
+        actorId: params.actorId || getSavedApifyActor(),
+      }),
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') throw err;
+    throw new AdobeTrackerApiError(
+      'NETWORK_ERROR',
+      'ইন্টারনেট বা সার্ভার সংযোগে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।'
+    );
+  }
 
   let data = (await res.json().catch(() => ({}))) as LiveAdobeSearchResponse & {
     code?: string;
@@ -199,9 +208,17 @@ export async function downloadAdobeAssetImage(
 
   const bearer = await getAuthBearerToken();
   const proxyUrl = `/api/adobe-tracker/image-download?url=${encodeURIComponent(cleanUrl)}&id=${encodeURIComponent(asset.id || 'asset')}`;
-  const res = await fetch(proxyUrl, {
-    headers: { Authorization: `Bearer ${bearer}` },
-  });
+  let res: Response;
+  try {
+    res = await fetch(proxyUrl, {
+      headers: { Authorization: `Bearer ${bearer}` },
+    });
+  } catch {
+    throw new AdobeTrackerApiError(
+      'NETWORK_ERROR',
+      'ইন্টারনেট বা সার্ভার সংযোগে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।'
+    );
+  }
 
   if (!res.ok) {
     const err = (await res.json().catch(() => ({}))) as { code?: string; message?: string };

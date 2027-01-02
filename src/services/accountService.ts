@@ -1077,7 +1077,26 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
       await user.getIdToken(true);
       snap = await getDoc(ref);
     } catch {
-      handleFirestoreError(firstErr, OperationType.GET, path);
+      // Try server fallback to ensure profile exists before giving up
+      try {
+        const freshToken = await user.getIdToken(true);
+        const resp = await fetch('/api/profile/ensure', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${freshToken}`,
+          },
+          body: JSON.stringify({}),
+        });
+        if (resp.ok) {
+          snap = await getDoc(ref);
+        }
+      } catch {
+        // Fall through to structured error below
+      }
+      if (!snap) {
+        handleFirestoreError(firstErr, OperationType.GET, path);
+      }
     }
   }
   if (snap.exists()) {
@@ -1107,7 +1126,8 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
     return existing;
   }
 
-  const normalizedEmail = (user.email || '').trim().toLowerCase();
+  const providerEmail = user.providerData?.find((p) => p?.email)?.email || '';
+  const normalizedEmail = (user.email || providerEmail || '').trim().toLowerCase();
   if (normalizedEmail.length < 3) {
     throw new Error('অ্যাকাউন্টের ভেরিফাইড ইমেইল পাওয়া যায়নি। আবার Google দিয়ে লগইন করুন।');
   }

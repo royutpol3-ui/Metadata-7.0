@@ -303,42 +303,79 @@ export async function generateMotionScene(
     lighting: clientSpec.lighting,
   });
 
-  const res = await fetch('/api/ai/motion-scene', {
-    method: 'POST',
-    cache: 'no-store',
-    headers,
-    body: JSON.stringify({
-      request_id: requestId,
-      mode: params.mode,
-      visualMatch: params.visualMatch,
-      motionStyle: params.motionStyle,
-      archetypePreference: explicitArchetype,
-      heroSubjectPreference: explicitHero,
-      copySpaceSide: explicitCopySpace,
-      avoidArchetypes: params.avoidArchetypes,
-      avoidCameraModes: mergedCameraModes,
-      avoidArtStyles: mergedArtStyles,
-      avoidStyleModes: mergedStyleModes,
-      avoidLightings: mergedLightings,
-      avoidFramings: mergedFramings,
-      avoidColorGrades: mergedColorGrades,
-      avoidMotionVectors: mergedMotionVectors,
-      avoidBgAngles: mergedBgAngles,
-      lastBgType: params.lastBgType ?? promptHistory.lastBgType,
-      avoidPaletteKeys: params.avoidPaletteKeys?.slice(0, 24),
-      artStyleLocked: Boolean(params.artStyleLocked),
-      recentVectorSigs: params.recentVectorSigs?.slice(0, 32),
-      recentTitles: params.recentTitles,
-      nonce: highEntropyNonce,
-      prompt: verbatimPrompt,
-      original_prompt: verbatimPrompt,
-      notes: params.notes,
-      imageBase64: params.imageBase64,
-      mimeType: params.mimeType,
-      variationHint: params.variationHint,
-      artStyle: params.artStyle,
-    }),
+  const requestBody = JSON.stringify({
+    request_id: requestId,
+    mode: params.mode,
+    visualMatch: params.visualMatch,
+    motionStyle: params.motionStyle,
+    archetypePreference: explicitArchetype,
+    heroSubjectPreference: explicitHero,
+    copySpaceSide: explicitCopySpace,
+    avoidArchetypes: params.avoidArchetypes,
+    avoidCameraModes: mergedCameraModes,
+    avoidArtStyles: mergedArtStyles,
+    avoidStyleModes: mergedStyleModes,
+    avoidLightings: mergedLightings,
+    avoidFramings: mergedFramings,
+    avoidColorGrades: mergedColorGrades,
+    avoidMotionVectors: mergedMotionVectors,
+    avoidBgAngles: mergedBgAngles,
+    lastBgType: params.lastBgType ?? promptHistory.lastBgType,
+    avoidPaletteKeys: params.avoidPaletteKeys?.slice(0, 24),
+    artStyleLocked: Boolean(params.artStyleLocked),
+    recentVectorSigs: params.recentVectorSigs?.slice(0, 32),
+    recentTitles: params.recentTitles,
+    nonce: highEntropyNonce,
+    prompt: verbatimPrompt,
+    original_prompt: verbatimPrompt,
+    notes: params.notes,
+    imageBase64: params.imageBase64,
+    mimeType: params.mimeType,
+    variationHint: params.variationHint,
+    artStyle: params.artStyle,
   });
+
+  let res: Response | null = null;
+  let lastFetchErr: unknown = null;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort('timeout'), 48_000);
+    try {
+      const candidate = await fetch('/api/ai/motion-scene', {
+        method: 'POST',
+        cache: 'no-store',
+        headers,
+        body: requestBody,
+        signal: controller.signal,
+      });
+      window.clearTimeout(timeoutId);
+      if (
+        (candidate.status === 502 || candidate.status === 503 || candidate.status === 504) &&
+        attempt < 2
+      ) {
+        await new Promise((r) => window.setTimeout(r, 700));
+        continue;
+      }
+      res = candidate;
+      break;
+    } catch (fetchErr) {
+      window.clearTimeout(timeoutId);
+      lastFetchErr = fetchErr;
+      if (attempt < 2) {
+        await new Promise((r) => window.setTimeout(r, 700));
+        continue;
+      }
+    }
+  }
+
+  if (!res) {
+    console.warn('[motion-scene] network/timeout failure:', lastFetchErr);
+    throw new MotionApiError(
+      'ইন্টারনেট বা সার্ভার সংযোগে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।',
+      0,
+      'NETWORK_ERROR'
+    );
+  }
 
   let data = (await res.json().catch(() => ({}))) as {
     scene?: MotionScene;

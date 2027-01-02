@@ -127,24 +127,45 @@ export async function resolveClientCommittedQuotaIfRequired<T extends object>(
       body: JSON.stringify({ challengeToken, sealedPayload }),
     });
 
-  let claimRes = await callClaim(activeToken);
-  const retryDelays = [300, 650];
+  let claimRes: Response | null = null;
+  let lastClaimErr: unknown = null;
+  const retryDelays = [0, 350, 750];
   for (let i = 0; i < retryDelays.length; i += 1) {
-    if (
-      claimRes.status !== 401 &&
-      claimRes.status !== 403 &&
-      claimRes.status !== 502 &&
-      claimRes.status !== 503
-    ) {
-      break;
+    if (retryDelays[i] > 0) {
+      await new Promise((r) => window.setTimeout(r, retryDelays[i]));
+      try {
+        activeToken = await currentUser.getIdToken(true);
+      } catch {
+        // Fall back to existing token
+      }
     }
-    await new Promise((r) => window.setTimeout(r, retryDelays[i]));
     try {
-      activeToken = await currentUser.getIdToken(true);
-    } catch {
-      // Fall back to existing token
+      const candidate = await callClaim(activeToken);
+      if (
+        (candidate.status === 401 ||
+          candidate.status === 403 ||
+          candidate.status === 502 ||
+          candidate.status === 503) &&
+        i < retryDelays.length - 1
+      ) {
+        continue;
+      }
+      claimRes = candidate;
+      break;
+    } catch (fetchErr) {
+      lastClaimErr = fetchErr;
+      if (i >= retryDelays.length - 1) {
+        break;
+      }
     }
-    claimRes = await callClaim(activeToken);
+  }
+
+  if (!claimRes) {
+    console.error('[QuotaSync] Network failure calling /api/ai/claim-sealed-quota:', lastClaimErr);
+    throw new SealedQuotaClaimError(
+      'NETWORK_ERROR',
+      'ইন্টারনেট বা সার্ভার সংযোগে সমস্যা হয়েছে। পেজটি রিলোড না করেই আবার চেষ্টা করুন।'
+    );
   }
 
   const claimData = (await claimRes.json().catch(() => ({}))) as T & {

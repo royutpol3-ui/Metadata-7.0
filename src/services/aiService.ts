@@ -780,7 +780,14 @@ export async function generateAiPrompt(params: {
       { maxAttempts: 2, timeoutMs: 36_000 }
     );
 
-  let { res, text } = await sendPromptRequest(token);
+  let res: Response;
+  let text: string;
+  try {
+    ({ res, text } = await sendPromptRequest(token));
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') throw err;
+    throw new Error('ইন্টারনেট বা সার্ভার সংযোগে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।');
+  }
 
   let payload = parseJsonPayload<{
     code?: string;
@@ -794,7 +801,12 @@ export async function generateAiPrompt(params: {
   if (res.status === 401 && (payload.code === 'INVALID_TOKEN' || payload.code === 'AUTH_REQUIRED')) {
     console.warn('[PromptGen] Bearer token rejected, refreshing Firebase ID token and retrying...');
     token = await getAuthBearerToken({ forceRefresh: true });
-    ({ res, text } = await sendPromptRequest(token));
+    try {
+      ({ res, text } = await sendPromptRequest(token));
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') throw err;
+      throw new Error('ইন্টারনেট বা সার্ভার সংযোগে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।');
+    }
     payload = parseJsonPayload(text);
   }
 
@@ -851,20 +863,38 @@ export async function fetchTrendingStockNiches(params: {
   signal?: AbortSignal;
 }): Promise<TrendingNichesResponse> {
   const token = await getAuthBearerToken();
-  const { res, text } = await fetchJsonWithRetry(
-    '/api/ai/trending-niches',
-    {
-      method: 'POST',
-      headers: buildAiHeaders(token, params.userApiKey),
-      body: JSON.stringify({
-        windowDays: params.windowDays,
-        assetFilter: params.assetFilter,
-        focusTopic: params.focusTopic || '',
-        forceRefresh: Boolean(params.forceRefresh),
-      }),
-    },
-    { maxAttempts: 1, timeoutMs: 38_000, externalSignal: params.signal }
-  );
+  let res: Response;
+  let text: string;
+  try {
+    ({ res, text } = await fetchJsonWithRetry(
+      '/api/ai/trending-niches',
+      {
+        method: 'POST',
+        headers: buildAiHeaders(token, params.userApiKey),
+        body: JSON.stringify({
+          windowDays: params.windowDays,
+          assetFilter: params.assetFilter,
+          focusTopic: params.focusTopic || '',
+          forceRefresh: Boolean(params.forceRefresh),
+        }),
+      },
+      { maxAttempts: 2, timeoutMs: 38_000, externalSignal: params.signal }
+    ));
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') throw err;
+    const local = buildLocalTrendingNiches({
+      windowDays: params.windowDays,
+      assetFilter: params.assetFilter,
+      focusTopic: params.focusTopic,
+    });
+    return {
+      ...local,
+      niches: local.niches.slice(0, 5),
+      sources: [],
+      cached: false,
+      quota: null,
+    };
+  }
 
   const payload = parseJsonPayload<
     Partial<TrendingNichesResponse> & { code?: string; message?: string }
@@ -924,24 +954,39 @@ export async function generateNichePrompts(params: {
   signal?: AbortSignal;
 }): Promise<{ prompts: NichePromptItem[]; quota: QuotaUpdate | null }> {
   const token = await getAuthBearerToken();
-  const { res, text } = await fetchJsonWithRetry(
-    '/api/ai/niche-prompts',
-    {
-      method: 'POST',
-      headers: buildAiHeaders(token, params.userApiKey),
-      body: JSON.stringify({
-        nicheName: params.nicheName,
-        nicheCategory: params.nicheCategory || '',
-        marketSignal: params.marketSignal || '',
-        keywords: params.keywords || [],
-        windowDays: params.windowDays,
-        assetType: params.assetType,
-        previousTitles: params.previousTitles || [],
-        variationNonce: params.variationNonce ?? Date.now(),
-      }),
-    },
-    { maxAttempts: 2, timeoutMs: 24_000, externalSignal: params.signal }
-  );
+  let res: Response;
+  let text: string;
+  try {
+    ({ res, text } = await fetchJsonWithRetry(
+      '/api/ai/niche-prompts',
+      {
+        method: 'POST',
+        headers: buildAiHeaders(token, params.userApiKey),
+        body: JSON.stringify({
+          nicheName: params.nicheName,
+          nicheCategory: params.nicheCategory || '',
+          marketSignal: params.marketSignal || '',
+          keywords: params.keywords || [],
+          windowDays: params.windowDays,
+          assetType: params.assetType,
+          previousTitles: params.previousTitles || [],
+          variationNonce: params.variationNonce ?? Date.now(),
+        }),
+      },
+      { maxAttempts: 2, timeoutMs: 24_000, externalSignal: params.signal }
+    ));
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') throw err;
+    const localPrompts = buildLocalNichePrompts({
+      nicheName: params.nicheName,
+      keywords: params.keywords,
+      assetType: params.assetType,
+      previousTitles: params.previousTitles,
+      variationNonce: params.variationNonce,
+      userSeed: params.userSeed,
+    });
+    return { prompts: localPrompts, quota: null };
+  }
 
   let payload = parseJsonPayload<{
     code?: string;
@@ -991,24 +1036,31 @@ export async function runAiRejectionVisualScan(params: {
   const token = await getAuthBearerToken();
   const compressed = await compressImageBlobToBase64(params.imageBlob, 768, 0.78);
 
-  const { res, text } = await fetchJsonWithRetry(
-    '/api/ai/rejection-scan',
-    {
-      method: 'POST',
-      headers: buildAiHeaders(token, params.userApiKey),
-      body: JSON.stringify({
-        imageBase64: compressed.base64,
-        mimeType: compressed.mimeType,
-        title: params.title,
-        keywords: params.keywords,
-        platform: params.platform,
-        assetType: params.assetType,
-        containsGenerativeAI: params.containsGenerativeAI,
-        forcePrompt: Boolean(params.forcePrompt),
-      }),
-    },
-    { maxAttempts: 2, timeoutMs: 36_000 }
-  );
+  let res: Response;
+  let text: string;
+  try {
+    ({ res, text } = await fetchJsonWithRetry(
+      '/api/ai/rejection-scan',
+      {
+        method: 'POST',
+        headers: buildAiHeaders(token, params.userApiKey),
+        body: JSON.stringify({
+          imageBase64: compressed.base64,
+          mimeType: compressed.mimeType,
+          title: params.title,
+          keywords: params.keywords,
+          platform: params.platform,
+          assetType: params.assetType,
+          containsGenerativeAI: params.containsGenerativeAI,
+          forcePrompt: Boolean(params.forcePrompt),
+        }),
+      },
+      { maxAttempts: 2, timeoutMs: 36_000 }
+    ));
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') throw err;
+    throw new Error('ইন্টারনেট বা সার্ভার সংযোগে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।');
+  }
 
   let payload = parseJsonPayload<{
     code?: string;

@@ -409,17 +409,6 @@ export function AdminUsersWorkspace({
     return map;
   }, [users]);
 
-  const newestUsers = useMemo(() => {
-    return [...users]
-      .map((u) => {
-        const createdMs = toEpochMillisSafe(u.createdAt) ?? toEpochMillisSafe(u.updatedAt) ?? 0;
-        const isJoinedToday = toDhakaDateKey(createdMs || null) === todayDhaka;
-        return { user: u, createdMs, isJoinedToday };
-      })
-      .sort((a, b) => b.createdMs - a.createdMs)
-      .slice(0, 8);
-  }, [users, todayDhaka]);
-
   const isOwnerRow = (u: UserProfile) =>
     u.uid === adminUid || (u.email || '').toLowerCase() === ADMIN_EMAIL;
 
@@ -753,90 +742,6 @@ export function AdminUsersWorkspace({
         )}
       </div>
 
-      {/* Recently Joined Users Strip (always shows brand-new logins immediately) */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1622] shadow-xs dark:shadow-none px-4 py-3 transition-colors">
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-          <div className="flex items-center gap-2">
-            <span className="relative flex h-2.5 w-2.5 shrink-0" aria-hidden="true">
-              {liveSynced && (
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-              )}
-              <span
-                className={`relative inline-flex rounded-full h-2.5 w-2.5 ${
-                  liveSynced ? 'bg-emerald-500' : 'bg-amber-500'
-                }`}
-              />
-            </span>
-            <h3 className="text-xs font-bold text-slate-900 dark:text-white tracking-tight flex items-center gap-1.5">
-              <UserPlus className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-              সর্বশেষ নতুন অ্যাকাউন্ট
-            </h3>
-            <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/12 dark:text-emerald-300 dark:border-emerald-500/30">
-              {kpis.joinedTodayCount} জন আজ নতুন
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              onUserFilterChange('all');
-              onUserSortChange('newest');
-            }}
-            className="text-[11px] font-semibold text-cyan-600 dark:text-cyan-400 hover:underline cursor-pointer"
-          >
-            সবাইকে নতুন থেকে দেখুন
-          </button>
-        </div>
-
-        {newestUsers.length === 0 ? (
-          <p className="text-xs text-slate-500 dark:text-slate-400 py-1">
-            এখনো কোনো ইউজার অ্যাকাউন্ট লোড হয়নি — কেউ লগইন করলেই সাথে সাথে এখানে দেখা যাবে।
-          </p>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-            {newestUsers.map(({ user: item, createdMs, isJoinedToday }) => {
-              const joinAgo = formatJoinAgo(createdMs || null, nowTick);
-              const isSelected = selectedUser?.uid === item.uid;
-              return (
-                <button
-                  key={item.uid}
-                  type="button"
-                  onClick={() => {
-                    if (userFilter !== 'all') onUserFilterChange('all');
-                    if (userSearch) onUserSearchChange('');
-                    setSelectedUid(item.uid);
-                  }}
-                  className={`text-left rounded-xl border px-3 py-2 transition-all cursor-pointer ${
-                    isSelected
-                      ? 'border-cyan-500 bg-cyan-50/70 dark:border-cyan-400/80 dark:bg-cyan-950/35'
-                      : isJoinedToday || joinAgo.isNew
-                        ? 'border-emerald-300 bg-emerald-50/60 hover:border-emerald-400 dark:border-emerald-500/40 dark:bg-emerald-950/25 dark:hover:border-emerald-400/60'
-                        : 'border-slate-200 bg-slate-50/70 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900/50 dark:hover:border-slate-700'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                      {item.displayName || 'Unnamed User'}
-                    </span>
-                    <span
-                      className={`shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded ${
-                        isJoinedToday || joinAgo.isNew
-                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                          : 'bg-slate-200/80 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
-                      }`}
-                    >
-                      {joinAgo.shortLabel}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
-                    {item.email || item.uid}
-                  </p>
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
       {/* Main 3-Column Pro-Console Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         {/* LEFT COLUMN: ইউজার রোস্টার */}
@@ -881,7 +786,6 @@ export function AdminUsersWorkspace({
                 [
                   { id: 'all', label: 'সব' },
                   { id: 'online', label: `অনলাইন (${onlineUsers.length})` },
-                  { id: 'joinedToday', label: `নতুন (${kpis.joinedTodayCount})` },
                   { id: 'free', label: 'ফ্রি' },
                   { id: 'pro', label: 'PRO' },
                   { id: 'video', label: 'ভিডিও' },
