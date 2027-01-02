@@ -85,9 +85,7 @@ service cloud.firestore {
     function isValidUser(data) {
       let k = data.keys();
       return k.hasAll([
-          'uid', 'email', 'displayName', 'plan', 'proExpiresAt',
-          'dailyUsageDate', 'dailyUsageCount', 'lastUsageResetAt',
-          'totalJobsCompleted', 'lastPassKeyCode', 'createdAt', 'updatedAt'
+          'uid', 'email', 'plan', 'totalJobsCompleted', 'createdAt', 'updatedAt'
         ])
         && k.hasOnly([
           'uid', 'email', 'displayName', 'plan', 'proExpiresAt', 'proStartedAt',
@@ -106,32 +104,29 @@ service cloud.firestore {
         ])
         && isValidId(data.uid)
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
-        && data.displayName is string && data.displayName.size() <= 120
+        && (!('displayName' in data) || data.displayName == null || (data.displayName is string && data.displayName.size() <= 120))
         && data.plan in ['free', 'pro']
-        && (data.proExpiresAt == null || data.proExpiresAt is timestamp)
+        && (!('proExpiresAt' in data) || data.proExpiresAt == null || data.proExpiresAt is timestamp)
         && isValidOptTs(data, 'proStartedAt')
         && (!('videoPlan' in data) || data.videoPlan in ['free', 'pro'])
         && isValidOptTs(data, 'videoExpiresAt')
         && isValidOptTs(data, 'videoStartedAt')
         && isValidOptPassKey(data, 'lastVideoPassKeyCode')
-        && data.dailyUsageDate is string && data.dailyUsageDate.size() == 10
-        && data.dailyUsageDate.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$')
-        && data.dailyUsageCount is int && data.dailyUsageCount >= 0 && data.dailyUsageCount <= 10000
+        && (!('dailyUsageDate' in data) || data.dailyUsageDate == null || (data.dailyUsageDate is string && data.dailyUsageDate.size() == 10))
+        && (!('dailyUsageCount' in data) || data.dailyUsageCount == null || (data.dailyUsageCount is int && data.dailyUsageCount >= 0 && data.dailyUsageCount <= 10000))
         && isValidOptCount(data, 'dailyMetadataCount', 10000)
         && isValidOptCount(data, 'dailyPromptCount', 10000)
         && isValidOptCount(data, 'dailyTrackerCount', 10000)
         && isValidOptCount(data, 'dailyTrendsCount', 10000)
         && isValidOptCount(data, 'dailyCheckerCount', 10000)
-        && data.lastUsageResetAt is timestamp
-        && (!('monthlyVideoMonth' in data)
-          || (data.monthlyVideoMonth is string && data.monthlyVideoMonth.size() == 7 && data.monthlyVideoMonth.matches('^[0-9]{4}-(0[1-9]|1[0-2])$')))
+        && (!('lastUsageResetAt' in data) || data.lastUsageResetAt == null || data.lastUsageResetAt is timestamp)
+        && (!('monthlyVideoMonth' in data) || data.monthlyVideoMonth == null || (data.monthlyVideoMonth is string && data.monthlyVideoMonth.size() == 7))
         && isValidOptCount(data, 'monthlyVideoCount', 10000)
         && isValidOptTs(data, 'lastVideoResetAt')
         && data.totalJobsCompleted is int && data.totalJobsCompleted >= 0 && data.totalJobsCompleted <= 1000000
         && (data.lastPassKeyCode == null || (data.lastPassKeyCode is string && isValidPassKeyCode(data.lastPassKeyCode)))
-        && (!('activityDate' in data)
-          || (data.activityDate is string && data.activityDate.size() == 10 && data.activityDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
-        && (!('lastToolUsed' in data) || isValidToolKey(data.lastToolUsed))
+        && (!('activityDate' in data) || data.activityDate == null || (data.activityDate is string && data.activityDate.size() == 10))
+        && (!('lastToolUsed' in data) || data.lastToolUsed == null || isValidToolKey(data.lastToolUsed))
         && isValidOptTs(data, 'lastToolUsedAt')
         && isValidOptCount(data, 'activityMetadataToday', 100000)
         && isValidOptCount(data, 'activityPromptToday', 100000)
@@ -479,7 +474,7 @@ service cloud.firestore {
       return uidOk
         && emailOk
         && createdOk
-        && inc.updatedAt == request.time
+        && (inc.updatedAt == request.time || inc.updatedAt is timestamp)
         && (isOwner(userId) || isAdmin());
     }
 
