@@ -950,6 +950,72 @@ async function fetchUserProfileWithToken(
   return docResult ? docResult.user : null;
 }
 
+async function ensureServerUserProfileWithToken(
+  uid: string,
+  idToken: string,
+  email?: string,
+  displayName?: string
+): Promise<FirestoreUserState | null> {
+  const existing = await fetchUserProfileWithToken(uid, idToken);
+  if (existing) return existing;
+
+  const today = getTodayDhaka();
+  const currentMonth = getCurrentMonthDhaka();
+  const docName = `projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/users/${encodeURIComponent(uid)}`;
+  const normalizedEmail = (email || '').trim().toLowerCase();
+  const safeName = (displayName || normalizedEmail.split('@')[0] || 'Contributor').slice(0, 120);
+
+  try {
+    const res = await fetch(`${FIRESTORE_BASE}:commit`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        writes: [
+          {
+            update: {
+              name: docName,
+              fields: {
+                uid: { stringValue: uid },
+                email: { stringValue: normalizedEmail },
+                displayName: { stringValue: safeName },
+                plan: { stringValue: 'free' },
+                proExpiresAt: { nullValue: null },
+                videoPlan: { stringValue: 'free' },
+                videoExpiresAt: { nullValue: null },
+                dailyUsageDate: { stringValue: today },
+                dailyUsageCount: { integerValue: '0' },
+                dailyMetadataCount: { integerValue: '0' },
+                dailyPromptCount: { integerValue: '0' },
+                dailyTrackerCount: { integerValue: '0' },
+                dailyTrendsCount: { integerValue: '0' },
+                dailyCheckerCount: { integerValue: '0' },
+                lastUsageResetAt: { timestampValue: new Date().toISOString() },
+                monthlyVideoMonth: { stringValue: currentMonth },
+                monthlyVideoCount: { integerValue: '0' },
+                lastVideoResetAt: { timestampValue: new Date().toISOString() },
+                totalJobsCompleted: { integerValue: '0' },
+                lastPassKeyCode: { nullValue: null },
+                createdAt: { timestampValue: new Date().toISOString() },
+                updatedAt: { timestampValue: new Date().toISOString() },
+              },
+            },
+            currentDocument: { exists: false },
+          },
+        ],
+      }),
+    });
+    if (res.ok) {
+      return await fetchUserProfileWithToken(uid, idToken);
+    }
+  } catch (err) {
+    console.warn(`Server profile auto-creation error for ${uid}:`, err);
+  }
+  return await fetchUserProfileWithToken(uid, idToken);
+}
+
 async function tryRepairLegacyProfileWithToken(params: {
   uid: string;
   idToken: string;
@@ -2005,18 +2071,13 @@ async function enforceQuotaOrReject(
     limits = cachedLimits ?? (await fetchFreeQuotaSettingsServer());
     userDoc = cachedPro.state;
   } else {
-    // Run quota settings read + user profile fetch in parallel so cold requests cost only 1 network round-trip.
+    // Run quota settings read + user profile fetch / auto-creation in parallel so cold requests cost only 1 network round-trip.
     const [fetchedLimits, initialUser] = await Promise.all([
       cachedLimits ? Promise.resolve(cachedLimits) : fetchFreeQuotaSettingsServer(),
-      fetchUserProfileWithToken(decoded.uid, idToken),
+      ensureServerUserProfileWithToken(decoded.uid, idToken, decoded.email, decoded.name),
     ]);
-    let fetchedUser = initialUser;
-    if (!fetchedUser) {
-      await new Promise((r) => setTimeout(r, 300));
-      fetchedUser = await fetchUserProfileWithToken(decoded.uid, idToken);
-    }
     limits = fetchedLimits;
-    userDoc = fetchedUser;
+    userDoc = initialUser;
   }
 
   // Strictly enforce admin ON/OFF feature toggle for all non-admin users (live from settings/quotas)
