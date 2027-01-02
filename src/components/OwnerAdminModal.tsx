@@ -153,6 +153,7 @@ export function OwnerAdminModal({
   const notifRef = useRef<HTMLDivElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
   const autoEnrolledUidsRef = useRef<Set<string>>(new Set());
+  const recentlyDeletedUidsRef = useRef<Map<string, number>>(new Map());
   const [busyUid, setBusyUid] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
   const [confirmAction, setConfirmAction] = useState<
@@ -429,9 +430,20 @@ export function OwnerAdminModal({
   // Silently auto-add any signed-in online user missing a profile doc — no manual approval required
   useEffect(() => {
     if (!open || presenceEntries.length === 0) return;
+    const now = Date.now();
+    // Expire recently deleted cooldowns after 5 minutes so returning users sync normally
+    for (const [uid, deletedAt] of recentlyDeletedUidsRef.current.entries()) {
+      if (now - deletedAt > 5 * 60 * 1000) {
+        recentlyDeletedUidsRef.current.delete(uid);
+      }
+    }
     const knownUids = new Set(users.map((u) => u.uid));
     const missing = presenceEntries.filter(
-      (p) => p.uid && !knownUids.has(p.uid) && !autoEnrolledUidsRef.current.has(p.uid)
+      (p) =>
+        p.uid &&
+        !knownUids.has(p.uid) &&
+        !autoEnrolledUidsRef.current.has(p.uid) &&
+        !recentlyDeletedUidsRef.current.has(p.uid)
     );
     if (missing.length === 0) return;
     missing.forEach((entry) => {
@@ -965,9 +977,12 @@ export function OwnerAdminModal({
       } else if (confirmAction.type === 'delete-user') {
         const target = confirmAction.user;
         const { deletedTrackerCount } = await adminDeleteUserAccount(target.uid, adminUid);
+        recentlyDeletedUidsRef.current.set(target.uid, Date.now());
+        autoEnrolledUidsRef.current.delete(target.uid);
         setUsers((prev) => prev.filter((u) => u.uid !== target.uid));
+        setPresenceEntries((prev) => prev.filter((p) => p.uid !== target.uid));
         onToast(
-          `${target.email}-এর অ্যাকাউন্ট প্রোফাইল ও হিস্টরি${deletedTrackerCount > 0 ? ` (${deletedTrackerCount}টি ট্র্যাকার এন্ট্রি সহ)` : ''} ডিলিট হয়েছে।`,
+          `${target.email}-এর অ্যাকাউন্ট ডিলিট হয়েছে${deletedTrackerCount > 0 ? ` (${deletedTrackerCount}টি ট্র্যাকার এন্ট্রি সহ)` : ''}। চাইলে এই Gmail দিয়ে আবার নতুন করে লগইন করা যাবে।`,
           'info'
         );
       }

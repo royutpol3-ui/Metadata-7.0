@@ -1960,7 +1960,8 @@ async function requireAuth(
   }
   try {
     const decoded = await adminAuth.verifyIdToken(token);
-    if (!decoded.email_verified) {
+    const provider = decoded.firebase?.sign_in_provider;
+    if (!decoded.email_verified && provider !== 'google.com') {
       res.status(403).json({
         code: 'EMAIL_NOT_VERIFIED',
         message: 'ভেরিফাইড Google/ইমেইল অ্যাকাউন্ট ব্যবহার করুন।',
@@ -5174,23 +5175,39 @@ app.post('/api/ai/niche-prompts', requireAuth, async (req: AuthedRequest, res: R
 });
 
 // Ensures the signed-in user's Firestore profile exists using their own ID token (fallback for post-login races)
-app.post('/api/profile/ensure', requireAuth, async (req: AuthedRequest, res: Response) => {
+app.post('/api/profile/ensure', async (req: AuthedRequest, res: Response) => {
   res.setHeader('Cache-Control', 'no-store, max-age=0');
-  if (!req.authUser || !req.idToken) {
+  const header = req.headers.authorization;
+  if (!header || !header.startsWith('Bearer ')) {
     res.status(401).json({ code: 'AUTH_REQUIRED', message: 'অনুগ্রহ করে প্রথমে লগইন করুন।' });
     return;
   }
+  const token = header.slice(7).trim();
+  if (!token) {
+    res.status(401).json({ code: 'AUTH_REQUIRED', message: 'অনুগ্রহ করে প্রথমে লগইন করুন।' });
+    return;
+  }
+  let decoded: DecodedIdToken;
   try {
-    const existing = await fetchUserProfileWithToken(req.authUser.uid, req.idToken);
+    decoded = await adminAuth.verifyIdToken(token);
+  } catch {
+    res.status(401).json({
+      code: 'INVALID_TOKEN',
+      message: 'লগইন সেশন মেয়াদোত্তীর্ণ হয়েছে। অনুগ্রহ করে আবার লগইন করুন।',
+    });
+    return;
+  }
+  try {
+    const existing = await fetchUserProfileWithToken(decoded.uid, token);
     if (existing) {
-      res.json({ ok: true, uid: req.authUser.uid, created: false });
+      res.json({ ok: true, uid: decoded.uid, created: false, profile: existing });
       return;
     }
     const created = await ensureServerUserProfileWithToken(
-      req.authUser.uid,
-      req.idToken,
-      req.authUser.email,
-      req.authUser.name
+      decoded.uid,
+      token,
+      decoded.email,
+      decoded.name
     );
     if (!created) {
       res.status(403).json({
@@ -5199,7 +5216,7 @@ app.post('/api/profile/ensure', requireAuth, async (req: AuthedRequest, res: Res
       });
       return;
     }
-    res.json({ ok: true, uid: req.authUser.uid, created: true });
+    res.json({ ok: true, uid: decoded.uid, created: true, profile: created });
   } catch (err) {
     console.warn('[ProfileEnsure] Fallback endpoint failed:', err);
     res.status(500).json({

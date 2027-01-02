@@ -251,12 +251,24 @@ export const DEFAULT_SITE_NOTICE: SiteNotice = {
 };
 
 export function getTodayDhaka(): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Dhaka',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(new Date());
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Dhaka',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(new Date());
+    const year = parts.find((p) => p.type === 'year')?.value;
+    const month = parts.find((p) => p.type === 'month')?.value;
+    const day = parts.find((p) => p.type === 'day')?.value;
+    if (year && month && day) {
+      return `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
+    }
+  } catch {
+    // Fallback below if Intl timeZone formatting is unavailable
+  }
+  const dhakaMs = Date.now() + 6 * 60 * 60 * 1000;
+  return new Date(dhakaMs).toISOString().slice(0, 10);
 }
 
 export function getCurrentMonthDhaka(): string {
@@ -710,8 +722,11 @@ export async function commitClientQuotaUsage(
     };
   }
   const uid = currentUser.uid;
-  if (!currentUser.emailVerified) {
-    console.error('[QuotaSync] Unverified email cannot update Firestore quota:', {
+  const isGoogleProvider = Boolean(
+    currentUser.providerData?.some((p) => p?.providerId === 'google.com')
+  );
+  if (!currentUser.emailVerified && !isGoogleProvider) {
+    console.error('[QuotaSync] Unverified non-Google email cannot update Firestore quota:', {
       uid,
       scope,
       emailVerified: currentUser.emailVerified,
@@ -1057,14 +1072,83 @@ export async function recordLocalVideoUsage(
   };
 }
 
+function buildUserProfileFromServerPayload(
+  uid: string,
+  raw: Record<string, unknown>
+): UserProfile {
+  const toTs = (msVal: unknown): Timestamp | null => {
+    const n = Number(msVal);
+    return Number.isFinite(n) && n > 0 ? Timestamp.fromMillis(n) : null;
+  };
+  return normalizeAdminUserDoc(uid, {
+    uid,
+    email: typeof raw.email === 'string' ? raw.email : '',
+    displayName: typeof raw.displayName === 'string' ? raw.displayName : 'Contributor',
+    plan: raw.plan === 'pro' ? 'pro' : 'free',
+    proExpiresAt: toTs(raw.proExpiresAtMs),
+    proStartedAt: null,
+    videoPlan: raw.videoPlan === 'pro' ? 'pro' : 'free',
+    videoExpiresAt: toTs(raw.videoExpiresAtMs),
+    videoStartedAt: null,
+    lastVideoPassKeyCode: null,
+    dailyUsageDate: typeof raw.dailyUsageDate === 'string' ? raw.dailyUsageDate : getTodayDhaka(),
+    dailyUsageCount: Number(raw.dailyUsageCount ?? 0) || 0,
+    dailyMetadataCount: Number(raw.dailyMetadataCount ?? 0) || 0,
+    dailyPromptCount: Number(raw.dailyPromptCount ?? 0) || 0,
+    dailyTrackerCount: Number(raw.dailyTrackerCount ?? 0) || 0,
+    dailyTrendsCount: Number(raw.dailyTrendsCount ?? 0) || 0,
+    dailyCheckerCount: Number(raw.dailyCheckerCount ?? 0) || 0,
+    lastUsageResetAt: toTs(raw.lastUsageResetAtMs) ?? Timestamp.now(),
+    monthlyVideoMonth:
+      typeof raw.monthlyVideoMonth === 'string' && raw.monthlyVideoMonth.length === 7
+        ? raw.monthlyVideoMonth
+        : getCurrentMonthDhaka(),
+    monthlyVideoCount: Number(raw.monthlyVideoCount ?? 0) || 0,
+    lastVideoResetAt: toTs(raw.lastVideoResetAtMs) ?? Timestamp.now(),
+    totalJobsCompleted: Number(raw.totalJobsCompleted ?? 0) || 0,
+    lastPassKeyCode: null,
+    createdAt: Timestamp.now(),
+    updatedAt: Timestamp.now(),
+  }) as unknown as UserProfile;
+}
+
+async function callServerEnsureProfile(user: User): Promise<UserProfile | null> {
+  try {
+    const freshToken = await user.getIdToken(true);
+    const resp = await fetch('/api/profile/ensure', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${freshToken}`,
+      },
+      body: JSON.stringify({}),
+    });
+    if (!resp.ok) return null;
+    const payload = (await resp.json().catch(() => ({}))) as {
+      ok?: boolean;
+      profile?: Record<string, unknown>;
+    };
+    if (payload.ok && payload.profile && typeof payload.profile === 'object') {
+      return buildUserProfileFromServerPayload(user.uid, payload.profile);
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export async function ensureUserProfile(user: User): Promise<UserProfile> {
   const path = `users/${user.uid}`;
   const ref = doc(db, 'users', user.uid);
+  let tokenEmail = '';
   try {
     if (typeof auth.authStateReady === 'function') {
       await auth.authStateReady();
     }
-    await user.getIdToken(false);
+    const tokenRes = await user.getIdTokenResult(false);
+    if (typeof tokenRes?.claims?.email === 'string') {
+      tokenEmail = tokenRes.claims.email.trim().toLowerCase();
+    }
   } catch {
     // Non-fatal: continue to Firestore read/create attempt below
   }
@@ -1077,26 +1161,11 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
       await user.getIdToken(true);
       snap = await getDoc(ref);
     } catch {
-      // Try server fallback to ensure profile exists before giving up
-      try {
-        const freshToken = await user.getIdToken(true);
-        const resp = await fetch('/api/profile/ensure', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${freshToken}`,
-          },
-          body: JSON.stringify({}),
-        });
-        if (resp.ok) {
-          snap = await getDoc(ref);
-        }
-      } catch {
-        // Fall through to structured error below
+      const serverProfile = await callServerEnsureProfile(user);
+      if (serverProfile) {
+        return serverProfile;
       }
-      if (!snap) {
-        handleFirestoreError(firstErr, OperationType.GET, path);
-      }
+      handleFirestoreError(firstErr, OperationType.GET, path);
     }
   }
   if (snap.exists()) {
@@ -1126,19 +1195,22 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
     return existing;
   }
 
+  // Match Firestore Rules request.auth.token.email first, then user.email, then providerData email
   const providerEmail = user.providerData?.find((p) => p?.email)?.email || '';
-  const normalizedEmail = (user.email || providerEmail || '').trim().toLowerCase();
+  const normalizedEmail = (tokenEmail || user.email || providerEmail || '').trim().toLowerCase();
   if (normalizedEmail.length < 3) {
-    throw new Error('অ্যাকাউন্টের ভেরিফাইড ইমেইল পাওয়া যায়নি। আবার Google দিয়ে লগইন করুন।');
+    throw new Error('অ্যাকাউন্টের ইমেইল পাওয়া যায়নি। আবার Google দিয়ে লগইন করুন।');
   }
 
   const today = getTodayDhaka();
+  const currentMonth = getCurrentMonthDhaka();
+  const safeDisplayName = (user.displayName || normalizedEmail.split('@')[0] || 'Contributor')
+    .trim()
+    .slice(0, 120);
   const newProfile = {
     uid: user.uid,
     email: normalizedEmail,
-    displayName: (user.displayName || normalizedEmail.split('@')[0] || 'Contributor')
-      .trim()
-      .slice(0, 120),
+    displayName: safeDisplayName,
     plan: 'free' as const,
     proExpiresAt: null,
     proStartedAt: null,
@@ -1154,7 +1226,7 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
     dailyTrendsCount: 0,
     dailyCheckerCount: 0,
     lastUsageResetAt: serverTimestamp(),
-    monthlyVideoMonth: getCurrentMonthDhaka(),
+    monthlyVideoMonth: currentMonth,
     monthlyVideoCount: 0,
     lastVideoResetAt: serverTimestamp(),
     totalJobsCompleted: 0,
@@ -1163,44 +1235,47 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
     updatedAt: serverTimestamp(),
   };
 
+  const localFallbackProfile = (): UserProfile =>
+    normalizeAdminUserDoc(user.uid, {
+      ...newProfile,
+      lastUsageResetAt: Timestamp.now(),
+      lastVideoResetAt: Timestamp.now(),
+      createdAt: Timestamp.now(),
+      updatedAt: Timestamp.now(),
+    }) as unknown as UserProfile;
+
   try {
     await setDoc(ref, newProfile);
   } catch (createErr) {
-    let recovered = false;
+    let recoveredProfile: UserProfile | null = null;
     try {
       await new Promise((r) => window.setTimeout(r, 350));
-      await user.getIdToken(true);
+      const refreshedToken = await user.getIdTokenResult(true);
+      const refreshedEmail =
+        typeof refreshedToken?.claims?.email === 'string'
+          ? refreshedToken.claims.email.trim().toLowerCase()
+          : '';
       const existingCheck = await getDoc(ref);
       if (existingCheck.exists()) {
-        recovered = true;
+        recoveredProfile = normalizeAdminUserDoc(
+          existingCheck.id,
+          existingCheck.data() as Record<string, unknown>
+        ) as unknown as UserProfile;
       } else {
-        await setDoc(ref, newProfile);
-        recovered = true;
+        const retryEmail = (refreshedEmail || normalizedEmail).trim().toLowerCase();
+        await setDoc(ref, { ...newProfile, email: retryEmail });
+        recoveredProfile = localFallbackProfile();
       }
     } catch {
       // Try server-side REST fallback using the user's own ID token
     }
-    if (!recovered) {
-      try {
-        const freshToken = await user.getIdToken(true);
-        const resp = await fetch('/api/profile/ensure', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${freshToken}`,
-          },
-          body: JSON.stringify({}),
-        });
-        if (resp.ok) {
-          recovered = true;
-        }
-      } catch {
-        // Fall through to structured error below
-      }
+    if (!recoveredProfile) {
+      recoveredProfile = await callServerEnsureProfile(user);
     }
-    if (!recovered) {
-      handleFirestoreError(createErr, OperationType.CREATE, path);
+    if (recoveredProfile) {
+      return recoveredProfile;
     }
+    handleFirestoreError(createErr, OperationType.CREATE, path);
   }
 
   try {
@@ -1210,14 +1285,14 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
       created = await getDoc(ref);
     }
     if (!created.exists()) {
-      throw new Error('প্রোফাইল তৈরি করার পর পাওয়া যায়নি।');
+      return localFallbackProfile();
     }
     return normalizeAdminUserDoc(
       created.id,
       created.data() as Record<string, unknown>
     ) as unknown as UserProfile;
-  } catch (err) {
-    handleFirestoreError(err, OperationType.GET, path);
+  } catch {
+    return localFallbackProfile();
   }
 }
 
@@ -2230,13 +2305,24 @@ export async function adminDeleteUserAccount(
     throw new Error('নিজের অ্যাডমিন অ্যাকাউন্ট ডিলিট করা যাবে না।');
   }
   const path = `users/${uid}`;
-  const deletedTrackerCount = await deleteUserAdobeTrackerDocs(uid);
+  let deletedTrackerCount = 0;
+  try {
+    deletedTrackerCount = await deleteUserAdobeTrackerDocs(uid);
+  } catch (trackerErr) {
+    console.warn('Tracker cleanup skipped during account delete:', trackerErr);
+  }
   try {
     await deleteDoc(doc(db, 'users', uid));
-    await invalidateServerProCache(uid);
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }
+  // Best-effort cleanup of online presence heartbeat so deleted user is not resurrected by stale presence
+  try {
+    await deleteDoc(doc(db, 'presence', uid));
+  } catch {
+    // Non-fatal
+  }
+  await invalidateServerProCache(uid);
   return { deletedTrackerCount };
 }
 

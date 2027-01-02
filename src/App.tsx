@@ -249,6 +249,7 @@ export default function App() {
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authHint, setAuthHint] = useState<AuthErrorHint>(null);
+  const [profileError, setProfileError] = useState<string | null>(null);
   const inAppBrowserName = useMemo(() => detectInAppBrowser(), []);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const profileRef = useRef<UserProfile | null>(null);
@@ -502,13 +503,15 @@ export default function App() {
           })
           .catch(() => {});
         // Enter the app immediately so login feels instant while profile syncs smoothly
+        setAuthError(null);
+        setAuthHint(null);
+        setProfileError(null);
         setAuthReady(true);
         try {
           const prof = await ensureUserProfile(user);
           if (!active) return;
           setProfile(prof);
-          setAuthError(null);
-          setAuthHint(null);
+          setProfileError(null);
         } catch (err) {
           if (!active) return;
           console.warn('Initial profile ensure failed, retrying quietly:', err);
@@ -519,8 +522,7 @@ export default function App() {
               .then((retryProf) => {
                 if (!active) return;
                 setProfile(retryProf);
-                setAuthError(null);
-                setAuthHint(null);
+                setProfileError(null);
               })
               .catch((retryErr) => {
                 if (!active) return;
@@ -531,12 +533,13 @@ export default function App() {
                   : raw.includes('offline') || raw.includes('network')
                     ? 'ইন্টারনেট সংযোগে সমস্যা হয়েছে। সংযোগ চেক করে আবার চেষ্টা করুন।'
                     : 'অ্যাকাউন্ট প্রোফাইল লোড করা যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।';
-                setAuthError(friendly);
+                setProfileError(friendly);
               });
           }, 900);
         }
       } else {
         setProfile(null);
+        setProfileError(null);
         setAuthReady(true);
       }
     });
@@ -904,6 +907,9 @@ export default function App() {
     }
     await signOut(auth);
     setProfile(null);
+    setAuthError(null);
+    setAuthHint(null);
+    setProfileError(null);
     setAdminUsers([]);
     setAdminUsersLoaded(false);
     setAdminUsersLiveSynced(false);
@@ -2718,14 +2724,14 @@ export default function App() {
       />
 
       {/* Retryable banner if user profile failed to load after sign-in */}
-      {authError && !profile && (
+      {profileError && !profile && (
         <div
           role="alert"
           className="bg-rose-50 dark:bg-rose-950/35 border-b border-rose-200 dark:border-rose-500/40 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-800 dark:text-rose-200"
         >
           <span className="inline-flex items-center gap-2 min-w-0">
             <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" aria-hidden="true" />
-            <span className="truncate">{authError}</span>
+            <span className="truncate">{profileError}</span>
           </span>
           <button
             type="button"
@@ -2740,14 +2746,14 @@ export default function App() {
                 ]);
                 setProfile(prof);
                 setPaymentSettings(pay);
-                setAuthError(null);
+                setProfileError(null);
                 showToast('অ্যাকাউন্ট প্রোফাইল সফলভাবে লোড হয়েছে!', 'success');
               } catch (err) {
                 const raw = err instanceof Error ? err.message : '';
                 const friendly = raw.includes('Missing or insufficient permissions')
                   ? 'অ্যাকাউন্ট প্রোফাইলে অ্যাক্সেস পাওয়া যায়নি। পেজটি রিলোড করে আবার লগইন করুন।'
                   : 'প্রোফাইল লোড করা যায়নি। ইন্টারনেট চেক করে আবার চেষ্টা করুন।';
-                setAuthError(friendly);
+                setProfileError(friendly);
                 showToast(friendly, 'error');
               } finally {
                 setRetryingProfile(false);

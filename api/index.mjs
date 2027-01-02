@@ -109096,7 +109096,8 @@ async function requireAuth(req, res, next) {
   }
   try {
     const decoded = await adminAuth.verifyIdToken(token);
-    if (!decoded.email_verified) {
+    const provider = decoded.firebase?.sign_in_provider;
+    if (!decoded.email_verified && provider !== "google.com") {
       res.status(403).json({
         code: "EMAIL_NOT_VERIFIED",
         message: "\u09AD\u09C7\u09B0\u09BF\u09AB\u09BE\u0987\u09A1 Google/\u0987\u09AE\u09C7\u0987\u09B2 \u0985\u09CD\u09AF\u09BE\u0995\u09BE\u0989\u09A8\u09CD\u099F \u09AC\u09CD\u09AF\u09AC\u09B9\u09BE\u09B0 \u0995\u09B0\u09C1\u09A8\u0964"
@@ -111556,23 +111557,39 @@ app.post("/api/ai/niche-prompts", requireAuth, async (req, res) => {
     res.status(status).json({ code, message: message2 });
   }
 });
-app.post("/api/profile/ensure", requireAuth, async (req, res) => {
+app.post("/api/profile/ensure", async (req, res) => {
   res.setHeader("Cache-Control", "no-store, max-age=0");
-  if (!req.authUser || !req.idToken) {
+  const header = req.headers.authorization;
+  if (!header || !header.startsWith("Bearer ")) {
     res.status(401).json({ code: "AUTH_REQUIRED", message: "\u0985\u09A8\u09C1\u0997\u09CD\u09B0\u09B9 \u0995\u09B0\u09C7 \u09AA\u09CD\u09B0\u09A5\u09AE\u09C7 \u09B2\u0997\u0987\u09A8 \u0995\u09B0\u09C1\u09A8\u0964" });
     return;
   }
+  const token = header.slice(7).trim();
+  if (!token) {
+    res.status(401).json({ code: "AUTH_REQUIRED", message: "\u0985\u09A8\u09C1\u0997\u09CD\u09B0\u09B9 \u0995\u09B0\u09C7 \u09AA\u09CD\u09B0\u09A5\u09AE\u09C7 \u09B2\u0997\u0987\u09A8 \u0995\u09B0\u09C1\u09A8\u0964" });
+    return;
+  }
+  let decoded;
   try {
-    const existing = await fetchUserProfileWithToken(req.authUser.uid, req.idToken);
+    decoded = await adminAuth.verifyIdToken(token);
+  } catch {
+    res.status(401).json({
+      code: "INVALID_TOKEN",
+      message: "\u09B2\u0997\u0987\u09A8 \u09B8\u09C7\u09B6\u09A8 \u09AE\u09C7\u09DF\u09BE\u09A6\u09CB\u09A4\u09CD\u09A4\u09C0\u09B0\u09CD\u09A3 \u09B9\u09DF\u09C7\u099B\u09C7\u0964 \u0985\u09A8\u09C1\u0997\u09CD\u09B0\u09B9 \u0995\u09B0\u09C7 \u0986\u09AC\u09BE\u09B0 \u09B2\u0997\u0987\u09A8 \u0995\u09B0\u09C1\u09A8\u0964"
+    });
+    return;
+  }
+  try {
+    const existing = await fetchUserProfileWithToken(decoded.uid, token);
     if (existing) {
-      res.json({ ok: true, uid: req.authUser.uid, created: false });
+      res.json({ ok: true, uid: decoded.uid, created: false, profile: existing });
       return;
     }
     const created = await ensureServerUserProfileWithToken(
-      req.authUser.uid,
-      req.idToken,
-      req.authUser.email,
-      req.authUser.name
+      decoded.uid,
+      token,
+      decoded.email,
+      decoded.name
     );
     if (!created) {
       res.status(403).json({
@@ -111581,7 +111598,7 @@ app.post("/api/profile/ensure", requireAuth, async (req, res) => {
       });
       return;
     }
-    res.json({ ok: true, uid: req.authUser.uid, created: true });
+    res.json({ ok: true, uid: decoded.uid, created: true, profile: created });
   } catch (err) {
     console.warn("[ProfileEnsure] Fallback endpoint failed:", err);
     res.status(500).json({
