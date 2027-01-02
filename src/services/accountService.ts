@@ -513,12 +513,14 @@ async function trackActivityViaServerFallback(
 }
 
 export async function recordToolActivity(
-  uid: string,
+  _uid: string,
   profile: UserProfile | null,
   tool: ActivityToolKey,
   delta = 1
 ): Promise<boolean> {
-  if (!uid || !auth.currentUser || auth.currentUser.uid !== uid) return false;
+  const currentUser = auth.currentUser;
+  if (!currentUser) return false;
+  const uid = currentUser.uid;
   const safeDelta = Math.max(1, Math.min(50, Math.round(delta)));
   return withLocalActivityLock(uid, async () => {
     const today = getTodayDhaka();
@@ -684,7 +686,7 @@ function formatFirestoreClientErrorDetail(err: unknown): { code: string; message
 }
 
 export async function commitClientQuotaUsage(
-  uid: string,
+  _uid: string,
   scope: QuotaKind,
   opts?: {
     todayDhaka?: string;
@@ -696,10 +698,8 @@ export async function commitClientQuotaUsage(
     await auth.authStateReady();
   }
   const currentUser = auth.currentUser;
-  if (!uid || !currentUser || currentUser.uid !== uid) {
-    console.error('[QuotaSync] Auth check failed before Firestore quota commit:', {
-      expectedUid: uid || null,
-      currentUid: currentUser?.uid ?? null,
+  if (!currentUser) {
+    console.error('[QuotaSync] Auth check failed before Firestore quota commit: no currentUser', {
       scope,
     });
     return {
@@ -708,6 +708,7 @@ export async function commitClientQuotaUsage(
       message: 'অনুগ্রহ করে প্রথমে Google/ইমেইল দিয়ে লগইন করুন।',
     };
   }
+  const uid = currentUser.uid;
   if (!currentUser.emailVerified) {
     console.error('[QuotaSync] Unverified email cannot update Firestore quota:', {
       uid,
