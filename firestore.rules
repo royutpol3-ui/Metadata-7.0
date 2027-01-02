@@ -462,19 +462,15 @@ service cloud.firestore {
     }
 
     function canUpdateUser(userId, ext, inc) {
-      let uidOk = (!('uid' in ext) || !(ext.uid is string) || !isValidId(ext.uid))
-        ? inc.uid == userId
-        : inc.uid == ext.uid;
-      let emailOk = (!('email' in ext) || !(ext.email is string) || ext.email.size() < 3 || ext.email.size() > 200)
-        ? (request.auth.token.email is string && inc.email == request.auth.token.email.lower())
-        : inc.email == ext.email;
-      let createdOk = (!('createdAt' in ext) || !(ext.createdAt is timestamp))
-        ? inc.createdAt == request.time
-        : inc.createdAt == ext.createdAt;
+      let changed = inc.diff(ext).affectedKeys();
+      let uidOk = !('uid' in changed) || inc.uid == userId;
+      let emailOk = !('email' in changed) || inc.email == ext.email || (request.auth.token.email is string && inc.email == request.auth.token.email.lower());
+      let createdOk = !('createdAt' in changed) || inc.createdAt == ext.createdAt;
+      let updatedOk = ('updatedAt' in changed) && (inc.updatedAt == request.time || inc.updatedAt is timestamp);
       return uidOk
         && emailOk
         && createdOk
-        && (inc.updatedAt == request.time || inc.updatedAt is timestamp)
+        && updatedOk
         && (isOwner(userId) || isAdmin());
     }
 
