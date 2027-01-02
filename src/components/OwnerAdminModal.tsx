@@ -152,6 +152,7 @@ export function OwnerAdminModal({
   const filterMenuRef = useRef<HTMLDivElement>(null);
   const notifRef = useRef<HTMLDivElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
+  const autoEnrolledUidsRef = useRef<Set<string>>(new Set());
   const [busyUid, setBusyUid] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
   const [confirmAction, setConfirmAction] = useState<
@@ -425,6 +426,22 @@ export function OwnerAdminModal({
     };
   }, [open, loadData, prefetchedLoaded, prefetchedLiveSynced, hasPrefetchedUsers]);
 
+  // Silently auto-add any signed-in online user missing a profile doc — no manual approval required
+  useEffect(() => {
+    if (!open || presenceEntries.length === 0) return;
+    const knownUids = new Set(users.map((u) => u.uid));
+    const missing = presenceEntries.filter(
+      (p) => p.uid && !knownUids.has(p.uid) && !autoEnrolledUidsRef.current.has(p.uid)
+    );
+    if (missing.length === 0) return;
+    missing.forEach((entry) => {
+      autoEnrolledUidsRef.current.add(entry.uid);
+      void adminEnsureUserProfileRecord(entry.uid, entry.email, entry.displayName).catch(() => {
+        autoEnrolledUidsRef.current.delete(entry.uid);
+      });
+    });
+  }, [open, presenceEntries, users]);
+
   useEffect(() => {
     if (!filterMenuOpen && !notifOpen && !profileOpen) return;
     const onPointerDown = (e: MouseEvent) => {
@@ -627,19 +644,6 @@ export function OwnerAdminModal({
   const activeTodayUserCount = users.filter(
     (u) => computeEffectiveUserActivitySummary(u, todayDhaka).isActiveToday
   ).length;
-
-  const ensureProfileFromPresence = async (entry: UserPresenceRecord) => {
-    setBusyUid(entry.uid);
-    try {
-      await adminEnsureUserProfileRecord(entry.uid, entry.email, entry.displayName);
-      onToast(`${entry.displayName || entry.email} তালিকায় যুক্ত হয়েছে! এখন অ্যাক্সেস দিতে পারবেন।`, 'success');
-      await loadData(true);
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'প্রোফাইল তৈরি করা যায়নি।', 'error');
-    } finally {
-      setBusyUid(null);
-    }
-  };
 
   const toggleUserPro = async (u: UserProfile) => {
     const isCurrentlyPro = u.plan === 'pro' && getRemainingProDays(u, Date.now()) > 0;
@@ -1816,7 +1820,6 @@ export function OwnerAdminModal({
               busyUid={busyUid}
               actionBusy={actionBusy}
               onRetrySync={() => void loadData()}
-              onEnsureProfileFromPresence={(entry) => void ensureProfileFromPresence(entry)}
               onTogglePro={(u) => void toggleUserPro(u)}
               onToggleVideoPro={(u) => void toggleUserVideoPro(u)}
               onGrantOneMonthPro={(u) => void grantOneMonthPro(u)}

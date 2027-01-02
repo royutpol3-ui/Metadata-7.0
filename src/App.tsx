@@ -496,14 +496,17 @@ export default function App() {
         unsubPayment = subscribePaymentSettings((pay) => {
           if (active) setPaymentSettings(pay);
         });
+        void fetchPaymentSettings()
+          .then((pay) => {
+            if (active) setPaymentSettings(pay);
+          })
+          .catch(() => {});
+        // Enter the app immediately so login feels instant while profile syncs smoothly
+        setAuthReady(true);
         try {
-          const [prof, pay] = await Promise.all([
-            ensureUserProfile(user),
-            fetchPaymentSettings(),
-          ]);
+          const prof = await ensureUserProfile(user);
           if (!active) return;
           setProfile(prof);
-          setPaymentSettings(pay);
           setAuthError(null);
           setAuthHint(null);
         } catch (err) {
@@ -529,14 +532,13 @@ export default function App() {
                     ? 'ইন্টারনেট সংযোগে সমস্যা হয়েছে। সংযোগ চেক করে আবার চেষ্টা করুন।'
                     : 'অ্যাকাউন্ট প্রোফাইল লোড করা যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।';
                 setAuthError(friendly);
-                showToast(friendly, 'error');
               });
           }, 900);
         }
       } else {
         setProfile(null);
+        setAuthReady(true);
       }
-      setAuthReady(true);
     });
 
     return () => {

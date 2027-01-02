@@ -64,7 +64,6 @@ interface AdminUsersWorkspaceProps {
   busyUid: string | null;
   actionBusy: boolean;
   onRetrySync: () => void;
-  onEnsureProfileFromPresence?: (entry: UserPresenceRecord) => void;
   onTogglePro: (user: UserProfile) => void;
   onToggleVideoPro: (user: UserProfile) => void;
   onGrantOneMonthPro: (user: UserProfile) => void;
@@ -330,7 +329,6 @@ export function AdminUsersWorkspace({
   busyUid,
   actionBusy,
   onRetrySync,
-  onEnsureProfileFromPresence,
   onTogglePro,
   onToggleVideoPro,
   onGrantOneMonthPro,
@@ -664,7 +662,6 @@ export function AdminUsersWorkspace({
               const isWorking = p.status === 'working';
               const isSelected = Boolean(linkedUser && selectedUser?.uid === p.uid);
               const tabLabel = PRESENCE_TAB_LABELS[p.currentTab] || 'ড্যাশবোর্ড';
-              const isCreating = busyUid === p.uid;
               return (
                 <div
                   key={p.uid}
@@ -684,11 +681,9 @@ export function AdminUsersWorkspace({
                           if (userFilter !== 'all' && userFilter !== 'online') onUserFilterChange('all');
                           if (userSearch) onUserSearchChange('');
                           setSelectedUid(linkedUser.uid);
-                        } else if (onEnsureProfileFromPresence) {
-                          onEnsureProfileFromPresence(p);
                         }
                       }}
-                      className="text-left min-w-0 flex-1 cursor-pointer"
+                      className={`text-left min-w-0 flex-1 ${linkedUser ? 'cursor-pointer' : 'cursor-default'}`}
                     >
                       <div className="flex items-center gap-1.5 min-w-0">
                         <span
@@ -725,15 +720,10 @@ export function AdminUsersWorkspace({
                       {formatPresenceAgo(p.lastSeenAtMs, nowTick)}
                     </span>
                   </div>
-                  {!linkedUser && onEnsureProfileFromPresence && (
-                    <button
-                      type="button"
-                      disabled={isCreating}
-                      onClick={() => onEnsureProfileFromPresence(p)}
-                      className="mt-1.5 w-full h-6 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold cursor-pointer disabled:opacity-50"
-                    >
-                      {isCreating ? 'যোগ হচ্ছে...' : 'তালিকায় যোগ করে অ্যাক্সেস দিন'}
-                    </button>
+                  {!linkedUser && (
+                    <p className="mt-1 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                      স্বয়ংক্রিয়ভাবে তালিকায় যুক্ত হচ্ছে...
+                    </p>
                   )}
                 </div>
               );
