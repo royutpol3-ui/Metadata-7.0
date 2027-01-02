@@ -510,10 +510,16 @@ export function detectClientProfileRepairSpec(
 
 export function sortAdminUsersList<T extends ActivityProfileLike & { displayName?: string; totalJobsCompleted?: number }>(
   users: readonly T[],
-  mode: 'recent' | 'jobs' | 'name',
+  mode: 'recent' | 'newest' | 'jobs' | 'name',
   todayDhaka: string
 ): T[] {
   return [...users].sort((a, b) => {
+    if (mode === 'newest') {
+      const aCreated = toEpochMillisSafe(a.createdAt) ?? toEpochMillisSafe(a.updatedAt) ?? 0;
+      const bCreated = toEpochMillisSafe(b.createdAt) ?? toEpochMillisSafe(b.updatedAt) ?? 0;
+      if (bCreated !== aCreated) return bCreated - aCreated;
+      return String(a.displayName ?? '').localeCompare(String(b.displayName ?? ''));
+    }
     if (mode === 'jobs') {
       const aj = computeEffectiveUserActivitySummary(a, todayDhaka).lifetimeTotal;
       const bj = computeEffectiveUserActivitySummary(b, todayDhaka).lifetimeTotal;

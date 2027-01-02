@@ -347,3 +347,28 @@ test('normalizeAdminUserDoc preserves valid fields and fills missing uid/email/d
   assert.equal(existing.displayName, 'Real Name');
   assert.equal(existing.plan, 'pro');
 });
+
+test('sortAdminUsersList newest mode puts brand-new signups without tool usage at the very top', () => {
+  const today = '2027-01-02';
+  const sorted = sortAdminUsersList(
+    [
+      {
+        uid: 'old-active',
+        displayName: 'Old Active',
+        createdAt: 1_000,
+        updatedAt: 9_000,
+        lastToolUsedAt: 9_000,
+      },
+      {
+        uid: 'just-joined',
+        displayName: 'Just Joined',
+        createdAt: 10_000,
+        updatedAt: 10_000,
+      },
+    ],
+    'newest',
+    today
+  );
+  assert.equal(sorted[0].uid, 'just-joined');
+  assert.equal(sorted[1].uid, 'old-active');
+});

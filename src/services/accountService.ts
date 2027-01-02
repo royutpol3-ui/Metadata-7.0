@@ -1063,12 +1063,18 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
   let snap;
   try {
     snap = await getDoc(ref);
-  } catch (err) {
-    handleFirestoreError(err, OperationType.GET, path);
+  } catch (firstErr) {
+    try {
+      await new Promise((r) => window.setTimeout(r, 250));
+      await user.getIdToken(true);
+      snap = await getDoc(ref);
+    } catch {
+      handleFirestoreError(firstErr, OperationType.GET, path);
+    }
   }
   if (snap.exists()) {
-    const existing = snap.data() as UserProfile;
     const rawExisting = snap.data() as Record<string, unknown>;
+    const existing = normalizeAdminUserDoc(snap.id, rawExisting) as unknown as UserProfile;
     const repairFields = detectLegacyProfileRepairNeeds(existing);
     const fullRepairSpec = detectClientProfileRepairSpec(rawExisting, user.uid);
     if (repairFields.length > 0 || fullRepairSpec.needsRepair) {
@@ -1081,7 +1087,10 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
       try {
         const repairedSnap = await getDoc(ref);
         if (repairedSnap.exists()) {
-          return repairedSnap.data() as UserProfile;
+          return normalizeAdminUserDoc(
+            repairedSnap.id,
+            repairedSnap.data() as Record<string, unknown>
+          ) as unknown as UserProfile;
         }
       } catch {
         // Return existing doc cleanly if repair is unnecessary or already applied concurrently
@@ -1090,11 +1099,18 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
     return existing;
   }
 
+  const normalizedEmail = (user.email || '').trim().toLowerCase();
+  if (normalizedEmail.length < 3) {
+    throw new Error('অ্যাকাউন্টের ভেরিফাইড ইমেইল পাওয়া যায়নি। আবার Google দিয়ে লগইন করুন।');
+  }
+
   const today = getTodayDhaka();
   const newProfile = {
     uid: user.uid,
-    email: (user.email || '').toLowerCase(),
-    displayName: (user.displayName || user.email?.split('@')[0] || 'Contributor').slice(0, 120),
+    email: normalizedEmail,
+    displayName: (user.displayName || normalizedEmail.split('@')[0] || 'Contributor')
+      .trim()
+      .slice(0, 120),
     plan: 'free' as const,
     proExpiresAt: null,
     proStartedAt: null,
@@ -1121,16 +1137,32 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
 
   try {
     await setDoc(ref, newProfile);
-  } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, path);
+  } catch (createErr) {
+    try {
+      await new Promise((r) => window.setTimeout(r, 300));
+      await user.getIdToken(true);
+      const existingCheck = await getDoc(ref);
+      if (!existingCheck.exists()) {
+        await setDoc(ref, newProfile);
+      }
+    } catch {
+      handleFirestoreError(createErr, OperationType.CREATE, path);
+    }
   }
 
   try {
-    const created = await getDoc(ref);
+    let created = await getDoc(ref);
+    if (!created.exists()) {
+      await new Promise((r) => window.setTimeout(r, 250));
+      created = await getDoc(ref);
+    }
     if (!created.exists()) {
       throw new Error('প্রোফাইল তৈরি করার পর পাওয়া যায়নি।');
     }
-    return created.data() as UserProfile;
+    return normalizeAdminUserDoc(
+      created.id,
+      created.data() as Record<string, unknown>
+    ) as unknown as UserProfile;
   } catch (err) {
     handleFirestoreError(err, OperationType.GET, path);
   }

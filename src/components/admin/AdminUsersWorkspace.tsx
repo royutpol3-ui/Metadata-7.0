@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Activity,
   AlertTriangle,
   BadgeCheck,
   Check,
@@ -11,6 +10,7 @@ import {
   MapPin,
   Plus,
   RotateCcw,
+  Search,
   ShieldAlert,
   ShieldCheck,
   UserPlus,
@@ -27,14 +27,13 @@ import {
   UserProfile,
 } from '../../services/accountService';
 import {
-  buildLiveActivityFeedItems,
   computeEffectiveUserActivitySummary,
   toEpochMillisSafe,
 } from '../../utils/activityTracking';
 import { ADMIN_EMAIL } from '../../services/firebase';
 
-export type AdminUserFilter = 'all' | 'active' | 'pro' | 'video' | 'free';
-export type AdminUserSort = 'recent' | 'name';
+export type AdminUserFilter = 'all' | 'joinedToday' | 'active' | 'pro' | 'video' | 'free';
+export type AdminUserSort = 'recent' | 'newest' | 'name';
 
 interface AdminUsersWorkspaceProps {
   users: UserProfile[];
@@ -133,8 +132,39 @@ function toDhakaDateKey(ms: number | null): string | null {
   }
 }
 
+function formatJoinAgo(ms: number | null, nowMs: number): { label: string; shortLabel: string; isNew: boolean } {
+  if (!ms || !Number.isFinite(ms)) {
+    return { label: 'তারিখ অজানা', shortLabel: 'অজানা', isNew: false };
+  }
+  const diffSec = Math.max(0, Math.floor((nowMs - ms) / 1000));
+  const timeStr = new Date(ms).toLocaleTimeString('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+    timeZone: 'Asia/Dhaka',
+  });
+  if (diffSec < 60) {
+    return { label: `এইমাত্র • ${timeStr}`, shortLabel: 'এইমাত্র', isNew: true };
+  }
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) {
+    return { label: `${diffMin} মি. আগে • ${timeStr}`, shortLabel: `${diffMin} মি. আগে`, isNew: true };
+  }
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) {
+    return { label: `${diffHr} ঘণ্টা আগে • ${timeStr}`, shortLabel: `${diffHr} ঘণ্টা আগে`, isNew: diffHr <= 6 };
+  }
+  const dateStr = new Date(ms).toLocaleDateString('bn-BD', {
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'Asia/Dhaka',
+  });
+  return { label: `${dateStr}, ${timeStr}`, shortLabel: dateStr, isNew: false };
+}
+
 const FILTER_LABELS: Record<AdminUserFilter, string> = {
   all: 'সব ইউজার',
+  joinedToday: 'আজ নতুন জয়েন',
   active: 'আজ সক্রিয়',
   pro: 'PRO মেম্বার',
   video: 'ভিডিও PRO',
@@ -351,10 +381,16 @@ export function AdminUsersWorkspace({
     return filteredUsers.find((u) => u.uid === selectedUid) ?? filteredUsers[0] ?? null;
   }, [filteredUsers, selectedUid]);
 
-  const liveActivityFeed = useMemo(
-    () => buildLiveActivityFeedItems(users, todayDhaka, nowTick, 8),
-    [users, todayDhaka, nowTick]
-  );
+  const newestUsers = useMemo(() => {
+    return [...users]
+      .map((u) => {
+        const createdMs = toEpochMillisSafe(u.createdAt) ?? toEpochMillisSafe(u.updatedAt) ?? 0;
+        const isJoinedToday = toDhakaDateKey(createdMs || null) === todayDhaka;
+        return { user: u, createdMs, isJoinedToday };
+      })
+      .sort((a, b) => b.createdMs - a.createdMs)
+      .slice(0, 8);
+  }, [users, todayDhaka]);
 
   const isOwnerRow = (u: UserProfile) =>
     u.uid === adminUid || (u.email || '').toLowerCase() === ADMIN_EMAIL;
@@ -394,6 +430,8 @@ export function AdminUsersWorkspace({
         ? summary.latestActivityMs
         : null);
     const ago = formatLiveAgo(lastToolMs, nowTick);
+    const createdMs = toEpochMillisSafe(u.createdAt);
+    const joinInfo = formatJoinAgo(createdMs, nowTick);
     const lastToolLabel = u.lastToolUsed ? ACTIVITY_TOOL_LABELS[u.lastToolUsed] : null;
     const isSelf = isOwnerRow(u);
     const isRowBusy = busyUid === u.uid || actionBusy;
@@ -409,6 +447,7 @@ export function AdminUsersWorkspace({
       videoCountdown,
       summary,
       ago,
+      joinInfo,
       lastToolLabel,
       isSelf,
       isRowBusy,
@@ -558,7 +597,7 @@ export function AdminUsersWorkspace({
         </div>
       )}
 
-      {/* Live Real-Time User Activity Feed */}
+      {/* Recently Joined Users Strip (always shows brand-new logins immediately) */}
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1622] shadow-xs dark:shadow-none px-4 py-3 transition-colors">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
           <div className="flex items-center gap-2">
@@ -573,27 +612,33 @@ export function AdminUsersWorkspace({
               />
             </span>
             <h3 className="text-xs font-bold text-slate-900 dark:text-white tracking-tight flex items-center gap-1.5">
-              <Activity className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-              লাইভ ইউজার অ্যাক্টিভিটি ফিড
+              <UserPlus className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+              সর্বশেষ নতুন অ্যাকাউন্ট
             </h3>
             <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/12 dark:text-emerald-300 dark:border-emerald-500/30">
-              {kpis.activeTodayUsers} জন আজ সক্রিয়
+              {kpis.joinedTodayCount} জন আজ নতুন
             </span>
           </div>
-          <span className="text-[11px] text-slate-500 dark:text-slate-400">
-            যেকোনো ইউজার কাজ করলেই সাথে সাথে লাইভ আপডেট হবে
-          </span>
+          <button
+            type="button"
+            onClick={() => {
+              onUserFilterChange('all');
+              onUserSortChange('newest');
+            }}
+            className="text-[11px] font-semibold text-cyan-600 dark:text-cyan-400 hover:underline cursor-pointer"
+          >
+            সবাইকে নতুন থেকে দেখুন
+          </button>
         </div>
 
-        {liveActivityFeed.length === 0 ? (
+        {newestUsers.length === 0 ? (
           <p className="text-xs text-slate-500 dark:text-slate-400 py-1">
-            আজ এখনো কোনো ইউজার কাজ শুরু করেনি — কেউ কাজ করলেই এখানে লাইভ দেখা যাবে।
+            এখনো কোনো ইউজার অ্যাকাউন্ট লোড হয়নি — কেউ লগইন করলেই সাথে সাথে এখানে দেখা যাবে।
           </p>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-            {liveActivityFeed.map((item) => {
-              const ago = formatLiveAgo(item.lastActivityMs, nowTick);
-              const toolLabel = item.tool ? ACTIVITY_TOOL_LABELS[item.tool] : 'কাজ সম্পন্ন';
+            {newestUsers.map(({ user: item, createdMs, isJoinedToday }) => {
+              const joinAgo = formatJoinAgo(createdMs || null, nowTick);
               const isSelected = selectedUser?.uid === item.uid;
               return (
                 <button
@@ -607,30 +652,28 @@ export function AdminUsersWorkspace({
                   className={`text-left rounded-xl border px-3 py-2 transition-all cursor-pointer ${
                     isSelected
                       ? 'border-cyan-500 bg-cyan-50/70 dark:border-cyan-400/80 dark:bg-cyan-950/35'
-                      : item.isJustNow
+                      : isJoinedToday || joinAgo.isNew
                         ? 'border-emerald-300 bg-emerald-50/60 hover:border-emerald-400 dark:border-emerald-500/40 dark:bg-emerald-950/25 dark:hover:border-emerald-400/60'
                         : 'border-slate-200 bg-slate-50/70 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900/50 dark:hover:border-slate-700'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                      {item.displayName}
+                      {item.displayName || 'Unnamed User'}
                     </span>
                     <span
                       className={`shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded ${
-                        item.isJustNow
+                        isJoinedToday || joinAgo.isNew
                           ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                           : 'bg-slate-200/80 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
                       }`}
                     >
-                      {ago.shortLabel}
+                      {joinAgo.shortLabel}
                     </span>
                   </div>
-                  <div className="mt-1 flex items-center justify-between gap-2 text-[10.5px]">
-                    <span className="font-semibold text-cyan-700 dark:text-cyan-300 truncate">
-                      {toolLabel}
-                    </span>
-                  </div>
+                  <p className="mt-1 text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
+                    {item.email || item.uid}
+                  </p>
                 </button>
               );
             })}
@@ -651,30 +694,82 @@ export function AdminUsersWorkspace({
             </span>
           </div>
 
-          {(userFilter !== 'all' || userSort !== 'recent') && (
-            <div className="px-3 py-2 border-b border-slate-200 dark:border-slate-800/70 flex flex-wrap items-center gap-1.5 bg-slate-50/70 dark:bg-slate-950/40">
-              {userFilter !== 'all' && (
+          <div className="px-3 py-2.5 border-b border-slate-200 dark:border-slate-800/80 bg-slate-50/70 dark:bg-slate-950/40 space-y-2">
+            <div className="relative">
+              <Search
+                className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                aria-hidden="true"
+              />
+              <input
+                type="text"
+                aria-label="রোস্টারে ইউজার খুঁজুন"
+                value={userSearch}
+                onChange={(e) => onUserSearchChange(e.target.value)}
+                placeholder="নাম, ইমেইল বা UID..."
+                className="w-full h-8 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#090D14] pl-8 pr-7 text-[11.5px] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none"
+              />
+              {userSearch && (
                 <button
                   type="button"
-                  onClick={() => onUserFilterChange('all')}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-cyan-50 text-cyan-800 border border-cyan-200 dark:bg-cyan-500/15 dark:text-cyan-300 dark:border-cyan-500/30 text-[10px] font-semibold cursor-pointer"
+                  onClick={() => onUserSearchChange('')}
+                  aria-label="সার্চ মুছুন"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:text-slate-500 dark:hover:text-slate-200 cursor-pointer"
                 >
-                  {FILTER_LABELS[userFilter]}
-                  <X className="w-3 h-3" aria-hidden="true" />
-                </button>
-              )}
-              {userSort !== 'recent' && (
-                <button
-                  type="button"
-                  onClick={() => onUserSortChange('recent')}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700 text-[10px] font-semibold cursor-pointer"
-                >
-                  A–Z
                   <X className="w-3 h-3" aria-hidden="true" />
                 </button>
               )}
             </div>
-          )}
+
+            <div className="flex flex-wrap gap-1">
+              {(
+                [
+                  { id: 'all', label: 'সব' },
+                  { id: 'joinedToday', label: `নতুন (${kpis.joinedTodayCount})` },
+                  { id: 'free', label: 'ফ্রি' },
+                  { id: 'pro', label: 'PRO' },
+                  { id: 'video', label: 'ভিডিও' },
+                ] as const
+              ).map((tabItem) => (
+                <button
+                  key={tabItem.id}
+                  type="button"
+                  onClick={() => onUserFilterChange(tabItem.id)}
+                  className={`px-2 py-1 rounded-md text-[10px] font-bold cursor-pointer border transition-colors ${
+                    userFilter === tabItem.id
+                      ? 'bg-cyan-600 text-white border-cyan-600 dark:bg-cyan-500 dark:text-slate-950 dark:border-cyan-500'
+                      : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300 dark:bg-slate-900 dark:text-slate-300 dark:border-slate-800 dark:hover:border-slate-700'
+                  }`}
+                >
+                  {tabItem.label}
+                </button>
+              ))}
+            </div>
+
+            {(userFilter !== 'all' || userSort !== 'recent') && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {userFilter !== 'all' && (
+                  <button
+                    type="button"
+                    onClick={() => onUserFilterChange('all')}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-cyan-50 text-cyan-800 border border-cyan-200 dark:bg-cyan-500/15 dark:text-cyan-300 dark:border-cyan-500/30 text-[10px] font-semibold cursor-pointer"
+                  >
+                    {FILTER_LABELS[userFilter]}
+                    <X className="w-3 h-3" aria-hidden="true" />
+                  </button>
+                )}
+                {userSort !== 'recent' && (
+                  <button
+                    type="button"
+                    onClick={() => onUserSortChange('recent')}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700 text-[10px] font-semibold cursor-pointer"
+                  >
+                    {userSort === 'newest' ? 'নতুন আগে' : 'A–Z'}
+                    <X className="w-3 h-3" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
 
           {/* User Roster List */}
           <div className="p-2.5 space-y-2 max-h-[500px] overflow-y-auto">
@@ -728,6 +823,9 @@ export function AdminUsersWorkspace({
                 const ago = formatLiveAgo(lastToolMs, nowTick);
                 const isSelected = selectedUser?.uid === u.uid;
                 const isOwner = isOwnerRow(u);
+                const createdMs = toEpochMillisSafe(u.createdAt);
+                const isJoinedToday = toDhakaDateKey(createdMs) === todayDhaka;
+                const joinAgo = formatJoinAgo(createdMs, nowTick);
                 const initial = (u.displayName?.trim()[0] || u.email?.trim()[0] || 'U').toUpperCase();
 
                 return (
@@ -766,7 +864,7 @@ export function AdminUsersWorkspace({
                           </div>
                           <span
                             className={`w-2 h-2 rounded-full shrink-0 ${
-                              ago.isJustNow
+                              ago.isJustNow || isJoinedToday
                                 ? 'bg-emerald-500 dark:bg-emerald-400 shadow-[0_0_6px_rgba(16,185,129,0.75)]'
                                 : summary.todayTotal > 0
                                   ? 'bg-cyan-500 dark:bg-cyan-400'
@@ -777,10 +875,15 @@ export function AdminUsersWorkspace({
                         </div>
 
                         <p className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                          {u.email}
+                          {u.email || u.uid}
                         </p>
 
                         <div className="flex flex-wrap items-center gap-1 mt-1.5">
+                          {isJoinedToday && (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/40 text-emerald-700 dark:text-emerald-300 text-[9.5px] font-bold">
+                              আজ নতুন
+                            </span>
+                          )}
                           {isPro && (
                             <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 dark:bg-emerald-500/15 dark:border-emerald-500/35 dark:text-emerald-300 text-[9.5px] font-bold tabular-nums">
                               PRO ({days} দিন)
@@ -797,6 +900,9 @@ export function AdminUsersWorkspace({
                             </span>
                           )}
                         </div>
+                        <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-1">
+                          জয়েন: {joinAgo.shortLabel}
+                        </p>
                       </div>
                     </div>
                   </button>
@@ -920,7 +1026,7 @@ export function AdminUsersWorkspace({
                         বাংলাদেশ (Asia/Dhaka)
                       </span>
                       <span aria-hidden="true">•</span>
-                      <span>শেষ কাজ: {detail.ago.label}</span>
+                      <span>জয়েন: {detail.joinInfo.label}</span>
                       {detail.lastToolLabel && (
                         <>
                           <span aria-hidden="true">•</span>

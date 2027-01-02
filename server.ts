@@ -5201,7 +5201,16 @@ app.post('/api/ai/claim-sealed-quota', requireAuth, async (req: AuthedRequest, r
     return;
   }
 
-  const liveUserDoc = await fetchUserProfileWithToken(req.authUser.uid, req.idToken);
+  const liveUserDoc =
+    (await fetchUserProfileWithToken(req.authUser.uid, req.idToken)) ??
+    (admin
+      ? null
+      : await ensureServerUserProfileWithToken(
+          req.authUser.uid,
+          req.idToken,
+          req.authUser.email,
+          req.authUser.name
+        ));
   if (!admin && !liveUserDoc) {
     console.warn(`[QuotaSync] Profile missing during /api/ai/claim-sealed-quota for scope=${claims.scope}`);
     res.status(403).json({

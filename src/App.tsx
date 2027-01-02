@@ -478,8 +478,13 @@ export default function App() {
       });
 
     let unsubPayment: (() => void) | null = null;
+    let profileRetryTimer: number | null = null;
     const unsub = onAuthStateChanged(auth, async (user) => {
       if (!active) return;
+      if (profileRetryTimer !== null) {
+        window.clearTimeout(profileRetryTimer);
+        profileRetryTimer = null;
+      }
       if (unsubPayment) {
         unsubPayment();
         unsubPayment = null;
@@ -509,6 +514,20 @@ export default function App() {
               : 'অ্যাকাউন্ট প্রোফাইল লোড করা যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।';
           setAuthError(friendly);
           showToast(friendly, 'error');
+          profileRetryTimer = window.setTimeout(() => {
+            profileRetryTimer = null;
+            if (!active || !auth.currentUser || auth.currentUser.uid !== user.uid) return;
+            void ensureUserProfile(auth.currentUser)
+              .then((retryProf) => {
+                if (!active) return;
+                setProfile(retryProf);
+                setAuthError(null);
+                setAuthHint(null);
+              })
+              .catch((retryErr) => {
+                console.warn('Background profile ensure retry failed:', retryErr);
+              });
+          }, 2500);
         }
       } else {
         setProfile(null);
@@ -518,6 +537,7 @@ export default function App() {
 
     return () => {
       active = false;
+      if (profileRetryTimer !== null) window.clearTimeout(profileRetryTimer);
       if (unsubPayment) unsubPayment();
       unsub();
     };

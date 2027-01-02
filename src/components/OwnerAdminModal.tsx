@@ -56,6 +56,7 @@ import {
   computeEffectiveUserActivitySummary,
   mergeAdminUserSnapshots,
   sortAdminUsersList,
+  toEpochMillisSafe,
 } from '../utils/activityTracking';
 import {
   AdminUserFilter,
@@ -448,11 +449,14 @@ export function OwnerAdminModal({
   const videoTwoMonthSavings = calcTwoMonthSavings(videoPriceNum, videoTwoMonthPriceNum);
   const videoSixMonthSavings = calcMultiMonthSavings(videoPriceNum, videoSixMonthPriceNum, 6);
 
-  const handleSaveControlCenter = async (e?: React.FormEvent) => {
+  const handleSaveControlCenter = async (
+    e?: React.FormEvent,
+    overrideQuotas?: FreeQuotaSettingsShape
+  ) => {
     if (e) e.preventDefault();
     setSavingControl(true);
     try {
-      const nextQuotas: FreeQuotaSettingsShape = {
+      const nextQuotas: FreeQuotaSettingsShape = overrideQuotas ?? {
         freeMonthlyVideoLimit: clampQuotaLimit(
           freeVideoLimit,
           DEFAULT_FREE_QUOTA_SETTINGS.freeMonthlyVideoLimit
@@ -488,9 +492,21 @@ export function OwnerAdminModal({
         allowOwnKeyBypassLimits,
       };
       await saveFreeQuotaSettings(nextQuotas, adminUid);
+      setFreeVideoLimit(String(nextQuotas.freeMonthlyVideoLimit));
+      setFreeMetaLimit(String(nextQuotas.freeDailyMetadataLimit));
+      setFreePromptLimit(String(nextQuotas.freeDailyPromptLimit));
+      setFreeTrackerLimit(String(nextQuotas.freeDailyTrackerLimit));
+      setFreeTrendsLimit(String(nextQuotas.freeDailyTrendsLimit));
+      setFreeCheckerLimit(String(nextQuotas.freeDailyCheckerLimit));
+      setFeatureMetadataEnabled(nextQuotas.featureMetadataEnabled);
+      setFeatureTrackerEnabled(nextQuotas.featureTrackerEnabled);
+      setFeatureMotionEnabled(nextQuotas.featureMotionEnabled);
+      setFeatureTrendsEnabled(nextQuotas.featureTrendsEnabled);
+      setFeatureCheckerEnabled(nextQuotas.featureCheckerEnabled);
+      setAllowOwnKeyBypassLimits(nextQuotas.allowOwnKeyBypassLimits);
       onQuotaSettingsUpdated?.(nextQuotas);
       onToast(
-        `কন্ট্রোল সেন্টার সেভ হয়েছে! সব ইউজারের স্ক্রিনে সাথে সাথে কার্যকর হয়েছে (${allowOwnKeyBypassLimits ? 'নিজের Key-তে লিমিট ছাড় চালু' : 'কঠোর লিমিট চালু'})।`,
+        `কন্ট্রোল সেন্টার সেভ হয়েছে! সব ফ্রি ইউজারের স্ক্রিনে সাথে সাথে কার্যকর হয়েছে।`,
         'success'
       );
     } catch (err) {
@@ -535,10 +551,42 @@ export function OwnerAdminModal({
 
   const todayDhaka = getTodayDhaka();
   const normalizedUserSearch = userSearch.trim().toLowerCase();
+  const joinedTodayCount = users.filter((u) => {
+    const ms = toEpochMillisSafe(u.createdAt);
+    if (!ms) return false;
+    try {
+      return (
+        new Intl.DateTimeFormat('en-CA', {
+          timeZone: 'Asia/Dhaka',
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+        }).format(new Date(ms)) === todayDhaka
+      );
+    } catch {
+      return false;
+    }
+  }).length;
   const matchingUsers = users.filter((u) => {
     const isPro = u.plan === 'pro' && getRemainingProDays(u, nowTick) > 0;
     const isVideoPro = u.videoPlan === 'pro' && getRemainingVideoProDays(u, nowTick) > 0;
     const summary = computeEffectiveUserActivitySummary(u, todayDhaka);
+    const createdMs = toEpochMillisSafe(u.createdAt);
+    let isJoinedToday = false;
+    if (createdMs) {
+      try {
+        isJoinedToday =
+          new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Asia/Dhaka',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+          }).format(new Date(createdMs)) === todayDhaka;
+      } catch {
+        isJoinedToday = false;
+      }
+    }
+    if (userFilter === 'joinedToday' && !isJoinedToday) return false;
     if (userFilter === 'active' && !summary.isActiveToday) return false;
     if (userFilter === 'pro' && !isPro) return false;
     if (userFilter === 'video' && !isVideoPro) return false;
@@ -546,7 +594,8 @@ export function OwnerAdminModal({
     if (!normalizedUserSearch) return true;
     return (
       (u.displayName || '').toLowerCase().includes(normalizedUserSearch) ||
-      (u.email || '').toLowerCase().includes(normalizedUserSearch)
+      (u.email || '').toLowerCase().includes(normalizedUserSearch) ||
+      (u.uid || '').toLowerCase().includes(normalizedUserSearch)
     );
   });
   const filteredUsers = sortAdminUsersList(matchingUsers, userSort, todayDhaka);
@@ -1043,6 +1092,7 @@ export function OwnerAdminModal({
                     {(
                       [
                         { id: 'all', label: 'সব ইউজার' },
+                        { id: 'joinedToday', label: `আজ নতুন (${joinedTodayCount})` },
                         { id: 'active', label: `আজ সক্রিয় (${activeTodayUserCount})` },
                         { id: 'pro', label: 'PRO মেম্বার' },
                         { id: 'video', label: 'ভিডিও PRO' },
@@ -1073,6 +1123,7 @@ export function OwnerAdminModal({
                     {(
                       [
                         { id: 'recent', label: 'সর্বশেষ সক্রিয় (লাইভ)' },
+                        { id: 'newest', label: 'নতুন জয়েন আগে' },
                         { id: 'name', label: 'নাম (A–Z)' },
                       ] as const
                     ).map((item) => (
@@ -1256,8 +1307,99 @@ export function OwnerAdminModal({
             const liveVideoNum = clampQuotaLimit(freeVideoLimit, DEFAULT_FREE_QUOTA_SETTINGS.freeMonthlyVideoLimit);
             const liveMetaNum = clampQuotaLimit(freeMetaLimit, DEFAULT_FREE_QUOTA_SETTINGS.freeDailyMetadataLimit);
 
+            const livePromptNum = clampQuotaLimit(freePromptLimit, DEFAULT_FREE_QUOTA_SETTINGS.freeDailyPromptLimit);
+            const liveTrackerNum = clampQuotaLimit(freeTrackerLimit, DEFAULT_FREE_QUOTA_SETTINGS.freeDailyTrackerLimit);
+            const liveTrendsNum = clampQuotaLimit(freeTrendsLimit, DEFAULT_FREE_QUOTA_SETTINGS.freeDailyTrendsLimit);
+            const liveCheckerNum = clampQuotaLimit(freeCheckerLimit, DEFAULT_FREE_QUOTA_SETTINGS.freeDailyCheckerLimit);
+            const blockedReasons: string[] = [];
+            if (!featureMetadataEnabled) blockedReasons.push('মেটাডেটা ও প্রম্পট বন্ধ');
+            if (!featureTrackerEnabled) blockedReasons.push('Stock Tracker বন্ধ');
+            if (!featureMotionEnabled) blockedReasons.push('মোশন ভিডিও বন্ধ');
+            if (!featureTrendsEnabled) blockedReasons.push('ট্রেন্ডিং নিস বন্ধ');
+            if (!featureCheckerEnabled) blockedReasons.push('রিজেকশন চেকার বন্ধ');
+            if (liveMetaNum === 0) blockedReasons.push('ফ্রি মেটাডেটা লিমিট ০');
+            if (livePromptNum === 0) blockedReasons.push('ফ্রি প্রম্পট লিমিট ০');
+            if (liveTrackerNum === 0) blockedReasons.push('ফ্রি ট্র্যাকার লিমিট ০');
+            if (liveTrendsNum === 0) blockedReasons.push('ফ্রি ট্রেন্ডিং লিমিট ০');
+            if (liveCheckerNum === 0) blockedReasons.push('ফ্রি চেকার লিমিট ০');
+            if (liveVideoNum === 0) blockedReasons.push('ফ্রি ভিডিও লিমিট ০');
+            const freeAccessHealthy = blockedReasons.length === 0;
+
             return (
               <form onSubmit={handleSaveControlCenter} className="space-y-4">
+                {/* 1-Glance Free Access Health Banner */}
+                <section
+                  className={`rounded-xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                    freeAccessHealthy
+                      ? 'border-emerald-500/40 bg-emerald-500/10'
+                      : 'border-amber-500/50 bg-amber-500/10'
+                  }`}
+                >
+                  <div className="space-y-0.5 min-w-0">
+                    <p
+                      className={`text-xs sm:text-sm font-extrabold ${
+                        freeAccessHealthy
+                          ? 'text-emerald-800 dark:text-emerald-300'
+                          : 'text-amber-800 dark:text-amber-200'
+                      }`}
+                    >
+                      {freeAccessHealthy
+                        ? 'সব ফ্রি ইউজার নির্ধারিত লিমিট অনুযায়ী স্বাভাবিকভাবে কাজ করতে পারবে'
+                        : 'সতর্কতা: কিছু ফ্রি টুল বা লিমিট এখন বন্ধ/০ করা আছে'}
+                    </p>
+                    <p className="text-[11px] text-ink-secondary">
+                      {freeAccessHealthy
+                        ? `ভিডিও: মাসে ${liveVideoNum}টি • মেটাডেটা: দিনে ${liveMetaNum}টি • প্রম্পট: দিনে ${livePromptNum}টি`
+                        : blockedReasons.join(' • ')}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={savingControl}
+                    onClick={() => {
+                      const easySettings: FreeQuotaSettingsShape = {
+                        freeMonthlyVideoLimit:
+                          liveVideoNum > 0
+                            ? liveVideoNum
+                            : DEFAULT_FREE_QUOTA_SETTINGS.freeMonthlyVideoLimit,
+                        freeDailyMetadataLimit:
+                          liveMetaNum > 0
+                            ? liveMetaNum
+                            : DEFAULT_FREE_QUOTA_SETTINGS.freeDailyMetadataLimit,
+                        freeDailyPromptLimit:
+                          livePromptNum > 0
+                            ? livePromptNum
+                            : DEFAULT_FREE_QUOTA_SETTINGS.freeDailyPromptLimit,
+                        freeDailyTrackerLimit:
+                          liveTrackerNum > 0
+                            ? liveTrackerNum
+                            : DEFAULT_FREE_QUOTA_SETTINGS.freeDailyTrackerLimit,
+                        freeDailyTrendsLimit:
+                          liveTrendsNum > 0
+                            ? liveTrendsNum
+                            : DEFAULT_FREE_QUOTA_SETTINGS.freeDailyTrendsLimit,
+                        freeDailyCheckerLimit:
+                          liveCheckerNum > 0
+                            ? liveCheckerNum
+                            : DEFAULT_FREE_QUOTA_SETTINGS.freeDailyCheckerLimit,
+                        featureMetadataEnabled: true,
+                        featureSeoEnabled: true,
+                        featureTrackerEnabled: true,
+                        featureMotionEnabled: true,
+                        featureUpscaleEnabled: true,
+                        featureTrendsEnabled: true,
+                        featureCalendarEnabled: true,
+                        featureCheckerEnabled: true,
+                        allowOwnKeyBypassLimits: false,
+                      };
+                      void handleSaveControlCenter(undefined, easySettings);
+                    }}
+                    className="shrink-0 h-9 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                  >
+                    {savingControl ? 'সেভ হচ্ছে...' : 'ফ্রি সবার জন্য চালু ও সেভ করুন'}
+                  </button>
+                </section>
+
                 {/* Live Control Status Strip */}
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                   <div className="rounded-xl border border-line bg-surface px-4 py-3 space-y-1">

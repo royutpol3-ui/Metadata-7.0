@@ -108138,6 +108138,75 @@ async function fetchUserProfileWithToken(uid, idToken) {
   const docResult = await fetchUserDocWithToken(uid, idToken);
   return docResult ? docResult.user : null;
 }
+async function ensureServerUserProfileWithToken(uid, idToken, email, displayName) {
+  const existing = await fetchUserProfileWithToken(uid, idToken);
+  if (existing) return existing;
+  const normalizedEmail = (email || "").trim().toLowerCase();
+  if (normalizedEmail.length < 3) {
+    console.warn(`Server profile auto-creation skipped for ${uid}: missing valid email`);
+    return null;
+  }
+  const today = getTodayDhaka();
+  const currentMonth = getCurrentMonthDhaka();
+  const docName = `projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/users/${encodeURIComponent(uid)}`;
+  const safeName = (displayName || normalizedEmail.split("@")[0] || "Contributor").slice(0, 120);
+  try {
+    const res = await fetch(`${FIRESTORE_BASE}:commit`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        writes: [
+          {
+            update: {
+              name: docName,
+              fields: {
+                uid: { stringValue: uid },
+                email: { stringValue: normalizedEmail },
+                displayName: { stringValue: safeName },
+                plan: { stringValue: "free" },
+                proExpiresAt: { nullValue: null },
+                proStartedAt: { nullValue: null },
+                videoPlan: { stringValue: "free" },
+                videoExpiresAt: { nullValue: null },
+                videoStartedAt: { nullValue: null },
+                lastVideoPassKeyCode: { nullValue: null },
+                dailyUsageDate: { stringValue: today },
+                dailyUsageCount: { integerValue: "0" },
+                dailyMetadataCount: { integerValue: "0" },
+                dailyPromptCount: { integerValue: "0" },
+                dailyTrackerCount: { integerValue: "0" },
+                dailyTrendsCount: { integerValue: "0" },
+                dailyCheckerCount: { integerValue: "0" },
+                monthlyVideoMonth: { stringValue: currentMonth },
+                monthlyVideoCount: { integerValue: "0" },
+                totalJobsCompleted: { integerValue: "0" },
+                lastPassKeyCode: { nullValue: null }
+              }
+            },
+            updateTransforms: [
+              { fieldPath: "lastUsageResetAt", setToServerValue: "REQUEST_TIME" },
+              { fieldPath: "lastVideoResetAt", setToServerValue: "REQUEST_TIME" },
+              { fieldPath: "createdAt", setToServerValue: "REQUEST_TIME" },
+              { fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }
+            ],
+            currentDocument: { exists: false }
+          }
+        ]
+      })
+    });
+    if (res.ok) {
+      return await fetchUserProfileWithToken(uid, idToken);
+    }
+    const errText = await res.text().catch(() => "");
+    console.warn(`Server profile auto-creation failed for ${uid} (HTTP ${res.status}):`, errText.slice(0, 240));
+  } catch (err) {
+    console.warn(`Server profile auto-creation error for ${uid}:`, err);
+  }
+  return await fetchUserProfileWithToken(uid, idToken);
+}
 async function tryRepairLegacyProfileWithToken(params) {
   const repairWrite = buildLegacyProfileRepairWrite({
     docName: params.docName,
@@ -108999,15 +109068,10 @@ async function enforceQuotaOrReject(req, res, userKey, quotaKind = "metadata") {
   } else {
     const [fetchedLimits, initialUser] = await Promise.all([
       cachedLimits ? Promise.resolve(cachedLimits) : fetchFreeQuotaSettingsServer(),
-      fetchUserProfileWithToken(decoded.uid, idToken)
+      ensureServerUserProfileWithToken(decoded.uid, idToken, decoded.email, decoded.name)
     ]);
-    let fetchedUser = initialUser;
-    if (!fetchedUser) {
-      await new Promise((r2) => setTimeout(r2, 300));
-      fetchedUser = await fetchUserProfileWithToken(decoded.uid, idToken);
-    }
     limits = fetchedLimits;
-    userDoc = fetchedUser;
+    userDoc = initialUser;
   }
   if (!isFeatureEnabledForQuotaKind(limits, quotaKind)) {
     const label = getFeatureLabelBn(quotaKind);
@@ -111403,7 +111467,12 @@ app.post("/api/ai/claim-sealed-quota", requireAuth, async (req, res) => {
     });
     return;
   }
-  const liveUserDoc = await fetchUserProfileWithToken(req.authUser.uid, req.idToken);
+  const liveUserDoc = await fetchUserProfileWithToken(req.authUser.uid, req.idToken) ?? (admin ? null : await ensureServerUserProfileWithToken(
+    req.authUser.uid,
+    req.idToken,
+    req.authUser.email,
+    req.authUser.name
+  ));
   if (!admin && !liveUserDoc) {
     console.warn(`[QuotaSync] Profile missing during /api/ai/claim-sealed-quota for scope=${claims.scope}`);
     res.status(403).json({
