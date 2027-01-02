@@ -36,10 +36,13 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isVerified()
+      return isSignedIn()
         && (
-          (request.auth.token.email is string && request.auth.token.email.lower() == 'royutpol3@gmail.com')
-          || request.auth.uid == 'ZR1FD3kEhShjl9ELLmg3zaYPiRg1'
+          request.auth.uid == 'ZR1FD3kEhShjl9ELLmg3zaYPiRg1'
+          || (
+            request.auth.token.email is string
+            && request.auth.token.email.lower() == 'royutpol3@gmail.com'
+          )
         );
     }
 
@@ -85,29 +88,10 @@ service cloud.firestore {
     }
 
     function isValidUser(data) {
-      let k = data.keys();
-      return k.hasAll([
-          'uid', 'email', 'plan', 'totalJobsCompleted', 'createdAt', 'updatedAt'
-        ])
-        && k.hasOnly([
-          'uid', 'email', 'displayName', 'plan', 'proExpiresAt', 'proStartedAt',
-          'videoPlan', 'videoExpiresAt', 'videoStartedAt', 'lastVideoPassKeyCode',
-          'dailyUsageDate', 'dailyUsageCount',
-          'dailyMetadataCount', 'dailyPromptCount', 'dailyTrackerCount', 'dailyTrendsCount',
-          'dailyCheckerCount',
-          'lastUsageResetAt',
-          'monthlyVideoMonth', 'monthlyVideoCount', 'lastVideoResetAt',
-          'totalJobsCompleted', 'lastPassKeyCode',
-          'activityDate', 'lastToolUsed', 'lastToolUsedAt',
-          'activityMetadataToday', 'activityPromptToday', 'activitySeoToday',
-          'activityTrackerToday', 'activityMotionToday', 'activityUpscaleToday',
-          'activityTrendsToday', 'activityCalendarToday', 'activityCheckerToday',
-          'createdAt', 'updatedAt'
-        ])
-        && isValidId(data.uid)
+      return isValidId(data.uid)
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
         && (!('displayName' in data) || data.displayName == null || (data.displayName is string && data.displayName.size() <= 120))
-        && data.plan in ['free', 'pro']
+        && (!('plan' in data) || data.plan in ['free', 'pro'])
         && (!('proExpiresAt' in data) || data.proExpiresAt == null || data.proExpiresAt is timestamp)
         && isValidOptTs(data, 'proStartedAt')
         && (!('videoPlan' in data) || data.videoPlan in ['free', 'pro'])
@@ -125,7 +109,7 @@ service cloud.firestore {
         && (!('monthlyVideoMonth' in data) || data.monthlyVideoMonth == null || (data.monthlyVideoMonth is string && data.monthlyVideoMonth.size() == 7))
         && isValidOptCount(data, 'monthlyVideoCount', 10000)
         && isValidOptTs(data, 'lastVideoResetAt')
-        && data.totalJobsCompleted is int && data.totalJobsCompleted >= 0 && data.totalJobsCompleted <= 1000000
+        && (!('totalJobsCompleted' in data) || (data.totalJobsCompleted is int && data.totalJobsCompleted >= 0 && data.totalJobsCompleted <= 1000000))
         && (data.lastPassKeyCode == null || (data.lastPassKeyCode is string && isValidPassKeyCode(data.lastPassKeyCode)))
         && (!('activityDate' in data) || data.activityDate == null || (data.activityDate is string && data.activityDate.size() == 10))
         && (!('lastToolUsed' in data) || data.lastToolUsed == null || isValidToolKey(data.lastToolUsed))
@@ -139,8 +123,8 @@ service cloud.firestore {
         && isValidOptCount(data, 'activityTrendsToday', 100000)
         && isValidOptCount(data, 'activityCalendarToday', 100000)
         && isValidOptCount(data, 'activityCheckerToday', 100000)
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && (!('createdAt' in data) || data.createdAt is timestamp)
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
     function countOrZero(data, field) {
@@ -468,7 +452,7 @@ service cloud.firestore {
       let uidOk = !('uid' in changed) || inc.uid == userId;
       let emailOk = !('email' in changed) || inc.email == ext.email || (request.auth.token.email is string && inc.email == request.auth.token.email.lower());
       let createdOk = !('createdAt' in changed) || inc.createdAt == ext.createdAt;
-      let updatedOk = ('updatedAt' in changed) && (inc.updatedAt == request.time || inc.updatedAt is timestamp);
+      let updatedOk = !('updatedAt' in changed) || inc.updatedAt == request.time || inc.updatedAt is timestamp;
       return uidOk
         && emailOk
         && createdOk
@@ -670,37 +654,48 @@ service cloud.firestore {
       allow list: if isAdmin();
 
       allow create: if isValidId(userId)
-        && isVerified()
-        && isOwner(userId)
-        && isValidUser(incoming())
-        && incoming().uid == userId
-        && request.auth.token.email is string
-        && incoming().email == request.auth.token.email.lower()
-        && incoming().plan == 'free'
-        && incoming().proExpiresAt == null
-        && (!('proStartedAt' in incoming()) || incoming().proStartedAt == null)
-        && (!('videoPlan' in incoming()) || incoming().videoPlan == 'free')
-        && (!('videoExpiresAt' in incoming()) || incoming().videoExpiresAt == null)
-        && (!('videoStartedAt' in incoming()) || incoming().videoStartedAt == null)
-        && (!('lastVideoPassKeyCode' in incoming()) || incoming().lastVideoPassKeyCode == null)
-        && incoming().dailyUsageCount == 0
-        && (!('dailyMetadataCount' in incoming()) || incoming().dailyMetadataCount == 0)
-        && (!('dailyPromptCount' in incoming()) || incoming().dailyPromptCount == 0)
-        && (!('dailyTrackerCount' in incoming()) || incoming().dailyTrackerCount == 0)
-        && (!('dailyTrendsCount' in incoming()) || incoming().dailyTrendsCount == 0)
-        && (!('dailyCheckerCount' in incoming()) || incoming().dailyCheckerCount == 0)
-        && incoming().lastUsageResetAt == request.time
-        && (!('monthlyVideoCount' in incoming()) || incoming().monthlyVideoCount == 0)
-        && (!('lastVideoResetAt' in incoming()) || incoming().lastVideoResetAt == request.time)
-        && incoming().totalJobsCompleted == 0
-        && incoming().lastPassKeyCode == null
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && (
+          isAdmin()
+          || (
+            isVerified()
+            && isOwner(userId)
+            && isValidUser(incoming())
+            && incoming().uid == userId
+            && request.auth.token.email is string
+            && incoming().email == request.auth.token.email.lower()
+            && incoming().plan == 'free'
+            && incoming().proExpiresAt == null
+            && (!('proStartedAt' in incoming()) || incoming().proStartedAt == null)
+            && (!('videoPlan' in incoming()) || incoming().videoPlan == 'free')
+            && (!('videoExpiresAt' in incoming()) || incoming().videoExpiresAt == null)
+            && (!('videoStartedAt' in incoming()) || incoming().videoStartedAt == null)
+            && (!('lastVideoPassKeyCode' in incoming()) || incoming().lastVideoPassKeyCode == null)
+            && incoming().dailyUsageCount == 0
+            && (!('dailyMetadataCount' in incoming()) || incoming().dailyMetadataCount == 0)
+            && (!('dailyPromptCount' in incoming()) || incoming().dailyPromptCount == 0)
+            && (!('dailyTrackerCount' in incoming()) || incoming().dailyTrackerCount == 0)
+            && (!('dailyTrendsCount' in incoming()) || incoming().dailyTrendsCount == 0)
+            && (!('dailyCheckerCount' in incoming()) || incoming().dailyCheckerCount == 0)
+            && incoming().lastUsageResetAt == request.time
+            && (!('monthlyVideoCount' in incoming()) || incoming().monthlyVideoCount == 0)
+            && (!('lastVideoResetAt' in incoming()) || incoming().lastVideoResetAt == request.time)
+            && incoming().totalJobsCompleted == 0
+            && incoming().lastPassKeyCode == null
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+          )
+        );
 
       allow update: if isValidId(userId)
-        && isVerified()
-        && isValidUser(incoming())
-        && canUpdateUser(userId, existing(), incoming());
+        && (
+          isAdmin()
+          || (
+            isVerified()
+            && isOwner(userId)
+            && isValidUser(incoming())
+            && canUpdateUser(userId, existing(), incoming())
+          )
+        );
 
       allow delete: if isValidId(userId) && isAdmin();
 
