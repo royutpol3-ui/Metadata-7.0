@@ -31,13 +31,22 @@ import {
   toEpochMillisSafe,
 } from '../../utils/activityTracking';
 import { ADMIN_EMAIL } from '../../services/firebase';
+import {
+  buildPresenceMap,
+  formatPresenceAgo,
+  getActiveOnlineUsers,
+  isPresenceOnline,
+  PRESENCE_TAB_LABELS,
+  type UserPresenceRecord,
+} from '../../utils/presence';
 
-export type AdminUserFilter = 'all' | 'joinedToday' | 'active' | 'pro' | 'video' | 'free';
+export type AdminUserFilter = 'all' | 'online' | 'joinedToday' | 'active' | 'pro' | 'video' | 'free';
 export type AdminUserSort = 'recent' | 'newest' | 'name';
 
 interface AdminUsersWorkspaceProps {
   users: UserProfile[];
   filteredUsers: UserProfile[];
+  presenceEntries?: UserPresenceRecord[];
   userSearch: string;
   onUserSearchChange: (value: string) => void;
   userFilter: AdminUserFilter;
@@ -55,6 +64,7 @@ interface AdminUsersWorkspaceProps {
   busyUid: string | null;
   actionBusy: boolean;
   onRetrySync: () => void;
+  onEnsureProfileFromPresence?: (entry: UserPresenceRecord) => void;
   onTogglePro: (user: UserProfile) => void;
   onToggleVideoPro: (user: UserProfile) => void;
   onGrantOneMonthPro: (user: UserProfile) => void;
@@ -164,6 +174,7 @@ function formatJoinAgo(ms: number | null, nowMs: number): { label: string; short
 
 const FILTER_LABELS: Record<AdminUserFilter, string> = {
   all: 'সব ইউজার',
+  online: 'অনলাইনে এখন',
   joinedToday: 'আজ নতুন জয়েন',
   active: 'আজ সক্রিয়',
   pro: 'PRO মেম্বার',
@@ -301,6 +312,7 @@ function DualMiniRing({ proRatio, videoRatio }: DualMiniRingProps) {
 export function AdminUsersWorkspace({
   users,
   filteredUsers,
+  presenceEntries = [],
   userSearch,
   onUserSearchChange,
   userFilter,
@@ -318,6 +330,7 @@ export function AdminUsersWorkspace({
   busyUid,
   actionBusy,
   onRetrySync,
+  onEnsureProfileFromPresence,
   onTogglePro,
   onToggleVideoPro,
   onGrantOneMonthPro,
@@ -380,6 +393,21 @@ export function AdminUsersWorkspace({
     if (!selectedUid) return filteredUsers[0] ?? null;
     return filteredUsers.find((u) => u.uid === selectedUid) ?? filteredUsers[0] ?? null;
   }, [filteredUsers, selectedUid]);
+
+  const presenceByUid = useMemo(() => buildPresenceMap(presenceEntries), [presenceEntries]);
+  const onlineUsers = useMemo(
+    () => getActiveOnlineUsers(presenceEntries, nowTick),
+    [presenceEntries, nowTick]
+  );
+  const workingNowCount = useMemo(
+    () => onlineUsers.filter((p) => p.status === 'working').length,
+    [onlineUsers]
+  );
+  const userByUid = useMemo(() => {
+    const map = new Map<string, UserProfile>();
+    for (const u of users) map.set(u.uid, u);
+    return map;
+  }, [users]);
 
   const newestUsers = useMemo(() => {
     return [...users]
@@ -481,9 +509,11 @@ export function AdminUsersWorkspace({
                 <span className="font-sans text-xs font-semibold text-slate-500 dark:text-slate-400">জন</span>
               </p>
               <p className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums mt-0.5">
-                {kpis.joinedTodayCount > 0
-                  ? `+${kpis.joinedTodayCount} আজ`
-                  : `${kpis.activeTodayUsers} আজ সক্রিয়`}
+                {onlineUsers.length > 0
+                  ? `${onlineUsers.length} জন এখন অনলাইনে${workingNowCount > 0 ? ` (${workingNowCount} কাজ করছে)` : ''}`
+                  : kpis.joinedTodayCount > 0
+                    ? `+${kpis.joinedTodayCount} আজ নতুন`
+                    : `${kpis.activeTodayUsers} আজ সক্রিয়`}
               </p>
             </div>
           </div>
@@ -596,6 +626,132 @@ export function AdminUsersWorkspace({
           </button>
         </div>
       )}
+
+      {/* Live Online & Working Now Strip */}
+      <div className="rounded-2xl border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/40 dark:bg-emerald-950/20 shadow-xs dark:shadow-none px-4 py-3 transition-colors">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <div className="flex items-center gap-2">
+            <span className="relative flex h-2.5 w-2.5 shrink-0" aria-hidden="true">
+              {onlineUsers.length > 0 && (
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+              )}
+              <span
+                className={`relative inline-flex rounded-full h-2.5 w-2.5 ${
+                  onlineUsers.length > 0 ? 'bg-emerald-500' : 'bg-slate-400'
+                }`}
+              />
+            </span>
+            <h3 className="text-xs font-bold text-slate-900 dark:text-white tracking-tight">
+              এখন অনলাইনে ও কাজ করছে
+            </h3>
+            <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded-md bg-white text-emerald-700 border border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/35">
+              {onlineUsers.length} জন অনলাইন
+            </span>
+            {workingNowCount > 0 && (
+              <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded-md bg-cyan-50 text-cyan-700 border border-cyan-200 dark:bg-cyan-500/15 dark:text-cyan-300 dark:border-cyan-500/35">
+                {workingNowCount} কাজ করছে
+              </span>
+            )}
+          </div>
+          {onlineUsers.length > 0 && (
+            <button
+              type="button"
+              onClick={() => onUserFilterChange(userFilter === 'online' ? 'all' : 'online')}
+              className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
+            >
+              {userFilter === 'online' ? 'সব ইউজার দেখুন' : 'শুধু অনলাইন ফিল্টার করুন'}
+            </button>
+          )}
+        </div>
+
+        {onlineUsers.length === 0 ? (
+          <p className="text-xs text-slate-600 dark:text-slate-400 py-0.5">
+            এই মুহূর্তে অন্য কোনো ইউজার অনলাইনে নেই — কেউ সাইট খুললে বা কাজ শুরু করলে সাথে সাথে এখানে দেখা যাবে।
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+            {onlineUsers.slice(0, 12).map((p) => {
+              const linkedUser = userByUid.get(p.uid);
+              const isWorking = p.status === 'working';
+              const isSelected = Boolean(linkedUser && selectedUser?.uid === p.uid);
+              const tabLabel = PRESENCE_TAB_LABELS[p.currentTab] || 'ড্যাশবোর্ড';
+              const isCreating = busyUid === p.uid;
+              return (
+                <div
+                  key={p.uid}
+                  className={`rounded-xl border px-3 py-2 transition-all bg-white dark:bg-[#0F1622] ${
+                    isSelected
+                      ? 'border-cyan-500 ring-1 ring-cyan-400/40'
+                      : isWorking
+                        ? 'border-cyan-300 dark:border-cyan-500/50'
+                        : 'border-emerald-200 dark:border-emerald-500/35'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (linkedUser) {
+                          if (userFilter !== 'all' && userFilter !== 'online') onUserFilterChange('all');
+                          if (userSearch) onUserSearchChange('');
+                          setSelectedUid(linkedUser.uid);
+                        } else if (onEnsureProfileFromPresence) {
+                          onEnsureProfileFromPresence(p);
+                        }
+                      }}
+                      className="text-left min-w-0 flex-1 cursor-pointer"
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className={`w-2 h-2 rounded-full shrink-0 ${
+                            isWorking
+                              ? 'bg-cyan-500 animate-pulse'
+                              : 'bg-emerald-500'
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                          {p.displayName || linkedUser?.displayName || 'User'}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
+                        {p.email || linkedUser?.email || p.uid}
+                      </p>
+                    </button>
+                    <span
+                      className={`shrink-0 text-[9.5px] font-bold px-1.5 py-0.5 rounded ${
+                        isWorking
+                          ? 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300'
+                          : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      }`}
+                    >
+                      {isWorking ? 'কাজ করছে' : 'অনলাইন'}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px]">
+                    <span className="font-medium text-slate-600 dark:text-slate-300 truncate">
+                      ট্যাব: {tabLabel}
+                    </span>
+                    <span className="text-slate-400 dark:text-slate-500 shrink-0">
+                      {formatPresenceAgo(p.lastSeenAtMs, nowTick)}
+                    </span>
+                  </div>
+                  {!linkedUser && onEnsureProfileFromPresence && (
+                    <button
+                      type="button"
+                      disabled={isCreating}
+                      onClick={() => onEnsureProfileFromPresence(p)}
+                      className="mt-1.5 w-full h-6 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      {isCreating ? 'যোগ হচ্ছে...' : 'তালিকায় যোগ করে অ্যাক্সেস দিন'}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
 
       {/* Recently Joined Users Strip (always shows brand-new logins immediately) */}
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1622] shadow-xs dark:shadow-none px-4 py-3 transition-colors">
@@ -724,6 +880,7 @@ export function AdminUsersWorkspace({
               {(
                 [
                   { id: 'all', label: 'সব' },
+                  { id: 'online', label: `অনলাইন (${onlineUsers.length})` },
                   { id: 'joinedToday', label: `নতুন (${kpis.joinedTodayCount})` },
                   { id: 'free', label: 'ফ্রি' },
                   { id: 'pro', label: 'PRO' },
@@ -826,6 +983,9 @@ export function AdminUsersWorkspace({
                 const createdMs = toEpochMillisSafe(u.createdAt);
                 const isJoinedToday = toDhakaDateKey(createdMs) === todayDhaka;
                 const joinAgo = formatJoinAgo(createdMs, nowTick);
+                const presence = presenceByUid.get(u.uid);
+                const isOnlineNow = isPresenceOnline(presence, nowTick);
+                const isWorkingNow = isOnlineNow && presence?.status === 'working';
                 const initial = (u.displayName?.trim()[0] || u.email?.trim()[0] || 'U').toUpperCase();
 
                 return (
@@ -864,11 +1024,15 @@ export function AdminUsersWorkspace({
                           </div>
                           <span
                             className={`w-2 h-2 rounded-full shrink-0 ${
-                              ago.isJustNow || isJoinedToday
-                                ? 'bg-emerald-500 dark:bg-emerald-400 shadow-[0_0_6px_rgba(16,185,129,0.75)]'
-                                : summary.todayTotal > 0
-                                  ? 'bg-cyan-500 dark:bg-cyan-400'
-                                  : 'bg-slate-300 dark:bg-slate-600'
+                              isWorkingNow
+                                ? 'bg-cyan-500 animate-pulse shadow-[0_0_6px_rgba(6,182,212,0.8)]'
+                                : isOnlineNow
+                                  ? 'bg-emerald-500 dark:bg-emerald-400 shadow-[0_0_6px_rgba(16,185,129,0.85)]'
+                                  : ago.isJustNow || isJoinedToday
+                                    ? 'bg-emerald-400/80'
+                                    : summary.todayTotal > 0
+                                      ? 'bg-cyan-500/60'
+                                      : 'bg-slate-300 dark:bg-slate-600'
                             }`}
                             aria-hidden="true"
                           />
@@ -879,6 +1043,15 @@ export function AdminUsersWorkspace({
                         </p>
 
                         <div className="flex flex-wrap items-center gap-1 mt-1.5">
+                          {isWorkingNow ? (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-400/40 text-cyan-700 dark:text-cyan-300 text-[9.5px] font-bold">
+                              কাজ করছে
+                            </span>
+                          ) : isOnlineNow ? (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/40 text-emerald-700 dark:text-emerald-300 text-[9.5px] font-bold">
+                              অনলাইন
+                            </span>
+                          ) : null}
                           {isJoinedToday && (
                             <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/40 text-emerald-700 dark:text-emerald-300 text-[9.5px] font-bold">
                               আজ নতুন
@@ -901,7 +1074,9 @@ export function AdminUsersWorkspace({
                           )}
                         </div>
                         <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-1">
-                          জয়েন: {joinAgo.shortLabel}
+                          {isOnlineNow && presence
+                            ? `${PRESENCE_TAB_LABELS[presence.currentTab]} • ${formatPresenceAgo(presence.lastSeenAtMs, nowTick)}`
+                            : `জয়েন: ${joinAgo.shortLabel}`}
                         </p>
                       </div>
                     </div>

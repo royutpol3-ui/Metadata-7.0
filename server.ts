@@ -5164,6 +5164,42 @@ app.post('/api/ai/niche-prompts', requireAuth, async (req: AuthedRequest, res: R
   }
 });
 
+// Ensures the signed-in user's Firestore profile exists using their own ID token (fallback for post-login races)
+app.post('/api/profile/ensure', requireAuth, async (req: AuthedRequest, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, max-age=0');
+  if (!req.authUser || !req.idToken) {
+    res.status(401).json({ code: 'AUTH_REQUIRED', message: 'অনুগ্রহ করে প্রথমে লগইন করুন।' });
+    return;
+  }
+  try {
+    const existing = await fetchUserProfileWithToken(req.authUser.uid, req.idToken);
+    if (existing) {
+      res.json({ ok: true, uid: req.authUser.uid, created: false });
+      return;
+    }
+    const created = await ensureServerUserProfileWithToken(
+      req.authUser.uid,
+      req.idToken,
+      req.authUser.email,
+      req.authUser.name
+    );
+    if (!created) {
+      res.status(403).json({
+        code: 'PROFILE_CREATE_FAILED',
+        message: 'অ্যাকাউন্ট প্রোফাইল তৈরি করা যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।',
+      });
+      return;
+    }
+    res.json({ ok: true, uid: req.authUser.uid, created: true });
+  } catch (err) {
+    console.warn('[ProfileEnsure] Fallback endpoint failed:', err);
+    res.status(500).json({
+      code: 'PROFILE_ENSURE_ERROR',
+      message: 'অ্যাকাউন্ট প্রোফাইল তৈরি করতে সাময়িক সমস্যা হয়েছে।',
+    });
+  }
+});
+
 // Verifies client Web SDK Firestore quota increment and unseals sealed AI output when REST commit failed
 app.post('/api/ai/claim-sealed-quota', requireAuth, async (req: AuthedRequest, res: Response) => {
   res.setHeader('Cache-Control', 'no-store, max-age=0');

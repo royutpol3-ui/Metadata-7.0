@@ -29,6 +29,7 @@ import { ADMIN_EMAIL } from '../services/firebase';
 import {
   adminClearUserHistory,
   adminDeleteUserAccount,
+  adminEnsureUserProfileRecord,
   adminGrantUserPro,
   adminGrantUserVideoPro,
   adminListUsers,
@@ -52,12 +53,19 @@ import {
   subscribeAdminUsers,
   UserProfile,
 } from '../services/accountService';
+import { subscribeOnlinePresence } from '../services/presenceService';
 import {
   computeEffectiveUserActivitySummary,
   mergeAdminUserSnapshots,
   sortAdminUsersList,
   toEpochMillisSafe,
 } from '../utils/activityTracking';
+import {
+  buildPresenceMap,
+  getActiveOnlineUsers,
+  isPresenceOnline,
+  type UserPresenceRecord,
+} from '../utils/presence';
 import {
   AdminUserFilter,
   AdminUserSort,
@@ -127,6 +135,7 @@ export function OwnerAdminModal({
   };
   const [tab, setTab] = useState<AdminTab>('users');
   const [users, setUsers] = useState<UserProfile[]>(() => prefetchedUsers ?? []);
+  const [presenceEntries, setPresenceEntries] = useState<UserPresenceRecord[]>([]);
   const [liveSynced, setLiveSynced] = useState<boolean>(() => Boolean(prefetchedLiveSynced));
   const [syncLatencySec, setSyncLatencySec] = useState<number | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
@@ -398,11 +407,21 @@ export function OwnerAdminModal({
       );
     }
 
+    const unsubPresence = subscribeOnlinePresence(
+      (livePresence) => {
+        setPresenceEntries(livePresence);
+      },
+      () => {
+        // Non-fatal: keep existing presence list until next reconnect
+      }
+    );
+
     return () => {
       window.clearInterval(safetyInterval);
       window.removeEventListener('focus', onFocusOrVisible);
       document.removeEventListener('visibilitychange', onFocusOrVisible);
       if (unsubUsers) unsubUsers();
+      unsubPresence();
     };
   }, [open, loadData, prefetchedLoaded, prefetchedLiveSynced, hasPrefetchedUsers]);
 
@@ -551,6 +570,9 @@ export function OwnerAdminModal({
 
   const todayDhaka = getTodayDhaka();
   const normalizedUserSearch = userSearch.trim().toLowerCase();
+  const presenceByUid = buildPresenceMap(presenceEntries);
+  const activeOnlineUsers = getActiveOnlineUsers(presenceEntries, nowTick);
+  const onlineUidSet = new Set(activeOnlineUsers.map((entry) => entry.uid));
   const joinedTodayCount = users.filter((u) => {
     const ms = toEpochMillisSafe(u.createdAt);
     if (!ms) return false;
@@ -572,6 +594,8 @@ export function OwnerAdminModal({
     const isVideoPro = u.videoPlan === 'pro' && getRemainingVideoProDays(u, nowTick) > 0;
     const summary = computeEffectiveUserActivitySummary(u, todayDhaka);
     const createdMs = toEpochMillisSafe(u.createdAt);
+    const isOnlineNow =
+      onlineUidSet.has(u.uid) || isPresenceOnline(presenceByUid.get(u.uid), nowTick);
     let isJoinedToday = false;
     if (createdMs) {
       try {
@@ -586,6 +610,7 @@ export function OwnerAdminModal({
         isJoinedToday = false;
       }
     }
+    if (userFilter === 'online' && !isOnlineNow) return false;
     if (userFilter === 'joinedToday' && !isJoinedToday) return false;
     if (userFilter === 'active' && !summary.isActiveToday) return false;
     if (userFilter === 'pro' && !isPro) return false;
@@ -602,6 +627,19 @@ export function OwnerAdminModal({
   const activeTodayUserCount = users.filter(
     (u) => computeEffectiveUserActivitySummary(u, todayDhaka).isActiveToday
   ).length;
+
+  const ensureProfileFromPresence = async (entry: UserPresenceRecord) => {
+    setBusyUid(entry.uid);
+    try {
+      await adminEnsureUserProfileRecord(entry.uid, entry.email, entry.displayName);
+      onToast(`${entry.displayName || entry.email} তালিকায় যুক্ত হয়েছে! এখন অ্যাক্সেস দিতে পারবেন।`, 'success');
+      await loadData(true);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'প্রোফাইল তৈরি করা যায়নি।', 'error');
+    } finally {
+      setBusyUid(null);
+    }
+  };
 
   const toggleUserPro = async (u: UserProfile) => {
     const isCurrentlyPro = u.plan === 'pro' && getRemainingProDays(u, Date.now()) > 0;
@@ -1092,6 +1130,7 @@ export function OwnerAdminModal({
                     {(
                       [
                         { id: 'all', label: 'সব ইউজার' },
+                        { id: 'online', label: `অনলাইনে এখন (${activeOnlineUsers.length})` },
                         { id: 'joinedToday', label: `আজ নতুন (${joinedTodayCount})` },
                         { id: 'active', label: `আজ সক্রিয় (${activeTodayUserCount})` },
                         { id: 'pro', label: 'PRO মেম্বার' },
@@ -1759,6 +1798,7 @@ export function OwnerAdminModal({
             <AdminUsersWorkspace
               users={users}
               filteredUsers={filteredUsers}
+              presenceEntries={presenceEntries}
               userSearch={userSearch}
               onUserSearchChange={setUserSearch}
               userFilter={userFilter}
@@ -1776,6 +1816,7 @@ export function OwnerAdminModal({
               busyUid={busyUid}
               actionBusy={actionBusy}
               onRetrySync={() => void loadData()}
+              onEnsureProfileFromPresence={(entry) => void ensureProfileFromPresence(entry)}
               onTogglePro={(u) => void toggleUserPro(u)}
               onToggleVideoPro={(u) => void toggleUserVideoPro(u)}
               onGrantOneMonthPro={(u) => void grantOneMonthPro(u)}

@@ -111435,6 +111435,40 @@ app.post("/api/ai/niche-prompts", requireAuth, async (req, res) => {
     res.status(status).json({ code, message: message2 });
   }
 });
+app.post("/api/profile/ensure", requireAuth, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store, max-age=0");
+  if (!req.authUser || !req.idToken) {
+    res.status(401).json({ code: "AUTH_REQUIRED", message: "\u0985\u09A8\u09C1\u0997\u09CD\u09B0\u09B9 \u0995\u09B0\u09C7 \u09AA\u09CD\u09B0\u09A5\u09AE\u09C7 \u09B2\u0997\u0987\u09A8 \u0995\u09B0\u09C1\u09A8\u0964" });
+    return;
+  }
+  try {
+    const existing = await fetchUserProfileWithToken(req.authUser.uid, req.idToken);
+    if (existing) {
+      res.json({ ok: true, uid: req.authUser.uid, created: false });
+      return;
+    }
+    const created = await ensureServerUserProfileWithToken(
+      req.authUser.uid,
+      req.idToken,
+      req.authUser.email,
+      req.authUser.name
+    );
+    if (!created) {
+      res.status(403).json({
+        code: "PROFILE_CREATE_FAILED",
+        message: "\u0985\u09CD\u09AF\u09BE\u0995\u09BE\u0989\u09A8\u09CD\u099F \u09AA\u09CD\u09B0\u09CB\u09AB\u09BE\u0987\u09B2 \u09A4\u09C8\u09B0\u09BF \u0995\u09B0\u09BE \u09AF\u09BE\u09DF\u09A8\u09BF\u0964 \u09AA\u09C7\u099C\u099F\u09BF \u09B0\u09BF\u09B2\u09CB\u09A1 \u0995\u09B0\u09C7 \u0986\u09AC\u09BE\u09B0 \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09C1\u09A8\u0964"
+      });
+      return;
+    }
+    res.json({ ok: true, uid: req.authUser.uid, created: true });
+  } catch (err) {
+    console.warn("[ProfileEnsure] Fallback endpoint failed:", err);
+    res.status(500).json({
+      code: "PROFILE_ENSURE_ERROR",
+      message: "\u0985\u09CD\u09AF\u09BE\u0995\u09BE\u0989\u09A8\u09CD\u099F \u09AA\u09CD\u09B0\u09CB\u09AB\u09BE\u0987\u09B2 \u09A4\u09C8\u09B0\u09BF \u0995\u09B0\u09A4\u09C7 \u09B8\u09BE\u09AE\u09DF\u09BF\u0995 \u09B8\u09AE\u09B8\u09CD\u09AF\u09BE \u09B9\u09DF\u09C7\u099B\u09C7\u0964"
+    });
+  }
+});
 app.post("/api/ai/claim-sealed-quota", requireAuth, async (req, res) => {
   res.setHeader("Cache-Control", "no-store, max-age=0");
   if (!req.authUser || !req.idToken) {

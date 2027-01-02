@@ -588,6 +588,42 @@
         }
       },
       "required": ["uid", "authorName", "rating", "comment", "createdAt", "updatedAt"]
+    },
+    "UserPresence": {
+      "title": "UserPresence",
+      "description": "Lightweight live online/working heartbeat written by signed-in users and visible only to the owner and admin.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "currentTab": {
+          "type": "string",
+          "enum": ["metadata", "prompt", "seo", "tracker", "motion", "upscale", "trends", "calendar", "checker", "pricing", "idle"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["online", "working"]
+        },
+        "lastSeenAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "currentTab", "status", "lastSeenAt"]
     }
   },
   "firestore": {
@@ -610,6 +646,10 @@
     "/reviews/{userId}": {
       "schema": { "$ref": "UserReview" },
       "description": "Public non-PII user ratings (1-5 stars) and optional reviews; one document per verified user, readable by everyone including visitors on the login screen."
+    },
+    "/presence/{userId}": {
+      "schema": { "$ref": "UserPresence" },
+      "description": "Live online and working heartbeat documents readable by the owner and admin."
     }
   }
 }

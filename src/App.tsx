@@ -102,6 +102,8 @@ import {
   mergeAdminUserSnapshots,
   sortAdminUsersList,
 } from './utils/activityTracking';
+import { removeMyPresence, upsertMyPresence } from './services/presenceService';
+import { PRESENCE_HEARTBEAT_INTERVAL_MS, sanitizePresenceTab } from './utils/presence';
 import {
   detectExpiredPlansToDowngrade,
   getNextProExpiryTimestampMs,
@@ -506,14 +508,7 @@ export default function App() {
           setAuthHint(null);
         } catch (err) {
           if (!active) return;
-          const raw = err instanceof Error ? err.message : 'প্রোফাইল লোড করা যায়নি।';
-          const friendly = raw.includes('Missing or insufficient permissions')
-            ? 'অ্যাকাউন্ট প্রোফাইলে অ্যাক্সেস পাওয়া যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।'
-            : raw.includes('offline') || raw.includes('network')
-              ? 'ইন্টারনেট সংযোগে সমস্যা হয়েছে। সংযোগ চেক করে আবার চেষ্টা করুন।'
-              : 'অ্যাকাউন্ট প্রোফাইল লোড করা যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।';
-          setAuthError(friendly);
-          showToast(friendly, 'error');
+          console.warn('Initial profile ensure failed, retrying quietly:', err);
           profileRetryTimer = window.setTimeout(() => {
             profileRetryTimer = null;
             if (!active || !auth.currentUser || auth.currentUser.uid !== user.uid) return;
@@ -525,9 +520,18 @@ export default function App() {
                 setAuthHint(null);
               })
               .catch((retryErr) => {
-                console.warn('Background profile ensure retry failed:', retryErr);
+                if (!active) return;
+                console.error('Background profile ensure retry failed:', retryErr);
+                const raw = retryErr instanceof Error ? retryErr.message : 'প্রোফাইল লোড করা যায়নি।';
+                const friendly = raw.includes('Missing or insufficient permissions')
+                  ? 'অ্যাকাউন্ট প্রোফাইলে অ্যাক্সেস পাওয়া যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।'
+                  : raw.includes('offline') || raw.includes('network')
+                    ? 'ইন্টারনেট সংযোগে সমস্যা হয়েছে। সংযোগ চেক করে আবার চেষ্টা করুন।'
+                    : 'অ্যাকাউন্ট প্রোফাইল লোড করা যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।';
+                setAuthError(friendly);
+                showToast(friendly, 'error');
               });
-          }, 2500);
+          }, 900);
         }
       } else {
         setProfile(null);
@@ -726,6 +730,45 @@ export default function App() {
       document.removeEventListener('visibilitychange', onVisibilityOrFocus);
     };
   }, [isAdmin, authUser?.uid]);
+
+  // Lightweight live presence heartbeat so the Owner Admin Panel can see who is online & working now
+  useEffect(() => {
+    if (!authUser?.uid) return;
+    const currentPresenceTab = sanitizePresenceTab(showPricing ? 'pricing' : activeTab);
+    const currentStatus = isProcessing ? 'working' : 'online';
+    let cancelled = false;
+    let debounceTimer: number | null = null;
+
+    const sendHeartbeat = () => {
+      if (cancelled) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void upsertMyPresence(
+        {
+          uid: authUser.uid,
+          email: authUser.email,
+          displayName: authUser.displayName,
+        },
+        currentPresenceTab,
+        currentStatus
+      );
+    };
+
+    debounceTimer = window.setTimeout(sendHeartbeat, 400);
+    const intervalId = window.setInterval(sendHeartbeat, PRESENCE_HEARTBEAT_INTERVAL_MS);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        sendHeartbeat();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      cancelled = true;
+      if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [authUser?.uid, authUser?.email, authUser?.displayName, activeTab, showPricing, isProcessing]);
   const remainingFreeToday = useMemo(
     () => getRemainingFreeToday(profile, quotaSettings),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -853,6 +896,10 @@ export default function App() {
   ]);
 
   const handleSignOut = useCallback(async () => {
+    const signingOutUid = auth.currentUser?.uid;
+    if (signingOutUid) {
+      await removeMyPresence(signingOutUid);
+    }
     await signOut(auth);
     setProfile(null);
     setAdminUsers([]);

@@ -14,24 +14,39 @@ import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import './index.css';
 
 const SW_RELOAD_GUARD_KEY = 'roy-metadata-pro:sw-reloaded-at';
+const SW_UPDATE_INTERVAL_MS = 60 * 1000;
 const hadSwController =
   typeof navigator !== 'undefined' &&
   'serviceWorker' in navigator &&
   Boolean(navigator.serviceWorker.controller);
 
 let isRefreshingForSwUpdate = false;
+
+function triggerSafeReload() {
+  if (isRefreshingForSwUpdate || typeof window === 'undefined') return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  try {
+    const lastReload = Number(sessionStorage.getItem(SW_RELOAD_GUARD_KEY) || '0');
+    if (Date.now() - lastReload < 15_000) return;
+    sessionStorage.setItem(SW_RELOAD_GUARD_KEY, String(Date.now()));
+  } catch {
+    // Ignore storage errors
+  }
+  isRefreshingForSwUpdate = true;
+  window.location.reload();
+}
+
 if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (!hadSwController || isRefreshingForSwUpdate) return;
-    try {
-      const lastReload = Number(sessionStorage.getItem(SW_RELOAD_GUARD_KEY) || '0');
-      if (Date.now() - lastReload < 15_000) return;
-      sessionStorage.setItem(SW_RELOAD_GUARD_KEY, String(Date.now()));
-    } catch {
-      // Ignore storage errors
-    }
-    isRefreshingForSwUpdate = true;
-    window.location.reload();
+    if (!hadSwController) return;
+    triggerSafeReload();
+  });
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('vite:preloadError', (event) => {
+    event.preventDefault();
+    triggerSafeReload();
   });
 }
 
@@ -42,11 +57,25 @@ const updateSW = registerSW({
   },
   onRegisteredSW(_swUrl, registration) {
     if (!registration) return;
+    if (registration.waiting) {
+      void updateSW(true);
+    }
     const checkForUpdate = () => {
       if (document.visibilityState === 'hidden') return;
-      void registration.update().catch(() => {});
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      void registration
+        .update()
+        .then(() => {
+          if (registration.waiting) {
+            void updateSW(true);
+          }
+        })
+        .catch(() => {});
     };
-    window.setInterval(checkForUpdate, 5 * 60 * 1000);
+    checkForUpdate();
+    window.setInterval(checkForUpdate, SW_UPDATE_INTERVAL_MS);
+    window.addEventListener('focus', checkForUpdate);
+    window.addEventListener('online', checkForUpdate);
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
         checkForUpdate();

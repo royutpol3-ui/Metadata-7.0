@@ -1060,12 +1060,20 @@ export async function recordLocalVideoUsage(
 export async function ensureUserProfile(user: User): Promise<UserProfile> {
   const path = `users/${user.uid}`;
   const ref = doc(db, 'users', user.uid);
+  try {
+    if (typeof auth.authStateReady === 'function') {
+      await auth.authStateReady();
+    }
+    await user.getIdToken(false);
+  } catch {
+    // Non-fatal: continue to Firestore read/create attempt below
+  }
   let snap;
   try {
     snap = await getDoc(ref);
   } catch (firstErr) {
     try {
-      await new Promise((r) => window.setTimeout(r, 250));
+      await new Promise((r) => window.setTimeout(r, 350));
       await user.getIdToken(true);
       snap = await getDoc(ref);
     } catch {
@@ -1138,14 +1146,39 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
   try {
     await setDoc(ref, newProfile);
   } catch (createErr) {
+    let recovered = false;
     try {
-      await new Promise((r) => window.setTimeout(r, 300));
+      await new Promise((r) => window.setTimeout(r, 350));
       await user.getIdToken(true);
       const existingCheck = await getDoc(ref);
-      if (!existingCheck.exists()) {
+      if (existingCheck.exists()) {
+        recovered = true;
+      } else {
         await setDoc(ref, newProfile);
+        recovered = true;
       }
     } catch {
+      // Try server-side REST fallback using the user's own ID token
+    }
+    if (!recovered) {
+      try {
+        const freshToken = await user.getIdToken(true);
+        const resp = await fetch('/api/profile/ensure', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${freshToken}`,
+          },
+          body: JSON.stringify({}),
+        });
+        if (resp.ok) {
+          recovered = true;
+        }
+      } catch {
+        // Fall through to structured error below
+      }
+    }
+    if (!recovered) {
       handleFirestoreError(createErr, OperationType.CREATE, path);
     }
   }
@@ -1968,6 +2001,52 @@ export function subscribeAdminUsers(
     unsubCreated();
     unsubAll();
   };
+}
+
+export async function adminEnsureUserProfileRecord(
+  uid: string,
+  email: string,
+  displayName: string
+): Promise<void> {
+  const path = `users/${uid}`;
+  const ref = doc(db, 'users', uid);
+  try {
+    const existing = await getDoc(ref);
+    if (existing.exists()) return;
+    const normalizedEmail = (email || '').trim().toLowerCase();
+    const safeName = (displayName || normalizedEmail.split('@')[0] || 'Contributor')
+      .trim()
+      .slice(0, 120);
+    await setDoc(ref, {
+      uid,
+      email: normalizedEmail.length >= 3 ? normalizedEmail : 'unknown@user.local',
+      displayName: safeName,
+      plan: 'free',
+      proExpiresAt: null,
+      proStartedAt: null,
+      videoPlan: 'free',
+      videoExpiresAt: null,
+      videoStartedAt: null,
+      lastVideoPassKeyCode: null,
+      dailyUsageDate: getTodayDhaka(),
+      dailyUsageCount: 0,
+      dailyMetadataCount: 0,
+      dailyPromptCount: 0,
+      dailyTrackerCount: 0,
+      dailyTrendsCount: 0,
+      dailyCheckerCount: 0,
+      lastUsageResetAt: serverTimestamp(),
+      monthlyVideoMonth: getCurrentMonthDhaka(),
+      monthlyVideoCount: 0,
+      lastVideoResetAt: serverTimestamp(),
+      totalJobsCompleted: 0,
+      lastPassKeyCode: null,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
 }
 
 export async function adminGrantUserPro(
