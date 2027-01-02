@@ -284,7 +284,12 @@ export function OwnerAdminModal({
         );
         setLiveSynced(true);
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'অ্যাডমিন ডাটা লোড করা যায়নি।';
+        const raw = err instanceof Error ? err.message : '';
+        const msg = raw.includes('Missing or insufficient permissions')
+          ? 'ইউজার তালিকা লোড করতে পারমিশন পাওয়া যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।'
+          : raw && !raw.startsWith('{')
+            ? raw
+            : 'অ্যাডমিন ডাটা লোড করা যায়নি।';
         setSyncError(msg);
         if (!silent) onToast(msg, 'error');
       } finally {
@@ -381,8 +386,13 @@ export function OwnerAdminModal({
         },
         (err) => {
           setLiveSynced(false);
-          setSyncError(err instanceof Error ? err.message : 'লাইভ সিঙ্ক সংযোগ বিচ্ছিন্ন হয়েছে।');
-          void loadData();
+          const raw = err instanceof Error ? err.message : '';
+          setSyncError(
+            raw.includes('Missing or insufficient permissions')
+              ? 'ইউজার তালিকা সিঙ্ক করতে পারমিশন পাওয়া যায়নি। পেজটি রিলোড করে আবার চেষ্টা করুন।'
+              : 'লাইভ সিঙ্ক সংযোগ বিচ্ছিন্ন হয়েছে। পুনরায় চেষ্টা করুন।'
+          );
+          void loadData(true);
         }
       );
     }
@@ -535,8 +545,8 @@ export function OwnerAdminModal({
     if (userFilter === 'free' && (isPro || isVideoPro)) return false;
     if (!normalizedUserSearch) return true;
     return (
-      u.displayName.toLowerCase().includes(normalizedUserSearch) ||
-      u.email.toLowerCase().includes(normalizedUserSearch)
+      (u.displayName || '').toLowerCase().includes(normalizedUserSearch) ||
+      (u.email || '').toLowerCase().includes(normalizedUserSearch)
     );
   });
   const filteredUsers = sortAdminUsersList(matchingUsers, userSort, todayDhaka);
@@ -1063,7 +1073,6 @@ export function OwnerAdminModal({
                     {(
                       [
                         { id: 'recent', label: 'সর্বশেষ সক্রিয় (লাইভ)' },
-                        { id: 'jobs', label: 'মোট কাজ বেশি' },
                         { id: 'name', label: 'নাম (A–Z)' },
                       ] as const
                     ).map((item) => (

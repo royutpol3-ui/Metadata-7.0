@@ -959,10 +959,15 @@ async function ensureServerUserProfileWithToken(
   const existing = await fetchUserProfileWithToken(uid, idToken);
   if (existing) return existing;
 
+  const normalizedEmail = (email || '').trim().toLowerCase();
+  if (normalizedEmail.length < 3) {
+    console.warn(`Server profile auto-creation skipped for ${uid}: missing valid email`);
+    return null;
+  }
+
   const today = getTodayDhaka();
   const currentMonth = getCurrentMonthDhaka();
   const docName = `projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/users/${encodeURIComponent(uid)}`;
-  const normalizedEmail = (email || '').trim().toLowerCase();
   const safeName = (displayName || normalizedEmail.split('@')[0] || 'Contributor').slice(0, 120);
 
   try {
@@ -983,8 +988,11 @@ async function ensureServerUserProfileWithToken(
                 displayName: { stringValue: safeName },
                 plan: { stringValue: 'free' },
                 proExpiresAt: { nullValue: null },
+                proStartedAt: { nullValue: null },
                 videoPlan: { stringValue: 'free' },
                 videoExpiresAt: { nullValue: null },
+                videoStartedAt: { nullValue: null },
+                lastVideoPassKeyCode: { nullValue: null },
                 dailyUsageDate: { stringValue: today },
                 dailyUsageCount: { integerValue: '0' },
                 dailyMetadataCount: { integerValue: '0' },
@@ -992,16 +1000,18 @@ async function ensureServerUserProfileWithToken(
                 dailyTrackerCount: { integerValue: '0' },
                 dailyTrendsCount: { integerValue: '0' },
                 dailyCheckerCount: { integerValue: '0' },
-                lastUsageResetAt: { timestampValue: new Date().toISOString() },
                 monthlyVideoMonth: { stringValue: currentMonth },
                 monthlyVideoCount: { integerValue: '0' },
-                lastVideoResetAt: { timestampValue: new Date().toISOString() },
                 totalJobsCompleted: { integerValue: '0' },
                 lastPassKeyCode: { nullValue: null },
-                createdAt: { timestampValue: new Date().toISOString() },
-                updatedAt: { timestampValue: new Date().toISOString() },
               },
             },
+            updateTransforms: [
+              { fieldPath: 'lastUsageResetAt', setToServerValue: 'REQUEST_TIME' },
+              { fieldPath: 'lastVideoResetAt', setToServerValue: 'REQUEST_TIME' },
+              { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
+              { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+            ],
             currentDocument: { exists: false },
           },
         ],
@@ -1010,6 +1020,8 @@ async function ensureServerUserProfileWithToken(
     if (res.ok) {
       return await fetchUserProfileWithToken(uid, idToken);
     }
+    const errText = await res.text().catch(() => '');
+    console.warn(`Server profile auto-creation failed for ${uid} (HTTP ${res.status}):`, errText.slice(0, 240));
   } catch (err) {
     console.warn(`Server profile auto-creation error for ${uid}:`, err);
   }

@@ -551,6 +551,23 @@ function pickFresherAdminUserRecord<T extends ActivityProfileLike>(
   return candUpdated >= existUpdated ? candidate : existing;
 }
 
+export function normalizeAdminUserDoc<T extends Record<string, unknown>>(
+  docId: string,
+  raw: T
+): T & { uid: string; email: string; displayName: string } {
+  const rawUid = typeof raw.uid === 'string' ? raw.uid.trim() : '';
+  const uid = rawUid || String(docId || '').trim();
+  const email = typeof raw.email === 'string' ? raw.email.trim() : '';
+  const rawName = typeof raw.displayName === 'string' ? raw.displayName.trim() : '';
+  const fallbackName = email.includes('@') ? email.split('@')[0] : email || 'Unnamed User';
+  return {
+    ...raw,
+    uid,
+    email,
+    displayName: rawName || fallbackName,
+  };
+}
+
 export function mergeAdminUserSnapshots<T extends ActivityProfileLike & { uid?: string }>(
   lists: readonly (readonly T[])[],
   todayDhaka: string

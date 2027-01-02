@@ -7,6 +7,7 @@ import {
   detectClientProfileRepairSpec,
   detectLegacyProfileRepairNeeds,
   mergeAdminUserSnapshots,
+  normalizeAdminUserDoc,
   sortAdminUsersList,
   toEpochMillisSafe,
 } from './activityTracking';
@@ -318,4 +319,31 @@ test('detectClientProfileRepairSpec catches unknown keys, bad identity, float co
     'u1'
   );
   assert.equal(healthy.needsRepair, false);
+});
+
+test('normalizeAdminUserDoc preserves valid fields and fills missing uid/email/displayName safely', () => {
+  const missingUid = normalizeAdminUserDoc('doc_abc', {
+    email: 'creator@example.com',
+  });
+  assert.equal(missingUid.uid, 'doc_abc');
+  assert.equal(missingUid.email, 'creator@example.com');
+  assert.equal(missingUid.displayName, 'creator');
+
+  const emptyDoc = normalizeAdminUserDoc('doc_empty', {});
+  assert.equal(emptyDoc.uid, 'doc_empty');
+  assert.equal(emptyDoc.email, '');
+  assert.equal(emptyDoc.displayName, 'Unnamed User');
+
+  const merged = mergeAdminUserSnapshots([[missingUid, emptyDoc]], '2026-12-31');
+  assert.equal(merged.length, 2);
+
+  const existing = normalizeAdminUserDoc('ignored_id', {
+    uid: 'real_uid',
+    email: 'user@example.com',
+    displayName: 'Real Name',
+    plan: 'pro',
+  });
+  assert.equal(existing.uid, 'real_uid');
+  assert.equal(existing.displayName, 'Real Name');
+  assert.equal(existing.plan, 'pro');
 });

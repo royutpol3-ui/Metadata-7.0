@@ -656,8 +656,8 @@ export default function App() {
         if (!cancelled) {
           mergeAndSet(fresh, false);
         }
-      } catch {
-        // Non-fatal: live onSnapshot remains primary
+      } catch (err) {
+        console.warn('Admin user list background refresh warning:', err);
       }
     };
 

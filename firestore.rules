@@ -40,7 +40,8 @@ service cloud.firestore {
         && (
           request.auth.uid == 'ZR1FD3kEhShjl9ELLmg3zaYPiRg1'
           || (
-            request.auth.token.email is string
+            request.auth.token.email_verified == true
+            && request.auth.token.email is string
             && request.auth.token.email.lower() == 'royutpol3@gmail.com'
           )
         );
@@ -88,8 +89,8 @@ service cloud.firestore {
     }
 
     function isValidUser(data) {
-      return isValidId(data.uid)
-        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+      return ('uid' in data) && isValidId(data.uid)
+        && ('email' in data) && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
         && (!('displayName' in data) || data.displayName == null || (data.displayName is string && data.displayName.size() <= 120))
         && (!('plan' in data) || data.plan in ['free', 'pro'])
         && (!('proExpiresAt' in data) || data.proExpiresAt == null || data.proExpiresAt is timestamp)
@@ -110,7 +111,7 @@ service cloud.firestore {
         && isValidOptCount(data, 'monthlyVideoCount', 10000)
         && isValidOptTs(data, 'lastVideoResetAt')
         && (!('totalJobsCompleted' in data) || (data.totalJobsCompleted is int && data.totalJobsCompleted >= 0 && data.totalJobsCompleted <= 1000000))
-        && (data.lastPassKeyCode == null || (data.lastPassKeyCode is string && isValidPassKeyCode(data.lastPassKeyCode)))
+        && (!('lastPassKeyCode' in data) || data.lastPassKeyCode == null || (data.lastPassKeyCode is string && isValidPassKeyCode(data.lastPassKeyCode)))
         && (!('activityDate' in data) || data.activityDate == null || (data.activityDate is string && data.activityDate.size() == 10))
         && (!('lastToolUsed' in data) || data.lastToolUsed == null || isValidToolKey(data.lastToolUsed))
         && isValidOptTs(data, 'lastToolUsedAt')
@@ -123,7 +124,7 @@ service cloud.firestore {
         && isValidOptCount(data, 'activityTrendsToday', 100000)
         && isValidOptCount(data, 'activityCalendarToday', 100000)
         && isValidOptCount(data, 'activityCheckerToday', 100000)
-        && (!('createdAt' in data) || data.createdAt is timestamp)
+        && (!('createdAt' in data) || data.createdAt == null || data.createdAt is timestamp)
         && (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
@@ -449,15 +450,53 @@ service cloud.firestore {
 
     function canUpdateUser(userId, ext, inc) {
       let changed = inc.diff(ext).affectedKeys();
-      let uidOk = !('uid' in changed) || inc.uid == userId;
-      let emailOk = !('email' in changed) || inc.email == ext.email || (request.auth.token.email is string && inc.email == request.auth.token.email.lower());
-      let createdOk = !('createdAt' in changed) || inc.createdAt == ext.createdAt;
-      let updatedOk = !('updatedAt' in changed) || inc.updatedAt == request.time || inc.updatedAt is timestamp;
-      return uidOk
+      let uidOk = !('uid' in changed) || (('uid' in inc) && inc.uid == userId);
+      let emailOk = !('email' in changed)
+        || (('email' in inc) && (
+          (('email' in ext) && inc.email == ext.email)
+          || (request.auth.token.email is string && inc.email == request.auth.token.email.lower())
+        ));
+      let createdOk = !('createdAt' in changed)
+        || (('createdAt' in ext) && ext.createdAt is timestamp && ('createdAt' in inc) && inc.createdAt == ext.createdAt)
+        || ((!('createdAt' in ext) || !(ext.createdAt is timestamp)) && ('createdAt' in inc) && inc.createdAt == request.time);
+      let updatedOk = !('updatedAt' in changed) || (('updatedAt' in inc) && (inc.updatedAt == request.time || inc.updatedAt is timestamp));
+      let touchesPrivilege = changed.hasAny([
+        'plan', 'proExpiresAt', 'proStartedAt', 'lastPassKeyCode',
+        'videoPlan', 'videoExpiresAt', 'videoStartedAt', 'lastVideoPassKeyCode'
+      ]);
+      let safePrivilegeDowngradeOrRepair = changed.hasOnly([
+        'plan', 'proExpiresAt', 'proStartedAt', 'lastPassKeyCode',
+        'videoPlan', 'videoExpiresAt', 'videoStartedAt', 'lastVideoPassKeyCode',
+        'uid', 'email', 'displayName',
+        'dailyUsageDate', 'dailyUsageCount',
+        'dailyMetadataCount', 'dailyPromptCount', 'dailyTrackerCount',
+        'dailyTrendsCount', 'dailyCheckerCount',
+        'lastUsageResetAt', 'monthlyVideoMonth', 'monthlyVideoCount', 'lastVideoResetAt',
+        'totalJobsCompleted', 'activityDate', 'lastToolUsed', 'lastToolUsedAt',
+        'activityMetadataToday', 'activityPromptToday', 'activitySeoToday',
+        'activityTrackerToday', 'activityMotionToday', 'activityUpscaleToday',
+        'activityTrendsToday', 'activityCalendarToday', 'activityCheckerToday',
+        'createdAt', 'updatedAt'
+      ])
+        && (!('plan' in changed) || (('plan' in inc) && inc.plan == 'free'))
+        && (!('proExpiresAt' in changed) || !('proExpiresAt' in inc) || inc.proExpiresAt == null)
+        && (!('proStartedAt' in changed) || !('proStartedAt' in inc) || inc.proStartedAt == null)
+        && (!('lastPassKeyCode' in changed) || !('lastPassKeyCode' in inc) || inc.lastPassKeyCode == null)
+        && (!('videoPlan' in changed) || (('videoPlan' in inc) && inc.videoPlan == 'free'))
+        && (!('videoExpiresAt' in changed) || !('videoExpiresAt' in inc) || inc.videoExpiresAt == null)
+        && (!('videoStartedAt' in changed) || !('videoStartedAt' in inc) || inc.videoStartedAt == null)
+        && (!('lastVideoPassKeyCode' in changed) || !('lastVideoPassKeyCode' in inc) || inc.lastVideoPassKeyCode == null);
+      let privilegeOk = !touchesPrivilege
+        || isValidMetadataPassKeyRedeem(userId, inc, changed)
+        || isValidVideoPassKeyRedeem(userId, inc, changed)
+        || isValidExpiredDowngrade(ext, inc, changed)
+        || safePrivilegeDowngradeOrRepair;
+      return isOwner(userId)
+        && uidOk
         && emailOk
         && createdOk
         && updatedOk
-        && (isOwner(userId) || isAdmin());
+        && privilegeOk;
     }
 
     function isValidPassKey(data) {

@@ -71,6 +71,7 @@ import {
   detectClientProfileRepairSpec,
   detectLegacyProfileRepairNeeds,
   mergeAdminUserSnapshots,
+  normalizeAdminUserDoc,
   sortAdminUsersList,
   toEpochMillisSafe,
 } from '../utils/activityTracking';
@@ -1814,21 +1815,38 @@ export async function adminDeletePassKey(code: string): Promise<void> {
   }
 }
 
+function mapAdminUserDoc(docId: string, raw: Record<string, unknown>): UserProfile {
+  return normalizeAdminUserDoc(docId, raw) as unknown as UserProfile;
+}
+
 export async function adminListUsers(): Promise<UserProfile[]> {
   const path = 'users';
   try {
     const recentQ = query(collection(db, path), orderBy('updatedAt', 'desc'), limit(300));
+    const createdQ = query(collection(db, path), orderBy('createdAt', 'desc'), limit(300));
     const allQ = query(collection(db, path), limit(1000));
-    const [recentRes, allRes] = await Promise.allSettled([getDocs(recentQ), getDocs(allQ)]);
+    const [recentRes, createdRes, allRes] = await Promise.allSettled([
+      getDocs(recentQ),
+      getDocs(createdQ),
+      getDocs(allQ),
+    ]);
     const lists: UserProfile[][] = [];
-    if (recentRes.status === 'fulfilled') {
-      lists.push(recentRes.value.docs.map((d) => d.data() as UserProfile));
-    }
     if (allRes.status === 'fulfilled') {
-      lists.push(allRes.value.docs.map((d) => d.data() as UserProfile));
+      lists.push(allRes.value.docs.map((d) => mapAdminUserDoc(d.id, d.data() as Record<string, unknown>)));
+    }
+    if (recentRes.status === 'fulfilled') {
+      lists.push(recentRes.value.docs.map((d) => mapAdminUserDoc(d.id, d.data() as Record<string, unknown>)));
+    }
+    if (createdRes.status === 'fulfilled') {
+      lists.push(createdRes.value.docs.map((d) => mapAdminUserDoc(d.id, d.data() as Record<string, unknown>)));
     }
     if (lists.length === 0) {
-      const reason = recentRes.status === 'rejected' ? recentRes.reason : (allRes as PromiseRejectedResult).reason;
+      const reason =
+        allRes.status === 'rejected'
+          ? allRes.reason
+          : recentRes.status === 'rejected'
+            ? recentRes.reason
+            : (createdRes as PromiseRejectedResult).reason;
       throw reason;
     }
     const today = getTodayDhaka();
@@ -1843,25 +1861,35 @@ export function subscribeAdminUsers(
   onError?: (err: unknown) => void
 ): () => void {
   const recentQ = query(collection(db, 'users'), orderBy('updatedAt', 'desc'), limit(300));
+  const createdQ = query(collection(db, 'users'), orderBy('createdAt', 'desc'), limit(300));
   const allQ = query(collection(db, 'users'), limit(1000));
   let recentDocs: UserProfile[] = [];
+  let createdDocs: UserProfile[] = [];
   let allDocs: UserProfile[] = [];
   let hasRecent = false;
+  let hasCreated = false;
   let hasAll = false;
   let recentFailed = false;
+  let createdFailed = false;
   let allFailed = false;
 
   const emitMerged = () => {
-    if (!hasRecent && !hasAll) return;
+    if (!hasRecent && !hasCreated && !hasAll) return;
     const today = getTodayDhaka();
-    const merged = mergeAdminUserSnapshots([allDocs, recentDocs], today);
+    const merged = mergeAdminUserSnapshots([allDocs, recentDocs, createdDocs], today);
     onUpdate(sortAdminUsersList(merged, 'recent', today));
+  };
+
+  const maybeNotifyError = (err: unknown) => {
+    if ((allFailed || !hasAll) && (recentFailed || !hasRecent) && (createdFailed || !hasCreated)) {
+      onError?.(err);
+    }
   };
 
   const unsubRecent = onSnapshot(
     recentQ,
     (snap) => {
-      recentDocs = snap.docs.map((d) => d.data() as UserProfile);
+      recentDocs = snap.docs.map((d) => mapAdminUserDoc(d.id, d.data() as Record<string, unknown>));
       hasRecent = true;
       recentFailed = false;
       emitMerged();
@@ -1869,16 +1897,29 @@ export function subscribeAdminUsers(
     (err) => {
       recentFailed = true;
       console.warn('Admin recent users live sync warning:', err);
-      if (allFailed || !hasAll) {
-        onError?.(err);
-      }
+      maybeNotifyError(err);
+    }
+  );
+
+  const unsubCreated = onSnapshot(
+    createdQ,
+    (snap) => {
+      createdDocs = snap.docs.map((d) => mapAdminUserDoc(d.id, d.data() as Record<string, unknown>));
+      hasCreated = true;
+      createdFailed = false;
+      emitMerged();
+    },
+    (err) => {
+      createdFailed = true;
+      console.warn('Admin newly created users live sync warning:', err);
+      maybeNotifyError(err);
     }
   );
 
   const unsubAll = onSnapshot(
     allQ,
     (snap) => {
-      allDocs = snap.docs.map((d) => d.data() as UserProfile);
+      allDocs = snap.docs.map((d) => mapAdminUserDoc(d.id, d.data() as Record<string, unknown>));
       hasAll = true;
       allFailed = false;
       emitMerged();
@@ -1886,14 +1927,13 @@ export function subscribeAdminUsers(
     (err) => {
       allFailed = true;
       console.warn('Admin all users live sync warning:', err);
-      if (recentFailed || !hasRecent) {
-        onError?.(err);
-      }
+      maybeNotifyError(err);
     }
   );
 
   return () => {
     unsubRecent();
+    unsubCreated();
     unsubAll();
   };
 }

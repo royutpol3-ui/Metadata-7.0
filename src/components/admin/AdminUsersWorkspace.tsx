@@ -3,33 +3,24 @@ import {
   Activity,
   AlertTriangle,
   BadgeCheck,
-  CalendarCheck2,
   Check,
-  CheckSquare,
-  Clock,
   Copy,
   Crown,
   Eraser,
   Film,
   MapPin,
-  MessageSquare,
   Plus,
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
-  Tag,
-  Target,
   UserPlus,
   Users,
-  Video,
   X,
   Zap,
 } from 'lucide-react';
 import {
   ACTIVITY_TOOL_LABELS,
   FreeQuotaSettings,
-  getEffectiveFeatureUsedToday,
-  getEffectiveUsedVideosThisMonth,
   getProCountdownInfo,
   getRemainingProDays,
   getRemainingVideoProDays,
@@ -43,7 +34,7 @@ import {
 import { ADMIN_EMAIL } from '../../services/firebase';
 
 export type AdminUserFilter = 'all' | 'active' | 'pro' | 'video' | 'free';
-export type AdminUserSort = 'recent' | 'jobs' | 'name';
+export type AdminUserSort = 'recent' | 'name';
 
 interface AdminUsersWorkspaceProps {
   users: UserProfile[];
@@ -293,7 +284,7 @@ export function AdminUsersWorkspace({
   syncError,
   loading,
   adminUid,
-  quotaSettings,
+  quotaSettings: _quotaSettings,
   busyUid,
   actionBusy,
   onRetrySync,
@@ -327,30 +318,13 @@ export function AdminUsersWorkspace({
 
   const kpis = useMemo(() => {
     let activeTodayUsers = 0;
-    let totalTodayJobs = 0;
-    let totalLifetimeJobs = 0;
     let activeProCount = 0;
     let activeVideoProCount = 0;
     let joinedTodayCount = 0;
 
-    let toolMeta = 0;
-    let toolPrompt = 0;
-    let toolTracker = 0;
-    let toolMotion = 0;
-    let toolTrends = 0;
-    let toolChecker = 0;
-
     for (const u of users) {
       const summary = computeEffectiveUserActivitySummary(u, todayDhaka);
       if (summary.isActiveToday) activeTodayUsers += 1;
-      totalTodayJobs += summary.todayTotal;
-      totalLifetimeJobs += summary.lifetimeTotal;
-      toolMeta += summary.metadata;
-      toolPrompt += summary.prompt;
-      toolTracker += summary.tracker;
-      toolMotion += summary.motion;
-      toolTrends += summary.trends;
-      toolChecker += summary.checker;
       if (u.plan === 'pro' && getRemainingProDays(u, nowTick) > 0) activeProCount += 1;
       if (u.videoPlan === 'pro' && getRemainingVideoProDays(u, nowTick) > 0) {
         activeVideoProCount += 1;
@@ -359,23 +333,16 @@ export function AdminUsersWorkspace({
       if (toDhakaDateKey(createdMs) === todayDhaka) joinedTodayCount += 1;
     }
 
-    const barValues = [toolMeta, toolPrompt, toolTracker, toolMotion, toolTrends, toolChecker];
-    const barMax = Math.max(1, ...barValues);
     const denom = Math.max(1, users.length);
 
     return {
       totalUsers: users.length,
       activeTodayUsers,
-      totalTodayJobs,
-      totalLifetimeJobs,
       activeProCount,
       activeVideoProCount,
       joinedTodayCount,
       proRatio: activeProCount / denom,
       videoRatio: activeVideoProCount / denom,
-      barHeights: barValues.map((v) =>
-        v > 0 ? Math.max(24, Math.round((v / barMax) * 100)) : 16
-      ),
     };
   }, [users, todayDhaka, nowTick]);
 
@@ -390,7 +357,7 @@ export function AdminUsersWorkspace({
   );
 
   const isOwnerRow = (u: UserProfile) =>
-    u.uid === adminUid || u.email.toLowerCase() === ADMIN_EMAIL;
+    u.uid === adminUid || (u.email || '').toLowerCase() === ADMIN_EMAIL;
 
   const handleCopyInvite = async () => {
     try {
@@ -420,13 +387,6 @@ export function AdminUsersWorkspace({
       ? getProCountdownInfo(u.videoStartedAt, u.videoExpiresAt, nowTick)
       : null;
 
-    const metaQuota = getEffectiveFeatureUsedToday(u, 'metadata');
-    const promptQuota = getEffectiveFeatureUsedToday(u, 'prompt');
-    const trackerQuota = getEffectiveFeatureUsedToday(u, 'tracker');
-    const trendsQuota = getEffectiveFeatureUsedToday(u, 'trends');
-    const checkerQuota = getEffectiveFeatureUsedToday(u, 'checker');
-    const videoUsed = getEffectiveUsedVideosThisMonth(u);
-
     const summary = computeEffectiveUserActivitySummary(u, todayDhaka);
     const lastToolMs =
       summary.lastToolUsedMs ??
@@ -435,97 +395,9 @@ export function AdminUsersWorkspace({
         : null);
     const ago = formatLiveAgo(lastToolMs, nowTick);
     const lastToolLabel = u.lastToolUsed ? ACTIVITY_TOOL_LABELS[u.lastToolUsed] : null;
-    const hasFullAccess = isPro || isVideoPro;
     const isSelf = isOwnerRow(u);
     const isRowBusy = busyUid === u.uid || actionBusy;
     const avatarInitial = (u.displayName?.trim()[0] || u.email?.trim()[0] || 'U').toUpperCase();
-
-    const counterChips = [
-      {
-        id: 'meta',
-        label: 'মেটা',
-        value: hasFullAccess
-          ? `${summary.metadata}`
-          : `${Math.max(summary.metadata, metaQuota)}/${quotaSettings.freeDailyMetadataLimit}`,
-        hit:
-          !hasFullAccess &&
-          quotaSettings.freeDailyMetadataLimit > 0 &&
-          metaQuota >= quotaSettings.freeDailyMetadataLimit,
-        icon: Tag,
-        tint: 'text-emerald-600 dark:text-emerald-400',
-      },
-      {
-        id: 'prompt',
-        label: 'প্রম্পট',
-        value: hasFullAccess
-          ? `${summary.prompt}`
-          : `${Math.max(summary.prompt, promptQuota)}/${quotaSettings.freeDailyPromptLimit}`,
-        hit:
-          !hasFullAccess &&
-          quotaSettings.freeDailyPromptLimit > 0 &&
-          promptQuota >= quotaSettings.freeDailyPromptLimit,
-        icon: MessageSquare,
-        tint: 'text-cyan-600 dark:text-cyan-400',
-      },
-      {
-        id: 'tracker',
-        label: 'ট্র্যাকার',
-        value: hasFullAccess
-          ? `${summary.tracker}`
-          : `${Math.max(summary.tracker, trackerQuota)}/${quotaSettings.freeDailyTrackerLimit}`,
-        hit:
-          !hasFullAccess &&
-          quotaSettings.freeDailyTrackerLimit > 0 &&
-          trackerQuota >= quotaSettings.freeDailyTrackerLimit,
-        icon: Target,
-        tint: 'text-sky-600 dark:text-sky-400',
-      },
-      {
-        id: 'video',
-        label: 'ভিডিও',
-        value: isVideoPro
-          ? `${summary.motion}`
-          : `${videoUsed}/${quotaSettings.freeMonthlyVideoLimit}`,
-        hit:
-          !isVideoPro &&
-          (quotaSettings.freeMonthlyVideoLimit === 0 ||
-            videoUsed >= quotaSettings.freeMonthlyVideoLimit),
-        icon: Video,
-        tint: 'text-teal-600 dark:text-teal-400',
-      },
-      {
-        id: 'trends',
-        label: 'নিস',
-        value: hasFullAccess
-          ? `${summary.trends}`
-          : `${Math.max(summary.trends, trendsQuota)}/${quotaSettings.freeDailyTrendsLimit}`,
-        hit:
-          !hasFullAccess &&
-          quotaSettings.freeDailyTrendsLimit > 0 &&
-          trendsQuota >= quotaSettings.freeDailyTrendsLimit,
-        icon: Clock,
-        tint: 'text-emerald-600 dark:text-emerald-300',
-      },
-      {
-        id: 'checker',
-        label: 'চেকার',
-        value: hasFullAccess
-          ? `${summary.checker}`
-          : `${Math.max(summary.checker, checkerQuota)}/${quotaSettings.freeDailyCheckerLimit}`,
-        hit:
-          !hasFullAccess &&
-          quotaSettings.freeDailyCheckerLimit > 0 &&
-          checkerQuota >= quotaSettings.freeDailyCheckerLimit,
-        icon: CheckSquare,
-        tint: 'text-cyan-600 dark:text-cyan-300',
-      },
-    ];
-
-    const extraActivity = [
-      summary.seo > 0 ? { label: 'SEO', count: summary.seo } : null,
-      summary.upscale > 0 ? { label: 'আপস্কেল', count: summary.upscale } : null,
-      summary.calendar > 0 ? { label: 'OccasionHub', count: summary.calendar } : null,
-    ].filter((x): x is { label: string; count: number } => Boolean(x));
 
     return {
       u,
@@ -541,10 +413,8 @@ export function AdminUsersWorkspace({
       isSelf,
       isRowBusy,
       avatarInitial,
-      counterChips,
-      extraActivity,
     };
-  }, [selectedUser, nowTick, todayDhaka, quotaSettings, busyUid, actionBusy, adminUid]);
+  }, [selectedUser, nowTick, todayDhaka, busyUid, actionBusy, adminUid]);
 
   const latencyMsDisplay =
     syncLatencySec !== null && Number.isFinite(syncLatencySec)
@@ -555,8 +425,8 @@ export function AdminUsersWorkspace({
 
   return (
     <div className="space-y-4">
-      {/* Top KPI Strip (4 Pro-Console Cards) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
+      {/* Top KPI Strip (3 Pro-Console Cards) */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
         {/* Card 1: Total Users + Green Sparkline */}
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1622] shadow-xs dark:shadow-none px-4 py-3.5 flex items-center justify-between gap-3 transition-colors">
           <div className="flex items-start gap-3 min-w-0">
@@ -626,45 +496,7 @@ export function AdminUsersWorkspace({
           <DualMiniRing proRatio={kpis.proRatio} videoRatio={kpis.videoRatio} />
         </div>
 
-        {/* Card 3: Today's Live Jobs + Wave/Bar Visualizer */}
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1622] shadow-xs dark:shadow-none px-4 py-3.5 flex items-center justify-between gap-3 transition-colors">
-          <div className="flex items-start gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-teal-50 border border-teal-200 text-teal-600 dark:bg-teal-500/12 dark:border-teal-500/25 dark:text-teal-400 flex items-center justify-center shrink-0">
-              <CalendarCheck2 className="w-[18px] h-[18px]" aria-hidden="true" />
-            </div>
-            <div className="min-w-0">
-              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
-                আজকের লাইভ কাজ
-              </p>
-              <p className="text-xl font-extrabold text-slate-900 dark:text-white font-mono tabular-nums leading-tight mt-0.5">
-                {kpis.totalTodayJobs}{' '}
-                <span className="font-sans text-xs font-semibold text-slate-500 dark:text-slate-400">টি</span>
-              </p>
-              <p className="text-[11px] font-semibold text-teal-600 dark:text-teal-400 truncate mt-0.5">
-                লাইভ প্রসেসিং
-              </p>
-            </div>
-          </div>
-          <div
-            className="flex items-end gap-1 h-9 w-[66px] shrink-0"
-            aria-hidden="true"
-            title={`মোট সম্পন্ন: ${kpis.totalLifetimeJobs} টি`}
-          >
-            {kpis.barHeights.map((pct, idx) => (
-              <span
-                key={idx}
-                className={`flex-1 rounded-t-sm transition-all duration-300 ${
-                  idx % 2 === 0
-                    ? 'bg-emerald-500 dark:bg-emerald-400/90'
-                    : 'bg-cyan-500 dark:bg-cyan-400/80'
-                }`}
-                style={{ height: `${pct}%` }}
-              />
-            ))}
-          </div>
-        </div>
-
-        {/* Card 4: System Speed & Latency */}
+        {/* Card 3: System Speed & Latency */}
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1622] shadow-xs dark:shadow-none px-4 py-3.5 flex items-center justify-between gap-3 transition-colors">
           <div className="flex items-start gap-3 min-w-0">
             <div
@@ -798,9 +630,6 @@ export function AdminUsersWorkspace({
                     <span className="font-semibold text-cyan-700 dark:text-cyan-300 truncate">
                       {toolLabel}
                     </span>
-                    <span className="font-mono font-bold text-slate-600 dark:text-slate-300 shrink-0 tabular-nums">
-                      আজ: {item.todayTotal} • মোট: {item.lifetimeTotal}
-                    </span>
                   </div>
                 </button>
               );
@@ -840,7 +669,7 @@ export function AdminUsersWorkspace({
                   onClick={() => onUserSortChange('recent')}
                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700 text-[10px] font-semibold cursor-pointer"
                 >
-                  {userSort === 'jobs' ? 'কাজ বেশি' : 'A–Z'}
+                  A–Z
                   <X className="w-3 h-3" aria-hidden="true" />
                 </button>
               )}
@@ -968,12 +797,6 @@ export function AdminUsersWorkspace({
                             </span>
                           )}
                         </div>
-
-                        <p className="text-[10px] font-mono text-slate-500 mt-1.5 tabular-nums">
-                          আজ: <span className="text-slate-800 dark:text-slate-300 font-semibold">{summary.todayTotal}</span>
-                          <span className="mx-1.5">•</span>
-                          মোট: <span className="text-slate-800 dark:text-slate-300 font-semibold">{summary.lifetimeTotal}</span>
-                        </p>
                       </div>
                     </div>
                   </button>
@@ -1036,12 +859,6 @@ export function AdminUsersWorkspace({
             <h3 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white tracking-tight truncate">
               সার্ভিস মনিটর ও লাইভ কাউন্টডাউন
             </h3>
-            {detail && (
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-slate-600 dark:text-slate-300 tabular-nums">
-                <Activity className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                মোট কাজ: {detail.summary.lifetimeTotal} টি
-              </span>
-            )}
           </div>
 
           {!detail ? (
@@ -1252,58 +1069,6 @@ export function AdminUsersWorkspace({
                     </button>
                   </div>
                 </div>
-              </div>
-
-              {/* Compact Counter Chips */}
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="font-bold text-slate-700 dark:text-slate-300">
-                    রিসোর্স কাউন্টার (লাইভ ব্যবহার)
-                  </span>
-                  <span className="font-mono text-slate-500 dark:text-slate-400 tabular-nums">
-                    আজ: {detail.summary.todayTotal} টি
-                  </span>
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                  {detail.counterChips.map((chip) => {
-                    const Icon = chip.icon;
-                    return (
-                      <div
-                        key={chip.id}
-                        className={`rounded-xl border px-3 py-2.5 flex items-center justify-between gap-2 ${
-                          chip.hit
-                            ? 'border-rose-300 bg-rose-50 dark:border-rose-500/50 dark:bg-rose-950/35'
-                            : 'border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-900/70'
-                        }`}
-                      >
-                        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 truncate">
-                          <Icon
-                            className={`w-3.5 h-3.5 shrink-0 ${
-                              chip.hit ? 'text-rose-600 dark:text-rose-400' : chip.tint
-                            }`}
-                            aria-hidden="true"
-                          />
-                          {chip.label}
-                        </span>
-                        <span
-                          className={`font-mono text-xs font-extrabold tabular-nums shrink-0 ${
-                            chip.hit
-                              ? 'text-rose-700 dark:text-rose-300'
-                              : 'text-slate-900 dark:text-white'
-                          }`}
-                        >
-                          {chip.value}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-                {detail.extraActivity.length > 0 && (
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                    অন্যান্য আজ:{' '}
-                    {detail.extraActivity.map((item) => `${item.label} (${item.count})`).join(' · ')}
-                  </p>
-                )}
               </div>
             </div>
           )}
