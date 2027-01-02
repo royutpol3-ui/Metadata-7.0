@@ -1155,8 +1155,8 @@ export function buildRiskFixPrompt(
         : '10x3 grid layout (7500x2500 px panoramic ratio)';
 
     constraints.push('pure scalable flat vector geometry with clean expanded strokes');
-    constraints.push('zero raster effects, zero drop shadows, zero blur, zero textures');
-    constraints.push('completely unbranded generic icon shapes with zero logos, trademarks, or text');
+    constraints.push('zero raster effects, zero drop shadows, zero blur, zero grain, zero textures');
+    constraints.push('no human faces, no identifiable people, no brands, no logos, no trademarks, no copyrighted characters, no watermarks, no readable text');
     if (issueIds.has('ai-vision-artifacts')) {
       constraints.push('simplified crisp symmetrical shapes free of distortions');
     }
@@ -1166,9 +1166,9 @@ export function buildRiskFixPrompt(
     };
   }
 
-  constraints.push('completely original unbranded scene with zero logos, trademarks, watermarks, or copyrighted characters');
+  constraints.push('no human faces, no identifiable people, no brands, no logos, no trademarks, no copyrighted characters, no watermarks');
   if (issueIds.has('ai-vision-text')) {
-    constraints.push('strictly no text, letters, numbers, or signage anywhere in frame');
+    constraints.push('strictly no readable text, letters, numbers, or signage anywhere in frame');
   } else {
     constraints.push('no readable text or signage');
   }

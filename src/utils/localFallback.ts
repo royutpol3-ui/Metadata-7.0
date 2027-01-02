@@ -13,6 +13,10 @@ import {
   type TrendingNicheItem,
   type TrendWindowDays,
 } from './trendingNiches.ts';
+import {
+  ensureCopyrightSafePrompt,
+  enhanceStockPrompt,
+} from './promptSafety.ts';
 
 export type LocalMotionArchetype =
   | 'tunnel'
@@ -925,21 +929,39 @@ export function buildLocalReversePrompts(params: {
 
   if (params.detailLevel === 'vector') {
     return {
-      googleFlow: `Clean commercial flat vector illustration inspired by ${subjectText}, harmonious palette of ${paletteText}, crisp geometric shapes, subtle layered paper grain, ${params.visual.brightnessMood} mood, balanced negative space for typography, sharp modern editorial style, aspect ratio ${ratio}.`,
-      adobeFirefly: `Minimalist modern vector art, ${subjectText}, colors ${paletteText}, ${params.visual.contrastLevel}, clean smooth curves, flat editorial illustration style, ample copy space, print-ready graphic design, ${ratio}.`,
+      googleFlow: ensureCopyrightSafePrompt(
+        `Clean commercial flat vector illustration inspired by ${subjectText}, harmonious palette of ${paletteText}, crisp geometric shapes, smooth layered vector fills, ${params.visual.brightnessMood} mood, balanced negative space for typography, sharp modern editorial style, zero raster artifacts, aspect ratio ${ratio}`,
+        900
+      ),
+      adobeFirefly: ensureCopyrightSafePrompt(
+        `Minimalist modern vector art, ${subjectText}, colors ${paletteText}, ${params.visual.contrastLevel}, clean smooth curves, flat editorial illustration style, crisp sharp edges, ample copy space, print-ready graphic design, ${ratio}`,
+        900
+      ),
     };
   }
 
   if (params.detailLevel === 'concise') {
     return {
-      googleFlow: `${subjectText}, ${paletteText} color palette, ${params.visual.colorTemp} ${params.visual.brightnessMood} lighting, ${params.visual.contrastLevel}, clean ${params.visual.orientation} commercial composition, natural textures, aspect ratio ${ratio}.`,
-      adobeFirefly: `${subjectText}, ${paletteText}, ${params.visual.brightnessMood} lighting, ${params.visual.saturationMood}, clean commercial composition, natural realistic texture, ${ratio}.`,
+      googleFlow: ensureCopyrightSafePrompt(
+        `${subjectText}, ${paletteText} color palette, ${params.visual.colorTemp} ${params.visual.brightnessMood} lighting, ${params.visual.contrastLevel}, clean ${params.visual.orientation} commercial composition, tack-sharp focus, natural crisp textures, aspect ratio ${ratio}`,
+        900
+      ),
+      adobeFirefly: ensureCopyrightSafePrompt(
+        `${subjectText}, ${paletteText}, ${params.visual.brightnessMood} lighting, ${params.visual.saturationMood}, clean commercial composition, sharp focus, authentic crisp texture, ${ratio}`,
+        900
+      ),
     };
   }
 
   return {
-    googleFlow: `Commercial editorial photography style featuring ${subjectText}. Dominated by a cohesive palette of ${paletteText} with ${params.visual.colorTemp} tones and ${params.visual.brightnessMood} ambient illumination. ${params.visual.contrastLevel} depth, crisp natural surface textures, balanced ${params.visual.orientation} framing with clean breathing room for text overlay, shot on full-frame 50mm lens, refined magazine aesthetic, aspect ratio ${ratio}.`,
-    adobeFirefly: `Photorealistic studio-grade visual of ${subjectText}, palette ${paletteText}, ${params.visual.colorTemp} natural light, ${params.visual.brightnessMood} atmosphere, ${params.visual.contrastLevel} shading, crisp tactile detail, uncluttered commercial composition with subtle copy space, editorial look, ${ratio}.`,
+    googleFlow: ensureCopyrightSafePrompt(
+      `Commercial editorial photography style featuring ${subjectText}. Dominated by a cohesive palette of ${paletteText} with ${params.visual.colorTemp} tones and ${params.visual.brightnessMood} ambient illumination. ${params.visual.contrastLevel} depth, tack-sharp focus, crisp natural surface textures, balanced ${params.visual.orientation} framing with clean breathing room for text overlay, shot on full-frame 50mm lens, refined magazine aesthetic, zero noise or blur, aspect ratio ${ratio}`,
+      900
+    ),
+    adobeFirefly: ensureCopyrightSafePrompt(
+      `Clean studio-grade commercial visual of ${subjectText}, palette ${paletteText}, ${params.visual.colorTemp} natural light, ${params.visual.brightnessMood} atmosphere, ${params.visual.contrastLevel} shading, tack-sharp tactile detail, uncluttered commercial composition with subtle copy space, editorial look, zero artifacts, ${ratio}`,
+      900
+    ),
   };
 }
 
@@ -1368,12 +1390,17 @@ export function buildLocalNichePrompts(params: {
       prevSet.has(baseTitle.toLowerCase()) ? `${baseTitle} #${(seed % 90) + idx + 10}` : baseTitle
     ).slice(0, 72);
 
-    const promptBody =
+    const rawPromptBody =
       params.assetType === 'vector'
-        ? `${d.mediumStyle} depicting ${params.nicheName}, highlighting ${kwSubset.join(', ')}. ${d.angle}, set against a ${d.setting}, ${d.focalTreatment}. Palette of ${d.palette}, ${d.lighting}, framed with ${d.useCase}. Crisp clean shapes, no text, no logos, no watermarks, aspect ratio ${d.aspectRatio}.`
+        ? `${d.mediumStyle} depicting ${params.nicheName}, highlighting ${kwSubset.join(', ')}. ${d.angle}, set against a clean ${d.setting}, ${d.focalTreatment}. Palette of ${d.palette}, ${d.lighting}, framed with ${d.useCase}. Aspect ratio ${d.aspectRatio}`
         : params.assetType === 'video'
-          ? `${baseMedium} of ${params.nicheName} emphasizing ${kwSubset.join(', ')}. Camera uses ${d.mediumStyle} from a ${d.angle} inside a ${d.setting}. ${d.focalTreatment}, ${d.lighting}, cohesive color harmony of ${d.palette}, ${d.useCase}. Smooth natural motion, zero logos or text, aspect ratio ${d.aspectRatio}.`
-          : `${baseMedium} depicting ${params.nicheName} featuring ${kwSubset.join(', ')}. Captured from a ${d.angle} at a ${d.setting}, ${d.focalTreatment}. ${d.lighting}, color palette of ${d.palette}, ${d.mediumStyle}, ${d.useCase}. Natural realistic textures, zero brands or text, aspect ratio ${d.aspectRatio}.`;
+          ? `${baseMedium} of ${params.nicheName} emphasizing ${kwSubset.join(', ')}. Camera uses ${d.mediumStyle} from a ${d.angle} inside a ${d.setting}. ${d.focalTreatment}, ${d.lighting}, cohesive color harmony of ${d.palette}, ${d.useCase}. Aspect ratio ${d.aspectRatio}`
+          : `${baseMedium} depicting ${params.nicheName} featuring ${kwSubset.join(', ')}. Captured from a ${d.angle} at a ${d.setting}, ${d.focalTreatment}. ${d.lighting}, color palette of ${d.palette}, ${d.mediumStyle}, ${d.useCase}. Aspect ratio ${d.aspectRatio}`;
+
+    const promptBody = enhanceStockPrompt(rawPromptBody, params.assetType, {
+      addQuality: true,
+      maxLength: 920,
+    });
 
     const styleNote = `${d.angle.split(' ').slice(0, 3).join(' ')} · ${d.palette.split(',')[0]}`;
 

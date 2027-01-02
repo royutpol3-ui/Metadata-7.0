@@ -1,3 +1,5 @@
+import { enhanceStockPrompt } from './promptSafety.ts';
+
 export type TrendWindowDays = 30 | 60;
 export type TrendAssetFilter = 'all' | 'photo' | 'vector' | 'video';
 export type NicheAssetType = 'photo' | 'vector' | 'video';
@@ -228,14 +230,13 @@ export function sanitizeNichePrompts(
     const entry = arr[i];
     if (!entry || typeof entry !== 'object') continue;
     const obj = entry as Record<string, unknown>;
-    const prompt = String(obj.prompt || '')
+    const rawPrompt = String(obj.prompt || '')
       .replace(/\s+/g, ' ')
       .replace(/^["']+|["']+$/g, '')
-      .trim()
-      .slice(0, 750);
-    if (prompt.length < 20) continue;
+      .trim();
+    if (rawPrompt.length < 20) continue;
 
-    const fingerprint = prompt.toLowerCase().slice(0, 90);
+    const fingerprint = rawPrompt.toLowerCase().slice(0, 90);
     if (seenPrompts.has(fingerprint)) continue;
     seenPrompts.add(fingerprint);
 
@@ -260,6 +261,11 @@ export function sanitizeNichePrompts(
       rawType === 'vector' || rawType === 'video' || rawType === 'photo'
         ? rawType
         : fallbackAssetType;
+
+    const prompt = enhanceStockPrompt(rawPrompt, assetType, {
+      addQuality: true,
+      maxLength: 920,
+    });
 
     out.push({
       id: `p-${out.length + 1}-${slugifyId(title, i).slice(0, 20)}`,
@@ -385,10 +391,10 @@ const DIVERSITY_LIGHTING = [
   'crisp high-key commercial daylight',
   'warm ambient evening bokeh glow',
   'soft translucent backlit illumination',
-  'balanced natural architectural daylight',
+  'balanced architectural daylight with clean soft shadows',
   'refined editorial softbox lighting',
-  'subtle warm sunset horizon flare',
-  'calm misty dawn directional light',
+  'warm clean late-afternoon side illumination',
+  'calm diffused dawn directional light',
 ];
 
 const DIVERSITY_SETTINGS = [
@@ -422,34 +428,34 @@ const DIVERSITY_USE_CASES = [
 ];
 
 const DIVERSITY_VECTOR_STYLES = [
-  'Swiss geometric flat vector style with crisp shapes',
-  'warm risograph textured grain editorial illustration',
-  'refined monoline continuous line art illustration',
-  'clean isometric layered vector graphic',
-  'mid-century modern organic shape illustration',
-  'subtle layered paper-cut shadow vector artwork',
-  'soft modern gradient mesh abstract vector',
-  'bold minimalist bauhaus poster vector',
+  'Swiss geometric flat vector style with crisp uniform shapes',
+  'clean editorial flat vector illustration with smooth solid fills',
+  'refined monoline continuous line art vector illustration',
+  'clean isometric layered vector graphic with sharp alignment',
+  'mid-century modern organic shape vector illustration',
+  'crisp layered paper-cut flat vector artwork with clean depth',
+  'smooth modern gradient mesh abstract vector graphic',
+  'bold minimalist bauhaus poster vector with razor-sharp edges',
 ];
 
 const DIVERSITY_VIDEO_MOTIONS = [
   'ultra-slow steady forward dolly push-in',
   'gentle horizontal slider drift from left to right',
   'calm locked-off tripod frame with subtle ambient subject motion',
-  'smooth aerial pull-back reveal with atmospheric depth',
+  'smooth aerial pull-back reveal with crisp clean depth',
   'slow graceful orbital arc around the focal point',
-  'delicate macro rack focus shifting smoothly across textures',
+  'smooth controlled macro focus pull across sharp textures',
   'serene upward pedestal tilt opening toward copy space',
-  'subtle diagonal parallax glide across layered depth',
+  'subtle diagonal parallax glide across clean layered depth',
 ];
 
 const DIVERSITY_PHOTO_FOCALS = [
-  'shot on 35mm lens with authentic natural film grain and crisp realism',
-  'shot on 85mm prime lens with creamy shallow depth of field',
-  'shot on 50mm documentary lens with balanced true-to-life perspective',
-  'shot on 24mm architectural lens with clean vertical lines',
-  'shot on 90mm macro lens capturing crisp organic micro-texture',
-  'editorial medium-format clarity with delicate highlight roll-off',
+  'shot on 35mm full-frame lens with tack-sharp commercial clarity and clean tones',
+  'shot on 85mm prime lens with crisp subject focus and clean soft background',
+  'shot on 50mm full-frame lens with balanced true-to-life perspective and crisp edges',
+  'shot on 24mm architectural lens with straight vertical lines and sharp depth',
+  'shot on 90mm macro lens capturing crisp clean organic micro-texture',
+  'medium-format commercial studio clarity with balanced highlights and crisp detail',
 ];
 
 const DIVERSITY_FOCAL_TREATMENTS = [
@@ -458,7 +464,7 @@ const DIVERSITY_FOCAL_TREATMENTS = [
   'layered foreground-midground-background composition creating depth',
   'minimalist sparse arrangement emphasizing form and negative space',
   'rhythmic repeating visual motif leading the viewer eye smoothly',
-  'intimate human-scale interaction cue without visible logos or text',
+  'clean object-focused still-life arrangement with no human faces, brands, logos, or text',
 ];
 
 function fnv1aHash(input: string): number {

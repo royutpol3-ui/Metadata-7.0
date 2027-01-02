@@ -22,6 +22,10 @@ import {
   QuotaExceededError,
   resolveClientCommittedQuotaIfRequired,
 } from './quotaClientService';
+import {
+  ensureCopyrightSafePrompt,
+  enhanceStockPrompt,
+} from '../utils/promptSafety';
 
 export { QuotaExceededError };
 
@@ -836,7 +840,16 @@ export async function generateAiPrompt(params: {
     throw new Error(payload.message || 'প্রম্পট তৈরি করা যায়নি। আবার চেষ্টা করুন।');
   }
 
-  return { prompts: payload.prompts, quota: payload.quota ?? null };
+  const safePrompts = {
+    googleFlow: payload.prompts.googleFlow
+      ? ensureCopyrightSafePrompt(payload.prompts.googleFlow, 1200)
+      : '',
+    adobeFirefly: payload.prompts.adobeFirefly
+      ? ensureCopyrightSafePrompt(payload.prompts.adobeFirefly, 1200)
+      : '',
+  };
+
+  return { prompts: safePrompts, quota: payload.quota ?? null };
 }
 
 export interface TrendingNichesResponse {
@@ -1020,7 +1033,15 @@ export async function generateNichePrompts(params: {
     throw new Error(payload.message || 'নিসের প্রম্পট তৈরি করা যায়নি। আবার চেষ্টা করুন।');
   }
 
-  return { prompts: payload.prompts, quota: payload.quota ?? null };
+  const safePrompts = payload.prompts.map((item) => ({
+    ...item,
+    prompt: enhanceStockPrompt(item.prompt, item.assetType || params.assetType, {
+      addQuality: true,
+      maxLength: 920,
+    }),
+  }));
+
+  return { prompts: safePrompts, quota: payload.quota ?? null };
 }
 
 export async function runAiRejectionVisualScan(params: {
@@ -1083,5 +1104,12 @@ export async function runAiRejectionVisualScan(params: {
     throw new Error(payload.message || 'AI ভিজ্যুয়াল স্ক্যান করা যায়নি। আবার চেষ্টা করুন।');
   }
 
-  return { scan: payload.scan, quota: payload.quota ?? null };
+  const safeScan = payload.scan.alternativePrompt
+    ? {
+        ...payload.scan,
+        alternativePrompt: ensureCopyrightSafePrompt(payload.scan.alternativePrompt, 1400),
+      }
+    : payload.scan;
+
+  return { scan: safeScan, quota: payload.quota ?? null };
 }

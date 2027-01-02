@@ -104806,6 +104806,113 @@ function buildPromptIntegritySummary(spec, audit, intact) {
   };
 }
 
+// src/utils/promptSafety.ts
+var COPYRIGHT_SAFE_CLAUSE = "No human faces, no identifiable people, no brands, no logos, no trademarks, no copyrighted characters, no watermarks, no readable text.";
+var STOCK_QUALITY_CLAUSES = {
+  photo: "Tack-sharp focus, clean natural lighting, balanced exposure, authentic crisp surface textures, uncluttered background with generous copy space, zero noise, grain, blur, distortion, or AI artifacts.",
+  vector: "Crisp clean scalable vector paths, smooth flat or subtle gradient fills, sharp uniform edges, balanced negative space on a clean solid background, zero raster artifacts, grain, blur, or banding.",
+  video: "Ultra-clean stable smooth camera motion, tack-sharp geometry, balanced natural lighting, clean copy space, zero flicker, warping, noise, blur, or visual artifacts."
+};
+var COPYRIGHT_REQUIREMENTS = [
+  {
+    pattern: /\b(no|zero|without)\s+(?:human\s+)?faces?\b|\bfaceless\b/i,
+    phrase: "no human faces"
+  },
+  {
+    pattern: /\b(no|zero|without)\s+identifiable\s+people\b|\bno\s+recognizable\s+people\b/i,
+    phrase: "no identifiable people"
+  },
+  {
+    pattern: /\b(no|zero|without)\s+brands?\b|\bunbranded\b/i,
+    phrase: "no brands"
+  },
+  {
+    pattern: /\b(no|zero|without)\s+logos?\b/i,
+    phrase: "no logos"
+  },
+  {
+    pattern: /\b(no|zero|without)\s+trademarks?\b/i,
+    phrase: "no trademarks"
+  },
+  {
+    pattern: /\b(no|zero|without)\s+copyright(?:ed)?(?:\s+(?:characters?|elements?|content|material))?\b/i,
+    phrase: "no copyrighted characters"
+  },
+  {
+    pattern: /\b(no|zero|without)\s+watermarks?\b/i,
+    phrase: "no watermarks"
+  },
+  {
+    pattern: /\b(no|zero|without)\s+(?:readable\s+)?text\b/i,
+    phrase: "no readable text"
+  }
+];
+var QUALITY_MARKERS = {
+  photo: /\btack[- ]sharp\b.*\b(zero|no)\s+(?:noise|grain|blur|artifacts?)\b/i,
+  vector: /\bscalable\s+vector\s+paths?\b.*\b(zero|no)\s+(?:raster|artifacts?|blur|grain)\b/i,
+  video: /\b(ultra[- ]clean|stable\s+smooth)\b.*\b(zero|no)\s+(?:flicker|warping|artifacts?|noise)\b/i
+};
+function cleanBasePrompt(raw) {
+  return String(raw || "").replace(/\s+/g, " ").replace(/^["']+|["']+$/g, "").trim();
+}
+function stripTrailingPunctuation(text) {
+  return text.replace(/[\s,.;:!?]+$/g, "").trim();
+}
+function trimPromptAtBoundary(text, maxLen) {
+  const cleaned = stripTrailingPunctuation(text);
+  if (cleaned.length <= maxLen) return cleaned;
+  if (maxLen <= 0) return "";
+  const slice = cleaned.slice(0, maxLen);
+  const lastSpace = slice.lastIndexOf(" ");
+  const bounded = lastSpace > Math.floor(maxLen * 0.6) ? slice.slice(0, lastSpace) : slice;
+  return stripTrailingPunctuation(bounded);
+}
+function getMissingCopyrightPhrases(prompt) {
+  return COPYRIGHT_REQUIREMENTS.filter((req) => !req.pattern.test(prompt)).map(
+    (req) => req.phrase
+  );
+}
+function ensureCopyrightSafePrompt(prompt, maxLength = 1200) {
+  const base = cleanBasePrompt(prompt);
+  if (!base) return "";
+  const missing = getMissingCopyrightPhrases(base);
+  if (missing.length === 0) {
+    return base.length <= maxLength ? base : `${trimPromptAtBoundary(base, maxLength - 1)}.`;
+  }
+  const formattedClause = missing.length === COPYRIGHT_REQUIREMENTS.length ? COPYRIGHT_SAFE_CLAUSE : `${missing[0].charAt(0).toUpperCase()}${missing[0].slice(1)}${missing.length > 1 ? `, ${missing.slice(1).join(", ")}` : ""}.`;
+  const separator = ". ";
+  const budgetForBody = maxLength - separator.length - formattedClause.length;
+  if (budgetForBody <= 10) {
+    return formattedClause.slice(0, maxLength);
+  }
+  const trimmedBody = trimPromptAtBoundary(base, budgetForBody);
+  if (!trimmedBody) return formattedClause.slice(0, maxLength);
+  return `${trimmedBody}${separator}${formattedClause}`;
+}
+function enhanceStockPrompt(prompt, assetType = "photo", options) {
+  const base = cleanBasePrompt(prompt);
+  if (!base) return "";
+  const maxLength = Math.max(180, options?.maxLength ?? 920);
+  const addQuality = options?.addQuality !== false;
+  const qualityClause = STOCK_QUALITY_CLAUSES[assetType] || STOCK_QUALITY_CLAUSES.photo;
+  const needsQuality = addQuality && !QUALITY_MARKERS[assetType].test(base);
+  const missing = getMissingCopyrightPhrases(base);
+  const safetyClause = missing.length === 0 ? "" : missing.length === COPYRIGHT_REQUIREMENTS.length ? COPYRIGHT_SAFE_CLAUSE : `${missing[0].charAt(0).toUpperCase()}${missing[0].slice(1)}${missing.length > 1 ? `, ${missing.slice(1).join(", ")}` : ""}.`;
+  const suffixParts = [needsQuality ? qualityClause : "", safetyClause].filter(Boolean);
+  if (suffixParts.length === 0) {
+    return base.length <= maxLength ? base : `${trimPromptAtBoundary(base, maxLength - 1)}.`;
+  }
+  const suffix = suffixParts.join(" ");
+  const separator = ". ";
+  const budgetForBody = maxLength - separator.length - suffix.length;
+  if (budgetForBody <= 20) {
+    return ensureCopyrightSafePrompt(base, maxLength);
+  }
+  const trimmedBody = trimPromptAtBoundary(base, budgetForBody);
+  if (!trimmedBody) return ensureCopyrightSafePrompt(base, maxLength);
+  return `${trimmedBody}${separator}${suffix}`;
+}
+
 // src/utils/metadataQuality.ts
 var BANNED_SPAM_KEYWORDS = /* @__PURE__ */ new Set([
   // Resolution & technical junk
@@ -106008,9 +106115,9 @@ function sanitizeNichePrompts(raw, fallbackAssetType = "photo", exactMax = 5) {
     const entry = arr[i2];
     if (!entry || typeof entry !== "object") continue;
     const obj = entry;
-    const prompt = String(obj.prompt || "").replace(/\s+/g, " ").replace(/^["']+|["']+$/g, "").trim().slice(0, 750);
-    if (prompt.length < 20) continue;
-    const fingerprint = prompt.toLowerCase().slice(0, 90);
+    const rawPrompt = String(obj.prompt || "").replace(/\s+/g, " ").replace(/^["']+|["']+$/g, "").trim();
+    if (rawPrompt.length < 20) continue;
+    const fingerprint = rawPrompt.toLowerCase().slice(0, 90);
     if (seenPrompts.has(fingerprint)) continue;
     seenPrompts.add(fingerprint);
     const title = String(obj.title || `Concept ${out.length + 1}`).replace(/\s+/g, " ").trim().slice(0, 80);
@@ -106019,6 +106126,10 @@ function sanitizeNichePrompts(raw, fallbackAssetType = "photo", exactMax = 5) {
     const aspectRatio = VALID_ASPECT_RATIOS.has(rawAr) ? rawAr : fallbackAssetType === "video" ? "16:9" : fallbackAssetType === "vector" ? "1:1" : "3:2";
     const rawType = String(obj.assetType || fallbackAssetType).trim().toLowerCase();
     const assetType = rawType === "vector" || rawType === "video" || rawType === "photo" ? rawType : fallbackAssetType;
+    const prompt = enhanceStockPrompt(rawPrompt, assetType, {
+      addQuality: true,
+      maxLength: 920
+    });
     out.push({
       id: `p-${out.length + 1}-${slugifyId(title, i2).slice(0, 20)}`,
       title,
@@ -106113,10 +106224,10 @@ var DIVERSITY_LIGHTING = [
   "crisp high-key commercial daylight",
   "warm ambient evening bokeh glow",
   "soft translucent backlit illumination",
-  "balanced natural architectural daylight",
+  "balanced architectural daylight with clean soft shadows",
   "refined editorial softbox lighting",
-  "subtle warm sunset horizon flare",
-  "calm misty dawn directional light"
+  "warm clean late-afternoon side illumination",
+  "calm diffused dawn directional light"
 ];
 var DIVERSITY_SETTINGS = [
   "sunlit minimalist studio desk with matte props",
@@ -106147,32 +106258,32 @@ var DIVERSITY_USE_CASES = [
   "gallery-ready minimalist poster framing"
 ];
 var DIVERSITY_VECTOR_STYLES = [
-  "Swiss geometric flat vector style with crisp shapes",
-  "warm risograph textured grain editorial illustration",
-  "refined monoline continuous line art illustration",
-  "clean isometric layered vector graphic",
-  "mid-century modern organic shape illustration",
-  "subtle layered paper-cut shadow vector artwork",
-  "soft modern gradient mesh abstract vector",
-  "bold minimalist bauhaus poster vector"
+  "Swiss geometric flat vector style with crisp uniform shapes",
+  "clean editorial flat vector illustration with smooth solid fills",
+  "refined monoline continuous line art vector illustration",
+  "clean isometric layered vector graphic with sharp alignment",
+  "mid-century modern organic shape vector illustration",
+  "crisp layered paper-cut flat vector artwork with clean depth",
+  "smooth modern gradient mesh abstract vector graphic",
+  "bold minimalist bauhaus poster vector with razor-sharp edges"
 ];
 var DIVERSITY_VIDEO_MOTIONS = [
   "ultra-slow steady forward dolly push-in",
   "gentle horizontal slider drift from left to right",
   "calm locked-off tripod frame with subtle ambient subject motion",
-  "smooth aerial pull-back reveal with atmospheric depth",
+  "smooth aerial pull-back reveal with crisp clean depth",
   "slow graceful orbital arc around the focal point",
-  "delicate macro rack focus shifting smoothly across textures",
+  "smooth controlled macro focus pull across sharp textures",
   "serene upward pedestal tilt opening toward copy space",
-  "subtle diagonal parallax glide across layered depth"
+  "subtle diagonal parallax glide across clean layered depth"
 ];
 var DIVERSITY_PHOTO_FOCALS = [
-  "shot on 35mm lens with authentic natural film grain and crisp realism",
-  "shot on 85mm prime lens with creamy shallow depth of field",
-  "shot on 50mm documentary lens with balanced true-to-life perspective",
-  "shot on 24mm architectural lens with clean vertical lines",
-  "shot on 90mm macro lens capturing crisp organic micro-texture",
-  "editorial medium-format clarity with delicate highlight roll-off"
+  "shot on 35mm full-frame lens with tack-sharp commercial clarity and clean tones",
+  "shot on 85mm prime lens with crisp subject focus and clean soft background",
+  "shot on 50mm full-frame lens with balanced true-to-life perspective and crisp edges",
+  "shot on 24mm architectural lens with straight vertical lines and sharp depth",
+  "shot on 90mm macro lens capturing crisp clean organic micro-texture",
+  "medium-format commercial studio clarity with balanced highlights and crisp detail"
 ];
 var DIVERSITY_FOCAL_TREATMENTS = [
   "single hero subject placed cleanly with intentional breathing room",
@@ -106180,7 +106291,7 @@ var DIVERSITY_FOCAL_TREATMENTS = [
   "layered foreground-midground-background composition creating depth",
   "minimalist sparse arrangement emphasizing form and negative space",
   "rhythmic repeating visual motif leading the viewer eye smoothly",
-  "intimate human-scale interaction cue without visible logos or text"
+  "clean object-focused still-life arrangement with no human faces, brands, logos, or text"
 ];
 function fnv1aHash(input) {
   let h2 = 2166136261;
@@ -106609,7 +106720,11 @@ function buildLocalNichePrompts(params) {
     const angleWord = d.angle.split(" ").slice(0, 2).join(" ");
     const baseTitle = `${shortLabel}: ${angleWord.charAt(0).toUpperCase() + angleWord.slice(1)}`;
     const title = (prevSet.has(baseTitle.toLowerCase()) ? `${baseTitle} #${seed % 90 + idx + 10}` : baseTitle).slice(0, 72);
-    const promptBody = params.assetType === "vector" ? `${d.mediumStyle} depicting ${params.nicheName}, highlighting ${kwSubset.join(", ")}. ${d.angle}, set against a ${d.setting}, ${d.focalTreatment}. Palette of ${d.palette}, ${d.lighting}, framed with ${d.useCase}. Crisp clean shapes, no text, no logos, no watermarks, aspect ratio ${d.aspectRatio}.` : params.assetType === "video" ? `${baseMedium} of ${params.nicheName} emphasizing ${kwSubset.join(", ")}. Camera uses ${d.mediumStyle} from a ${d.angle} inside a ${d.setting}. ${d.focalTreatment}, ${d.lighting}, cohesive color harmony of ${d.palette}, ${d.useCase}. Smooth natural motion, zero logos or text, aspect ratio ${d.aspectRatio}.` : `${baseMedium} depicting ${params.nicheName} featuring ${kwSubset.join(", ")}. Captured from a ${d.angle} at a ${d.setting}, ${d.focalTreatment}. ${d.lighting}, color palette of ${d.palette}, ${d.mediumStyle}, ${d.useCase}. Natural realistic textures, zero brands or text, aspect ratio ${d.aspectRatio}.`;
+    const rawPromptBody = params.assetType === "vector" ? `${d.mediumStyle} depicting ${params.nicheName}, highlighting ${kwSubset.join(", ")}. ${d.angle}, set against a clean ${d.setting}, ${d.focalTreatment}. Palette of ${d.palette}, ${d.lighting}, framed with ${d.useCase}. Aspect ratio ${d.aspectRatio}` : params.assetType === "video" ? `${baseMedium} of ${params.nicheName} emphasizing ${kwSubset.join(", ")}. Camera uses ${d.mediumStyle} from a ${d.angle} inside a ${d.setting}. ${d.focalTreatment}, ${d.lighting}, cohesive color harmony of ${d.palette}, ${d.useCase}. Aspect ratio ${d.aspectRatio}` : `${baseMedium} depicting ${params.nicheName} featuring ${kwSubset.join(", ")}. Captured from a ${d.angle} at a ${d.setting}, ${d.focalTreatment}. ${d.lighting}, color palette of ${d.palette}, ${d.mediumStyle}, ${d.useCase}. Aspect ratio ${d.aspectRatio}`;
+    const promptBody = enhanceStockPrompt(rawPromptBody, params.assetType, {
+      addQuality: true,
+      maxLength: 920
+    });
     const styleNote = `${d.angle.split(" ").slice(0, 3).join(" ")} \xB7 ${d.palette.split(",")[0]}`;
     return {
       id: `local-prompt-${seed.toString(36)}-${idx + 1}`,
@@ -110011,16 +110126,17 @@ app.post("/api/ai/prompt", requireAuth, async (req, res) => {
       "Your task is HIGH-FIDELITY reverse-engineering (~85%+ visual match to the uploaded reference image) so regenerating the image in Google Flow (Imagen) or Adobe Firefly reproduces the SAME subject, layout, framing, lighting, colors, background, and medium \u2014 NOT a loose reinterpretation.",
       'STEP 1 \u2014 Fill "visualAudit" with a strictly literal pixel-by-pixel inventory BEFORE writing prompts. Never skip visible details or guess unseen elements.',
       "STEP 2 \u2014 Write two ready-to-paste, faithful prompts based STRICTLY on your visualAudit:",
-      '  - "googleFlow": Natural-language, ultra-faithful descriptive paragraph optimized for Google Flow / Imagen 3. Lead with exact medium and main subject, then exact pose/clothing/materials, spatial left/center/right & foreground/background arrangement, camera angle/shot size, lighting direction & quality, exact color tones, and textures.',
-      '  - "adobeFirefly": Clean commercial stock phrasing optimized for Adobe Firefly with the SAME ~85%+ layout, subject, color, lighting, and style fidelity (NO brand names, NO copyrighted characters, NO celebrity names, NO artist names).',
-      "STRICT ANTI-HALLUCINATION RULES:",
+      '  - "googleFlow": Natural-language, ultra-faithful descriptive paragraph optimized for Google Flow / Imagen 3. Lead with exact medium and main subject, then exact pose/clothing/materials, spatial left/center/right & foreground/background arrangement, camera angle/shot size, lighting direction & quality, exact color tones, and textures. Explicitly include at the end: no human faces, no identifiable people, no brands, no logos, no trademarks, no copyrighted characters, no watermarks, no readable text.',
+      '  - "adobeFirefly": Clean commercial stock phrasing optimized for Adobe Firefly with the SAME ~85%+ layout, subject, color, lighting, and style fidelity. Explicitly include at the end: no human faces, no identifiable people, no brands, no logos, no trademarks, no copyrighted characters, no watermarks, no readable text.',
+      "STRICT COPYRIGHT, SAFETY & ANTI-HALLUCINATION RULES:",
+      "  - MANDATORY IN BOTH PROMPTS: Explicitly forbid human faces, identifiable people, brand names, logos, trademarks, celebrity names, artist names, copyrighted characters/elements, watermarks, and readable text. If any human appears in the reference image, frame them anonymously from behind, silhouette, or cropped hands/body without any identifiable facial features.",
       "  - Do NOT invent extra people, animals, logos, readable text, weather, neon lights, dramatic clouds, flowers, props, or backgrounds that are not clearly in the image.",
       '  - Do NOT use empty buzzwords or fluff ("masterpiece", "8k", "4k", "ultra realistic", "hyperdetailed", "trending on artstation", "award-winning", "stunning", "breathtaking", "photorealistic perfection").',
       '  - If the image has plain/minimal/clean background or negative space, state that explicitly (e.g., "isolated on a clean solid white background" or "soft uncluttered beige wall on the right").',
-      "  - If text IS visible in the image, describe its placement/style accurately (and quote short non-brand text only if essential for layout fidelity).",
+      "  - If signage/labels/text are visible in the reference image, replace them with clean blank unbranded surfaces (never quote readable text, brand marks, or words).",
       '  - IGNORE stock preview watermarks, diagonal logos, and ID overlays (e.g., "Adobe Stock", "Shutterstock", "iStock", file numbers) \u2014 never include watermarks in either prompt.',
-      '  - NEVER substitute vague generic phrases like "abstract editorial composition" when a concrete subject is visible; explicitly describe every visible garment/accessory, fabric texture, stripe/pattern color order, button/trim count, facial expression, and exact isolated or environmental background.',
-      '  - Preserve exact object counts (e.g., "two ceramic mugs", "three smiling colleagues", "a single red apple", "three white icing buttons").',
+      '  - NEVER substitute vague generic phrases like "abstract editorial composition" when a concrete subject is visible; explicitly describe every visible garment/accessory, fabric texture, stripe/pattern color order, button/trim count, and exact isolated or environmental background (while omitting identifiable faces, brands, logos, or readable text).',
+      '  - Preserve exact object counts (e.g., "two ceramic mugs", "three unbranded boxes", "a single red apple", "three white icing buttons").',
       styleGuidance,
       arInstruction
     ].filter(Boolean).join("\n");
@@ -110041,7 +110157,7 @@ app.post("/api/ai/prompt", requireAuth, async (req, res) => {
         ],
         store: false,
         generation_config: { temperature: 0.1 },
-        system_instruction: "You are a precision visual reverse-engineer for Google Flow (Imagen) and Adobe Firefly. Your #1 goal is faithful pixel-accurate recreation (~85%+ similarity to the reference image), never creative drift or hallucination. First record every visible detail in visualAudit, then write cohesive, natural, fluff-free prompts that lock subject count, pose, clothing, spatial layout, camera framing, lighting, color palette, background, and medium exactly as seen.",
+        system_instruction: "You are a precision visual reverse-engineer for Google Flow (Imagen) and Adobe Firefly. Your #1 goal is faithful recreation of composition, lighting, colors, objects, and style while keeping EVERY generated prompt 100% copyright-safe: explicitly forbid human faces, identifiable people, brands, logos, trademarks, copyrighted characters, watermarks, and readable text inside both googleFlow and adobeFirefly outputs.",
         response_format: {
           type: "text",
           mime_type: "application/json",
@@ -110087,10 +110203,12 @@ app.post("/api/ai/prompt", requireAuth, async (req, res) => {
       delta: 1
     });
     if (!commitRes.ok) return;
+    const rawGoogleFlow = String(parsed.googleFlow || "").trim();
+    const rawAdobeFirefly = String(parsed.adobeFirefly || "").trim();
     const promptsPayload = {
       prompts: {
-        googleFlow: String(parsed.googleFlow || "").trim(),
-        adobeFirefly: String(parsed.adobeFirefly || "").trim()
+        googleFlow: rawGoogleFlow ? ensureCopyrightSafePrompt(rawGoogleFlow, 1200) : "",
+        adobeFirefly: rawAdobeFirefly ? ensureCopyrightSafePrompt(rawAdobeFirefly, 1200) : ""
       }
     };
     if (commitRes.needsClientCommit && req.authUser) {
@@ -110168,7 +110286,7 @@ app.post("/api/ai/rejection-scan", requireAuth, async (req, res) => {
       '   - likelihood "high" (percent 65 to 100): Heavily oversaturated stock or AI clich\xE9 with high chance of Similar Content rejection.',
       "   - reason: 1 short, honest sentence referencing what is visibly shown (why it feels unique OR saturated on stock sites).",
       "   - tip: 1 short practical tip to differentiate it (angle, crop, color mood, real-world detail, or framing).",
-      forcePrompt ? "9. alternativePrompt (REQUIRED): Using this exact image as a visual reference, write ONE complete, fresh, unique, rejection-passing prompt that preserves the commercial niche/subject appeal while upgrading lighting, composition, camera angle, framing, and background simplicity so it looks distinctly original and passes strict stock moderation. Explicitly forbid logos, trademarks, watermarks, readable text, distorted hands/faces, blur, and AI artifacts." : '9. alternativePrompt: If verdict is NOT "pass" OR scoreAdjustment >= 26, look closely at this uploaded image as a visual reference and write ONE complete, fresh, unique, rejection-passing prompt (preserve niche appeal, change angle/lighting/framing/details to be original and clean, zero logos/text/watermarks, natural anatomy, crisp focus, generous copy space). Return "" ONLY if verdict is "pass" AND scoreAdjustment < 26.',
+      forcePrompt ? "9. alternativePrompt (REQUIRED): Using this exact image as a visual reference, write ONE complete, fresh, unique, rejection-passing prompt that preserves the commercial niche/subject appeal while upgrading lighting, composition, camera angle, framing, and background simplicity so it looks distinctly original and passes strict stock moderation. Explicitly include in the prompt: no human faces, no identifiable people, no brands, no logos, no trademarks, no copyrighted characters, no watermarks, no readable text, plus tack-sharp focus, clean lighting, and zero AI artifacts or blur." : '9. alternativePrompt: If verdict is NOT "pass" OR scoreAdjustment >= 26, look closely at this uploaded image as a visual reference and write ONE complete, fresh, unique, rejection-passing prompt (preserve niche appeal, change angle/lighting/framing/details to be original and clean, tack-sharp focus, generous copy space, zero blur/artifacts, and explicitly include: no human faces, no identifiable people, no brands, no logos, no trademarks, no copyrighted characters, no watermarks, no readable text). Return "" ONLY if verdict is "pass" AND scoreAdjustment < 26.',
       "Be honest and grounded strictly in what is visible in the image \u2014 never fabricate invisible defects, but never ignore real quality, AI-look, release, IP, saturation, or metadata weaknesses."
     ].join("\n");
     const interaction = await callGeminiWithFailover(
@@ -110249,7 +110367,8 @@ app.post("/api/ai/rejection-scan", requireAuth, async (req, res) => {
     const rawAdj = Number(parsed.scoreAdjustment);
     const scoreAdjustment = Number.isFinite(rawAdj) ? Math.max(0, Math.min(90, Math.round(rawAdj))) : 0;
     const verdict = rawVerdict === "likely_reject" || rawVerdict === "borderline" || rawVerdict === "pass" ? rawVerdict : scoreAdjustment >= 50 ? "likely_reject" : scoreAdjustment >= 26 ? "borderline" : "pass";
-    const alternativePrompt = String(parsed.alternativePrompt || "").trim().slice(0, 1200);
+    const rawAlternativePrompt = String(parsed.alternativePrompt || "").trim();
+    const alternativePrompt = rawAlternativePrompt ? ensureCopyrightSafePrompt(rawAlternativePrompt, 1400) : "";
     const rawSim = parsed.similarContentRisk;
     const rawSimPct = Number(rawSim?.percent);
     const simPercent = Number.isFinite(rawSimPct) ? Math.max(0, Math.min(100, Math.round(rawSimPct))) : 0;
@@ -111326,9 +111445,9 @@ app.post("/api/ai/niche-prompts", requireAuth, async (req, res) => {
     const directiveBlock = directives.map(
       (d) => `  Prompt #${d.slot} (aspectRatio "${d.aspectRatio}"): angle="${d.angle}" | setting="${d.setting}" | lighting="${d.lighting}" | palette="${d.palette}" | focus="${d.focalTreatment}" | mediumStyle="${d.mediumStyle}" | layout="${d.useCase}"`
     ).join("\n");
-    const mediumGuidance = assetType === "vector" ? "All 5 prompts must describe clean commercial VECTOR/ILLUSTRATION artwork with crisp scalable shapes, zero garbled text, and clear buyer copy space." : assetType === "video" ? "All 5 prompts must describe smooth, slow, loop-friendly commercial STOCK VIDEO shots with realistic camera motion, clean lighting, and buyer copy space." : "All 5 prompts must describe authentic, high-commercial-value PHOTOGRAPHY scenes with natural lighting, realistic textures, zero AI-plastic look, and buyer copy space.";
+    const mediumGuidance = assetType === "vector" ? "All 5 prompts must describe ULTRA-CLEAN commercial VECTOR/ILLUSTRATION artwork with crisp scalable vector paths, smooth flat or subtle gradient fills, sharp uniform edges, solid uncluttered background with generous buyer copy space, and ZERO raster grain, blur, banding, or garbled text." : assetType === "video" ? "All 5 prompts must describe ULTRA-CLEAN, smooth, slow, loop-friendly commercial STOCK VIDEO shots with stable tripod/dolly motion, tack-sharp geometry, balanced natural lighting, clean copy space, and ZERO flicker, warping, noise, grain, or visual artifacts." : "All 5 prompts must describe CRISP, commercial-grade studio/editorial PHOTOGRAPHY scenes with tack-sharp focus, balanced natural lighting, accurate clean exposure, authentic crisp surface textures, uncluttered background with generous copy space, and ZERO film grain, noise, blur, distortion, or AI-plastic artifacts.";
     const promptText = [
-      `Create EXACTLY 5 completely original, ready-to-paste commercial microstock generation prompts for this UPCOMING trending niche (prepare and upload ahead for the next ${windowDays} days):`,
+      `Create EXACTLY 5 completely original, ready-to-paste, high-quality commercial microstock generation prompts for this UPCOMING trending niche (prepare and upload ahead for the next ${windowDays} days):`,
       `Niche: "${nicheName}"`,
       nicheCategory ? `Category: ${nicheCategory}` : "",
       marketSignal ? `Upcoming demand forecast context: ${marketSignal}` : "",
@@ -111338,12 +111457,14 @@ app.post("/api/ai/niche-prompts", requireAuth, async (req, res) => {
       `ANTI-SIMILAR MANDATE (CRITICAL): Follow each of the 5 UNIQUE creative blueprints assigned specifically to this user (${uniqueSeed}) so NO TWO USERS ever receive the same prompt:`,
       directiveBlock,
       mergedExclusionTitles.length ? `CROSS-USER EXCLUSION LIST \u2014 Do NOT repeat, paraphrase, or closely resemble ANY of these concepts already issued to other users or previous turns: ${mergedExclusionTitles.join(" | ")}` : "",
-      `RULES FOR ALL 5 PROMPTS:`,
-      `- Strictly ZERO trademarked brand names, logos, celebrity names, copyrighted characters, watermarks, or gibberish text inside the scene.`,
+      `STRICT COPYRIGHT, QUALITY & SAFETY RULES FOR ALL 5 PROMPTS:`,
+      `- MANDATORY COPYRIGHT CLAUSE: Every single prompt MUST explicitly state at the end: "No human faces, no identifiable people, no brands, no logos, no trademarks, no copyrighted characters, no watermarks, no readable text."`,
+      `- NEVER ask for identifiable human faces, portraits, selfies, close-up hands, film grain, textured noise, lens flare haze, heavy bokeh muddiness, or cluttered backgrounds \u2014 prioritize object-driven, architectural, product, flat-lay, nature, or clean abstract/vector compositions that render sharply without AI artifacts.`,
       `- Use each blueprint's assigned angle, setting, lighting, color palette, focal treatment, mediumStyle, layout, and aspectRatio faithfully.`,
-      `- Make each prompt vivid, concrete, buyer-ready, and 30-50 crisp English words suitable for Google Flow / Adobe Firefly / Imagen / Veo.`,
+      `- Emphasize concrete visual clarity, crisp focus, balanced lighting, clean composition, and generous copy space so Google Flow / Adobe Firefly / Imagen / Veo produce rejection-free, crisp commercial stock assets.`,
+      `- Keep each prompt concrete, buyer-ready, and 40-65 crisp English words (excluding the mandatory copyright clause).`,
       `- "title": unique English concept label (3-6 words) reflecting THAT specific blueprint.`,
-      `- "styleNote": brief framing/lighting note.`,
+      `- "styleNote": brief framing/lighting/quality note.`,
       `- "aspectRatio": exact aspect ratio assigned in that blueprint.`,
       `Return ONLY raw valid JSON (no markdown fences, no commentary) matching this exact shape:`,
       `{"prompts":[{"title":"string","prompt":"string","styleNote":"string","aspectRatio":"string","assetType":"${assetType}"}]}`
@@ -111362,7 +111483,7 @@ app.post("/api/ai/niche-prompts", requireAuth, async (req, res) => {
             thinking_level: "low",
             max_output_tokens: 2048
           },
-          system_instruction: "Output ONLY raw valid JSON containing 5 genuinely distinct, brand-safe commercial microstock prompts strictly following each unique assigned creative blueprint. Never reuse generic clich\xE9 concepts or any title from the cross-user exclusion list."
+          system_instruction: "Output ONLY raw valid JSON containing 5 genuinely distinct, sharp, high-quality, artifact-free, copyright-safe commercial microstock prompts strictly following each unique assigned creative blueprint. Every prompt MUST explicitly state: no human faces, no identifiable people, no brands, no logos, no trademarks, no copyrighted characters, no watermarks, no readable text. Never reuse generic clich\xE9 concepts or any title from the cross-user exclusion list."
         }),
         { timeoutMs: 2e4, maxAttempts: 1 }
       );

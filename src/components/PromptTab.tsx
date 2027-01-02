@@ -24,6 +24,7 @@ import {
 import { MediaItem } from '../types/metadata';
 import { runWithConcurrency } from '../utils/batchUtils';
 import { copyTextToClipboard, downloadTextFile, escapeCsvCell } from '../utils/csvExporter';
+import { ensureCopyrightSafePrompt } from '../utils/promptSafety';
 import { GenerationCompleteModal } from './GenerationCompleteModal';
 
 const COPIED_PROMPTS_STORAGE_KEY = 'roy-metadata-pro:copied-prompts:v1';
@@ -207,7 +208,8 @@ export function PromptTab({
     if (includeCameraParams && !/mm lens|f\/|aperture|depth of field/i.test(rawPrompt)) {
       parts.push('shot on 50mm lens, f/2.8, soft studio lighting, crisp focus');
     }
-    return parts.filter(Boolean).join(', ');
+    const combined = parts.filter(Boolean).join(', ');
+    return combined ? ensureCopyrightSafePrompt(combined, 1200) : '';
   };
 
   const runItems = async (targets: PromptItem[], openCompleteAfter: boolean) => {

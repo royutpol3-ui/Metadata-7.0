@@ -78,6 +78,7 @@ import {
   verifyPromptIntegrity,
   type PromptIntegritySummary,
 } from './src/utils/promptIntegrity.ts';
+import { ensureCopyrightSafePrompt } from './src/utils/promptSafety.ts';
 import {
   isMeaninglessFilename,
   sanitizeAndRankKeywords,
@@ -3315,16 +3316,17 @@ app.post('/api/ai/prompt', requireAuth, async (req: AuthedRequest, res: Response
       'Your task is HIGH-FIDELITY reverse-engineering (~85%+ visual match to the uploaded reference image) so regenerating the image in Google Flow (Imagen) or Adobe Firefly reproduces the SAME subject, layout, framing, lighting, colors, background, and medium — NOT a loose reinterpretation.',
       'STEP 1 — Fill "visualAudit" with a strictly literal pixel-by-pixel inventory BEFORE writing prompts. Never skip visible details or guess unseen elements.',
       'STEP 2 — Write two ready-to-paste, faithful prompts based STRICTLY on your visualAudit:',
-      '  - "googleFlow": Natural-language, ultra-faithful descriptive paragraph optimized for Google Flow / Imagen 3. Lead with exact medium and main subject, then exact pose/clothing/materials, spatial left/center/right & foreground/background arrangement, camera angle/shot size, lighting direction & quality, exact color tones, and textures.',
-      '  - "adobeFirefly": Clean commercial stock phrasing optimized for Adobe Firefly with the SAME ~85%+ layout, subject, color, lighting, and style fidelity (NO brand names, NO copyrighted characters, NO celebrity names, NO artist names).',
-      'STRICT ANTI-HALLUCINATION RULES:',
+      '  - "googleFlow": Natural-language, ultra-faithful descriptive paragraph optimized for Google Flow / Imagen 3. Lead with exact medium and main subject, then exact pose/clothing/materials, spatial left/center/right & foreground/background arrangement, camera angle/shot size, lighting direction & quality, exact color tones, and textures. Explicitly include at the end: no human faces, no identifiable people, no brands, no logos, no trademarks, no copyrighted characters, no watermarks, no readable text.',
+      '  - "adobeFirefly": Clean commercial stock phrasing optimized for Adobe Firefly with the SAME ~85%+ layout, subject, color, lighting, and style fidelity. Explicitly include at the end: no human faces, no identifiable people, no brands, no logos, no trademarks, no copyrighted characters, no watermarks, no readable text.',
+      'STRICT COPYRIGHT, SAFETY & ANTI-HALLUCINATION RULES:',
+      '  - MANDATORY IN BOTH PROMPTS: Explicitly forbid human faces, identifiable people, brand names, logos, trademarks, celebrity names, artist names, copyrighted characters/elements, watermarks, and readable text. If any human appears in the reference image, frame them anonymously from behind, silhouette, or cropped hands/body without any identifiable facial features.',
       '  - Do NOT invent extra people, animals, logos, readable text, weather, neon lights, dramatic clouds, flowers, props, or backgrounds that are not clearly in the image.',
       '  - Do NOT use empty buzzwords or fluff ("masterpiece", "8k", "4k", "ultra realistic", "hyperdetailed", "trending on artstation", "award-winning", "stunning", "breathtaking", "photorealistic perfection").',
       '  - If the image has plain/minimal/clean background or negative space, state that explicitly (e.g., "isolated on a clean solid white background" or "soft uncluttered beige wall on the right").',
-      '  - If text IS visible in the image, describe its placement/style accurately (and quote short non-brand text only if essential for layout fidelity).',
+      '  - If signage/labels/text are visible in the reference image, replace them with clean blank unbranded surfaces (never quote readable text, brand marks, or words).',
       '  - IGNORE stock preview watermarks, diagonal logos, and ID overlays (e.g., "Adobe Stock", "Shutterstock", "iStock", file numbers) — never include watermarks in either prompt.',
-      '  - NEVER substitute vague generic phrases like "abstract editorial composition" when a concrete subject is visible; explicitly describe every visible garment/accessory, fabric texture, stripe/pattern color order, button/trim count, facial expression, and exact isolated or environmental background.',
-      '  - Preserve exact object counts (e.g., "two ceramic mugs", "three smiling colleagues", "a single red apple", "three white icing buttons").',
+      '  - NEVER substitute vague generic phrases like "abstract editorial composition" when a concrete subject is visible; explicitly describe every visible garment/accessory, fabric texture, stripe/pattern color order, button/trim count, and exact isolated or environmental background (while omitting identifiable faces, brands, logos, or readable text).',
+      '  - Preserve exact object counts (e.g., "two ceramic mugs", "three unbranded boxes", "a single red apple", "three white icing buttons").',
       styleGuidance,
       arInstruction,
     ]
@@ -3348,7 +3350,7 @@ app.post('/api/ai/prompt', requireAuth, async (req: AuthedRequest, res: Response
         store: false,
         generation_config: { temperature: 0.1 },
         system_instruction:
-          'You are a precision visual reverse-engineer for Google Flow (Imagen) and Adobe Firefly. Your #1 goal is faithful pixel-accurate recreation (~85%+ similarity to the reference image), never creative drift or hallucination. First record every visible detail in visualAudit, then write cohesive, natural, fluff-free prompts that lock subject count, pose, clothing, spatial layout, camera framing, lighting, color palette, background, and medium exactly as seen.',
+          'You are a precision visual reverse-engineer for Google Flow (Imagen) and Adobe Firefly. Your #1 goal is faithful recreation of composition, lighting, colors, objects, and style while keeping EVERY generated prompt 100% copyright-safe: explicitly forbid human faces, identifiable people, brands, logos, trademarks, copyrighted characters, watermarks, and readable text inside both googleFlow and adobeFirefly outputs.',
         response_format: {
           type: 'text',
           mime_type: 'application/json',
@@ -3396,10 +3398,12 @@ app.post('/api/ai/prompt', requireAuth, async (req: AuthedRequest, res: Response
       delta: 1,
     });
     if (!commitRes.ok) return;
+    const rawGoogleFlow = String(parsed.googleFlow || '').trim();
+    const rawAdobeFirefly = String(parsed.adobeFirefly || '').trim();
     const promptsPayload = {
       prompts: {
-        googleFlow: String(parsed.googleFlow || '').trim(),
-        adobeFirefly: String(parsed.adobeFirefly || '').trim(),
+        googleFlow: rawGoogleFlow ? ensureCopyrightSafePrompt(rawGoogleFlow, 1200) : '',
+        adobeFirefly: rawAdobeFirefly ? ensureCopyrightSafePrompt(rawAdobeFirefly, 1200) : '',
       },
     };
     if (commitRes.needsClientCommit && req.authUser) {
@@ -3505,8 +3509,8 @@ app.post('/api/ai/rejection-scan', requireAuth, async (req: AuthedRequest, res: 
       '   - reason: 1 short, honest sentence referencing what is visibly shown (why it feels unique OR saturated on stock sites).',
       '   - tip: 1 short practical tip to differentiate it (angle, crop, color mood, real-world detail, or framing).',
       forcePrompt
-        ? '9. alternativePrompt (REQUIRED): Using this exact image as a visual reference, write ONE complete, fresh, unique, rejection-passing prompt that preserves the commercial niche/subject appeal while upgrading lighting, composition, camera angle, framing, and background simplicity so it looks distinctly original and passes strict stock moderation. Explicitly forbid logos, trademarks, watermarks, readable text, distorted hands/faces, blur, and AI artifacts.'
-        : '9. alternativePrompt: If verdict is NOT "pass" OR scoreAdjustment >= 26, look closely at this uploaded image as a visual reference and write ONE complete, fresh, unique, rejection-passing prompt (preserve niche appeal, change angle/lighting/framing/details to be original and clean, zero logos/text/watermarks, natural anatomy, crisp focus, generous copy space). Return "" ONLY if verdict is "pass" AND scoreAdjustment < 26.',
+        ? '9. alternativePrompt (REQUIRED): Using this exact image as a visual reference, write ONE complete, fresh, unique, rejection-passing prompt that preserves the commercial niche/subject appeal while upgrading lighting, composition, camera angle, framing, and background simplicity so it looks distinctly original and passes strict stock moderation. Explicitly include in the prompt: no human faces, no identifiable people, no brands, no logos, no trademarks, no copyrighted characters, no watermarks, no readable text, plus tack-sharp focus, clean lighting, and zero AI artifacts or blur.'
+        : '9. alternativePrompt: If verdict is NOT "pass" OR scoreAdjustment >= 26, look closely at this uploaded image as a visual reference and write ONE complete, fresh, unique, rejection-passing prompt (preserve niche appeal, change angle/lighting/framing/details to be original and clean, tack-sharp focus, generous copy space, zero blur/artifacts, and explicitly include: no human faces, no identifiable people, no brands, no logos, no trademarks, no copyrighted characters, no watermarks, no readable text). Return "" ONLY if verdict is "pass" AND scoreAdjustment < 26.',
       'Be honest and grounded strictly in what is visible in the image — never fabricate invisible defects, but never ignore real quality, AI-look, release, IP, saturation, or metadata weaknesses.',
     ].join('\n');
 
@@ -3625,7 +3629,10 @@ app.post('/api/ai/rejection-scan', requireAuth, async (req: AuthedRequest, res: 
           : scoreAdjustment >= 26
             ? 'borderline'
             : 'pass';
-    const alternativePrompt = String(parsed.alternativePrompt || '').trim().slice(0, 1200);
+    const rawAlternativePrompt = String(parsed.alternativePrompt || '').trim();
+    const alternativePrompt = rawAlternativePrompt
+      ? ensureCopyrightSafePrompt(rawAlternativePrompt, 1400)
+      : '';
     const rawSim = parsed.similarContentRisk;
     const rawSimPct = Number(rawSim?.percent);
     const simPercent = Number.isFinite(rawSimPct)
@@ -5036,13 +5043,13 @@ app.post('/api/ai/niche-prompts', requireAuth, async (req: AuthedRequest, res: R
 
     const mediumGuidance =
       assetType === 'vector'
-        ? 'All 5 prompts must describe clean commercial VECTOR/ILLUSTRATION artwork with crisp scalable shapes, zero garbled text, and clear buyer copy space.'
+        ? 'All 5 prompts must describe ULTRA-CLEAN commercial VECTOR/ILLUSTRATION artwork with crisp scalable vector paths, smooth flat or subtle gradient fills, sharp uniform edges, solid uncluttered background with generous buyer copy space, and ZERO raster grain, blur, banding, or garbled text.'
         : assetType === 'video'
-          ? 'All 5 prompts must describe smooth, slow, loop-friendly commercial STOCK VIDEO shots with realistic camera motion, clean lighting, and buyer copy space.'
-          : 'All 5 prompts must describe authentic, high-commercial-value PHOTOGRAPHY scenes with natural lighting, realistic textures, zero AI-plastic look, and buyer copy space.';
+          ? 'All 5 prompts must describe ULTRA-CLEAN, smooth, slow, loop-friendly commercial STOCK VIDEO shots with stable tripod/dolly motion, tack-sharp geometry, balanced natural lighting, clean copy space, and ZERO flicker, warping, noise, grain, or visual artifacts.'
+          : 'All 5 prompts must describe CRISP, commercial-grade studio/editorial PHOTOGRAPHY scenes with tack-sharp focus, balanced natural lighting, accurate clean exposure, authentic crisp surface textures, uncluttered background with generous copy space, and ZERO film grain, noise, blur, distortion, or AI-plastic artifacts.';
 
     const promptText = [
-      `Create EXACTLY 5 completely original, ready-to-paste commercial microstock generation prompts for this UPCOMING trending niche (prepare and upload ahead for the next ${windowDays} days):`,
+      `Create EXACTLY 5 completely original, ready-to-paste, high-quality commercial microstock generation prompts for this UPCOMING trending niche (prepare and upload ahead for the next ${windowDays} days):`,
       `Niche: "${nicheName}"`,
       nicheCategory ? `Category: ${nicheCategory}` : '',
       marketSignal ? `Upcoming demand forecast context: ${marketSignal}` : '',
@@ -5054,12 +5061,14 @@ app.post('/api/ai/niche-prompts', requireAuth, async (req: AuthedRequest, res: R
       mergedExclusionTitles.length
         ? `CROSS-USER EXCLUSION LIST — Do NOT repeat, paraphrase, or closely resemble ANY of these concepts already issued to other users or previous turns: ${mergedExclusionTitles.join(' | ')}`
         : '',
-      `RULES FOR ALL 5 PROMPTS:`,
-      `- Strictly ZERO trademarked brand names, logos, celebrity names, copyrighted characters, watermarks, or gibberish text inside the scene.`,
+      `STRICT COPYRIGHT, QUALITY & SAFETY RULES FOR ALL 5 PROMPTS:`,
+      `- MANDATORY COPYRIGHT CLAUSE: Every single prompt MUST explicitly state at the end: "No human faces, no identifiable people, no brands, no logos, no trademarks, no copyrighted characters, no watermarks, no readable text."`,
+      `- NEVER ask for identifiable human faces, portraits, selfies, close-up hands, film grain, textured noise, lens flare haze, heavy bokeh muddiness, or cluttered backgrounds — prioritize object-driven, architectural, product, flat-lay, nature, or clean abstract/vector compositions that render sharply without AI artifacts.`,
       `- Use each blueprint's assigned angle, setting, lighting, color palette, focal treatment, mediumStyle, layout, and aspectRatio faithfully.`,
-      `- Make each prompt vivid, concrete, buyer-ready, and 30-50 crisp English words suitable for Google Flow / Adobe Firefly / Imagen / Veo.`,
+      `- Emphasize concrete visual clarity, crisp focus, balanced lighting, clean composition, and generous copy space so Google Flow / Adobe Firefly / Imagen / Veo produce rejection-free, crisp commercial stock assets.`,
+      `- Keep each prompt concrete, buyer-ready, and 40-65 crisp English words (excluding the mandatory copyright clause).`,
       `- "title": unique English concept label (3-6 words) reflecting THAT specific blueprint.`,
-      `- "styleNote": brief framing/lighting note.`,
+      `- "styleNote": brief framing/lighting/quality note.`,
       `- "aspectRatio": exact aspect ratio assigned in that blueprint.`,
       `Return ONLY raw valid JSON (no markdown fences, no commentary) matching this exact shape:`,
       `{"prompts":[{"title":"string","prompt":"string","styleNote":"string","aspectRatio":"string","assetType":"${assetType}"}]}`,
@@ -5084,7 +5093,7 @@ app.post('/api/ai/niche-prompts', requireAuth, async (req: AuthedRequest, res: R
               max_output_tokens: 2048,
             },
             system_instruction:
-              'Output ONLY raw valid JSON containing 5 genuinely distinct, brand-safe commercial microstock prompts strictly following each unique assigned creative blueprint. Never reuse generic cliché concepts or any title from the cross-user exclusion list.',
+              'Output ONLY raw valid JSON containing 5 genuinely distinct, sharp, high-quality, artifact-free, copyright-safe commercial microstock prompts strictly following each unique assigned creative blueprint. Every prompt MUST explicitly state: no human faces, no identifiable people, no brands, no logos, no trademarks, no copyrighted characters, no watermarks, no readable text. Never reuse generic cliché concepts or any title from the cross-user exclusion list.',
           }),
         { timeoutMs: 20_000, maxAttempts: 1 }
       );
